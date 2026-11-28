@@ -1,0 +1,341 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEGRADED_MS, FOCUS_THROTTLE_MS, HEALTHY_MS, MIN_GAP_MS, createRefreshScheduler, isRefreshBlocked } from "./backgroundRefresh";
+import type { RefreshBlockFlags, RefreshStatus } from "./backgroundRefresh";
+
+const noFlags: RefreshBlockFlags = {
+  loading: false,
+  scanning: false,
+  operationBusy: false,
+  installingUpdate: false,
+  updateDialogOpen: false,
+  otherDialogOpen: false,
+  usageDialogOpen: false,
+  notesDraftOpen: false,
+  tagInputDraft: false,
+  notesSaving: false,
+  tagSaving: false,
+  bulkEditing: false,
+  deleting: false,
+  recoveryBusy: false,
+  actionBusy: false,
+  savingTheme: false,
+  savingUsage: false,
+  savingSearch: false,
+  renamePreviewing: false,
+  renameApplying: false,
+  contextMenuOpen: false,
+  tagMenuOpen: false,
+};
+
+function setup() {
+  const start = vi.fn();
+  const statuses: RefreshStatus[] = [];
+  const state = { blocked: false };
+  const scheduler = createRefreshScheduler({
+    now: () => Date.now(),
+    setTimer: (callback, ms) => setTimeout(callback, ms),
+    clearTimer: (handle) => clearTimeout(handle),
+    start,
+    isBlocked: () => state.blocked,
+    onStatus: (status) => statuses.push(status),
+  });
+  return { scheduler, start, statuses, state };
+}
+
+const changed = { kind: "changed" } as const;
+const degraded = { kind: "degraded", reason: "watch-error" } as const;
+
+describe("background refresh scheduler", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("starts once for a single signal", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(HEALTHY_MS - 1);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts once for a burst inside the minimum gap", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(1_000);
+    for (let i = 0; i < 5; i += 1) scheduler.signal(changed);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(MIN_GAP_MS - 1_000);
+    expect(start).toHaveBeenCalledTimes(2);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(100_000);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("delays the start while blocked", () => {
+    const { scheduler, start, state } = setup();
+    state.blocked = true;
+    scheduler.signal(changed);
+    vi.advanceTimersByTime(10_000);
+    expect(start).not.toHaveBeenCalled();
+    state.blocked = false;
+    scheduler.unblocked();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("delays the start while hidden", () => {
+    const { scheduler, start } = setup();
+    scheduler.visible(false);
+    scheduler.signal(changed);
+    vi.advanceTimersByTime(10_000);
+    expect(start).not.toHaveBeenCalled();
+    scheduler.visible(true);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("dirties on becoming visible even inside the focus throttle", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(MIN_GAP_MS + 1_000);
+    scheduler.focus();
+    expect(start).toHaveBeenCalledTimes(1);
+    scheduler.visible(false);
+    scheduler.visible(true);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("dirties when the watch is armed", () => {
+    const { scheduler, start } = setup();
+    scheduler.armed(true);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives no starts while paused", () => {
+    const { scheduler, start } = setup();
+    scheduler.setPaused(true);
+    expect(scheduler.paused).toBe(true);
+    scheduler.signal(changed);
+    scheduler.armed(true);
+    scheduler.visible(false);
+    scheduler.visible(true);
+    scheduler.nudge();
+    vi.advanceTimersByTime(HEALTHY_MS * 2);
+    expect(start).not.toHaveBeenCalled();
+    scheduler.setPaused(false);
+    expect(scheduler.paused).toBe(false);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes on the healthy interval", () => {
+    const { scheduler, start } = setup();
+    vi.advanceTimersByTime(HEALTHY_MS - 1);
+    expect(start).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(start).toHaveBeenCalledTimes(1);
+    scheduler.finished("unchanged");
+  });
+
+  it("refreshes on the 60 s interval while degraded", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(degraded);
+    expect(start).toHaveBeenCalledTimes(1);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(DEGRADED_MS - 1);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("backs off 60 s after an error", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("error");
+    vi.advanceTimersByTime(DEGRADED_MS - 1);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("changes the mode once for repeated degraded signals", () => {
+    const { scheduler, start, statuses } = setup();
+    scheduler.signal(degraded);
+    scheduler.finished("unchanged");
+    scheduler.signal(degraded);
+    scheduler.signal(degraded);
+    vi.advanceTimersByTime(MIN_GAP_MS * 2);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(statuses).toEqual(["polling"]);
+  });
+
+  it("throttles focus while healthy", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(10_000);
+    scheduler.focus();
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(FOCUS_THROTTLE_MS - 10_000);
+    scheduler.focus();
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not throttle focus while degraded", () => {
+    const { scheduler, start } = setup();
+    scheduler.armed(false);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(MIN_GAP_MS + 1_000);
+    scheduler.focus();
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a signal that arrives during a manual scan", () => {
+    const { scheduler, start, state } = setup();
+    state.blocked = true;
+    const seq = scheduler.manualScanStarted();
+    scheduler.signal(changed);
+    scheduler.manualScanSucceeded(seq);
+    state.blocked = false;
+    scheduler.unblocked();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops pending dirt that a successful manual scan covered", () => {
+    const { scheduler, start, state } = setup();
+    state.blocked = true;
+    scheduler.signal(changed);
+    const seq = scheduler.manualScanStarted();
+    scheduler.manualScanSucceeded(seq);
+    state.blocked = false;
+    scheduler.unblocked();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("starts a second refresh after the gap when a signal arrives in flight", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    vi.advanceTimersByTime(1_000);
+    scheduler.signal(changed);
+    vi.advanceTimersByTime(1_000);
+    scheduler.finished("changed");
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(MIN_GAP_MS - 2_000);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["stale", "cancelled"] as const)("starts again after the gap when a refresh finishes %s", (outcome) => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished(outcome);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(MIN_GAP_MS);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows a re-arm for transient reasons at most once per 60 s", () => {
+    const { scheduler } = setup();
+    expect(scheduler.rearmDue("watch-error")).toBe(true);
+    expect(scheduler.rearmDue("watch-error")).toBe(false);
+    expect(scheduler.rearmDue("watch-unavailable")).toBe(false);
+    vi.advanceTimersByTime(DEGRADED_MS - 1);
+    expect(scheduler.rearmDue("watch-error")).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(scheduler.rearmDue("watch-error")).toBe(true);
+  });
+
+  it.each(["watcher-disabled", "volume-no-alerts", "volume-non-local"] as const)("never re-arms for the non-transient reason %s", (reason) => {
+    const { scheduler } = setup();
+    expect(scheduler.rearmDue(reason)).toBe(false);
+    vi.advanceTimersByTime(DEGRADED_MS * 2);
+    expect(scheduler.rearmDue(reason)).toBe(false);
+    expect(scheduler.rearmDue("watch-unavailable")).toBe(true);
+  });
+
+  it("reports status at most once per 60 s under flapping", () => {
+    const { scheduler, statuses } = setup();
+    scheduler.signal(degraded);
+    expect(statuses).toEqual(["polling"]);
+    vi.advanceTimersByTime(1_000);
+    scheduler.armed(true);
+    vi.advanceTimersByTime(1_000);
+    scheduler.armed(false);
+    vi.advanceTimersByTime(1_000);
+    scheduler.armed(true);
+    expect(statuses).toEqual(["polling"]);
+    vi.advanceTimersByTime(DEGRADED_MS - 3_001);
+    expect(statuses).toEqual(["polling"]);
+    vi.advanceTimersByTime(1);
+    expect(statuses).toEqual(["polling", "live"]);
+  });
+
+  it("skips a status delivery when the mode flapped back to the delivered one", () => {
+    const { scheduler, statuses } = setup();
+    scheduler.signal(degraded);
+    scheduler.armed(true);
+    scheduler.armed(false);
+    vi.advanceTimersByTime(DEGRADED_MS * 2);
+    expect(statuses).toEqual(["polling"]);
+  });
+
+  it("starts once within the gap when unblocked after a signal that arrived while blocked", () => {
+    const { scheduler, start, state } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(1_000);
+    state.blocked = true;
+    scheduler.signal(changed);
+    expect(start).toHaveBeenCalledTimes(1);
+    state.blocked = false;
+    scheduler.unblocked();
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(MIN_GAP_MS);
+    expect(start).toHaveBeenCalledTimes(2);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(HEALTHY_MS - MIN_GAP_MS - 1_000 - 1);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts once after the gap on nudge", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(1_000);
+    scheduler.nudge();
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(MIN_GAP_MS - 1_000);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives no further starts or status after dispose", () => {
+    const { scheduler, start, statuses } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("unchanged");
+    scheduler.signal(changed);
+    scheduler.dispose();
+    vi.advanceTimersByTime(HEALTHY_MS * 2);
+    scheduler.signal(degraded);
+    scheduler.nudge();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(statuses).toEqual([]);
+  });
+
+  describe("blocked predicate", () => {
+    const names = Object.keys(noFlags) as (keyof RefreshBlockFlags)[];
+
+    it("is not blocked when no flag is set", () => {
+      expect(isRefreshBlocked(noFlags)).toBe(false);
+    });
+
+    it("covers the 22 required flags including notesDraftOpen", () => {
+      expect(names).toHaveLength(22);
+      expect(names).toContain("notesDraftOpen");
+    });
+
+    it.each(names)("blocks on %s alone", (name) => {
+      expect(isRefreshBlocked({ ...noFlags, [name]: true })).toBe(true);
+    });
+  });
+});
