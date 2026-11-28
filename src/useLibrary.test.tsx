@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { MIN_GAP_MS } from "./backgroundRefresh";
 import { useLibrary } from "./useLibrary";
+import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
 import type { AppTheme, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
+import type { Asset, BulkTagResult, TrashResult } from "./types";
 
 const registered: LibraryState = {
   libraries: [{ id: "root1", name: "Library", rootPath: "/selected/library", assetCount: 0, lastScanAt: null }],
@@ -447,7 +452,7 @@ describe("native library lifecycle", () => {
     const api = client({ scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [initial] })), editNotes: vi.fn(() => pending.promise) });
     const { result } = renderHook(() => useLibrary(api));
     await waitFor(() => expect(result.current.assets[0].notes).toBe("old"));
-    let saving!: Promise<boolean>;
+    let saving!: Promise<boolean | StaleRefreshed>;
     act(() => { saving = result.current.editNotes(result.current.assets[0], "new"); });
     expect(result.current.editingNotesAssetId).toBe("path:a.stl");
     await act(async () => { expect(await result.current.editTags(result.current.assets[0], ["favorite"], [])).toBe(false); await result.current.chooseLibrary(); });
@@ -477,7 +482,7 @@ describe("native library lifecycle", () => {
     const api = client({ scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [initial] })), editNotes: vi.fn(() => pending.promise) });
     const { result, unmount } = renderHook(() => useLibrary(api));
     await waitFor(() => expect(result.current.assets[0].notes).toBe("old"));
-    let editing!: Promise<boolean>;
+    let editing!: Promise<boolean | StaleRefreshed>;
     act(() => { editing = result.current.editNotes(result.current.assets[0], "new"); });
     unmount();
     await act(async () => { pending.resolve({ ...initial, notes: "new" }); expect(await editing).toBe(false); });
@@ -593,7 +598,7 @@ describe("native library lifecycle", () => {
     const api = client({ bulkEditTags: vi.fn(() => pending.promise) });
     const { result } = renderHook(() => useLibrary(api));
     await waitFor(() => expect(result.current.assets).toHaveLength(1));
-    let bulk!: Promise<boolean>;
+    let bulk!: Promise<boolean | StaleRefreshed>;
     act(() => { bulk = result.current.bulkEditTags(result.current.assets, ["favorite"], []); });
     expect(result.current.bulkEditing).toBe(true);
     await act(() => result.current.chooseLibrary());
@@ -1668,3 +1673,460 @@ describe("setUsageConsent", () => {
   });
 });
 type UsageConsentResultValue = Awaited<ReturnType<LibraryClient["setUsageConsent"]>>;
+
+// Background refresh (T10). A manual clock drives the scheduler, so gaps and backoffs are deterministic.
+
+function manualClock() {
+  let time = 0;
+  let nextHandle = 0;
+  const timers = new Map<number, { at: number; callback: () => void }>();
+  const clock: RefreshClock = {
+    now: () => time,
+    setTimer: (callback, ms) => { nextHandle += 1; timers.set(nextHandle, { at: time + ms, callback }); return nextHandle; },
+    clearTimer: (handle) => { timers.delete(handle as number); },
+  };
+  const advance = (ms: number) => {
+    const end = time + ms;
+    for (;;) {
+      const due = [...timers.entries()].filter(([, timer]) => timer.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+      if (!due) break;
+      timers.delete(due[0]);
+      time = due[1].at;
+      due[1].callback();
+    }
+    time = end;
+  };
+  return { clock, advance };
+}
+
+// jsdom gives no file: import.meta.url; vitest runs from the repository root.
+const staleFixture = JSON.parse(readFileSync(resolve(process.cwd(), "fixtures/stale-messages.json"), "utf8")) as string[];
+const editingStale = staleFixture.filter((message) => message.endsWith("rescan before editing"));
+const deletingStale = staleFixture.filter((message) => message.endsWith("rescan before deleting"));
+const CHANGED_ONE = "This item changed outside the app. The list is updated; try again.";
+const CHANGED_SOME = "Some items changed outside the app. The list is updated; try again.";
+const baseRow = scanResult.assets[0]!;
+const rowB: Asset = { ...baseRow, id: "path:b.stl", name: "b.stl", relativePath: "b.stl", metadataRevision: "rev-b" };
+const outsideRow: Asset = { ...baseRow, metadataRevision: "rev-outside", tags: ["outside"], status: "ready" };
+
+function changedReply(rows: Asset[], committed = true, token = "token-changed"): LibraryClient["refresh"] {
+  return vi.fn(async (libraryId: string, scanId: string) => ({
+    status: "changed", committed,
+    result: { ...scanResult, libraryId, scanId, assets: rows, catalogToken: token, scannedAt: "2026-11-28T10:00:00Z" },
+  } satisfies RefreshOutcome));
+}
+
+type Hook = ReturnType<typeof useLibrary>;
+
+async function setupRefresh(overrides: Partial<LibraryClient> = {}) {
+  const ticks = manualClock();
+  const api = client(overrides);
+  const renders: Hook[] = [];
+  const hook = renderHook(() => { const value = useLibrary(api, ticks.clock); renders.push(value); return value; });
+  await waitFor(() => expect(hook.result.current.loading).toBe(false));
+  await waitFor(() => expect(hook.result.current.scanning).toBe(false));
+  return { api, ticks, renders, ...hook };
+}
+
+/** Dirties the scheduler (hidden, then visible) after the minimum gap, so a refresh starts. */
+async function startRefresh(result: { current: Hook }, ticks: ReturnType<typeof manualClock>) {
+  await act(async () => {
+    ticks.advance(MIN_GAP_MS);
+    result.current.setRefreshVisible(false);
+    result.current.setRefreshVisible(true);
+  });
+}
+
+function refreshCalls(api: LibraryClient, known?: string | null) {
+  const calls = vi.mocked(api.refresh).mock.calls;
+  return known === undefined ? calls : calls.filter((call) => call[2] === known);
+}
+
+describe("background refresh", () => {
+  describe("applying results", () => {
+    it("replaces rows on changed, with scanning false throughout", async () => {
+      const { api, ticks, renders, result } = await setupRefresh({ refresh: changedReply([baseRow, rowB]) });
+      const from = renders.length;
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(result.current.assets.map((row) => row.id)).toEqual(["path:a.stl", "path:b.stl"]));
+      expect(refreshCalls(api)).toHaveLength(1);
+      expect(renders.slice(from).every((render) => !render.scanning && render.progress === 1)).toBe(true);
+      expect(api.scan).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the assets identity on unchanged and sends the applied token", async () => {
+      const { api, ticks, result } = await setupRefresh();
+      const before = result.current.assets;
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(api.refresh).mock.calls[0]![2]).toBe("token-root1");
+      await act(async () => {});
+      expect(result.current.assets).toBe(before);
+    });
+
+    it("delivers a dropped changed result on the next refresh", async () => {
+      const first = deferred<RefreshOutcome>();
+      const refresh = vi.fn<LibraryClient["refresh"]>()
+        .mockImplementationOnce(() => first.promise)
+        .mockImplementation(changedReply([outsideRow]));
+      const { api, ticks, result } = await setupRefresh({ refresh });
+      let blocked = false;
+      act(() => result.current.setGetRefreshBlocked(() => blocked));
+      await startRefresh(result, ticks);
+      const scanId = vi.mocked(api.refresh).mock.calls[0]![1];
+      blocked = true;
+      await act(async () => first.resolve({ status: "changed", committed: true, result: { ...scanResult, scanId, assets: [outsideRow], catalogToken: "token-changed" } }));
+      expect(result.current.assets[0]!.metadataRevision).toBe("rev1");
+      blocked = false;
+      await act(async () => { ticks.advance(MIN_GAP_MS); result.current.setRefreshBlocked(false); });
+      await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(api.refresh).mock.calls[1]![2]).toBeNull();
+      await waitFor(() => expect(result.current.assets[0]!.metadataRevision).toBe("rev-outside"));
+    });
+
+    it("sends the rename preview's token, so an unchanged disk stays unchanged", async () => {
+      const ticks = manualClock();
+      const api = client({ load: vi.fn().mockResolvedValue(renameState), previewTagRename: readyPreview(), applyTagRename: vi.fn(async () => applyResult()) });
+      const { result } = renderHook(() => useLibrary(api, ticks.clock));
+      await waitFor(() => expect(result.current.assets).toHaveLength(1));
+      expect((await previewNow(result)).status).toBe("ready");
+      const before = result.current.assets;
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(api.refresh).mock.calls[0]![2]).toBe("token-preview");
+      await act(async () => {});
+      expect(result.current.assets).toBe(before);
+    });
+
+    it("updates lastScanAt only when the refresh committed", async () => {
+      const refresh = vi.fn<LibraryClient["refresh"]>()
+        .mockImplementationOnce(changedReply([outsideRow], false, "token-a"))
+        .mockImplementationOnce(changedReply([baseRow, rowB], true, "token-b"));
+      const { ticks, result } = await setupRefresh({ refresh });
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(result.current.assets[0]!.metadataRevision).toBe("rev-outside"));
+      expect(result.current.library?.lastScanAt).toBe(scanResult.scannedAt);
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(result.current.assets).toHaveLength(2));
+      expect(result.current.library?.lastScanAt).toBe("2026-11-28T10:00:00Z");
+      expect(result.current.library?.assetCount).toBe(2);
+    });
+  });
+
+  describe("races and cancellation", () => {
+    it("discards a result when an edit starts and ends during the refresh", async () => {
+      const pending = deferred<RefreshOutcome>();
+      const { api, ticks, result } = await setupRefresh({ refresh: vi.fn(() => pending.promise) });
+      await startRefresh(result, ticks);
+      const scanId = vi.mocked(api.refresh).mock.calls[0]![1];
+      await act(async () => { await result.current.editTags(baseRow, ["mine"], []); });
+      await act(async () => pending.resolve({ status: "changed", committed: true, result: { ...scanResult, scanId, assets: [outsideRow], catalogToken: "token-changed" } }));
+      expect(result.current.assets[0]!.tags).toEqual(["mine"]);
+    });
+
+    it("cancels a running refresh when blocked and leaves the rows untouched", async () => {
+      const pending = deferred<RefreshOutcome>();
+      const { api, ticks, result } = await setupRefresh({ refresh: vi.fn(() => pending.promise) });
+      await startRefresh(result, ticks);
+      const scanId = vi.mocked(api.refresh).mock.calls[0]![1];
+      act(() => result.current.setRefreshBlocked(true));
+      expect(api.cancelScan).toHaveBeenCalledWith("root1", scanId);
+      await act(async () => pending.resolve({ status: "changed", committed: true, result: { ...scanResult, scanId, assets: [outsideRow], catalogToken: "token-changed" } }));
+      expect(result.current.assets[0]!.metadataRevision).toBe("rev1");
+    });
+
+    it("does not apply a result that resolves while getRefreshBlocked is true", async () => {
+      const pending = deferred<RefreshOutcome>();
+      const { api, ticks, result } = await setupRefresh({ refresh: vi.fn(() => pending.promise) });
+      await startRefresh(result, ticks);
+      const scanId = vi.mocked(api.refresh).mock.calls[0]![1];
+      act(() => result.current.setGetRefreshBlocked(() => true));
+      await act(async () => pending.resolve({ status: "changed", committed: true, result: { ...scanResult, scanId, assets: [outsideRow], catalogToken: "token-changed" } }));
+      expect(result.current.assets[0]!.metadataRevision).toBe("rev1");
+    });
+
+    it("cancels a running refresh on a manual Rescan", async () => {
+      const pending = deferred<RefreshOutcome>();
+      const { api, ticks, result } = await setupRefresh({ refresh: vi.fn(() => pending.promise) });
+      await startRefresh(result, ticks);
+      const scanId = vi.mocked(api.refresh).mock.calls[0]![1];
+      await act(async () => { await result.current.rescan(); });
+      expect(api.cancelScan).toHaveBeenCalledWith("root1", scanId);
+      await act(async () => pending.resolve({ status: "changed", committed: true, result: { ...scanResult, scanId, assets: [outsideRow], catalogToken: "token-changed" } }));
+      expect(result.current.assets[0]!.metadataRevision).toBe("rev1");
+    });
+
+    it("pauses after Stop until the next Rescan", async () => {
+      const slow = deferred<ScanResult | null>();
+      const { api, ticks, result } = await setupRefresh();
+      vi.mocked(api.scan).mockImplementationOnce(() => slow.promise);
+      act(() => { void result.current.rescan(); });
+      await act(async () => { await result.current.cancelScan(); });
+      expect(result.current.paused).toBe(true);
+      await startRefresh(result, ticks);
+      await act(async () => { ticks.advance(DEGRADED_TEST_MS); });
+      expect(api.refresh).not.toHaveBeenCalled();
+      await act(async () => { await result.current.rescan(); });
+      expect(result.current.paused).toBe(false);
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    });
+  });
+
+  describe("errors", () => {
+    it("shows the folder-unavailable notice and keeps the rows", async () => {
+      const { ticks, result } = await setupRefresh({ refresh: vi.fn().mockRejectedValue({ message: "Could not scan library", path: "/selected/library", details: "Library root unavailable" }) });
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(result.current.refreshProblem).toBe("Library folder unavailable, showing last scan"));
+      expect(result.current.assets).toHaveLength(1);
+      expect(result.current.error).toBeNull();
+    });
+
+    it("shows the generic notice for other refresh failures", async () => {
+      const { ticks, result } = await setupRefresh({ refresh: vi.fn().mockRejectedValue({ message: "Library state unavailable", path: null, details: null }) });
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(result.current.refreshProblem).toBe("Couldn't check for changes, showing last scan"));
+    });
+
+    it("shows no notice when no rows are shown", async () => {
+      const { api, ticks, result } = await setupRefresh({
+        scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [] })),
+        refresh: vi.fn().mockRejectedValue({ message: "Could not scan library", path: null, details: null }),
+      });
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+      await act(async () => {});
+      expect(result.current.refreshProblem).toBeNull();
+    });
+
+    it("shows rows and clears a failed manual scan's error when a refresh changes", async () => {
+      const { api, ticks, result } = await setupRefresh({ refresh: changedReply([outsideRow]) });
+      vi.mocked(api.scan).mockRejectedValueOnce({ message: "Could not scan library", path: "/selected/library", details: "busy" });
+      await act(async () => { await result.current.rescan(); });
+      expect(result.current.error?.message).toBe("Could not scan library");
+      expect(result.current.assets).toHaveLength(0);
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(result.current.assets).toEqual([outsideRow]));
+      expect(result.current.error).toBeNull();
+      expect(vi.mocked(api.refresh).mock.calls[0]![2]).toBeNull();
+    });
+
+    it("does not clear an operation error", async () => {
+      const { ticks, result } = await setupRefresh({
+        refresh: changedReply([outsideRow]),
+        editTags: vi.fn().mockRejectedValue({ message: "Disk full", path: null, details: null }),
+      });
+      await act(async () => { await result.current.editTags(baseRow, ["x"], []); });
+      expect(result.current.error?.message).toBe("Disk full");
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(result.current.assets).toEqual([outsideRow]));
+      expect(result.current.error?.message).toBe("Disk full");
+    });
+  });
+
+  describe("stale recovery", () => {
+    it.each(editingStale)("recovers a thrown editTags error: %s", async (message) => {
+      const { api, result } = await setupRefresh({ refresh: changedReply([outsideRow]), editTags: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+      let outcome: boolean | undefined;
+      await act(async () => { outcome = await result.current.editTags(baseRow, ["x"], []); });
+      expect(outcome).toBe(false);
+      expect(refreshCalls(api, null)).toHaveLength(1);
+      expect(result.current.error).toEqual({ message: CHANGED_ONE, path: null, details: message });
+      expect(result.current.assets).toEqual([outsideRow]);
+      expect(result.current.editingAssetId).toBeNull();
+    });
+
+    it("recovers a thrown bulk preflight error with the plural text", async () => {
+      const message = "Manifest changed during bulk preflight; rescan before editing";
+      const { api, result } = await setupRefresh({
+        scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [baseRow, rowB] })),
+        refresh: changedReply([outsideRow, rowB]),
+        bulkEditTags: vi.fn().mockRejectedValue({ message, path: null, details: null }),
+      });
+      await waitFor(() => expect(result.current.assets).toHaveLength(2));
+      let outcome: unknown;
+      await act(async () => { outcome = await result.current.bulkEditTags([baseRow, rowB], ["x"], []); });
+      expect(outcome).toEqual({ status: "stale-refreshed" });
+      expect(refreshCalls(api, null)).toHaveLength(1);
+      expect(result.current.error).toEqual({ message: CHANGED_SOME, path: null, details: message });
+    });
+
+    it("recovers a partial bulk result whose details hold the stale text", async () => {
+      const details = "Manifest changed before replacement; rescan before editing";
+      const partial: BulkTagResult = {
+        assets: [{ ...baseRow, tags: ["x"], metadataRevision: "rev2" }],
+        error: { message: "Bulk tag edit partially applied: 1 of 2 selected assets completed; remaining changes were not applied", path: "/selected/library/.asset-tags.json", details },
+      };
+      const { api, result } = await setupRefresh({
+        scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [baseRow, rowB] })),
+        refresh: changedReply([outsideRow, rowB]),
+        bulkEditTags: vi.fn().mockResolvedValue(partial),
+      });
+      await waitFor(() => expect(result.current.assets).toHaveLength(2));
+      let outcome: unknown;
+      await act(async () => { outcome = await result.current.bulkEditTags([baseRow, rowB], ["x"], []); });
+      expect(outcome).toEqual({ status: "stale-refreshed" });
+      expect(refreshCalls(api, null)).toHaveLength(1);
+      expect(result.current.error?.message).toBe(CHANGED_SOME);
+      expect(result.current.assets).toEqual([outsideRow, rowB]);
+    });
+
+    it.each(deletingStale)("recovers a thrown deleteAssets error for one item: %s", async (message) => {
+      const { api, result } = await setupRefresh({ refresh: changedReply([outsideRow]), deleteAssets: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+      let outcome: unknown;
+      await act(async () => { outcome = await result.current.deleteAssets([baseRow]); });
+      expect(outcome).toEqual({ status: "stale-refreshed" });
+      expect(refreshCalls(api, null)).toHaveLength(1);
+      expect(result.current.error).toEqual({ message: CHANGED_ONE, path: null, details: message });
+    });
+
+    it.each(deletingStale)("recovers a partial deleteAssets result and keeps its count: %s", async (message) => {
+      const partial: TrashResult = { completedIds: ["path:a.stl"], error: { message, path: null, details: null } };
+      const { api, result } = await setupRefresh({
+        scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [baseRow, rowB] })),
+        refresh: changedReply([rowB]),
+        deleteAssets: vi.fn().mockResolvedValue(partial),
+      });
+      await waitFor(() => expect(result.current.assets).toHaveLength(2));
+      let outcome: unknown;
+      await act(async () => { outcome = await result.current.deleteAssets([baseRow, rowB]); });
+      expect(outcome).toEqual({ status: "stale-refreshed" });
+      expect(refreshCalls(api, null)).toHaveLength(1);
+      expect(result.current.error?.message).toBe(`1 of 2 items moved to Trash / Recycle Bin. ${CHANGED_SOME}`);
+    });
+
+    it("keeps the count for a partial delete of 5 with 3 moved", async () => {
+      const rows = Array.from({ length: 5 }, (_, index) => ({ ...baseRow, id: `path:${index}.stl`, name: `${index}.stl`, relativePath: `${index}.stl`, metadataRevision: `rev-${index}` }));
+      const partial: TrashResult = { completedIds: rows.slice(0, 3).map((row) => row.id), error: { message: "Asset changed since scan; rescan before deleting", path: null, details: null } };
+      const { result } = await setupRefresh({
+        scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: rows })),
+        refresh: changedReply(rows.slice(3)),
+        deleteAssets: vi.fn().mockResolvedValue(partial),
+      });
+      await waitFor(() => expect(result.current.assets).toHaveLength(5));
+      await act(async () => { await result.current.deleteAssets(rows); });
+      expect(result.current.error?.message.startsWith("3 of 5 items moved")).toBe(true);
+    });
+
+    it("uses the singular text for a 0-of-1 partial delete", async () => {
+      const partial: TrashResult = { completedIds: [], error: { message: "Asset was absent during scan; rescan before deleting", path: null, details: null } };
+      const { result } = await setupRefresh({ refresh: changedReply([outsideRow]), deleteAssets: vi.fn().mockResolvedValue(partial) });
+      await act(async () => { await result.current.deleteAssets([baseRow]); });
+      expect(result.current.error?.message).toBe(`0 of 1 items moved to Trash / Recycle Bin. ${CHANGED_ONE}`);
+    });
+
+    it("uses the plural text for a thrown delete with 3 targets and a thrown bulk edit with 2", async () => {
+      const rows = [baseRow, rowB, { ...baseRow, id: "path:c.stl", name: "c.stl", relativePath: "c.stl", metadataRevision: "rev-c" }];
+      const { result } = await setupRefresh({
+        scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: rows })),
+        refresh: changedReply(rows),
+        deleteAssets: vi.fn().mockRejectedValue({ message: "Asset changed since scan; rescan before deleting", path: null, details: null }),
+        bulkEditTags: vi.fn().mockRejectedValue({ message: "Metadata changed since scan; rescan before editing", path: null, details: null }),
+      });
+      await waitFor(() => expect(result.current.assets).toHaveLength(3));
+      await act(async () => { await result.current.deleteAssets(rows); });
+      expect(result.current.error?.message).toBe(CHANGED_SOME);
+      await act(async () => { await result.current.bulkEditTags(rows.slice(0, 2), ["x"], []); });
+      expect(result.current.error?.message).toBe(CHANGED_SOME);
+    });
+
+    it("returns the refreshed row from a stale editNotes with the generic text", async () => {
+      const noted = { ...baseRow, notes: "draft base" };
+      const outside = { ...noted, metadataRevision: "rev-outside" };
+      const { result } = await setupRefresh({
+        scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [noted] })),
+        refresh: changedReply([outside]),
+        editNotes: vi.fn().mockRejectedValue({ message: "Metadata changed since scan; rescan before editing", path: null, details: null }),
+      });
+      let outcome: unknown;
+      await act(async () => { outcome = await result.current.editNotes(noted, "my text", "draft base"); });
+      expect(outcome).toEqual({ status: "stale-refreshed", asset: outside });
+      expect(result.current.error?.message).toBe(CHANGED_ONE);
+    });
+
+    it("says the notes also changed, with the outside notes in details", async () => {
+      const outside = { ...baseRow, notes: "changed elsewhere", metadataRevision: "rev-outside" };
+      const { result } = await setupRefresh({
+        refresh: changedReply([outside]),
+        editNotes: vi.fn().mockRejectedValue({ message: "Metadata changed since scan; rescan before editing", path: null, details: null }),
+      });
+      await act(async () => { await result.current.editNotes(baseRow, "my text", ""); });
+      expect(result.current.error).toEqual({ message: "Notes for this item also changed outside the app. Your text is kept; Save will replace them.", path: null, details: "changed elsewhere" });
+    });
+
+    it("uses the generic text when the refreshed row has no notes field and the draft started empty", async () => {
+      const outside: Asset = { ...baseRow, metadataRevision: "rev-outside" };
+      delete outside.notes;
+      const { result } = await setupRefresh({
+        refresh: changedReply([outside]),
+        editNotes: vi.fn().mockRejectedValue({ message: "Metadata changed since scan; rescan before editing", path: null, details: null }),
+      });
+      await act(async () => { await result.current.editNotes(baseRow, "my text", ""); });
+      expect(result.current.error?.message).toBe(CHANGED_ONE);
+    });
+
+    it("keeps the native message and nudges the scheduler when the recovery refresh finds no change", async () => {
+      const message = "Metadata changed since scan; rescan before editing";
+      const { api, ticks, result } = await setupRefresh({ editTags: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+      await act(async () => { await result.current.editTags(baseRow, ["x"], []); });
+      expect(refreshCalls(api, null)).toHaveLength(1);
+      expect(result.current.error?.message).toBe(message);
+      await act(async () => { ticks.advance(MIN_GAP_MS); });
+      await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(api.refresh).mock.calls[1]![2]).toBe("token-root1");
+    });
+
+    it("does not map a duplicate UUID error", async () => {
+      const message = "Duplicate metadata UUID; rescan before editing";
+      const { api, result } = await setupRefresh({ editTags: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+      await act(async () => { await result.current.editTags(baseRow, ["x"], []); });
+      expect(api.refresh).not.toHaveBeenCalled();
+      expect(result.current.error?.message).toBe(message);
+    });
+
+    it("leaves a rename apply error unmapped", async () => {
+      const message = "Metadata changed since scan; rescan before editing";
+      const ticks = manualClock();
+      const api = client({ load: vi.fn().mockResolvedValue(renameState), previewTagRename: readyPreview(), applyTagRename: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+      const { result } = renderHook(() => useLibrary(api, ticks.clock));
+      await waitFor(() => expect(result.current.assets).toHaveLength(1));
+      expect((await previewNow(result)).status).toBe("ready");
+      expect((await applyNow(result, queryBinding(""))).status).toBe("failed");
+      expect(api.refresh).not.toHaveBeenCalled();
+      expect(result.current.error?.message).toBe(message);
+    });
+
+    it("lets the editTags retry succeed at once", async () => {
+      const editTags = vi.fn<LibraryClient["editTags"]>()
+        .mockRejectedValueOnce({ message: "Metadata changed since scan; rescan before editing", path: null, details: null })
+        .mockImplementation(async (_libraryId, _assetId, _revision, addTags) => ({ ...outsideRow, tags: ["outside", ...addTags], metadataRevision: "rev-after" }));
+      const { result } = await setupRefresh({ refresh: changedReply([outsideRow]), editTags });
+      await act(async () => { await result.current.editTags(baseRow, ["x"], []); });
+      let retried: boolean | undefined;
+      await act(async () => { retried = await result.current.editTags(result.current.assets[0]!, ["x"], []); });
+      expect(retried).toBe(true);
+      expect(editTags.mock.calls[1]![2]).toBe("rev-outside");
+    });
+  });
+
+  it("clears the refresh notice on a library switch", async () => {
+      const other: LibraryState = { libraries: [...registered.libraries, { id: "root2", name: "Other", rootPath: "/other", assetCount: 0, lastScanAt: null }], activeLibraryId: "root2" };
+      const { ticks, result } = await setupRefresh({
+        refresh: vi.fn().mockRejectedValue({ message: "Could not scan library", path: null, details: null }),
+        activate: vi.fn().mockResolvedValue(other),
+      });
+      await startRefresh(result, ticks);
+      await waitFor(() => expect(result.current.refreshProblem).not.toBeNull());
+      await act(async () => { await result.current.activateLibrary("root2"); });
+      expect(result.current.refreshProblem).toBeNull();
+  });
+
+  it("never tracks usage", async () => {
+    const { api, ticks, result } = await setupRefresh({ refresh: changedReply([outsideRow]) });
+    await startRefresh(result, ticks);
+    await waitFor(() => expect(result.current.assets).toEqual([outsideRow]));
+    expect(api.trackUsage).not.toHaveBeenCalled();
+  });
+});
+
+const DEGRADED_TEST_MS = 60_000;

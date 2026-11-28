@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createRefreshScheduler } from "./backgroundRefresh";
+import type { RefreshFinish, RefreshScheduler, RefreshStatus } from "./backgroundRefresh";
 import type { LibraryClient } from "./native";
 import { nativeClient, toAppError } from "./native";
+import { isStaleMessage } from "./staleMessages";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
 import type { UsageEvent } from "./usage";
@@ -8,9 +11,35 @@ import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRe
 import type {
   AppError, AppTheme, Asset, AssetAction, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
   RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UsageConsentResult, ValidationReport,
+  WatchDegradeReason,
 } from "./types";
 
 const emptyState: LibraryState = { libraries: [], activeLibraryId: null };
+
+/** Time source for the background refresh scheduler; tests pass a manual clock. */
+export interface RefreshClock {
+  now: () => number;
+  setTimer: (callback: () => void, ms: number) => unknown;
+  clearTimer: (handle: unknown) => void;
+}
+
+const browserClock: RefreshClock = {
+  now: () => Date.now(),
+  setTimer: (callback, ms) => setTimeout(callback, ms),
+  clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/** What an edit, bulk edit or delete returns when a stale-row refresh replaced the list; App re-keys or closes. */
+export interface StaleRefreshed {
+  status: "stale-refreshed";
+  asset?: Asset;
+}
+
+const CHANGED_ONE = "This item changed outside the app. The list is updated; try again.";
+const CHANGED_SOME = "Some items changed outside the app. The list is updated; try again.";
+const NOTES_ALSO_CHANGED = "Notes for this item also changed outside the app. Your text is kept; Save will replace them.";
+const FOLDER_UNAVAILABLE = "Library folder unavailable, showing last scan";
+const CHECK_FAILED = "Couldn't check for changes, showing last scan";
 
 /** Exhaustive on purpose: a new AssetAction must be mapped here, or type checking fails. */
 function actionUsageEvent(action: AssetAction): UsageEvent {
@@ -143,7 +172,7 @@ function validateRenameApply(result: RenameApplyResult, pending: PendingRename, 
   }
 }
 
-export function useLibrary(client: LibraryClient = nativeClient) {
+export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshClock = browserClock) {
   const [state, setState] = useState<LibraryState>(emptyState);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [issues, setIssues] = useState<ScanIssue[]>([]);
@@ -166,6 +195,10 @@ export function useLibrary(client: LibraryClient = nativeClient) {
   const [renamePreviewing, setRenamePreviewing] = useState(false);
   const [renameApplying, setRenameApplying] = useState(false);
   const [renameProgress, setRenameProgress] = useState(0);
+  const [refreshProblem, setRefreshProblem] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<RefreshStatus>("live");
+  const [liveReason, setLiveReason] = useState<WatchDegradeReason | null>(null);
+  const [paused, setPausedState] = useState(false);
   const scanBusy = useRef(false);
   const activeScan = useRef<{ libraryId: string; scanId: string; cancelled: boolean } | null>(null);
   const mounted = useRef(false);
@@ -178,8 +211,151 @@ export function useLibrary(client: LibraryClient = nativeClient) {
   const usageSaving = useRef(false);
   /** Libraries whose first completed scan this launch was already counted for `library_scanned`. */
   const scannedLibraries = useRef(new Set<string>());
+  /** Bumped whenever an operation, scan, Stop or library switch starts; a refresh result from an older epoch is dropped. */
+  const operationEpoch = useRef(0);
+  /** `catalogToken` of the rows shown, sent so native can answer "unchanged"; null forces a full result. */
+  const appliedToken = useRef<string | null>(null);
+  const activeRefresh = useRef<{ libraryId: string; scanId: string; cancelled: boolean } | null>(null);
+  const refreshDone = useRef<Promise<void> | null>(null);
+  /** App's synchronous blocked check (dialogs, menus, drafts), read at start and again before applying. */
+  const getRefreshBlocked = useRef<() => boolean>(() => false);
+  const refreshBlocked = useRef(false);
+  const pausedRef = useRef(false);
+  /** The error a failed manual scan set, so a later successful refresh can clear exactly that one. */
+  const scanError = useRef<{ libraryId: string; error: AppError } | null>(null);
+  const rowCount = useRef(0);
+  const scheduler = useRef<RefreshScheduler | null>(null);
+  const refreshQuietlyRef = useRef<() => Promise<void>>(async () => {});
+
+  const beginOperation = () => {
+    operation.current = true;
+    operationEpoch.current += 1;
+  };
+  /** Releases the operation lock and lets a refresh that waited on it start. */
+  const endOperation = () => {
+    operation.current = false;
+    scheduler.current?.unblocked();
+  };
+  const setRefreshPaused = (value: boolean) => {
+    pausedRef.current = value;
+    scheduler.current?.setPaused(value);
+    setPausedState(value);
+  };
+  const cancelActiveRefresh = () => {
+    const running = activeRefresh.current;
+    if (!running || running.cancelled) return;
+    running.cancelled = true;
+    // Best effort: a result that still arrives is dropped by the epoch and blocked checks.
+    void client.cancelScan(running.libraryId, running.scanId).catch(() => {});
+  };
+
+  useEffect(() => { rowCount.current = assets.length; }, [assets]);
+
+  useEffect(() => {
+    const created = createRefreshScheduler({
+      now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+      start: () => { void refreshQuietlyRef.current(); },
+      isBlocked: () => operation.current || scanBusy.current || refreshBlocked.current || getRefreshBlocked.current(),
+      onStatus: (status) => {
+        if (!mounted.current) return;
+        setLiveStatus(status);
+        if (status === "live") setLiveReason(null);
+      },
+    });
+    created.setPaused(pausedRef.current);
+    scheduler.current = created;
+    return () => {
+      created.dispose();
+      if (scheduler.current === created) scheduler.current = null;
+    };
+  }, [clock]);
 
   const trackUsage = useCallback((event: UsageEvent): void => sendUsageEvent(client, event), [client]);
+
+  /** Shows refreshed rows. Never touches scanning, progress, validation or usage. */
+  const applyRefreshRows = useCallback((result: ScanResult, libraryId: string, committed: boolean) => {
+    setAssets(result.assets);
+    setIssues(result.issues);
+    appliedToken.current = result.catalogToken;
+    if (committed) {
+      const next = { ...stateRef.current, libraries: stateRef.current.libraries.map((library) => library.id === libraryId ? { ...library, assetCount: result.assets.length, lastScanAt: result.scannedAt } : library) };
+      stateRef.current = next;
+      setState(next);
+    }
+    const failedScan = scanError.current;
+    if (failedScan?.libraryId === libraryId) {
+      scanError.current = null;
+      setError((current) => current === failedScan.error ? null : current);
+    }
+  }, []);
+
+  /** One background refresh, started by the scheduler; reports its outcome back to it whatever happens. */
+  const refreshQuietly = useCallback(async () => {
+    let outcome: RefreshFinish = "unchanged";
+    let request: { libraryId: string; scanId: string; cancelled: boolean } | null = null;
+    let settle!: () => void;
+    const done = new Promise<void>((resolve) => { settle = resolve; });
+    refreshDone.current = done;
+    try {
+      const libraryId = stateRef.current.activeLibraryId;
+      if (!client.isDesktop || !libraryId) { setRefreshPaused(true); return; }
+      if (operation.current || scanBusy.current || refreshBlocked.current || getRefreshBlocked.current()) { outcome = "stale"; return; }
+      const epoch = operationEpoch.current;
+      request = { libraryId, scanId: crypto.randomUUID(), cancelled: false };
+      activeRefresh.current = request;
+      const reply = await client.refresh(libraryId, request.scanId, appliedToken.current);
+      outcome = reply.status;
+      if (!mounted.current || stateRef.current.activeLibraryId !== libraryId) return;
+      if (reply.status === "changed") {
+        const fresh = reply.result;
+        if (!fresh || fresh.libraryId !== libraryId || fresh.scanId !== request.scanId) throw new Error("Refresh response did not match the requested library.");
+        if (!request.cancelled && operationEpoch.current === epoch && !refreshBlocked.current && !getRefreshBlocked.current()) {
+          applyRefreshRows(fresh, libraryId, reply.committed);
+        } else {
+          // Dropped: the next refresh must send no token so native returns the rows again.
+          appliedToken.current = null;
+          outcome = "stale";
+        }
+      }
+      if (reply.status === "changed" || reply.status === "unchanged") setRefreshProblem(null);
+    } catch (failure) {
+      outcome = "error";
+      const libraryId = request?.libraryId;
+      if (mounted.current && libraryId && stateRef.current.activeLibraryId === libraryId && rowCount.current > 0) {
+        setRefreshProblem(toAppError(failure).message === "Could not scan library" ? FOLDER_UNAVAILABLE : CHECK_FAILED);
+      }
+    } finally {
+      if (request && activeRefresh.current === request) activeRefresh.current = null;
+      if (refreshDone.current === done) refreshDone.current = null;
+      settle();
+      scheduler.current?.finished(outcome);
+    }
+  }, [client, applyRefreshRows]);
+  refreshQuietlyRef.current = refreshQuietly;
+
+  /**
+   * Called inside an operation that failed with a native "rescan before…" error: refreshes once (no token) and, when
+   * rows changed, shows them with `describe`'s message. Returns the refreshed result, or null after nudging the scheduler.
+   */
+  const recoverStale = useCallback(async (libraryId: string, message: string | null | undefined, describe: (refreshed: ScanResult) => AppError): Promise<ScanResult | null> => {
+    if (!isStaleMessage(message)) return null;
+    try {
+      const scanId = crypto.randomUUID();
+      const reply = await client.refresh(libraryId, scanId, null);
+      if (!mounted.current || stateRef.current.activeLibraryId !== libraryId) return null;
+      const fresh = reply.result;
+      if (reply.status === "changed" && fresh && fresh.libraryId === libraryId && fresh.scanId === scanId) {
+        setError(describe(fresh));
+        // Part of the operation: no blocked check, and scanGeneration stays so the operation's guard still holds.
+        applyRefreshRows(fresh, libraryId, reply.committed);
+        return fresh;
+      }
+    } catch {
+      // Keep the native error; the scheduler retries on its own.
+    }
+    scheduler.current?.nudge();
+    return null;
+  }, [client, applyRefreshRows]);
 
   const scan = useCallback(async (libraryId: string) => {
     const generation = ++scanGeneration.current;
@@ -187,12 +363,19 @@ export function useLibrary(client: LibraryClient = nativeClient) {
     const request = { libraryId, scanId, cancelled: false };
     activeScan.current = request;
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId && activeScan.current === request;
+    cancelActiveRefresh();
+    operationEpoch.current += 1;
+    setRefreshProblem(null);
+    scanError.current = null;
+    const seqAtStart = scheduler.current?.manualScanStarted() ?? 0;
     setAssets([]);
     setIssues([]);
     setProgress(0);
     setScanning(true);
     setScanStopped(false);
     scanBusy.current = true;
+    // Unpause only once the scan holds `scanBusy`, so no refresh starts beside it.
+    setRefreshPaused(false);
     setError(null);
     setValidation(null);
     try {
@@ -205,6 +388,8 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       setAssets(result.assets);
       setIssues(result.issues);
       setProgress(result.assets.length);
+      appliedToken.current = result.catalogToken;
+      scheduler.current?.manualScanSucceeded(seqAtStart);
       const updated = {
         ...stateRef.current,
         libraries: stateRef.current.libraries.map((library) => library.id === libraryId
@@ -218,12 +403,18 @@ export function useLibrary(client: LibraryClient = nativeClient) {
         trackUsage({ name: "library_scanned", size_range: sizeRange(result.assets.length) });
       }
     } catch (failure) {
-      if (current()) setError(toAppError(failure));
+      if (current()) {
+        const failed = toAppError(failure);
+        appliedToken.current = null;
+        scanError.current = { libraryId, error: failed };
+        setError(failed);
+      }
     } finally {
       if (current()) {
         activeScan.current = null;
         setScanning(false);
         scanBusy.current = false;
+        scheduler.current?.unblocked();
       }
     }
   }, [client, trackUsage]);
@@ -233,6 +424,9 @@ export function useLibrary(client: LibraryClient = nativeClient) {
     if (!client.isDesktop || !scan || scan.cancelled) return false;
     scan.cancelled = true;
     const generation = ++scanGeneration.current;
+    operationEpoch.current += 1;
+    appliedToken.current = null;
+    setRefreshPaused(true);
     setAssets([]);
     setIssues([]);
     setScanning(false);
@@ -257,6 +451,10 @@ export function useLibrary(client: LibraryClient = nativeClient) {
     }
     activeScan.current = null;
     ++scanGeneration.current;
+    operationEpoch.current += 1;
+    cancelActiveRefresh();
+    appliedToken.current = null;
+    setRefreshProblem(null);
     stateRef.current = next;
     setState(next);
     setValidation(null);
@@ -288,6 +486,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       cancelled = true;
       mounted.current = false;
       ++scanGeneration.current;
+      cancelActiveRefresh();
       const pending = activeScan.current;
       activeScan.current = null;
       if (pending) {
@@ -300,7 +499,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
 
   const mutateRegistration = useCallback(async (action: () => Promise<LibraryState | null>) => {
     if (!client.isDesktop || operation.current) return;
-    operation.current = true;
+    beginOperation();
     setLoading(true);
     setError(null);
     try {
@@ -309,7 +508,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
     } catch (failure) {
       if (mounted.current) setError(toAppError(failure));
     } finally {
-      operation.current = false;
+      endOperation();
       if (mounted.current) setLoading(false);
     }
   }, [client, applyState]);
@@ -337,7 +536,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
   const editTags = useCallback(async (asset: Asset, addTags: string[], removeTags: string[]): Promise<boolean> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision) return false;
-    operation.current = true;
+    beginOperation();
     const generation = scanGeneration.current;
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
     setEditingAssetId(asset.id);
@@ -350,17 +549,22 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       trackUsage({ name: "tag_edit" });
       return true;
     } catch (failure) {
-      if (current()) setError(toAppError(failure));
+      if (current()) {
+        const native = toAppError(failure);
+        setError(native);
+        await recoverStale(libraryId, native.message, () => ({ message: CHANGED_ONE, path: native.path, details: native.message }));
+      }
       return false;
     } finally {
-      operation.current = false;
+      endOperation();
       if (mounted.current) setEditingAssetId(null);
     }
-  }, [client, trackUsage]);
-  const editNotes = useCallback(async (asset: Asset, notes: string): Promise<boolean> => {
+  }, [client, trackUsage, recoverStale]);
+  /** `baseNotes` is the notes value the draft started from, to tell whether the notes also changed outside. */
+  const editNotes = useCallback(async (asset: Asset, notes: string, baseNotes: string = asset.notes ?? ""): Promise<boolean | StaleRefreshed> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision) return false;
-    operation.current = true;
+    beginOperation();
     const generation = scanGeneration.current;
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
     setEditingNotesAssetId(asset.id);
@@ -372,19 +576,28 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       setAssets((rows) => rows.map((row) => row.id === asset.id ? updated : row));
       return true;
     } catch (failure) {
-      if (current()) setError(toAppError(failure));
-      return false;
+      if (!current()) return false;
+      const native = toAppError(failure);
+      setError(native);
+      // Native omits empty notes, so both sides compare as "" when absent.
+      const refreshed = await recoverStale(libraryId, native.message, (fresh) => {
+        const outside = fresh.assets.find((row) => row.id === asset.id)?.notes ?? "";
+        return outside !== baseNotes
+          ? { message: NOTES_ALSO_CHANGED, path: native.path, details: outside === "" ? "(No notes)" : outside.slice(0, 2000) }
+          : { message: CHANGED_ONE, path: native.path, details: native.message };
+      });
+      return refreshed ? { status: "stale-refreshed", asset: refreshed.assets.find((row) => row.id === asset.id) } : false;
     } finally {
-      operation.current = false;
+      endOperation();
       if (mounted.current) setEditingNotesAssetId(null);
     }
-  }, [client]);
-  const bulkEditTags = useCallback(async (targets: Asset[], addTags: string[], removeTags: string[]): Promise<boolean> => {
+  }, [client, recoverStale]);
+  const bulkEditTags = useCallback(async (targets: Asset[], addTags: string[], removeTags: string[]): Promise<boolean | StaleRefreshed> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0 ||
       new Set(targets.map((asset) => asset.id)).size !== targets.length ||
       targets.some((asset) => asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return false;
-    operation.current = true;
+    beginOperation();
     const generation = scanGeneration.current;
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
     setBulkEditing(true);
@@ -398,22 +611,32 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       setAssets((rows) => rows.map((row) => updated.get(row.id) ?? row));
       // Committed rows count even when the batch later failed; a zero-row result changed nothing.
       if (result.assets.length > 0) trackUsage({ name: "bulk_tag_edit" });
-      if (result.error) { setError(result.error); return false; }
+      if (result.error) {
+        const partial = result.error;
+        appliedToken.current = null;
+        setError(partial);
+        // Native puts the stale reason for a partial batch in `details`; `message` is the partial summary.
+        const refreshed = await recoverStale(libraryId, partial.details, () => ({ message: CHANGED_SOME, path: partial.path, details: partial.details ?? partial.message }));
+        return refreshed ? { status: "stale-refreshed" } : false;
+      }
       if (result.assets.length !== targets.length) throw new Error("Bulk response omitted selected assets.");
       return true;
     } catch (failure) {
-      if (current()) setError(toAppError(failure));
-      return false;
+      if (!current()) return false;
+      const native = toAppError(failure);
+      setError(native);
+      const refreshed = await recoverStale(libraryId, native.message, () => ({ message: targets.length > 1 ? CHANGED_SOME : CHANGED_ONE, path: native.path, details: native.message }));
+      return refreshed ? { status: "stale-refreshed" } : false;
     } finally {
-      operation.current = false;
+      endOperation();
       if (mounted.current) setBulkEditing(false);
     }
-  }, [client, trackUsage]);
+  }, [client, trackUsage, recoverStale]);
 
   const mutateSearch = useCallback(async (action: (libraryId: string) => Promise<LibraryState>): Promise<boolean> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return false;
-    operation.current = true;
+    beginOperation();
     setSavingSearch(true);
     setError(null);
     try {
@@ -429,13 +652,13 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       if (mounted.current) setError(toAppError(failure));
       return false;
     } finally {
-      operation.current = false;
+      endOperation();
       if (mounted.current) setSavingSearch(false);
     }
   }, [client]);
   const setTheme = useCallback(async (theme: AppTheme): Promise<boolean> => {
     if (!client.isDesktop || loading || operation.current || scanBusy.current) return false;
-    operation.current = true;
+    beginOperation();
     setSavingTheme(true);
     setError(null);
     try {
@@ -451,7 +674,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       if (mounted.current) setError(toAppError(failure));
       return false;
     } finally {
-      operation.current = false;
+      endOperation();
       if (mounted.current) setSavingTheme(false);
     }
   }, [client, loading, trackUsage]);
@@ -490,7 +713,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
   const runNativeOperation = useCallback(async <T,>(action: (libraryId: string) => Promise<T>, onResult: (result: T, libraryId: string) => boolean, recovery = false): Promise<boolean> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return false;
-    operation.current = true;
+    beginOperation();
     const generation = scanGeneration.current;
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
     if (recovery) setRecoveryBusy(true); else setActionBusy(true);
@@ -502,7 +725,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       if (current()) setError(toAppError(failure));
       return false;
     } finally {
-      operation.current = false;
+      endOperation();
       if (mounted.current) { if (recovery) setRecoveryBusy(false); else setActionBusy(false); }
     }
   }, [client]);
@@ -537,6 +760,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
     ++scanGeneration.current;
     setAssets(result.assets);
     setIssues(result.issues);
+    appliedToken.current = result.catalogToken;
     setValidation(null);
     const next = { ...stateRef.current, libraries: stateRef.current.libraries.map((library) => library.id === libraryId ? { ...library, assetCount: result.assets.length, lastScanAt: result.scannedAt } : library) };
     stateRef.current = next;
@@ -555,12 +779,12 @@ export function useLibrary(client: LibraryClient = nativeClient) {
     if (removed) trackUsage({ name: "missing_entry_remove" });
     return removed;
   }, [client, runNativeOperation, applyRepairScan, trackUsage]);
-  const deleteAssets = useCallback(async (targets: Asset[]): Promise<boolean> => {
+  const deleteAssets = useCallback(async (targets: Asset[]): Promise<boolean | StaleRefreshed> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0) return false;
     if (targets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return false;
     if (new Set(targets.map((asset) => asset.id)).size !== targets.length) return false;
-    operation.current = true;
+    beginOperation();
     const generation = scanGeneration.current;
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
     setDeleting(true);
@@ -575,17 +799,27 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       setAssets((rows) => rows.filter((row) => !removed.some((asset) => row.id === asset.id || (asset.kind === "folder" && row.relativePath.startsWith(`${asset.relativePath}/`)))));
       setValidation(null);
       setExportResult(null);
-      if (result.error) { setError({ ...result.error, message: `${result.completedIds.length} of ${targets.length} items moved to Trash / Recycle Bin. ${result.error.message}` }); return false; }
+      if (result.error) {
+        const partial = result.error;
+        const moved = `${result.completedIds.length} of ${targets.length} items moved to Trash / Recycle Bin.`;
+        appliedToken.current = null;
+        setError({ ...partial, message: `${moved} ${partial.message}` });
+        const refreshed = await recoverStale(libraryId, partial.message, () => ({ message: `${moved} ${targets.length === 1 ? CHANGED_ONE : CHANGED_SOME}`, path: partial.path, details: partial.message }));
+        return refreshed ? { status: "stale-refreshed" } : false;
+      }
       if (result.completedIds.length !== targets.length) throw new Error("Delete response omitted selected assets.");
       return true;
     } catch (failure) {
-      if (current()) setError(toAppError(failure));
-      return false;
+      if (!current()) return false;
+      const native = toAppError(failure);
+      setError(native);
+      const refreshed = await recoverStale(libraryId, native.message, () => ({ message: targets.length > 1 ? CHANGED_SOME : CHANGED_ONE, path: native.path, details: native.message }));
+      return refreshed ? { status: "stale-refreshed" } : false;
     } finally {
-      operation.current = false;
+      endOperation();
       if (mounted.current) setDeleting(false);
     }
-  }, [client, trackUsage]);
+  }, [client, trackUsage, recoverStale]);
   const previewAsset = useCallback(async (asset: Asset): Promise<PreviewResult | null> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current || operation.current) return null;
@@ -610,7 +844,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
     });
     if (migration.blockers.length > 0) return { status: "blocked", blockers: migration.blockers };
 
-    operation.current = true;
+    beginOperation();
     pendingRename.current = null;
     const generation = scanGeneration.current;
     const request: ActiveRename = { kind: "preview", libraryId, scanId: crypto.randomUUID(), cancelled: false };
@@ -638,6 +872,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
           // Catalog only: no applyState, scan, selection reset or summary write.
           setAssets(outcome.preview.scan.assets);
           setIssues(outcome.preview.scan.issues);
+          appliedToken.current = outcome.preview.scan.catalogToken;
           pendingRename.current = {
             previewId: outcome.preview.previewId, libraryId, mapping: outcome.preview.mapping, targets: outcome.preview.targets, migration,
           };
@@ -652,7 +887,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       return { status: "failed" };
     } finally {
       if (activeRename.current === request) activeRename.current = null;
-      operation.current = false;
+      endOperation();
       if (mounted.current) setRenamePreviewing(false);
     }
   }, [client]);
@@ -675,7 +910,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || !pending || pending.previewId !== previewId || pending.libraryId !== libraryId) return { status: "unavailable" };
     // Native consumes the preview on any outcome, so a retry always needs a fresh one.
     pendingRename.current = null;
-    operation.current = true;
+    beginOperation();
     const generation = scanGeneration.current;
     const request: ActiveRename = { kind: "apply", libraryId, scanId: previewId, cancelled: false };
     activeRename.current = request;
@@ -705,7 +940,11 @@ export function useLibrary(client: LibraryClient = nativeClient) {
         activeQuery.write(after);
         queryUpdated = true;
       }
-      if (result.error) setError(result.error);
+      if (result.error) {
+        // Partial or settings-failed: the rows shown no longer match a scan, so the next refresh sends no token.
+        appliedToken.current = null;
+        setError(result.error);
+      }
       return { status: "applied", result, queryUpdated };
     } catch (failure) {
       if (!live()) return { status: "stale" };
@@ -713,11 +952,25 @@ export function useLibrary(client: LibraryClient = nativeClient) {
       return { status: "failed" };
     } finally {
       if (activeRename.current === request) activeRename.current = null;
-      operation.current = false;
+      endOperation();
       if (mounted.current) setRenameApplying(false);
     }
   }, [client, trackUsage]);
   const dismissError = useCallback(() => setError(null), []);
+
+  const setRefreshBlocked = useCallback((blocked: boolean) => {
+    refreshBlocked.current = blocked;
+    if (blocked) cancelActiveRefresh();
+    else scheduler.current?.unblocked();
+  }, [client]);
+  const setGetRefreshBlocked = useCallback((check: () => boolean) => { getRefreshBlocked.current = check; }, []);
+  const setRefreshVisible = useCallback((visible: boolean) => { scheduler.current?.visible(visible); }, []);
+  const notifyRefreshFocus = useCallback(() => { scheduler.current?.focus(); }, []);
+  /** Cancels a running background refresh and resolves once it has finished (used before installing an update). */
+  const cancelBackgroundRefresh = useCallback(async (): Promise<void> => {
+    cancelActiveRefresh();
+    await refreshDone.current;
+  }, [client]);
 
   return {
     state, theme: state.theme ?? "workshop", library: state.libraries.find((library) => library.id === state.activeLibraryId) ?? null,
@@ -729,5 +982,7 @@ export function useLibrary(client: LibraryClient = nativeClient) {
     deleteAssets, deleting, previewAsset,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     dismissError, isDesktop: client.isDesktop,
+    setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,
+    liveStatus, liveReason, paused, refreshProblem,
   };
 }

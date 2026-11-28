@@ -139,6 +139,15 @@ function setLibraryResult(overrides: Partial<{
     renamePreviewing: false,
     renameApplying: false,
     renameProgress: 0,
+    setRefreshBlocked: vi.fn(),
+    setGetRefreshBlocked: vi.fn(),
+    setRefreshVisible: vi.fn(),
+    notifyRefreshFocus: vi.fn(),
+    cancelBackgroundRefresh: vi.fn().mockResolvedValue(undefined),
+    liveStatus: "live",
+    liveReason: null,
+    paused: false,
+    refreshProblem: null,
     ...overrides,
   });
 }
