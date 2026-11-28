@@ -3,7 +3,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useLibrary } from "./useLibrary";
 import type { LibraryClient } from "./native";
-import type { AppTheme, LibraryState, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult } from "./types";
+import type { AppTheme, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
 
 const registered: LibraryState = {
   libraries: [{ id: "root1", name: "Library", rootPath: "/selected/library", assetCount: 0, lastScanAt: null }],
@@ -19,6 +19,9 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     setTheme: vi.fn(async (theme) => ({ ...registered, theme })),
     activate: vi.fn().mockResolvedValue(registered), remove: vi.fn().mockResolvedValue({ libraries: [], activeLibraryId: null }),
     scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId })), cancelScan: vi.fn().mockResolvedValue(true),
+    refresh: vi.fn().mockResolvedValue({ status: "unchanged", committed: false, result: null } satisfies RefreshOutcome),
+    watchLibrary: vi.fn().mockResolvedValue({ token: 1, healthy: true, reason: null } satisfies WatchArm),
+    unwatchLibrary: vi.fn().mockResolvedValue(undefined),
     editTags: vi.fn(async (_libraryId, _assetId, _revision, addTags) => ({ ...scanResult.assets[0], tags: addTags, metadataId: "new-uuid", metadataRevision: "rev2", metadataState: "valid" as const, status: "ready" as const })),
     editNotes: vi.fn(async (_libraryId, _assetId, _revision, notes) => ({ ...scanResult.assets[0], notes: notes || undefined, metadataId: "new-uuid", metadataRevision: "rev-notes", metadataState: "valid" as const, status: "ready" as const })),
     bulkEditTags: vi.fn().mockResolvedValue({ assets: [], error: null }),

@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AppError, Asset, RenameApplyResult, UsageConsentResult, UsageSummary, RenameCollision, RenameDiscardReason, RenameMapping, RenameOutcome, RenamePreview, RenamePreviewOutcome,
-  RenamePreviewRequest, RenameSavedSearchReplacement, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters,
+  RefreshOutcome, RenamePreviewRequest, RenameSavedSearchReplacement, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters,
+  WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), channels: [] as { onmessage: ((value: ScanProgress) => void) | null }[] }));
@@ -156,6 +157,33 @@ describe("native DTO bridge", () => {
     expect(Object.keys(nativeClient).filter((key) => /cancel/i.test(key))).toEqual(["cancelScan"]);
     await nativeClient.cancelScan("root1", "preview-scan1");
     expect(mocks.invoke.mock.calls).toEqual([["cancel_scan", { libraryId: "root1", scanId: "preview-scan1" }]]);
+  });
+  it("refreshes by library ID, scan ID and known token, including a null token", async () => {
+    await nativeClient.refresh("root1", "refresh1", "token-1");
+    await nativeClient.refresh("root1", "refresh2", null);
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["refresh_library", { libraryId: "root1", scanId: "refresh1", knownToken: "token-1" }],
+      ["refresh_library", { libraryId: "root1", scanId: "refresh2", knownToken: null }],
+    ]);
+    expect(mocks.invoke.mock.calls[1]?.[1]).toHaveProperty("knownToken", null);
+  });
+  it("arms a library watch with a signal channel and forwards messages unchanged", async () => {
+    const arm: WatchArm = { token: 3, healthy: true, reason: null };
+    mocks.invoke.mockResolvedValueOnce(arm);
+    const onSignal = vi.fn();
+    expect(await nativeClient.watchLibrary("root1", onSignal)).toBe(arm);
+    expect(mocks.invoke.mock.calls).toEqual([["watch_library", { libraryId: "root1", onChange: mocks.channels[0] }]]);
+    const channel = mocks.channels[0] as unknown as { onmessage: ((value: WatchSignal) => void) | null };
+    const changed: WatchSignal = { token: 7, kind: "changed" };
+    const degraded: WatchSignal = { token: 8, kind: "degraded", reason: "watch-error" };
+    channel.onmessage?.(changed);
+    channel.onmessage?.(degraded);
+    expect(onSignal.mock.calls).toEqual([[changed], [degraded]]);
+    expect(onSignal.mock.calls[0]?.[0]).toBe(changed);
+  });
+  it("disarms a library watch by token only", async () => {
+    await nativeClient.unwatchLibrary(3);
+    expect(mocks.invoke.mock.calls).toEqual([["unwatch_library", { token: 3 }]]);
   });
   it("keeps structured error details", () => {
     expect(toAppError({ message: "Cannot read library", path: "/selected", details: "Permission denied" })).toEqual({ message: "Cannot read library", path: "/selected", details: "Permission denied" });
@@ -398,5 +426,55 @@ describe("usage consent result fixture", () => {
     expect(() => checkConsentResult({ status: "stoppedNotSaved", usage: { available: true, consent: "declined", saved: false } }, "stopped without reason")).toThrow();
     expect(() => checkConsentResult({ status: "stoppedNotSaved", usage: { available: true, consent: "declined", saved: false }, reason: "denied" }, "bad reason")).toThrow();
     expect(() => checkConsentResult({ status: "saved", usage: { available: true, consent: "declined", saved: true, extra: 1 } }, "usage extra key")).toThrow();
+  });
+});
+
+// Golden refresh and watch JSON, as serialized by the Rust commands.
+const refreshShape: KeyShape<RefreshOutcome> = { status: true, committed: true, result: true };
+const watchArmShape: KeyShape<WatchArm> = { token: true, healthy: true, reason: true };
+const changedSignalShape: KeyShape<Extract<WatchSignal, { kind: "changed" }>> = { token: true, kind: true };
+const degradedSignalShape: KeyShape<Extract<WatchSignal, { kind: "degraded" }>> = { token: true, kind: true, reason: true };
+const degradeReasons: Record<WatchDegradeReason, true> = {
+  "watch-unavailable": true, "watch-error": true, "volume-non-local": true, "volume-no-alerts": true, "watcher-disabled": true,
+};
+const refreshStatuses: Record<RefreshOutcome["status"], true> = { unchanged: true, changed: true, stale: true, cancelled: true };
+
+describe("refresh and watch golden DTOs", () => {
+  it("matches the refresh outcome keys, statuses and nested scan result", () => {
+    const changed = expectExactKeys<RefreshOutcome>(JSON.parse(
+      '{"status":"changed","committed":true,"result":{"libraryId":"lib","scanId":"scan","assets":[],"issues":[],"scannedAt":"2026-11-28T00:00:00.000Z","catalogToken":"token"}}',
+    ), refreshShape, "changed");
+    expect(Object.keys(refreshStatuses)).toContain(changed.status);
+    expect(changed.committed).toBe(true);
+    expectExactKeys<ScanResult>(changed.result, scanShape, "changed.result");
+    for (const status of Object.keys(refreshStatuses)) {
+      const bare = expectExactKeys<RefreshOutcome>(JSON.parse(`{"status":"${status}","committed":false,"result":null}`), refreshShape, status);
+      expect(bare.result).toBeNull();
+    }
+    expect(() => expectExactKeys<RefreshOutcome>({ status: "changed", committed: true }, refreshShape, "missing result")).toThrow();
+    expect(() => expectExactKeys<RefreshOutcome>({ status: "changed", committed: true, result: null, extra: 1 }, refreshShape, "extra")).toThrow();
+  });
+  it("matches the watch arm keys for healthy and degraded arms", () => {
+    const healthy = expectExactKeys<WatchArm>(JSON.parse('{"token":3,"healthy":true,"reason":null}'), watchArmShape, "healthy");
+    expect(healthy).toEqual({ token: 3, healthy: true, reason: null });
+    const degraded = expectExactKeys<WatchArm>(JSON.parse('{"token":4,"healthy":false,"reason":"watcher-disabled"}'), watchArmShape, "degraded");
+    expect(Object.keys(degradeReasons)).toContain(degraded.reason);
+    expect(() => expectExactKeys<WatchArm>({ token: 3, healthy: true }, watchArmShape, "missing reason")).toThrow();
+  });
+  it("parses both watch signal variants with their exact keys", () => {
+    const changed = expectExactKeys<Extract<WatchSignal, { kind: "changed" }>>(JSON.parse('{"token":7,"kind":"changed"}'), changedSignalShape, "changed");
+    const degraded = expectExactKeys<Extract<WatchSignal, { kind: "degraded" }>>(JSON.parse('{"token":8,"kind":"degraded","reason":"watch-unavailable"}'), degradedSignalShape, "degraded");
+    expect([changed.kind, degraded.kind]).toEqual(["changed", "degraded"]);
+    expect(Object.keys(degradeReasons)).toContain(degraded.reason);
+    expect(() => expectExactKeys<Extract<WatchSignal, { kind: "changed" }>>({ token: 7, kind: "changed", reason: "watch-error" }, changedSignalShape, "reason on changed")).toThrow();
+    expect(() => expectExactKeys<Extract<WatchSignal, { kind: "degraded" }>>({ token: 8, kind: "degraded" }, degradedSignalShape, "degraded without reason")).toThrow();
+    const describeSignal = (signal: WatchSignal): string => {
+      switch (signal.kind) {
+        case "changed": return "changed";
+        case "degraded": return signal.reason;
+        default: { const unreachable: never = signal; return unreachable; }
+      }
+    };
+    expect([changed, degraded].map(describeSignal)).toEqual(["changed", "watch-unavailable"]);
   });
 });
