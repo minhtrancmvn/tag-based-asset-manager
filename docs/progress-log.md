@@ -636,4 +636,32 @@ Local run: Apple M2 (arm64), APFS internal disk, macOS temp folder, release prof
 
 10k files took 0.2 s, under the 2 s local stop threshold. The token adds about 6% to the scan.
 
-Not run yet: the macOS 10k run in a CloudMounter-GDrive `TAM-refresh-check` folder, and the Windows OneDrive 10k run through the `ci/windows-bench` artifact. Both wait for the account owner's OK; the cloud stop threshold is 5 s.
+Cloud run on macOS, with the account owner's OK: the same release binary at `bb2013c`, `TAM_BENCH_SIZES=10000`, in a new `TAM-refresh-check` folder in the CloudMounter Google Drive File Provider folder. 10,000 files (10,101 rows) scanned in 234.4 ms including the token (token alone 12.4 ms), under the 5 s cloud stop threshold. The files were local when scanned, because the benchmark had just created them. The subfolder was deleted afterwards.
+
+Windows run: the release test binary built by Windows CI on the branch-only `ci/windows-bench` commit `ca97b2c` ([run 46142616216](https://github.com/minhtrancmvn/tag-based-asset-manager/actions/runs/46142616216), SHA-256 `41ad73c9571dbb0b3dcb2059947539fbdc7b1cbc1fb67f5da6ac1c3319284544`, checked before the run), started by the account owner in their main Windows account with `TAM_BENCH_ROOT` in a OneDrive `TAM-refresh-check` folder and `TAM_BENCH_SIZES=10000`. 10,000 files (10,101 rows) scanned in 1.408 s including the token (token alone 24.2 ms), under the 5 s cloud stop threshold. OneDrive was syncing the new files during the scan. Windows PowerShell 5.1 turned the benchmark's stderr line into a terminating error, so the run stopped before its own cleanup; the leftover subfolder was removed by a script that checked it held only the benchmark's files.
+
+## Background refresh: alert probes (S2, S4, 2026-11-28)
+
+The account owner created, renamed and deleted a file in each service's `TAM-refresh-check` from the web or a phone. Probes logged event times, counts and flag names only, never paths.
+
+S2, macOS (FSEvents, `FileEvents | NoDefer | WatchRoot`, 0.2 s latency):
+
+| Service | Remote create | Rename and delete | Latency | Dataless after a metadata-only `stat` |
+|---|---|---|---|---|
+| OneDrive (File Provider) | events | events | about 6 s | stays dataless, 0 blocks |
+| Dropbox (File Provider) | events | events | about 2 s | stays dataless, 0 blocks |
+| Google Drive through CloudMounter (File Provider) | events | events | under 60 s | not observed: the 2 KB file was downloaded at once |
+| iCloud Drive | events | events | under 60 s | not observed: the 2 KB file was downloaded at once |
+
+Latency is the gap between the file's server-side time and the event where the file kept that time (OneDrive, Dropbox); otherwise it is bounded by the minute the owner reported. Every macOS service raised events, so no macOS root prefix needs to go into `NO_ALERT_ROOT_PREFIXES`.
+
+S4, Windows (`System.IO.FileSystemWatcher` with `IncludeSubdirectories`, in the owner's main account; the watchers started after the uploads, so only rename and delete were observed):
+
+| Service | Rename and delete | Volume |
+|---|---|---|
+| OneDrive | events, within about 20 s of the Mac's | `D:`, fixed, NTFS |
+| Dropbox | events, within about 1 s of the Mac's | `D:`, fixed, NTFS |
+| iCloud Drive | events, within about 5 s of the Mac's | `C:` (user profile), fixed, NTFS |
+| Google Drive through CloudMounter | **no events**; the folder listing showed the delete when read | drive type `Removable`, file system name `CloudMounter/googledrive` |
+
+Result for T5: `CloudMounter/googledrive` goes into `NO_ALERT_FS_NAMES`. Not covered: Google Drive for desktop on Windows (not installed), and other CloudMounter providers, which may report other `CloudMounter/` names.
