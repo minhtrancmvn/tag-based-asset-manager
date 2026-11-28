@@ -665,3 +665,12 @@ S4, Windows (`System.IO.FileSystemWatcher` with `IncludeSubdirectories`, in the 
 | Google Drive through CloudMounter | **no events**; the folder listing showed the delete when read | drive type `Removable`, file system name `CloudMounter/googledrive` |
 
 Result for T5: `CloudMounter/googledrive` goes into `NO_ALERT_FS_NAMES`. Not covered: Google Drive for desktop on Windows (not installed), and other CloudMounter providers, which may report other `CloudMounter/` names.
+
+## Background refresh: implementation (Waves 1 and 2, 2026-11-28)
+
+Local commits on `feature/background-refresh`, not pushed. Native (T1 to T7): the catalog token and `commit_scan`, `refresh_library` with async `cancel_scan`, the S3 benchmark, the pure watch parts (coalescer, junk filter, volume classifier), the watcher thread, and the watch commands with token fences and the macOS kill switch. Frontend (T8 to T13): the native client types, the refresh scheduler, refresh and stale-edit recovery in `useLibrary`, the watch lifecycle, and the App wiring (blocked flags, scroll anchoring, focus fallback, status line, install guard).
+
+Dependency: the account owner chose notify 9.0.0 over the audited 8.2.2. An independent re-audit (`adr/background-refresh/audit/notify-9.0-audit-2026-11-28.md`, not committed) approved it with conditions: pin `=9.0.0`; the lock adds xxhash-rust 0.8.21 and moves notify-types to 2.3.1, against main 8 added packages and none changed; event paths follow the form passed to `watch()`, so the watcher canonicalizes the root; keep the safety rescans independent of the watcher; the Windows proof adds the overflow and root-recreate rows (REFRESH-16 and 17). Re-audit at notify 9.0.1 or 9.1.
+
+Automated results at the Wave 2 commit: Rust 399 passed and 2 ignored, clippy clean with and without the `refresh-debug-counter` feature, fmt clean; frontend 1199 passed in three consecutive runs, `tsc` and `pnpm build` clean; capabilities and CSP unchanged. Key behaviors were mutation-checked (deliberately broken and confirmed to fail a test). Not verified yet: any native run of the watcher or refresh in the app (T17 macOS, T18 Windows), and Windows compilation of the watch commands beyond CI, which runs on the first push.
+
