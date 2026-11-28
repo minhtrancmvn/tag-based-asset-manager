@@ -26,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_updates::UpdateState::default())
+        .manage(watch::WatchState::default())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let backend = backend::BackendState::load(data_dir.join("settings.json"))?;
@@ -47,6 +48,9 @@ pub fn run() {
             backend::remove_library,
             backend::scan_library,
             backend::cancel_scan,
+            backend::refresh_library,
+            watch::watch_library,
+            watch::unwatch_library,
             backend::delete_assets,
             backend::preview_asset,
             backend::edit_tags,

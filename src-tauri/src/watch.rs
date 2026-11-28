@@ -1,6 +1,6 @@
 //! Background refresh watching (docs/design/background-refresh.md), pure parts:
 //! the event coalescer, the junk filter, the volume classifier and the signal
-//! sent to the UI, plus the watcher thread. The commands (T7) build on these.
+//! sent to the UI, the watcher thread, and the watch state and commands.
 //!
 //! Release builds abort on panic, so this module forbids the panicking
 //! shortcuts outright, like `usage.rs`.
@@ -10,18 +10,21 @@
     clippy::panic,
     clippy::indexing_slicing
 )]
-// Used by the watch commands from T7; drop this allow there.
-#![cfg_attr(not(test), allow(dead_code))]
 
+use crate::backend::{approved_root, AppError, BackendState};
 use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
+
+type CommandResult<T> = Result<T, AppError>;
 
 /// Quiet time after the last event before a signal.
 const QUIET: Duration = Duration::from_secs(2);
@@ -176,6 +179,8 @@ pub(crate) enum DegradeReason {
 }
 
 /// Whether re-arming could help; volume and build reasons never change.
+/// The UI keeps its own copy; this one pins the rule in tests.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn reason_is_transient(reason: DegradeReason) -> bool {
     matches!(
         reason,
@@ -303,6 +308,285 @@ fn run_loop(
     }
 }
 
+include!("watch_flag.rs");
+
+/// The macOS kill switch: only `off` turns the watcher off.
+pub(crate) fn mac_watcher_enabled(value: Option<&str>) -> bool {
+    mac_watcher_setting(value) != Some(false)
+}
+
+/// What `watch_library` returns. `healthy` means armed, nothing more: the
+/// safety rescans never depend on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WatchArm {
+    pub token: u64,
+    pub healthy: bool,
+    pub reason: Option<DegradeReason>,
+}
+
+/// The one active watch plus the token fence. Tokens come from `next`, which
+/// starts at 1, so `next - 1` is the highest token handed out (0 before any).
+#[derive(Clone)]
+pub(crate) struct WatchState {
+    watches: Arc<Mutex<Watches>>,
+    next: Arc<AtomicU64>,
+}
+
+struct Watches {
+    active: Option<ActiveWatch>,
+    fence: u64,
+}
+
+/// An installed watch. Dropping it joins the watcher thread, so callers drop
+/// it in `spawn_blocking`, never under the lock or on the main thread.
+pub(crate) struct ActiveWatch {
+    token: u64,
+    library_id: String,
+    /// Held only so dropping the `ActiveWatch` stops and joins the watcher.
+    #[allow(dead_code)]
+    watcher: LibraryWatcher,
+}
+
+impl Default for WatchState {
+    fn default() -> Self {
+        Self {
+            watches: Arc::new(Mutex::new(Watches {
+                active: None,
+                fence: 0,
+            })),
+            next: Arc::new(AtomicU64::new(1)),
+        }
+    }
+}
+
+impl WatchState {
+    pub(crate) fn allocate(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::SeqCst)
+    }
+
+    fn highest_allocated(&self) -> u64 {
+        self.next.load(Ordering::SeqCst).saturating_sub(1)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Watches> {
+        self.watches.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Installs `watch` only if its token is above the fence and above the active
+/// watch's token. Returns whether it was installed, and what the caller must
+/// drop: the replaced watch, or `watch` itself when rejected.
+fn install(state: &WatchState, watch: ActiveWatch) -> (bool, Option<ActiveWatch>) {
+    let mut watches = state.lock();
+    let newest = watches
+        .active
+        .as_ref()
+        .is_none_or(|active| watch.token > active.token);
+    if watch.token > watches.fence && newest {
+        let replaced = watches.active.replace(watch);
+        (true, replaced)
+    } else {
+        (false, Some(watch))
+    }
+}
+
+/// Fences `token` and every older one, and takes the active watch if it is
+/// one of them.
+pub(crate) fn unwatch(state: &WatchState, token: u64) -> Option<ActiveWatch> {
+    let mut watches = state.lock();
+    watches.fence = watches.fence.max(token);
+    if watches
+        .active
+        .as_ref()
+        .is_some_and(|active| active.token <= token)
+    {
+        watches.active.take()
+    } else {
+        None
+    }
+}
+
+/// After the active library changed: fences every token handed out so far,
+/// and takes the active watch unless it belongs to `active_library_id`.
+/// Callers invoke it only when the active library ID actually changed, so an
+/// in-flight arm for a library that stays active is never fenced.
+pub(crate) fn disarm_unless(
+    state: &WatchState,
+    active_library_id: Option<&str>,
+) -> Option<ActiveWatch> {
+    let highest = state.highest_allocated();
+    let mut watches = state.lock();
+    watches.fence = watches.fence.max(highest);
+    let keep = match (&watches.active, active_library_id) {
+        (Some(active), Some(id)) => active.library_id == id,
+        _ => false,
+    };
+    if keep {
+        None
+    } else {
+        watches.active.take()
+    }
+}
+
+/// Canonicalizes an excluded folder or `home` outside the locks so Windows
+/// `\\?\` event paths match. A missing folder stays as given (and so stays
+/// non-verbatim on Windows until the next arm).
+pub(crate) fn normalize_dir(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn degrade(token: u64, reason: DegradeReason, sink: &impl Fn(WatchSignal)) -> WatchArm {
+    sink(WatchSignal {
+        token,
+        kind: SignalKind::Degraded { reason },
+    });
+    WatchArm {
+        token,
+        healthy: false,
+        reason: Some(reason),
+    }
+}
+
+/// Starts a watcher on `root` and installs it. An unhealthy result sends one
+/// `Degraded`. The returned watch (replaced or rejected) must be dropped by
+/// the caller off the lock.
+fn arm(
+    state: &WatchState,
+    token: u64,
+    library_id: &str,
+    root: &Path,
+    excluded_dirs: &[PathBuf],
+    sink: impl Fn(WatchSignal) + Send + Clone + 'static,
+) -> (WatchArm, Option<ActiveWatch>) {
+    let watcher = match LibraryWatcher::start(root, excluded_dirs.to_vec(), token, sink.clone()) {
+        Ok(watcher) => watcher,
+        Err(_) => return (degrade(token, DegradeReason::WatchUnavailable, &sink), None),
+    };
+    let (installed, leftover) = install(
+        state,
+        ActiveWatch {
+            token,
+            library_id: library_id.into(),
+            watcher,
+        },
+    );
+    if installed {
+        let arm = WatchArm {
+            token,
+            healthy: true,
+            reason: None,
+        };
+        (arm, leftover)
+    } else {
+        (
+            degrade(token, DegradeReason::WatchUnavailable, &sink),
+            leftover,
+        )
+    }
+}
+
+/// The blocking part of `watch_library`: kill switch, root check against the
+/// stored text, volume class, then `arm`. Makes library-volume calls, so never
+/// run it while holding the backend lock.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn arm_library(
+    state: &WatchState,
+    token: u64,
+    library_id: &str,
+    root_text: &str,
+    excluded_dirs: &[PathBuf],
+    home: &Path,
+    watcher_enabled: bool,
+    sink: impl Fn(WatchSignal) + Send + Clone + 'static,
+) -> (WatchArm, Option<ActiveWatch>) {
+    if !watcher_enabled {
+        return (degrade(token, DegradeReason::WatcherDisabled, &sink), None);
+    }
+    let Ok(root) = approved_root(root_text) else {
+        return (degrade(token, DegradeReason::WatchUnavailable, &sink), None);
+    };
+    let kind = match volume_info(&root) {
+        Ok((fs_name, local)) => classify(&root, &fs_name, local, home),
+        Err(_) => return (degrade(token, DegradeReason::WatchUnavailable, &sink), None),
+    };
+    match kind {
+        VolumeKind::Local => arm(state, token, library_id, &root, excluded_dirs, sink),
+        VolumeKind::NonLocal => (degrade(token, DegradeReason::VolumeNonLocal, &sink), None),
+        VolumeKind::NoAlerts => (degrade(token, DegradeReason::VolumeNoAlerts, &sink), None),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn active_summary(state: &WatchState) -> Option<(u64, String)> {
+    state
+        .lock()
+        .active
+        .as_ref()
+        .map(|active| (active.token, active.library_id.clone()))
+}
+
+/// Arms a watcher for a library. The token is allocated on entry; the root,
+/// volume and watcher work runs in `spawn_blocking`.
+#[tauri::command]
+pub async fn watch_library(
+    library_id: String,
+    on_change: Channel<WatchSignal>,
+    backend: State<'_, BackendState>,
+    watch: State<'_, WatchState>,
+    app: AppHandle,
+) -> CommandResult<WatchArm> {
+    let token = watch.allocate();
+    let (root_text, settings_dir) = backend.watch_root_text(&library_id)?;
+    let paths = app.path();
+    let mut excluded_dirs = vec![settings_dir];
+    excluded_dirs.extend(
+        [
+            paths.app_data_dir(),
+            paths.app_local_data_dir(),
+            paths.app_cache_dir(),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    let home = paths.home_dir().ok();
+    let watcher_enabled = !cfg!(target_os = "macos")
+        || mac_watcher_enabled(option_env!("TAG_ASSET_MANAGER_MAC_WATCHER"));
+    let state = watch.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let excluded_dirs: Vec<PathBuf> =
+            excluded_dirs.iter().map(|dir| normalize_dir(dir)).collect();
+        let home = home.map(|dir| normalize_dir(&dir)).unwrap_or_default();
+        let sink = move |signal: WatchSignal| {
+            let _ = on_change.send(signal);
+        };
+        let (arm, leftover) = arm_library(
+            &state,
+            token,
+            &library_id,
+            &root_text,
+            &excluded_dirs,
+            &home,
+            watcher_enabled,
+            sink,
+        );
+        // Off the lock, on this blocking thread.
+        drop(leftover);
+        arm
+    })
+    .await
+    .map_err(|e| AppError::from(format!("Watch task failed: {e}")))
+}
+
+/// Stops the watch for `token` (and fences older arms).
+#[tauri::command]
+pub async fn unwatch_library(token: u64, watch: State<'_, WatchState>) -> CommandResult<()> {
+    let taken = unwatch(&watch, token);
+    tauri::async_runtime::spawn_blocking(move || drop(taken))
+        .await
+        .map_err(|e| AppError::from(format!("Unwatch task failed: {e}")))
+}
+
 /// The file system name and whether the volume is local, for `classify`.
 #[cfg(target_os = "macos")]
 pub(crate) fn volume_info(root: &Path) -> Result<(String, bool), String> {
@@ -380,6 +664,7 @@ pub(crate) fn volume_info(_root: &Path) -> Result<(String, bool), String> {
 /// `GetVolumePathNameW` keeps a canonical root's `\\?\` prefix, but
 /// `GetDriveTypeW` and `GetVolumeInformationW` want plain `D:\` or
 /// `\\server\share\` roots. Volume GUID paths stay as they are.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn win32_root(volume: &[u16]) -> Vec<u16> {
     let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
     let verbatim = wide(r"\\?\");

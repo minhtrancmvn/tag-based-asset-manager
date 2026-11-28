@@ -499,3 +499,190 @@ fn cancel_scan_async_does_not_block() {
     assert_eq!(tauri::async_runtime::block_on(future), Ok(true));
     assert!(flag.load(Ordering::Relaxed));
 }
+
+// T7: watch arming against the real backend state.
+
+use crate::watch::{self, DegradeReason, SignalKind, WatchArm, WatchSignal, WatchState};
+
+fn arm_through_backend(
+    backend: &BackendState,
+    watches: &WatchState,
+    token: u64,
+    enabled: bool,
+) -> (WatchArm, Vec<WatchSignal>) {
+    let (root_text, settings_dir) = backend.watch_root_text(LIB).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let (arm, leftover) = watch::arm_library(
+        watches,
+        token,
+        LIB,
+        &root_text,
+        &[watch::normalize_dir(&settings_dir)],
+        Path::new("/nonexistent-home"),
+        enabled,
+        move |signal| {
+            let _ = tx.send(signal);
+        },
+    );
+    drop(leftover);
+    std::thread::sleep(Duration::from_millis(300));
+    (arm, rx.try_iter().collect())
+}
+
+fn installed(watches: &WatchState) -> Option<(u64, String)> {
+    watch::active_summary(watches)
+}
+
+#[test]
+fn watch_root_text_reads_settings_without_touching_the_library() {
+    let (dir, root, state) = library();
+    let (text, settings_dir) = state.watch_root_text(LIB).unwrap();
+    assert_eq!(text, root.to_str().unwrap());
+    assert_eq!(settings_dir, dir.path());
+    assert_eq!(
+        state.watch_root_text("other").unwrap_err().message,
+        "Unknown library ID"
+    );
+}
+
+#[test]
+fn watch_library_arms_a_local_library_healthy() {
+    let (_dir, _root, state) = library();
+    let watches = WatchState::default();
+    let token = watches.allocate();
+    let (arm, signals) = arm_through_backend(&state, &watches, token, true);
+    assert_eq!(
+        arm,
+        WatchArm {
+            token,
+            healthy: true,
+            reason: None
+        }
+    );
+    assert!(signals.is_empty());
+    assert_eq!(installed(&watches), Some((token, LIB.into())));
+}
+
+#[test]
+fn watch_library_kill_switch_reports_watcher_disabled_once_without_a_watcher() {
+    let (_dir, _root, state) = library();
+    let watches = WatchState::default();
+    let token = watches.allocate();
+    let (arm, signals) = arm_through_backend(&state, &watches, token, false);
+    assert_eq!(
+        arm,
+        WatchArm {
+            token,
+            healthy: false,
+            reason: Some(DegradeReason::WatcherDisabled)
+        }
+    );
+    assert!(!watch::reason_is_transient(DegradeReason::WatcherDisabled));
+    assert_eq!(
+        signals,
+        vec![WatchSignal {
+            token,
+            kind: SignalKind::Degraded {
+                reason: DegradeReason::WatcherDisabled
+            }
+        }]
+    );
+    assert_eq!(installed(&watches), None);
+}
+
+#[test]
+fn watch_library_missing_root_is_a_transient_unhealthy_arm() {
+    let (_dir, root, state) = library();
+    let offline = root.with_file_name("offline");
+    fs::rename(&root, &offline).unwrap();
+    let watches = WatchState::default();
+    let token = watches.allocate();
+    let (arm, signals) = arm_through_backend(&state, &watches, token, true);
+    fs::rename(&offline, &root).unwrap();
+    assert_eq!(arm.reason, Some(DegradeReason::WatchUnavailable));
+    assert!(!arm.healthy);
+    assert_eq!(signals.len(), 1);
+    assert_eq!(installed(&watches), None);
+}
+
+#[test]
+fn watch_removing_the_active_library_fences_its_in_flight_arm() {
+    let (_dir, _root, state) = library();
+    state
+        .mutate(|inner| {
+            inner.active_library_id = Some(LIB.into());
+            Ok(())
+        })
+        .unwrap();
+    let watches = WatchState::default();
+    let token = watches.allocate();
+    let (root_text, _) = state.watch_root_text(LIB).unwrap();
+    let after = remove_library_watched(&state, &watches, LIB).unwrap();
+    assert_eq!(after.active_library_id, None);
+    let (arm, leftover) = watch::arm_library(
+        &watches,
+        token,
+        LIB,
+        &root_text,
+        &[],
+        Path::new("/nonexistent-home"),
+        true,
+        |_| {},
+    );
+    drop(leftover);
+    assert_eq!(arm.reason, Some(DegradeReason::WatchUnavailable));
+    assert_eq!(installed(&watches), None);
+}
+
+#[test]
+fn watch_in_flight_arm_survives_removing_another_library_and_reactivating() {
+    let (dir, _root, state) = library();
+    let other = dir.path().join("other");
+    fs::create_dir(&other).unwrap();
+    state
+        .mutate(|inner| {
+            inner.libraries.push(LibrarySummary {
+                id: "other".into(),
+                name: "Other".into(),
+                root_path: fs::canonicalize(&other).unwrap().to_str().unwrap().into(),
+                asset_count: 0,
+                last_scan_at: None,
+            });
+            inner.active_library_id = Some(LIB.into());
+            Ok(())
+        })
+        .unwrap();
+    let watches = WatchState::default();
+    let token = watches.allocate();
+    remove_library_watched(&state, &watches, "other").unwrap();
+    activate_library_watched(&state, &watches, LIB).unwrap();
+    let (arm, signals) = arm_through_backend(&state, &watches, token, true);
+    assert!(arm.healthy, "{arm:?}");
+    assert!(signals.is_empty());
+    assert_eq!(installed(&watches), Some((token, LIB.into())));
+}
+
+#[test]
+fn watch_switching_libraries_disarms_and_a_failed_remove_does_not() {
+    let (dir, _root, state) = library();
+    state
+        .mutate(|inner| {
+            inner.active_library_id = Some(LIB.into());
+            Ok(())
+        })
+        .unwrap();
+    let watches = WatchState::default();
+    let token = watches.allocate();
+    let (arm, _) = arm_through_backend(&state, &watches, token, true);
+    assert!(arm.healthy);
+    // A remove that fails to save changes nothing, so the watch stays.
+    let settings_path = dir.path().join("settings.json");
+    fs::remove_file(&settings_path).unwrap();
+    fs::create_dir(&settings_path).unwrap();
+    assert!(remove_library_watched(&state, &watches, LIB).is_err());
+    assert_eq!(installed(&watches), Some((token, LIB.into())));
+    fs::remove_dir(&settings_path).unwrap();
+    // A successful remove of the active library disarms it.
+    remove_library_watched(&state, &watches, LIB).unwrap();
+    assert_eq!(installed(&watches), None);
+}

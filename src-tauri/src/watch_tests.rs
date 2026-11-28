@@ -437,3 +437,228 @@ fn watch_watcher_matches_canonical_excluded_dirs_through_a_non_canonical_root() 
     std::fs::write(dir.path().join("model.stl"), b"asset").unwrap();
     assert_eq!(rx.recv_timeout(FS_TIMEOUT), Ok(changed(16)));
 }
+
+// T7: watch state, tokens and fences.
+
+fn tempdir_watcher(token: u64) -> (tempfile::TempDir, LibraryWatcher) {
+    let dir = tempfile::tempdir().unwrap();
+    let watcher = LibraryWatcher::start(dir.path(), Vec::new(), token, |_| {}).unwrap();
+    (dir, watcher)
+}
+
+fn active_watch(state: &WatchState) -> Option<(u64, String)> {
+    state
+        .lock()
+        .active
+        .as_ref()
+        .map(|active| (active.token, active.library_id.clone()))
+}
+
+fn install_new(state: &WatchState, token: u64, library_id: &str) -> (bool, tempfile::TempDir) {
+    let (dir, watcher) = tempdir_watcher(token);
+    let (installed, leftover) = install(
+        state,
+        ActiveWatch {
+            token,
+            library_id: library_id.into(),
+            watcher,
+        },
+    );
+    drop(leftover);
+    (installed, dir)
+}
+
+#[test]
+fn watch_state_tokens_start_at_one() {
+    let state = WatchState::default();
+    assert_eq!(state.allocate(), 1);
+    assert_eq!(state.allocate(), 2);
+}
+
+#[test]
+fn watch_state_out_of_order_arms_keep_the_higher_token() {
+    let state = WatchState::default();
+    let first = state.allocate();
+    let second = state.allocate();
+    let (installed, _a) = install_new(&state, second, "A");
+    assert!(installed);
+    let (installed, _b) = install_new(&state, first, "A");
+    assert!(!installed, "an older arm never replaces a newer one");
+    assert_eq!(active_watch(&state), Some((second, "A".into())));
+}
+
+#[test]
+fn watch_state_never_installs_at_or_below_the_fence() {
+    let state = WatchState::default();
+    let tokens: Vec<u64> = (0..3).map(|_| state.allocate()).collect();
+    drop(unwatch(&state, tokens[1]));
+    let (installed, _a) = install_new(&state, tokens[1], "A");
+    assert!(!installed);
+    let (installed, _b) = install_new(&state, tokens[0], "A");
+    assert!(!installed);
+    let (installed, _c) = install_new(&state, tokens[2], "A");
+    assert!(installed);
+}
+
+#[test]
+fn watch_state_unwatch_of_an_older_token_keeps_the_newer_watch() {
+    let state = WatchState::default();
+    let old = state.allocate();
+    let newer = state.allocate();
+    let (_, _dir) = install_new(&state, newer, "A");
+    assert!(unwatch(&state, old).is_none());
+    assert_eq!(active_watch(&state), Some((newer, "A".into())));
+    assert!(unwatch(&state, newer).is_some());
+    assert_eq!(active_watch(&state), None);
+}
+
+#[test]
+fn watch_state_disarm_unless_keeps_the_matching_library() {
+    let state = WatchState::default();
+    let token = state.allocate();
+    let (_, _dir) = install_new(&state, token, "A");
+    assert!(disarm_unless(&state, Some("A")).is_none());
+    assert_eq!(active_watch(&state), Some((token, "A".into())));
+    assert!(disarm_unless(&state, Some("B")).is_some());
+    assert_eq!(active_watch(&state), None);
+}
+
+#[test]
+fn watch_state_disarm_unless_none_drops_any_watch() {
+    let state = WatchState::default();
+    let token = state.allocate();
+    let (_, _dir) = install_new(&state, token, "A");
+    assert!(disarm_unless(&state, None).is_some());
+    assert_eq!(active_watch(&state), None);
+}
+
+#[test]
+fn watch_state_fences_an_arm_allocated_before_a_library_switch() {
+    // No watch installed: A's arm was allocated before the switch to B.
+    let state = WatchState::default();
+    let token = state.allocate();
+    assert!(disarm_unless(&state, Some("B")).is_none());
+    let (installed, _dir) = install_new(&state, token, "A");
+    assert!(!installed);
+}
+
+#[test]
+fn watch_state_fresh_disarm_then_first_arm_installs() {
+    let state = WatchState::default();
+    assert!(disarm_unless(&state, Some("C")).is_none());
+    let token = state.allocate();
+    assert_eq!(token, 1);
+    let (installed, _dir) = install_new(&state, token, "C");
+    assert!(installed);
+}
+
+#[test]
+fn watch_arm_reports_a_fence_rejection_as_transient_and_signals_once() {
+    let state = WatchState::default();
+    let token = state.allocate();
+    drop(disarm_unless(&state, None));
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let (arm_result, leftover) = arm(&state, token, "A", dir.path(), &[], move |signal| {
+        let _ = tx.send(signal);
+    });
+    assert!(
+        leftover.is_some(),
+        "the rejected watcher comes back for dropping"
+    );
+    drop(leftover);
+    assert_eq!(
+        arm_result,
+        WatchArm {
+            token,
+            healthy: false,
+            reason: Some(DegradeReason::WatchUnavailable)
+        }
+    );
+    assert!(reason_is_transient(DegradeReason::WatchUnavailable));
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(1)),
+        Ok(WatchSignal {
+            token,
+            kind: SignalKind::Degraded {
+                reason: DegradeReason::WatchUnavailable
+            }
+        })
+    );
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    assert_eq!(active_watch(&state), None);
+}
+
+#[test]
+fn watch_mac_watcher_flag_is_off_only_for_off() {
+    assert!(mac_watcher_enabled(None));
+    assert!(mac_watcher_enabled(Some("")));
+    assert!(mac_watcher_enabled(Some(" on ")));
+    assert!(!mac_watcher_enabled(Some("off")));
+    assert!(!mac_watcher_enabled(Some(" OFF ")));
+    // build.rs rejects anything else, using the same parser.
+    assert_eq!(mac_watcher_setting(Some("maybe")), None);
+    assert_eq!(mac_watcher_setting(Some(" Off\n")), Some(false));
+    assert_eq!(mac_watcher_setting(None), Some(true));
+}
+
+#[test]
+fn watch_normalize_dir_returns_a_missing_path_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("not-created-yet");
+    assert_eq!(normalize_dir(&missing), missing);
+    assert_eq!(
+        normalize_dir(dir.path()),
+        std::fs::canonicalize(dir.path()).unwrap()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn watch_normalize_dir_makes_verbatim_event_paths_match_excluded_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let excluded = normalize_dir(dir.path());
+    assert!(excluded.to_string_lossy().starts_with(r"\\?\"));
+    let event = std::fs::canonicalize(dir.path())
+        .unwrap()
+        .join("settings.json");
+    assert!(!event_is_relevant(&[event], &[excluded]));
+}
+
+#[test]
+fn watch_arm_and_refresh_outcome_serialize_to_the_golden_json() {
+    let healthy = WatchArm {
+        token: 3,
+        healthy: true,
+        reason: None,
+    };
+    assert_eq!(
+        serde_json::to_string(&healthy).unwrap(),
+        r#"{"token":3,"healthy":true,"reason":null}"#
+    );
+    let disabled = WatchArm {
+        token: 4,
+        healthy: false,
+        reason: Some(DegradeReason::WatcherDisabled),
+    };
+    assert_eq!(
+        serde_json::to_string(&disabled).unwrap(),
+        r#"{"token":4,"healthy":false,"reason":"watcher-disabled"}"#
+    );
+    let outcome = crate::backend::RefreshOutcome {
+        status: "changed",
+        committed: true,
+        result: Some(crate::backend::ScanResult {
+            library_id: "lib".into(),
+            scan_id: "scan".into(),
+            assets: vec![],
+            issues: vec![],
+            scanned_at: "2026-11-28T00:00:00.000Z".into(),
+            catalog_token: "token".into(),
+        }),
+    };
+    assert_eq!(
+        serde_json::to_string(&outcome).unwrap(),
+        r#"{"status":"changed","committed":true,"result":{"libraryId":"lib","scanId":"scan","assets":[],"issues":[],"scannedAt":"2026-11-28T00:00:00.000Z","catalogToken":"token"}}"#
+    );
+}

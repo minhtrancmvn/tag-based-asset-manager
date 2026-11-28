@@ -1,5 +1,6 @@
 use crate::manifest;
 use crate::usage::{self, UsageConsent};
+use crate::watch::WatchState;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -413,6 +414,17 @@ fn commit_scan(
     Ok(true)
 }
 
+/// The canonical root for stored root text, which must already be canonical.
+/// Makes library-volume calls: never hold the backend lock around it.
+pub(crate) fn approved_root(root_text: &str) -> Result<PathBuf, AppError> {
+    let root = PathBuf::from(root_text);
+    let canonical = validate_root(&root).map_err(|error| AppError::scan(&root, error))?;
+    if canonical != root {
+        return Err(AppError::scan(&root, "Approved library root path changed"));
+    }
+    Ok(canonical)
+}
+
 impl BackendState {
     pub(crate) fn with_update_install_lock<T>(
         &self,
@@ -539,6 +551,38 @@ impl BackendState {
             theme: inner.theme,
             usage: usage_summary(&inner),
         })
+    }
+
+    /// The active library ID, for the watch disarm comparison.
+    fn active_library_id(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|inner| inner.active_library_id.clone())
+    }
+
+    /// A library's stored root text and the settings folder, read under the
+    /// lock with no file system calls (the watch path validates outside it).
+    pub(crate) fn watch_root_text(&self, library_id: &str) -> Result<(String, PathBuf), AppError> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        if let Some(issue) = &inner.startup_issue {
+            return Err(issue.clone());
+        }
+        let root_text = inner
+            .libraries
+            .iter()
+            .find(|library| library.id == library_id)
+            .map(|library| library.root_path.clone())
+            .ok_or_else(|| AppError::from("Unknown library ID"))?;
+        let settings_dir = inner
+            .settings_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        Ok((root_text, settings_dir))
     }
 
     fn mutate<T>(&self, f: impl FnOnce(&mut Inner) -> Result<T, String>) -> CommandResult<T> {
@@ -799,7 +843,9 @@ fn set_app_theme_domain(state: &BackendState, theme: AppTheme) -> CommandResult<
 pub async fn choose_library(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
+    watch: State<'_, WatchState>,
 ) -> CommandResult<Option<LibraryState>> {
+    let before = state.active_library_id();
     let selected = app.dialog().file().blocking_pick_folder();
     let Some(selected) = selected else {
         return Ok(None);
@@ -844,13 +890,54 @@ pub async fn choose_library(
                 usage: usage_summary(inner),
             })
         })
-        .map(Some)
+        .map(|chosen| {
+            disarm_if_switched(
+                &watch,
+                before.as_deref(),
+                chosen.active_library_id.as_deref(),
+            );
+            Some(chosen)
+        })
 }
 
 #[tauri::command]
 pub fn activate_library(
     library_id: String,
     state: State<'_, BackendState>,
+    watch: State<'_, WatchState>,
+) -> CommandResult<LibraryState> {
+    activate_library_watched(&state, &watch, &library_id)
+}
+
+/// Commands that can change the active library disarm a watch for any other
+/// library, but only after they succeed and only when the active ID changed.
+fn disarm_if_switched(watch: &WatchState, before: Option<&str>, after: Option<&str>) {
+    if before == after {
+        return;
+    }
+    if let Some(stale) = crate::watch::disarm_unless(watch, after) {
+        tauri::async_runtime::spawn_blocking(move || drop(stale));
+    }
+}
+
+pub(crate) fn activate_library_watched(
+    state: &BackendState,
+    watch: &WatchState,
+    library_id: &str,
+) -> CommandResult<LibraryState> {
+    let before = state.active_library_id();
+    let result = activate_library_domain(state, library_id.to_owned())?;
+    disarm_if_switched(
+        watch,
+        before.as_deref(),
+        result.active_library_id.as_deref(),
+    );
+    Ok(result)
+}
+
+fn activate_library_domain(
+    state: &BackendState,
+    library_id: String,
 ) -> CommandResult<LibraryState> {
     state.mutate(|inner| {
         if !inner
@@ -875,8 +962,24 @@ pub fn activate_library(
 pub fn remove_library(
     library_id: String,
     state: State<'_, BackendState>,
+    watch: State<'_, WatchState>,
 ) -> CommandResult<LibraryState> {
-    remove_library_domain(&state, &library_id)
+    remove_library_watched(&state, &watch, &library_id)
+}
+
+pub(crate) fn remove_library_watched(
+    state: &BackendState,
+    watch: &WatchState,
+    library_id: &str,
+) -> CommandResult<LibraryState> {
+    let before = state.active_library_id();
+    let result = remove_library_domain(state, library_id)?;
+    disarm_if_switched(
+        watch,
+        before.as_deref(),
+        result.active_library_id.as_deref(),
+    );
+    Ok(result)
 }
 
 fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResult<LibraryState> {
@@ -1911,9 +2014,8 @@ pub(crate) fn refresh_blocking(
     })
 }
 
-/// Background refresh command; registered with the watch commands in T7.
+/// Background refresh command.
 #[tauri::command]
-#[cfg_attr(not(test), allow(dead_code))]
 pub async fn refresh_library(
     library_id: String,
     scan_id: String,
