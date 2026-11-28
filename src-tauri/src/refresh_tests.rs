@@ -435,9 +435,11 @@ fn refresh_library_debug_counter_off_by_default() {
     // Compile-time: the default build cannot enable the feature.
     const { assert!(!cfg!(feature = "refresh-debug-counter")) };
     // The counter exists only under the feature, and no default feature enables it.
-    assert!(include_str!("backend.rs")
+    // Windows checkouts may use CRLF, so compare with LF line endings.
+    let backend = include_str!("backend.rs").replace("\r\n", "\n");
+    assert!(backend
         .contains("#[cfg(feature = \"refresh-debug-counter\")]\nstatic REFRESH_STARTS: AtomicU64"));
-    let cargo = include_str!("../Cargo.toml");
+    let cargo = include_str!("../Cargo.toml").replace("\r\n", "\n");
     assert!(cargo.contains("\n[features]\nrefresh-debug-counter = []\n"));
     assert!(!cargo
         .lines()
