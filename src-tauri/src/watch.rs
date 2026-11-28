@@ -202,7 +202,8 @@ pub(crate) struct WatchSignal {
 const RECEIVE_TICK: Duration = Duration::from_millis(250);
 
 /// One library's OS watch plus the thread that turns its events into signals.
-/// Dropping it stops the thread and joins it, so drop it off the main thread.
+/// `excluded_dirs` must be canonical; the root is canonicalized here. Dropping
+/// it stops the thread and joins it, so drop it off the main thread.
 pub(crate) struct LibraryWatcher {
     stop: Arc<AtomicBool>,
     watcher: Option<notify::RecommendedWatcher>,
@@ -216,11 +217,15 @@ impl LibraryWatcher {
         token: u64,
         sink: impl Fn(WatchSignal) + Send + 'static,
     ) -> Result<Self, &'static str> {
+        // notify 9 reports event paths in the form passed to `watch()`, and the
+        // caller's `excluded_dirs` are canonical, so watch the canonical root.
+        let root =
+            std::fs::canonicalize(root).map_err(|_| "Could not resolve the library folder")?;
         let (events, receiver) = mpsc::channel();
         let mut watcher =
             notify::recommended_watcher(events).map_err(|_| "Could not create a file watcher")?;
         watcher
-            .watch(root, RecursiveMode::Recursive)
+            .watch(&root, RecursiveMode::Recursive)
             .map_err(|_| "Could not watch the library folder")?;
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = stop.clone();
@@ -257,6 +262,8 @@ impl Drop for LibraryWatcher {
 /// The watcher thread: coalesces relevant events into `Changed` signals,
 /// reports a watch error once as `Degraded` and exits, and exits on `stop` or
 /// when the event channel closes. Split out so tests can inject events.
+/// notify 9 delivers Windows read failures as `Err`; FSEvents has no error
+/// channel after start, so safety rescans stay the backstop either way.
 fn run_loop(
     events: &Receiver<notify::Result<notify::Event>>,
     stop: &AtomicBool,

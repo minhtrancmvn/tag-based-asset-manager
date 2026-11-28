@@ -414,3 +414,26 @@ fn watch_run_loop_exits_on_stop_or_a_closed_channel() {
     drop(events);
     assert!(joins_within(thread, Duration::from_secs(2)));
 }
+
+#[test]
+fn watch_watcher_matches_canonical_excluded_dirs_through_a_non_canonical_root() {
+    // notify 9 reports event paths in the form passed to `watch()`; the
+    // excluded folders arrive canonical, so the root must be canonical too.
+    let dir = tempfile::tempdir().unwrap();
+    let excluded = dir.path().join("app-data");
+    std::fs::create_dir(&excluded).unwrap();
+    let excluded = std::fs::canonicalize(&excluded).unwrap();
+    std::thread::sleep(Duration::from_millis(1_000));
+    let (tx, rx) = mpsc::channel();
+    let _watcher = LibraryWatcher::start(dir.path(), vec![excluded.clone()], 16, move |signal| {
+        let _ = tx.send(signal);
+    })
+    .unwrap();
+    std::fs::write(excluded.join("settings.json"), b"{}").unwrap();
+    assert!(
+        rx.recv_timeout(Duration::from_secs(5)).is_err(),
+        "a write in an excluded folder raised a signal"
+    );
+    std::fs::write(dir.path().join("model.stl"), b"asset").unwrap();
+    assert_eq!(rx.recv_timeout(FS_TIMEOUT), Ok(changed(16)));
+}
