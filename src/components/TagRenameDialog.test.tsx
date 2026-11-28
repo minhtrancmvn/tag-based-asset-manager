@@ -40,7 +40,7 @@ function skipped(relativePath: string, reason: RenameSkippedRow["reason"] = "mis
 function makePreview(overrides: Partial<RenamePreview> = {}): RenamePreview {
   return {
     previewId: "preview-1", libraryId: "lib-1", scanId: "scan-1", mapping: exactMapping,
-    scan: { libraryId: "lib-1", scanId: "scan-1", assets: [], issues: [], scannedAt: "2026-11-04T00:00:00Z" },
+    scan: { libraryId: "lib-1", scanId: "scan-1", assets: [], issues: [], scannedAt: "2026-11-04T00:00:00Z", catalogToken: "token-scan-1" },
     targets: [target("Models/A.stl"), target("Models/B.stl")],
     fileCount: 12, folderCount: 3, sidecarCount: 4, destinationExists: false, collisions: [], duplicatesCollapsed: 0,
     skipped: [], uninspectable: [], savedSearchUpdateCount: 0, settingsRetry: false,

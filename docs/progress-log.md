@@ -621,3 +621,19 @@ Deviations:
 Cleanup: the test package and its app data were removed from the test account, and the disposable libraries were deleted. The test certificate stays installed until a Store release replaces the test package in the owner's main account, because removing it earlier could stop that copy from opening.
 
 Google Analytics follow-up for T18: the standard report for 2026-11-12 shows only `edition` = `github`, `app_version` = `0.7.1` on macOS. That is 18 events from 2 users at 01:00, 1 event at 10:00 and 4 events from 1 user at 11:00, which matches the test windows above.
+
+## Background refresh: scan cost (S3, T3, 2026-11-28)
+
+`refresh_library_scan_cost_benchmark` (ignored test in `src-tauri/src/backend.rs`) times `scan_tree`, which now includes the catalog token, then the token alone. Each size uses a fresh `tam-bench-<uuid>` subfolder with 100 files per folder, which the test deletes afterwards.
+
+Local run: Apple M2 (arm64), APFS internal disk, macOS temp folder, release profile (`cargo test --release --manifest-path src-tauri/Cargo.toml refresh_library_scan_cost_benchmark -- --ignored --nocapture`). The code was T1 and T2 uncommitted on top of `121ea50`.
+
+| Files | Rows | `scan_tree` with token | Token alone |
+|---:|---:|---:|---:|
+| 1,000 | 1,011 | 20.5 ms | 1.2 ms |
+| 10,000 | 10,101 | 197.8 ms | 12.4 ms |
+| 50,000 | 50,501 | 982.2 ms | 62.0 ms |
+
+10k files took 0.2 s, under the 2 s local stop threshold. The token adds about 6% to the scan.
+
+Not run yet: the macOS 10k run in a CloudMounter-GDrive `TAM-refresh-check` folder, and the Windows OneDrive 10k run through the `ci/windows-bench` artifact. Both wait for the account owner's OK; the cloud stop threshold is 5 s.

@@ -133,6 +133,8 @@ export interface ScanResult {
   assets: Asset[];
   issues: ScanIssue[];
   scannedAt: string;
+  /** Native content hash of assets and issues; equal tokens mean an unchanged catalog. */
+  catalogToken: string;
 }
 
 export type ViewKey = "all" | "untagged" | "attention";

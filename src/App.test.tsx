@@ -1933,7 +1933,7 @@ describe("tag rename integration", () => {
     const mapping = overrides.mapping ?? exact;
     return {
       previewId: "preview-1", libraryId: library.id, scanId: "scan-1", mapping,
-      scan: { libraryId: library.id, scanId: "scan-1", assets: catalog.map((asset) => ({ ...asset, metadataRevision: "rev-scan" })), issues: [], scannedAt: "2026-11-04T00:00:00Z" },
+      scan: { libraryId: library.id, scanId: "scan-1", assets: catalog.map((asset) => ({ ...asset, metadataRevision: "rev-scan" })), issues: [], scannedAt: "2026-11-04T00:00:00Z", catalogToken: "token-scan-1" },
       targets: [target("Gear.stl"), target("Models/Dragon.stl"), target("Models/Deep/Knight.stl")],
       fileCount: 3, folderCount: 1, sidecarCount: 3, destinationExists: false, collisions: [], duplicatesCollapsed: 0,
       skipped: [], uninspectable: [], savedSearchUpdateCount: 0, settingsRetry: false,

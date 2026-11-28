@@ -133,7 +133,8 @@
           "details": "expected value at line 1 column 1"
         }
       ],
-      "scannedAt": "2026-11-04T09:00:00.000Z"
+      "scannedAt": "2026-11-04T09:00:00.000Z",
+      "catalogToken": "484a5b6d379799a5909345b736baf42d8fd121b6ae904d135d9c6704fff5489d"
     },
     "targets": [
       {
@@ -259,7 +260,8 @@
         }
       ],
       "issues": [],
-      "scannedAt": "2026-11-04T09:30:00.000Z"
+      "scannedAt": "2026-11-04T09:30:00.000Z",
+      "catalogToken": "e6ea93223a230b6b7ed1cffe60f1df285901036ee544ecafee381305b2965a1f"
     },
     "targets": [],
     "fileCount": 0,
@@ -675,7 +677,8 @@
             "details": "expected value at line 1 column 1"
           }
         ],
-        "scannedAt": "2026-11-04T09:00:00.000Z"
+        "scannedAt": "2026-11-04T09:00:00.000Z",
+        "catalogToken": "484a5b6d379799a5909345b736baf42d8fd121b6ae904d135d9c6704fff5489d"
       },
       "targets": [
         {

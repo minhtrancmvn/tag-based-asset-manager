@@ -10,7 +10,7 @@ const registered: LibraryState = {
   activeLibraryId: "root1",
 };
 const scanResult: ScanResult = {
-  libraryId: "root1", scanId: "unused", assets: [{ id: "path:a.stl", name: "a.stl", relativePath: "a.stl", kind: "file", extension: "stl", modifiedAt: null, sizeBytes: 5, tags: [], status: "untagged", metadataRevision: "rev1", metadataState: "none", metadataId: null }], issues: [], scannedAt: "2026-10-05T12:00:00Z",
+  libraryId: "root1", scanId: "unused", assets: [{ id: "path:a.stl", name: "a.stl", relativePath: "a.stl", kind: "file", extension: "stl", modifiedAt: null, sizeBytes: 5, tags: [], status: "untagged", metadataRevision: "rev1", metadataState: "none", metadataId: null }], issues: [], scannedAt: "2026-10-05T12:00:00Z", catalogToken: "token-root1",
 };
 function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
   return {
@@ -755,7 +755,7 @@ const migratedSearch = { ...renameSearches[0], filters: searchFilters("new") };
 function basePreview(request: { libraryId: string; scanId: string; savedSearchReplacements: unknown[] }): RenamePreviewValue {
   return {
     previewId: "preview-1", libraryId: request.libraryId, scanId: request.scanId, mapping: exactMapping,
-    scan: { libraryId: request.libraryId, scanId: request.scanId, assets: previewRows, issues: [], scannedAt: "2026-11-04T00:00:00Z" },
+    scan: { libraryId: request.libraryId, scanId: request.scanId, assets: previewRows, issues: [], scannedAt: "2026-11-04T00:00:00Z", catalogToken: "token-preview" },
     targets: previewTargets, fileCount: 3, folderCount: 0, sidecarCount: 1, destinationExists: false, collisions: [],
     duplicatesCollapsed: 0, skipped: [], uninspectable: [], savedSearchUpdateCount: request.savedSearchReplacements.length, settingsRetry: false,
   };

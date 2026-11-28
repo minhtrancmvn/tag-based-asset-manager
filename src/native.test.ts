@@ -194,7 +194,7 @@ const requestShape: KeyShape<RenamePreviewRequest> = { libraryId: true, scanId: 
 // notes is omitted when absent; metadata fields are always serialized by the fixture's scan rows.
 const assetShape: KeyShape<Asset> = { id: true, name: true, relativePath: true, kind: true, extension: true, modifiedAt: true, sizeBytes: true, tags: true, status: true, notes: false, metadataId: true, metadataState: true, metadataRevision: true };
 const issueShape: KeyShape<ScanIssue> = { message: true, path: true, details: true };
-const scanShape: KeyShape<ScanResult> = { libraryId: true, scanId: true, assets: true, issues: true, scannedAt: true };
+const scanShape: KeyShape<ScanResult> = { libraryId: true, scanId: true, assets: true, issues: true, scannedAt: true, catalogToken: true };
 const targetShape: KeyShape<RenameTargetSummary> = { assetId: true, relativePath: true, kind: true, sidecarOwner: true, duplicatesCollapsed: true };
 const collisionShape: KeyShape<RenameCollision> = { from: true, to: true };
 const skippedShape: KeyShape<RenameSkippedRow> = { assetId: true, relativePath: true, kind: true, reason: true, message: true };

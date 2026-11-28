@@ -579,6 +579,7 @@ pub(super) fn reconnect_with_writer(
                     "Metadata transfer is durable. Reconnect library and rescan: {error}"
                 ),
             });
+            seal_token(&mut result);
             result
         }
     };
@@ -669,6 +670,7 @@ pub(super) fn remove_missing_with_writer(
                 path: removed_path,
                 details: format!("Removal is durable. Reconnect library and rescan: {error}"),
             });
+            seal_token(&mut result);
             result
         }
     };
