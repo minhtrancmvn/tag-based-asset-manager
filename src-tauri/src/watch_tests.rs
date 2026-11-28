@@ -241,3 +241,176 @@ fn watch_volume_info_reads_the_temp_volume() {
         VolumeKind::Local
     );
 }
+
+// T6: the watcher thread.
+
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
+
+const FS_TIMEOUT: Duration = Duration::from_secs(if cfg!(windows) { 20 } else { 10 });
+
+fn changed(token: u64) -> WatchSignal {
+    WatchSignal {
+        token,
+        kind: SignalKind::Changed,
+    }
+}
+
+/// A canonical temp root created a moment before watching starts, so its own
+/// creation is in the past for the OS event stream.
+fn settled_root() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::thread::sleep(Duration::from_millis(1_000));
+    (dir, root)
+}
+
+fn start(root: &Path, token: u64) -> (LibraryWatcher, mpsc::Receiver<WatchSignal>) {
+    let (tx, rx) = mpsc::channel();
+    let sink = move |signal| {
+        let _ = tx.send(signal);
+    };
+    (
+        LibraryWatcher::start(root, Vec::new(), token, sink).unwrap(),
+        rx,
+    )
+}
+
+#[test]
+fn watch_watcher_reports_a_new_file() {
+    let (_dir, root) = settled_root();
+    let (_watcher, rx) = start(&root, 11);
+    std::fs::write(root.join("model.stl"), b"asset").unwrap();
+    assert_eq!(rx.recv_timeout(FS_TIMEOUT), Ok(changed(11)));
+}
+
+#[test]
+fn watch_watcher_reports_a_sidecar_only_write() {
+    let (_dir, root) = settled_root();
+    let (_watcher, rx) = start(&root, 12);
+    std::fs::write(root.join(".asset-tags.json"), b"{}").unwrap();
+    assert_eq!(rx.recv_timeout(FS_TIMEOUT), Ok(changed(12)));
+}
+
+#[test]
+fn watch_watcher_stays_armed_while_idle() {
+    let (_dir, root) = settled_root();
+    let (watcher, rx) = start(&root, 13);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        if let Ok(signal) = rx.recv_timeout(left) {
+            assert_eq!(signal.kind, SignalKind::Changed, "idle watcher degraded");
+        }
+    }
+    assert!(watcher.is_running());
+}
+
+#[test]
+fn watch_watcher_drop_joins_the_thread() {
+    let (_dir, root) = settled_root();
+    let (watcher, _rx) = start(&root, 14);
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        drop(watcher);
+        let _ = done_tx.send(());
+    });
+    assert!(
+        done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "drop did not join within 5 s"
+    );
+}
+
+#[test]
+fn watch_watcher_rejects_a_missing_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    assert!(LibraryWatcher::start(&missing, Vec::new(), 15, |_| {}).is_err());
+}
+
+/// Runs `run_loop` on a thread with an injected event channel.
+fn injected(
+    token: u64,
+) -> (
+    mpsc::Sender<notify::Result<notify::Event>>,
+    mpsc::Receiver<WatchSignal>,
+    Arc<AtomicBool>,
+    std::thread::JoinHandle<()>,
+) {
+    let (event_tx, event_rx) = mpsc::channel();
+    let (signal_tx, signal_rx) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread_stop = stop.clone();
+    let excluded = vec![PathBuf::from("/App Data")];
+    let thread = std::thread::spawn(move || {
+        run_loop(&event_rx, &thread_stop, &excluded, token, &|signal| {
+            let _ = signal_tx.send(signal);
+        })
+    });
+    (event_tx, signal_rx, stop, thread)
+}
+
+fn joins_within(thread: std::thread::JoinHandle<()>, limit: Duration) -> bool {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = thread.join();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(limit).is_ok()
+}
+
+#[test]
+fn watch_run_loop_reports_a_watch_error_once_and_exits() {
+    let (events, signals, _stop, thread) = injected(21);
+    events
+        .send(Err(notify::Error::generic("injected failure")))
+        .unwrap();
+    assert_eq!(
+        signals.recv_timeout(Duration::from_secs(5)),
+        Ok(WatchSignal {
+            token: 21,
+            kind: SignalKind::Degraded {
+                reason: DegradeReason::WatchError
+            }
+        })
+    );
+    assert!(joins_within(thread, Duration::from_secs(5)));
+    assert!(signals.try_recv().is_err(), "only one signal");
+}
+
+#[test]
+fn watch_run_loop_treats_a_rescan_flag_as_a_change() {
+    let (events, signals, _stop, _thread) = injected(22);
+    let rescan = notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan);
+    events.send(Ok(rescan)).unwrap();
+    assert_eq!(
+        signals.recv_timeout(Duration::from_secs(5)),
+        Ok(changed(22))
+    );
+}
+
+#[test]
+fn watch_run_loop_ignores_junk_only_events() {
+    let (events, signals, _stop, _thread) = injected(23);
+    let junk = notify::Event::new(notify::EventKind::Any)
+        .add_path(PathBuf::from("/Library Root/.DS_Store"))
+        .add_path(PathBuf::from("/App Data/settings.json"));
+    events.send(Ok(junk)).unwrap();
+    assert!(signals.recv_timeout(Duration::from_secs(3)).is_err());
+    let real = notify::Event::new(notify::EventKind::Any)
+        .add_path(PathBuf::from("/Library Root/model.stl"));
+    events.send(Ok(real)).unwrap();
+    assert_eq!(
+        signals.recv_timeout(Duration::from_secs(5)),
+        Ok(changed(23))
+    );
+}
+
+#[test]
+fn watch_run_loop_exits_on_stop_or_a_closed_channel() {
+    let (_events, _signals, stop, thread) = injected(24);
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(joins_within(thread, Duration::from_secs(2)));
+    let (events, _signals, _stop, thread) = injected(25);
+    drop(events);
+    assert!(joins_within(thread, Duration::from_secs(2)));
+}

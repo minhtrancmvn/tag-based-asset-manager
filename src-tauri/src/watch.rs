@@ -1,6 +1,6 @@
 //! Background refresh watching (docs/design/background-refresh.md), pure parts:
 //! the event coalescer, the junk filter, the volume classifier and the signal
-//! sent to the UI. The watcher thread (T6) and the commands (T7) build on these.
+//! sent to the UI, plus the watcher thread. The commands (T7) build on these.
 //!
 //! Release builds abort on panic, so this module forbids the panicking
 //! shortcuts outright, like `usage.rs`.
@@ -10,12 +10,17 @@
     clippy::panic,
     clippy::indexing_slicing
 )]
-// Used by the watcher thread and commands from T6/T7; drop this allow there.
+// Used by the watch commands from T7; drop this allow there.
 #![cfg_attr(not(test), allow(dead_code))]
 
+use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Quiet time after the last event before a signal.
@@ -191,6 +196,104 @@ pub(crate) struct WatchSignal {
     pub token: u64,
     #[serde(flatten)]
     pub kind: SignalKind,
+}
+
+/// How long the watcher thread waits for an event before checking `stop`.
+const RECEIVE_TICK: Duration = Duration::from_millis(250);
+
+/// One library's OS watch plus the thread that turns its events into signals.
+/// Dropping it stops the thread and joins it, so drop it off the main thread.
+pub(crate) struct LibraryWatcher {
+    stop: Arc<AtomicBool>,
+    watcher: Option<notify::RecommendedWatcher>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl LibraryWatcher {
+    pub(crate) fn start(
+        root: &Path,
+        excluded_dirs: Vec<PathBuf>,
+        token: u64,
+        sink: impl Fn(WatchSignal) + Send + 'static,
+    ) -> Result<Self, &'static str> {
+        let (events, receiver) = mpsc::channel();
+        let mut watcher =
+            notify::recommended_watcher(events).map_err(|_| "Could not create a file watcher")?;
+        watcher
+            .watch(root, RecursiveMode::Recursive)
+            .map_err(|_| "Could not watch the library folder")?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("library-watch".into())
+            .spawn(move || run_loop(&receiver, &thread_stop, &excluded_dirs, token, &sink))
+            .map_err(|_| "Could not start the watcher thread")?;
+        Ok(Self {
+            stop,
+            watcher: Some(watcher),
+            thread: Some(thread),
+        })
+    }
+
+    #[cfg(test)]
+    fn is_running(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+    }
+}
+
+impl Drop for LibraryWatcher {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        // Dropping the OS watch also closes the event channel.
+        drop(self.watcher.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The watcher thread: coalesces relevant events into `Changed` signals,
+/// reports a watch error once as `Degraded` and exits, and exits on `stop` or
+/// when the event channel closes. Split out so tests can inject events.
+fn run_loop(
+    events: &Receiver<notify::Result<notify::Event>>,
+    stop: &AtomicBool,
+    excluded_dirs: &[PathBuf],
+    token: u64,
+    sink: &dyn Fn(WatchSignal),
+) {
+    let mut coalescer = Coalescer::default();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        match events.recv_timeout(RECEIVE_TICK) {
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+            Ok(Ok(event)) => {
+                if event.need_rescan() || event_is_relevant(&event.paths, excluded_dirs) {
+                    coalescer.on_event(Instant::now());
+                }
+            }
+            Ok(Err(_)) => {
+                sink(WatchSignal {
+                    token,
+                    kind: SignalKind::Degraded {
+                        reason: DegradeReason::WatchError,
+                    },
+                });
+                return;
+            }
+        }
+        if coalescer.poll(Instant::now()) {
+            sink(WatchSignal {
+                token,
+                kind: SignalKind::Changed,
+            });
+        }
+    }
 }
 
 /// The file system name and whether the volume is local, for `classify`.
