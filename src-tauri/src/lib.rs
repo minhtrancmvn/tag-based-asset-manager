@@ -2,6 +2,7 @@ mod app_updates;
 mod backend;
 mod manifest;
 mod usage;
+mod watch;
 
 use tauri::Manager;
 

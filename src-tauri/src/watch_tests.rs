@@ -1,0 +1,243 @@
+use super::*;
+use std::time::{Duration, Instant};
+
+/// Replays events at the given offsets (ms) and polls every 100 ms up to
+/// `end_ms`, delivering a tick's events before its poll. Returns the offsets
+/// (ms) at which the coalescer fired.
+fn fire_times(events_ms: &[u64], end_ms: u64) -> Vec<u64> {
+    let start = Instant::now();
+    let mut coalescer = Coalescer::default();
+    let mut events = events_ms.iter().copied().peekable();
+    let mut fired = Vec::new();
+    for tick in (0..=end_ms).step_by(100) {
+        while let Some(at) = events.next_if(|&at| at <= tick) {
+            coalescer.on_event(start + Duration::from_millis(at));
+        }
+        if coalescer.poll(start + Duration::from_millis(tick)) {
+            fired.push(tick);
+        }
+    }
+    fired
+}
+
+#[test]
+fn watch_coalescer_fires_a_single_event_after_two_quiet_seconds() {
+    assert_eq!(fire_times(&[0], 10_000), vec![2_000]);
+}
+
+#[test]
+fn watch_coalescer_fires_continuous_events_first_at_thirty_seconds() {
+    let events: Vec<u64> = (0..=40_000).step_by(500).collect();
+    assert_eq!(fire_times(&events, 40_000).first(), Some(&30_000));
+}
+
+#[test]
+fn watch_coalescer_limits_events_every_three_seconds_to_five_signals() {
+    let events: Vec<u64> = (0..=120_000).step_by(3_000).collect();
+    let fired = fire_times(&events, 125_000);
+    assert!(fired.len() <= 5, "fired {fired:?}");
+    assert!(fired.windows(2).all(|pair| pair[1] - pair[0] >= 30_000));
+}
+
+#[test]
+fn watch_coalescer_fires_a_later_burst_once_two_seconds_after_its_last_event() {
+    assert_eq!(
+        fire_times(&[0, 62_000, 62_500, 63_000], 80_000),
+        vec![2_000, 65_000]
+    );
+}
+
+#[test]
+fn watch_coalescer_stays_silent_without_events() {
+    assert!(fire_times(&[], 120_000).is_empty());
+}
+
+fn root() -> PathBuf {
+    PathBuf::from("/Library Root")
+}
+
+fn relevant(names: &[&str]) -> bool {
+    let paths: Vec<PathBuf> = names.iter().map(|name| root().join(name)).collect();
+    event_is_relevant(&paths, &[PathBuf::from("/App Data")])
+}
+
+#[test]
+fn watch_filter_keeps_sidecars_and_their_conflict_copies() {
+    for name in [
+        ".asset-tags.json",
+        ".asset-tags (1).json",
+        ".asset-tags-PC.json",
+        "Models/part.stl",
+    ] {
+        assert!(relevant(&[name]), "{name} should be relevant");
+    }
+}
+
+#[test]
+fn watch_filter_drops_temporary_sidecars_and_finder_files() {
+    assert!(!relevant(&[".asset-tags.tmp-x", ".DS_Store"]));
+    assert!(!relevant(&["Models/Thumbs.db", "Models/thumbs.DB"]));
+    assert!(!relevant(&[".settings-1234"]));
+}
+
+#[test]
+fn watch_filter_drops_paths_under_excluded_directories() {
+    let paths = [
+        PathBuf::from("/App Data/settings.json"),
+        PathBuf::from("/App Data/cache/x"),
+    ];
+    assert!(!event_is_relevant(&paths, &[PathBuf::from("/App Data")]));
+    // A sibling whose name only starts with the excluded name is not under it.
+    assert!(event_is_relevant(
+        &[PathBuf::from("/App Data 2/model.stl")],
+        &[PathBuf::from("/App Data")]
+    ));
+}
+
+#[test]
+fn watch_filter_drops_trash_and_index_folders() {
+    assert!(!relevant(&[
+        "X/$RECYCLE.BIN/a.stl",
+        "X/.Spotlight-V100/store.db"
+    ]));
+    assert!(!relevant(&[
+        "$Recycle.Bin/S-1-5/a.stl",
+        ".Trashes/501/a.stl"
+    ]));
+}
+
+#[test]
+fn watch_filter_treats_an_empty_list_and_mixed_batches_as_relevant() {
+    assert!(event_is_relevant(&[], &[]));
+    assert!(relevant(&[".DS_Store", "Models/part.stl"]));
+}
+
+#[test]
+fn watch_classifier_reports_non_local_and_local_volumes() {
+    let home = Path::new("/Users/me");
+    assert_eq!(
+        classify(Path::new("/Volumes/share/lib"), "smbfs", false, home),
+        VolumeKind::NonLocal
+    );
+    assert_eq!(
+        classify(Path::new("/Users/me/Models"), "apfs", true, home),
+        VolumeKind::Local
+    );
+}
+
+#[test]
+fn watch_classifier_matches_no_alert_root_prefixes_on_the_root_only() {
+    let home = Path::new("/Users/me");
+    let prefixes = ["Library/CloudStorage/Example-"];
+    let under = Path::new("/Users/me/Library/CloudStorage/Example-Account/Models");
+    let outside = Path::new("/Users/me/Library/CloudStorage/Other-Account/Models");
+    assert_eq!(
+        classify_with(under, "apfs", true, home, &prefixes, &[]),
+        VolumeKind::NoAlerts
+    );
+    assert_eq!(
+        classify_with(outside, "apfs", true, home, &prefixes, &[]),
+        VolumeKind::Local
+    );
+    // Outside the home folder, a relative prefix never matches.
+    assert_eq!(
+        classify_with(
+            Path::new("/Library/CloudStorage/Example-x"),
+            "apfs",
+            true,
+            home,
+            &prefixes,
+            &[]
+        ),
+        VolumeKind::Local
+    );
+}
+
+#[test]
+fn watch_classifier_treats_cloudmounter_volumes_as_no_alert() {
+    // S4 2026-11-28: CloudMounter's Windows drive raised no change events.
+    let home = Path::new(r"C:\Users\me");
+    for name in ["CloudMounter/googledrive", "CloudMounter/dropbox"] {
+        assert_eq!(
+            classify(Path::new(r"Z:\Models"), name, false, home),
+            VolumeKind::NoAlerts
+        );
+        assert_eq!(
+            classify(Path::new(r"Z:\Models"), name, true, home),
+            VolumeKind::NoAlerts
+        );
+    }
+    assert_eq!(
+        classify(Path::new(r"D:\Models"), "NTFS", true, home),
+        VolumeKind::Local
+    );
+    // S2 2026-11-28: every macOS cloud service raised events.
+    assert!(NO_ALERT_ROOT_PREFIXES.is_empty());
+}
+
+#[test]
+fn watch_reason_is_transient_only_for_watch_failures() {
+    for (reason, transient) in [
+        (DegradeReason::WatchUnavailable, true),
+        (DegradeReason::WatchError, true),
+        (DegradeReason::VolumeNonLocal, false),
+        (DegradeReason::VolumeNoAlerts, false),
+        (DegradeReason::WatcherDisabled, false),
+    ] {
+        assert_eq!(reason_is_transient(reason), transient, "{reason:?}");
+    }
+}
+
+#[test]
+fn watch_signal_serializes_to_the_golden_json() {
+    let changed = WatchSignal {
+        token: 7,
+        kind: SignalKind::Changed,
+    };
+    assert_eq!(
+        serde_json::to_string(&changed).unwrap(),
+        r#"{"token":7,"kind":"changed"}"#
+    );
+    for (reason, text) in [
+        (DegradeReason::WatchUnavailable, "watch-unavailable"),
+        (DegradeReason::WatchError, "watch-error"),
+        (DegradeReason::VolumeNonLocal, "volume-non-local"),
+        (DegradeReason::VolumeNoAlerts, "volume-no-alerts"),
+        (DegradeReason::WatcherDisabled, "watcher-disabled"),
+    ] {
+        let degraded = WatchSignal {
+            token: 8,
+            kind: SignalKind::Degraded { reason },
+        };
+        assert_eq!(
+            serde_json::to_string(&degraded).unwrap(),
+            format!(r#"{{"token":8,"kind":"degraded","reason":"{text}"}}"#)
+        );
+    }
+}
+
+#[test]
+fn watch_win32_root_strips_the_verbatim_prefix_for_drive_and_unc_roots() {
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    for (volume, plain) in [
+        (r"\\?\D:\", r"D:\"),
+        (r"\\?\UNC\server\share\", r"\\server\share\"),
+        (r"D:\", r"D:\"),
+        (r"\\?\Volume{0b1c}\", r"\\?\Volume{0b1c}\"),
+    ] {
+        assert_eq!(win32_root(&wide(volume)), wide(plain), "{volume}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn watch_volume_info_reads_the_temp_volume() {
+    let dir = tempfile::tempdir().unwrap();
+    let (name, local) = volume_info(dir.path()).unwrap();
+    assert!(!name.is_empty());
+    assert!(local, "{name} temp volume should be local");
+    assert_eq!(
+        classify(dir.path(), &name, local, Path::new("/nonexistent-home")),
+        VolumeKind::Local
+    );
+}
