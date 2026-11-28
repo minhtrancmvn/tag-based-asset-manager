@@ -341,7 +341,7 @@ Run `/adr-consultation` on the revised ADR, design and this plan. Product code i
 - **Files**: `$W/src-tauri/Cargo.toml`, `$W/src-tauri/Cargo.lock`, `$W/src-tauri/src/watch.rs`, `$W/src-tauri/src/watch_tests.rs`
 - **Operations**:
   - Add exactly the approved lines (audit, 2026-11-12):
-    - `notify = { version = "=8.2.2", default-features = false, features = ["macos_fsevent"] }` under `[dependencies]`;
+    - `notify = { version = "=9.0.0", default-features = false, features = ["macos_fsevent"] }` under `[dependencies]` (8.2.2 at first; 9.0.0 after the 2026-11-28 re-audit, which adds xxhash-rust and moves notify-types to 2.3.1);
     - `libc = "0.2"` under `[target.'cfg(target_os = "macos")'.dependencies]`, via `cargo add libc@0.2 --target 'cfg(target_os = "macos")'` (a bare `cargo add` bumps the lock).
 
     The `Cargo.lock` diff must add exactly 7 packages (notify, notify-types, objc2-core-services, inotify, inotify-sys, kqueue, kqueue-sys), with libc still at 0.2.190.
@@ -351,7 +351,7 @@ Run `/adr-consultation` on the revised ADR, design and this plan. Product code i
       - `Err(Timeout)`: nothing;
       - `Err(Disconnected)`: exit;
       - `Ok(Ok(event))`: if `event.need_rescan()` or it is relevant, call `on_event(now)`;
-      - `Ok(Err(_))`: send `Degraded{"watch-error"}` once and exit. notify 8.2.2 never sends this after `watch()` succeeds, so the branch is tested only through the injected event source.
+      - `Ok(Err(_))`: send `Degraded{"watch-error"}` once and exit. notify 9.0.0 delivers Windows read failures here; FSEvents never does. The branch is tested through the injected event source.
       - after each case: `if poll(now) { sink(Changed) }`.
     - `Drop` sets `stop`, drops the watcher and joins.
   - Tests prefixed `watch_`, with real file system timeouts of 10 s (20 s on Windows):
@@ -833,7 +833,7 @@ The round-7 reviewers recorded these as conditions on the tasks that own them, n
   - the partial-bulk test uses the native shape: `message` "Bulk tag edit partially applied…" with the stale text in `details`;
   - a 0-of-1 partial delete pins the singular text;
   - the hook exposes the degraded `reason` beside `liveStatus`.
-- **T11 (R7-M1, R7-K2):** when a "Library folder unavailable" `refreshProblem` clears, re-arm whatever the reason, at most once per 60 s. notify 8.2.2 never reports a dead watch. Add a test.
+- **T11 (R7-M1, R7-K2):** when a "Library folder unavailable" `refreshProblem` clears, re-arm whatever the reason, at most once per 60 s. notify does not report every dead watch (a Windows root delete or rename can go silent). Add a test.
 - **T12 and T13 (R7-K3, R7-K4, R7-M2, R7-U3):**
   - Inline tag drafts live in App, keyed by asset ID. `TagEditor` becomes controlled (`value`/`onChange`), so a row remount during a stale-recovery refresh keeps the typed text. Add `src/components/TagEditor.tsx` to T12's files.
   - After a programmatic draft clear, such as Enter adding the tag, push `setRefreshBlocked(getRefreshBlocked())`.
@@ -851,7 +851,7 @@ The round-7 reviewers recorded these as conditions on the tasks that own them, n
   - The README says outside changes wait while a tag is typed but not added, and that changes "usually appear within seconds, otherwise on return to the app or within 5 minutes". It never says "instantly".
   - Test-plan row 05 checks that changes appear right after Enter or after clearing the text.
 - **T18 (R7-U7, R7-K2):**
-  - The root-recreate row records whether a "Library folder unavailable" refresh happened before the root returned. If it didn't, live updates resume only after a hide/show or a library switch; that is the accepted 8.2.2 gap, not an R8 pass.
+  - The root-recreate row records whether a "Library folder unavailable" refresh happened before the root returned. If it didn't, live updates resume only after a hide/show or a library switch; that is the accepted watcher gap, not an R8 pass.
   - The overflow row records whether a single-file copy made later still appears within about 5 s.
 
 ## Success Criteria
@@ -996,7 +996,7 @@ The round-7 reviewers recorded these as conditions on the tasks that own them, n
 ## Not covered by this plan
 
 - Partial (subtree) rescans.
-- notify 9.0 (fixes the overflow, error-delivery and macOS rescan gaps). Re-audit and upgrade when 9.0 stable ships; it is not part of this plan.
+- notify 9.0: adopted 2026-11-28 by the user's decision after a re-audit (`adr/background-refresh/audit/notify-9.0-audit-2026-11-28.md`). Re-audit at 9.0.1 or 9.1.
 - iCloud `.Name.icloud` stubs on macOS 13 and older.
 - A setting to turn refresh off.
 - A session-only "Checked hh:mm" label (C20).

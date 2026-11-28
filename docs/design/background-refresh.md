@@ -32,7 +32,7 @@ Libraries often live in OneDrive, Dropbox, Google Drive or iCloud Drive, and the
     - a manual scan.
   - The column, theme and select menus don't block, because they don't act on rows.
   - An inline tag-input draft with text blocks. Stale-edit recovery runs inside the operation, so it isn't affected.
-  - "Healthy" only means the watcher is armed. notify 8.2.2 can lose events or stop silently (Windows overflow or deleted root; some macOS rescan signals), so the safety rescans never depend on it.
+  - "Healthy" only means the watcher is armed. notify 9.0.0 reports Windows overflows as rescan events and Windows read failures as errors, but a Windows root rename or delete-then-recreate can still stop the watch silently, and FSEvents has no error channel after start. So the safety rescans never depend on it.
   - A refresh already running when the app becomes blocked is cancelled without the main thread waiting, and its result is never applied.
   - The blocked check is read synchronously both when a refresh starts and when its result arrives.
   - Pending changes apply right after.
@@ -165,7 +165,7 @@ stale edit: failed op runs one refresh before releasing its lock, then "try agai
   - **Fallback:** one shared tag classifier used by all three guard families.
 - **Stale-message pin:** `fixtures/stale-messages.json` lists the seven native messages matching `rescan before (editing|deleting)` (excluding "Duplicate metadata UUID"). A Rust test extracts those literals from the sources and compares them with the fixture.
 - **Debug start counter:** the off-by-default Cargo feature `refresh-debug-counter` counts refresh starts (counts only). The default build excludes it.
-- **Dependencies:** `notify = { version = "=8.2.2", default-features = false, features = ["macos_fsevent"] }` under `[dependencies]`, and `libc = "0.2"` under `[target.'cfg(target_os = "macos")'.dependencies]` (add it with `cargo add libc@0.2`, because a bare `cargo add` bumps the lock). Audited and approved 2026-11-12.
+- **Dependencies:** `notify = { version = "=9.0.0", default-features = false, features = ["macos_fsevent"] }` under `[dependencies]`, and `libc = "0.2"` under `[target.'cfg(target_os = "macos")'.dependencies]` (add it with `cargo add libc@0.2`, because a bare `cargo add` bumps the lock). 8.2.2 was audited and approved 2026-11-12; the user chose to move to 9.0.0 after the 2026-11-28 re-audit (`adr/background-refresh/audit/notify-9.0-audit-2026-11-28.md`).
 - **Mac kill switch:** `TAG_ASSET_MANAGER_MAC_WATCHER=off` at build time (`option_env!`, plus `cargo:rerun-if-env-changed` in `build.rs`) makes `watch_library` return `healthy: false` with the non-transient reason `watcher-disabled` on macOS. Release workflows pass the repository variable `MAC_WATCHER`, which is unset by default (watcher on).
 
 ### Frontend (TypeScript)
@@ -215,7 +215,7 @@ stale edit: failed op runs one refresh before releasing its lock, then "try agai
 | S2 | Before T5, on this Mac | Zero-code FSEvents probe on a disposable `TAM-refresh-check` folder in each cloud folder. Do changes made on another device produce events? Do files stay dataless after a metadata read? | `NO_ALERT_ROOT_PREFIXES`; R5 evidence |
 | S3 | T3, right after T1 | `scan_tree` plus token cost on 1k/10k/50k local files; one 10k run in a cloud folder on macOS, and on Windows (the user runs the benchmark binary) | Stop threshold: 10k files over 2 s locally or 5 s in a cloud folder means stop and ask |
 | S4 | Before T5, on Windows | Zero-code PowerShell `FileSystemWatcher` probe per service, including Google Drive stream or mirror mode | `NO_ALERT_FS_NAMES` / prefixes |
-| S5 | T4, before T6 | `notify` and `libc` audit | Dependency approval |
+| S5 | T4, before T6 | `notify` and `libc` audit (2026-11-12); notify 9.0.0 re-audit (2026-11-28) | Dependency approval |
 
 ## Domain Agents
 
@@ -235,7 +235,7 @@ stale edit: failed op runs one refresh before releasing its lock, then "try agai
 ## Trade-offs Accepted
 
 - **Scan cost:** a full rescan per burst. One self-induced commit after each edit. One extra scan when a settings write or manual action overlaps a refresh.
-- **Dependencies:** `notify =8.2.2` and direct `libc`. Known 8.2.2 gaps: silent Windows overflow and watch loss; incomplete macOS rescan signals; a rare macOS abort, covered by the kill switch. Re-audit at 9.0 stable.
+- **Dependencies:** `notify =9.0.0` and direct `libc`. 9.0.0 closes 8.2.2's silent Windows overflow and error gaps and removes its known macOS panic sites (the kill switch stays as a precaution). Remaining gaps: a Windows root rename or delete-then-recreate can stop the watch silently, and FSEvents has no error channel after start. Re-audit at notify 9.0.1 or 9.1.
 - **Windows locks:** while the window is visible, the folders above the library are locked, and a USB library can't be ejected.
 - **Stale rows while blocked:** rows can be out of date while the app is blocked.
 - **A cancel that races a refresh's registration** may let one refresh commit. A rename preview started in that instant then reports its existing "out of date" outcome.

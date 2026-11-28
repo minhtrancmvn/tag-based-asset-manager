@@ -35,8 +35,8 @@ Design: `docs/design/background-refresh.md`. Plan: `docs/design/background-refre
      - after every successful watch arm;
      - every 5 min while healthy, or 60 s while degraded.
    - "Degraded" means any of: arming failed; the volume is not local; the root matches a no-alert entry recorded by the S2/S4 probes; or the Mac watcher is switched off at build time. Those entries are matched against the approved root path, never against event paths.
-   - "Healthy" only means armed. notify 8.2.2 reports no errors after arming. On Windows, a buffer overflow or a deleted root silently ends the watch, and macOS drops some rescan signals. So the safety rescans run on their own schedule whatever the watcher reports, and neither the UI nor the docs claim that overflows or watcher failures are detected (dependency audit, 2026-11-12).
-   - Mac kill switch (user decision, 2026-11-12): notify 8.2.2 panics, and with `panic = "abort"` the app quits, on an FSEvents flag it doesn't know or a non-UTF-8 path. A build-time variable turns the macOS watcher off for a release, and refresh then runs on focus and timers only. Re-audit when notify 9.0 stable ships.
+   - "Healthy" only means armed. notify 9.0.0 reports Windows overflows as rescan events and Windows read failures as errors, but a Windows root rename or delete-then-recreate can still end the watch silently, and FSEvents has no error channel after start. So the safety rescans run on their own schedule whatever the watcher reports, and neither the UI nor the docs claim that overflows or watcher failures are always detected (dependency audits, 2026-11-12 and 2026-11-28).
+   - Mac kill switch (user decision, 2026-11-12): notify 8.2.2 panicked, and with `panic = "abort"` the app quits, on an FSEvents flag it didn't know or a non-UTF-8 path. 9.0.0 removed those panic sites (audit, 2026-11-28); the switch stays as a precaution. A build-time variable turns the macOS watcher off for a release, and refresh then runs on focus and timers only.
    - `Degraded` is sent once per change out of healthy. Only transient reasons are re-armed (at most once per 60 s), and errors back off to 60 s.
    - The watcher is armed only while the window is visible, because a Windows directory watch blocks renaming the folders above the watched one.
    - Rejected: timer-only polling, partial subtree rescans, and staged delivery.
@@ -94,7 +94,7 @@ Design: `docs/design/background-refresh.md`. Plan: `docs/design/background-refre
 
 ## Consequences
 
-- **Dependencies:** `notify =8.2.2` (`default-features = false`, `macos_fsevent`) and `libc 0.2` (macOS only, stays at 0.2.190). Audited 2026-11-12 (`adr/background-refresh/audit/`) and approved by the user. Together they add 7 lockfile packages, 3 of which compile for the shipped targets. Re-audit at notify 9.0 stable.
+- **Dependencies:** `notify =9.0.0` (`default-features = false`, `macos_fsevent`) and `libc 0.2` (macOS only, stays at 0.2.190). 8.2.2 was audited 2026-11-12 and approved by the user; the user chose 9.0.0 after the 2026-11-28 re-audit (`adr/background-refresh/audit/`). Against the main branch they add 8 lockfile packages (the 7 audited for 8.2.2 plus xxhash-rust), with notify-types at 2.3.1. Re-audit at notify 9.0.1 or 9.1.
 - **Cost:**
   - Full rescans cost O(library) per change burst.
   - Each metadata edit causes one self-induced refresh that commits and re-renders once, because the app's own sidecar write is an alert and partial results clear the frontend token. Accepted for v1.
