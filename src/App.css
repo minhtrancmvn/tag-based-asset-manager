@@ -259,6 +259,8 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .summary-strip small { color: var(--muted); font-size: var(--fs-body); }
 .summary-strip strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .summary-strip strong span { color: var(--muted); font-weight: 400; }
+.refresh-status { color: var(--muted); font-size: var(--fs-body); }
+.refresh-status:empty { display: none; }
 
 .preview-banner {
   display: flex; align-items: flex-start; flex: 0 0 auto; margin-top: 16px; padding: 12px 14px; gap: 10px;
