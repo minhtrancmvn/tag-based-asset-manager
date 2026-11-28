@@ -8,7 +8,7 @@ import { useLibrary } from "./useLibrary";
 import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
 import type { AppTheme, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
-import type { Asset, BulkTagResult, TrashResult } from "./types";
+import type { Asset, BulkTagResult, TrashResult, WatchSignal } from "./types";
 
 const registered: LibraryState = {
   libraries: [{ id: "root1", name: "Library", rootPath: "/selected/library", assetCount: 0, lastScanAt: null }],
@@ -1720,7 +1720,8 @@ type Hook = ReturnType<typeof useLibrary>;
 
 async function setupRefresh(overrides: Partial<LibraryClient> = {}) {
   const ticks = manualClock();
-  const api = client(overrides);
+  // The watch arm stays pending, so arming (which dirties the scheduler) never adds a refresh here.
+  const api = client({ watchLibrary: vi.fn(() => new Promise<WatchArm>(() => {})), ...overrides });
   const renders: Hook[] = [];
   const hook = renderHook(() => { const value = useLibrary(api, ticks.clock); renders.push(value); return value; });
   await waitFor(() => expect(hook.result.current.loading).toBe(false));
@@ -1786,7 +1787,7 @@ describe("background refresh", () => {
 
     it("sends the rename preview's token, so an unchanged disk stays unchanged", async () => {
       const ticks = manualClock();
-      const api = client({ load: vi.fn().mockResolvedValue(renameState), previewTagRename: readyPreview(), applyTagRename: vi.fn(async () => applyResult()) });
+      const api = client({ load: vi.fn().mockResolvedValue(renameState), previewTagRename: readyPreview(), applyTagRename: vi.fn(async () => applyResult()), watchLibrary: vi.fn(() => new Promise<WatchArm>(() => {})) });
       const { result } = renderHook(() => useLibrary(api, ticks.clock));
       await waitFor(() => expect(result.current.assets).toHaveLength(1));
       expect((await previewNow(result)).status).toBe("ready");
@@ -2087,7 +2088,7 @@ describe("background refresh", () => {
     it("leaves a rename apply error unmapped", async () => {
       const message = "Metadata changed since scan; rescan before editing";
       const ticks = manualClock();
-      const api = client({ load: vi.fn().mockResolvedValue(renameState), previewTagRename: readyPreview(), applyTagRename: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+      const api = client({ load: vi.fn().mockResolvedValue(renameState), previewTagRename: readyPreview(), applyTagRename: vi.fn().mockRejectedValue({ message, path: null, details: null }), watchLibrary: vi.fn(() => new Promise<WatchArm>(() => {})) });
       const { result } = renderHook(() => useLibrary(api, ticks.clock));
       await waitFor(() => expect(result.current.assets).toHaveLength(1));
       expect((await previewNow(result)).status).toBe("ready");
@@ -2130,3 +2131,106 @@ describe("background refresh", () => {
 });
 
 const DEGRADED_TEST_MS = 60_000;
+
+// Background refresh watch lifecycle (T11).
+
+function watchHarness(arms: WatchArm[]) {
+  const signals: ((signal: WatchSignal) => void)[] = [];
+  let next = 0;
+  const watchLibrary = vi.fn<LibraryClient["watchLibrary"]>(async (_libraryId, onSignal) => {
+    signals.push(onSignal);
+    const arm = arms[Math.min(next, arms.length - 1)]!;
+    next += 1;
+    return arm;
+  });
+  return { watchLibrary, signals };
+}
+
+async function setupWatch(overrides: Partial<LibraryClient>) {
+  const ticks = manualClock();
+  const api = client(overrides);
+  const hook = renderHook(() => useLibrary(api, ticks.clock));
+  await waitFor(() => expect(hook.result.current.loading).toBe(false));
+  await waitFor(() => expect(api.watchLibrary).toHaveBeenCalled());
+  await act(async () => {});
+  return { api, ticks, ...hook };
+}
+
+describe("background refresh watch lifecycle", () => {
+  it("unwatches when hidden and re-watches when visible", async () => {
+    const { watchLibrary } = watchHarness([{ token: 1, healthy: true, reason: null }, { token: 2, healthy: true, reason: null }]);
+    const { api, result } = await setupWatch({ watchLibrary });
+    act(() => result.current.setRefreshVisible(false));
+    expect(api.unwatchLibrary).toHaveBeenCalledWith(1);
+    act(() => result.current.setRefreshVisible(true));
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+    expect(watchLibrary.mock.calls[1]![0]).toBe("root1");
+  });
+
+  it("unwatches an arm that resolves after its effect was cleaned up", async () => {
+    const late = deferred<WatchArm>();
+    const watchLibrary = vi.fn<LibraryClient["watchLibrary"]>()
+      .mockImplementationOnce(() => late.promise)
+      .mockResolvedValue({ token: 9, healthy: true, reason: null });
+    const { api, result } = await setupWatch({ watchLibrary });
+    act(() => result.current.setRefreshVisible(false));
+    await act(async () => late.resolve({ token: 5, healthy: true, reason: null }));
+    expect(api.unwatchLibrary).toHaveBeenCalledWith(5);
+  });
+
+  it("ignores a signal with another arm's token", async () => {
+    const { watchLibrary, signals } = watchHarness([{ token: 7, healthy: true, reason: null }]);
+    const { api, ticks } = await setupWatch({ watchLibrary });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { ticks.advance(MIN_GAP_MS); signals[0]!({ token: 3, kind: "changed" }); ticks.advance(MIN_GAP_MS); });
+    expect(api.refresh).toHaveBeenCalledTimes(1);
+    await act(async () => { signals[0]!({ token: 7, kind: "changed" }); });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(2));
+  });
+
+  it("unwatches the token on a library switch and watches the new library", async () => {
+    const other: LibraryState = { libraries: [...registered.libraries, { id: "root2", name: "Other", rootPath: "/other", assetCount: 0, lastScanAt: null }], activeLibraryId: "root2" };
+    const { watchLibrary } = watchHarness([{ token: 4, healthy: true, reason: null }, { token: 5, healthy: true, reason: null }]);
+    const { api, result } = await setupWatch({ watchLibrary, activate: vi.fn().mockResolvedValue(other) });
+    await act(async () => { await result.current.activateLibrary("root2"); });
+    expect(api.unwatchLibrary).toHaveBeenCalledWith(4);
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+    expect(watchLibrary.mock.calls[1]![0]).toBe("root2");
+  });
+
+  it("does not re-arm for a non-local volume but does for a transient reason", async () => {
+    const nonLocal = watchHarness([{ token: 1, healthy: false, reason: "volume-non-local" }]);
+    const first = await setupWatch({ watchLibrary: nonLocal.watchLibrary });
+    await waitFor(() => expect(first.api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(first.result.current.liveReason).toBe("volume-non-local");
+    expect(nonLocal.watchLibrary).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    const transient = watchHarness([{ token: 1, healthy: false, reason: "watch-unavailable" }, { token: 2, healthy: true, reason: null }]);
+    await setupWatch({ watchLibrary: transient.watchLibrary });
+    await waitFor(() => expect(transient.watchLibrary).toHaveBeenCalledTimes(2));
+  });
+
+  it("re-arms once when a folder-unavailable notice clears, even for a healthy watch", async () => {
+    const refresh = vi.fn<LibraryClient["refresh"]>()
+      .mockResolvedValueOnce({ status: "unchanged", committed: false, result: null })
+      .mockRejectedValueOnce({ message: "Could not scan library", path: null, details: null })
+      .mockResolvedValue({ status: "unchanged", committed: false, result: null });
+    const { watchLibrary, signals } = watchHarness([{ token: 1, healthy: true, reason: null }, { token: 2, healthy: true, reason: null }, { token: 3, healthy: true, reason: null }]);
+    const { api, ticks, result } = await setupWatch({ watchLibrary, refresh });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { ticks.advance(MIN_GAP_MS); signals[0]!({ token: 1, kind: "changed" }); });
+    await waitFor(() => expect(result.current.refreshProblem).toBe("Library folder unavailable, showing last scan"));
+    expect(watchLibrary).toHaveBeenCalledTimes(1);
+    // The failure backs off a minute; the next refresh succeeds and clears the notice.
+    await act(async () => { ticks.advance(DEGRADED_TEST_MS); });
+    await waitFor(() => expect(result.current.refreshProblem).toBeNull());
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+    // The new arm's own refresh succeeds without a notice to clear, so there is no further re-arm.
+    await act(async () => { ticks.advance(MIN_GAP_MS); });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(4));
+    await act(async () => {});
+    expect(watchLibrary).toHaveBeenCalledTimes(2);
+  });
+});

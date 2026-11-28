@@ -11,7 +11,7 @@ import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRe
 import type {
   AppError, AppTheme, Asset, AssetAction, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
   RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UsageConsentResult, ValidationReport,
-  WatchDegradeReason,
+  WatchDegradeReason, WatchSignal,
 } from "./types";
 
 const emptyState: LibraryState = { libraries: [], activeLibraryId: null };
@@ -40,6 +40,8 @@ const CHANGED_SOME = "Some items changed outside the app. The list is updated; t
 const NOTES_ALSO_CHANGED = "Notes for this item also changed outside the app. Your text is kept; Save will replace them.";
 const FOLDER_UNAVAILABLE = "Library folder unavailable, showing last scan";
 const CHECK_FAILED = "Couldn't check for changes, showing last scan";
+/** Shortest gap between re-arms after a folder-unavailable notice clears. */
+const FOLDER_REARM_MS = 60_000;
 
 /** Exhaustive on purpose: a new AssetAction must be mapped here, or type checking fails. */
 function actionUsageEvent(action: AssetAction): UsageEvent {
@@ -199,6 +201,9 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const [liveStatus, setLiveStatus] = useState<RefreshStatus>("live");
   const [liveReason, setLiveReason] = useState<WatchDegradeReason | null>(null);
   const [paused, setPausedState] = useState(false);
+  const [refreshVisible, setRefreshVisibleState] = useState(true);
+  /** Bumped to tear down and re-arm the library watch. */
+  const [armRequest, setArmRequest] = useState(0);
   const scanBusy = useRef(false);
   const activeScan = useRef<{ libraryId: string; scanId: string; cancelled: boolean } | null>(null);
   const mounted = useRef(false);
@@ -226,6 +231,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const rowCount = useRef(0);
   const scheduler = useRef<RefreshScheduler | null>(null);
   const refreshQuietlyRef = useRef<() => Promise<void>>(async () => {});
+  /** Why the current watch is degraded (null when healthy), for re-arm decisions. */
+  const degradedReason = useRef<WatchDegradeReason | null>(null);
+  const refreshProblemRef = useRef<string | null>(null);
+  const lastFolderRearm = useRef<number | null>(null);
 
   const beginOperation = () => {
     operation.current = true;
@@ -240,6 +249,26 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     pausedRef.current = value;
     scheduler.current?.setPaused(value);
     setPausedState(value);
+  };
+  const showRefreshProblem = (value: string | null) => {
+    refreshProblemRef.current = value;
+    setRefreshProblem(value);
+  };
+  /** After a refresh that completed a check: clears the notice and re-arms the watch when that may help. */
+  const afterRefreshSuccess = () => {
+    const hadFolderProblem = refreshProblemRef.current === FOLDER_UNAVAILABLE;
+    showRefreshProblem(null);
+    if (hadFolderProblem) {
+      // notify can't report every dead watch (a Windows root delete or rename can go silent), so re-arm whatever the reason.
+      const now = clock.now();
+      if (lastFolderRearm.current === null || now - lastFolderRearm.current >= FOLDER_REARM_MS) {
+        lastFolderRearm.current = now;
+        setArmRequest((count) => count + 1);
+      }
+      return;
+    }
+    const reason = degradedReason.current;
+    if (reason && scheduler.current?.rearmDue(reason)) setArmRequest((count) => count + 1);
   };
   const cancelActiveRefresh = () => {
     const running = activeRefresh.current;
@@ -317,12 +346,12 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
           outcome = "stale";
         }
       }
-      if (reply.status === "changed" || reply.status === "unchanged") setRefreshProblem(null);
+      if (reply.status === "changed" || reply.status === "unchanged") afterRefreshSuccess();
     } catch (failure) {
       outcome = "error";
       const libraryId = request?.libraryId;
       if (mounted.current && libraryId && stateRef.current.activeLibraryId === libraryId && rowCount.current > 0) {
-        setRefreshProblem(toAppError(failure).message === "Could not scan library" ? FOLDER_UNAVAILABLE : CHECK_FAILED);
+        showRefreshProblem(toAppError(failure).message === "Could not scan library" ? FOLDER_UNAVAILABLE : CHECK_FAILED);
       }
     } finally {
       if (request && activeRefresh.current === request) activeRefresh.current = null;
@@ -365,7 +394,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId && activeScan.current === request;
     cancelActiveRefresh();
     operationEpoch.current += 1;
-    setRefreshProblem(null);
+    showRefreshProblem(null);
     scanError.current = null;
     const seqAtStart = scheduler.current?.manualScanStarted() ?? 0;
     setAssets([]);
@@ -454,7 +483,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     operationEpoch.current += 1;
     cancelActiveRefresh();
     appliedToken.current = null;
-    setRefreshProblem(null);
+    showRefreshProblem(null);
     stateRef.current = next;
     setState(next);
     setValidation(null);
@@ -496,6 +525,47 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       }
     };
   }, [client, applyState]);
+
+  // Watches the active library while the window is visible. Signals from any other arm are ignored.
+  const activeLibraryId = state.activeLibraryId;
+  useEffect(() => {
+    if (!client.isDesktop || !activeLibraryId || !refreshVisible) return;
+    let disposed = false;
+    let token: number | null = null;
+    const onSignal = (signal: WatchSignal) => {
+      if (disposed || signal.token !== token) return;
+      if (signal.kind === "degraded") {
+        degradedReason.current = signal.reason;
+        setLiveReason(signal.reason);
+      }
+      scheduler.current?.signal(signal);
+    };
+    client.watchLibrary(activeLibraryId, onSignal).then((arm) => {
+      if (disposed) {
+        // Resolved after cleanup or a newer arm: release it at once.
+        void client.unwatchLibrary(arm.token).catch(() => {});
+        return;
+      }
+      token = arm.token;
+      degradedReason.current = arm.healthy ? null : arm.reason;
+      scheduler.current?.armed(arm.healthy);
+      if (arm.healthy) {
+        setLiveReason(null);
+      } else if (arm.reason) {
+        setLiveReason(arm.reason);
+        scheduler.current?.signal({ kind: "degraded", reason: arm.reason });
+      }
+    }, () => {
+      if (disposed) return;
+      degradedReason.current = "watch-unavailable";
+      setLiveReason("watch-unavailable");
+      scheduler.current?.armed(false);
+    });
+    return () => {
+      disposed = true;
+      if (token !== null) void client.unwatchLibrary(token).catch(() => {});
+    };
+  }, [client, activeLibraryId, refreshVisible, armRequest]);
 
   const mutateRegistration = useCallback(async (action: () => Promise<LibraryState | null>) => {
     if (!client.isDesktop || operation.current) return;
@@ -964,7 +1034,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     else scheduler.current?.unblocked();
   }, [client]);
   const setGetRefreshBlocked = useCallback((check: () => boolean) => { getRefreshBlocked.current = check; }, []);
-  const setRefreshVisible = useCallback((visible: boolean) => { scheduler.current?.visible(visible); }, []);
+  const setRefreshVisible = useCallback((visible: boolean) => {
+    scheduler.current?.visible(visible);
+    setRefreshVisibleState(visible);
+  }, []);
   const notifyRefreshFocus = useCallback(() => { scheduler.current?.focus(); }, []);
   /** Cancels a running background refresh and resolves once it has finished (used before installing an update). */
   const cancelBackgroundRefresh = useCallback(async (): Promise<void> => {
