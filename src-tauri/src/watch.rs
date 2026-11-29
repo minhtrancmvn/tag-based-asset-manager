@@ -30,16 +30,21 @@ type CommandResult<T> = Result<T, AppError>;
 const QUIET: Duration = Duration::from_secs(2);
 /// Longest a pending change waits during a continuous stream of events.
 const MAX_WAIT: Duration = Duration::from_secs(30);
-/// Shortest gap between two signals.
+/// Shortest gap between two signals during sustained activity.
 const MIN_GAP: Duration = Duration::from_secs(30);
+/// Shortest gap after a lone signal, so an edit's own sidecar write doesn't hold back the next outside change.
+const SHORT_GAP: Duration = Duration::from_secs(5);
+/// A signal sent within this long of the previous one (or forced by `MAX_WAIT`) means activity is sustained.
+const SUSTAINED_WINDOW: Duration = Duration::from_secs(60);
 
-/// Turns a stream of file system events into at most one signal per
-/// `MIN_GAP`, sent `QUIET` after the last event or `MAX_WAIT` after the first.
+/// Turns a stream of file system events into signals sent `QUIET` after the last event or `MAX_WAIT` after the
+/// first. During sustained activity signals are at least `MIN_GAP` apart; after a lone signal, `SHORT_GAP`.
 #[derive(Debug, Default)]
 pub(crate) struct Coalescer {
     last_event: Option<Instant>,
     pending_since: Option<Instant>,
     last_sent: Option<Instant>,
+    sustained: bool,
 }
 
 impl Coalescer {
@@ -53,14 +58,19 @@ impl Coalescer {
         let Some(pending_since) = self.pending_since else {
             return false;
         };
+        let gap = if self.sustained { MIN_GAP } else { SHORT_GAP };
         let gap_ok = self
             .last_sent
-            .is_none_or(|sent| now.saturating_duration_since(sent) >= MIN_GAP);
+            .is_none_or(|sent| now.saturating_duration_since(sent) >= gap);
         let quiet = self
             .last_event
             .is_some_and(|last| now.saturating_duration_since(last) >= QUIET);
         let waited = now.saturating_duration_since(pending_since) >= MAX_WAIT;
         if gap_ok && (quiet || waited) {
+            self.sustained = waited
+                || self
+                    .last_sent
+                    .is_some_and(|sent| now.saturating_duration_since(sent) < SUSTAINED_WINDOW);
             self.pending_since = None;
             self.last_sent = Some(now);
             return true;

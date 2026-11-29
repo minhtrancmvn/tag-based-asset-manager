@@ -36,7 +36,13 @@ fn watch_coalescer_limits_events_every_three_seconds_to_five_signals() {
     let events: Vec<u64> = (0..=120_000).step_by(3_000).collect();
     let fired = fire_times(&events, 125_000);
     assert!(fired.len() <= 5, "fired {fired:?}");
-    assert!(fired.windows(2).all(|pair| pair[1] - pair[0] >= 30_000));
+    // After the lone first signal the gap is short; once activity is sustained it is 30 s.
+    assert!(
+        fired[1..]
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] >= 30_000),
+        "fired {fired:?}"
+    );
 }
 
 #[test]
@@ -45,6 +51,13 @@ fn watch_coalescer_fires_a_later_burst_once_two_seconds_after_its_last_event() {
         fire_times(&[0, 62_000, 62_500, 63_000], 80_000),
         vec![2_000, 65_000]
     );
+}
+
+#[test]
+fn watch_coalescer_uses_a_short_gap_after_a_lone_signal() {
+    // T16 (readiness I3): an edit's own sidecar signal must not hold back the next outside change for 30 s.
+    assert_eq!(fire_times(&[0, 10_000], 20_000), vec![2_000, 12_000]);
+    assert_eq!(fire_times(&[0, 4_000], 20_000), vec![2_000, 7_000]);
 }
 
 #[test]

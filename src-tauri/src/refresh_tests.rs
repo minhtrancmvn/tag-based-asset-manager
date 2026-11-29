@@ -686,3 +686,68 @@ fn watch_switching_libraries_disarms_and_a_failed_remove_does_not() {
     remove_library_watched(&state, &watches, LIB).unwrap();
     assert_eq!(installed(&watches), None);
 }
+
+// T16 review fixes.
+
+#[test]
+fn refresh_library_commits_when_the_snapshot_rows_were_patched_in_place() {
+    // An in-place edit (notes, Trash, rename apply) patches the snapshot rows but not its token; a later
+    // refresh whose disk matches the old token must still re-record the snapshot.
+    let (_dir, root, state) = library();
+    let first = published(&root, &state);
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let snapshot = inner.scan_snapshots.get_mut(LIB).unwrap();
+        let row = snapshot
+            .assets
+            .values_mut()
+            .find(|asset| asset.relative_path == "model.stl")
+            .unwrap();
+        row.tags = vec!["patched-in-place".into()];
+    }
+    let outcome = refresh(&state, "refresh-1", Some(&first.catalog_token)).unwrap();
+    assert_eq!(outcome.status, "unchanged");
+    assert!(outcome.committed, "patched snapshot rows force a commit");
+    let inner = state.inner.lock().unwrap();
+    let snapshot = &inner.scan_snapshots[LIB];
+    assert!(snapshot.assets.values().all(|asset| asset.tags.is_empty()));
+    assert_eq!(snapshot.token, first.catalog_token);
+}
+
+#[test]
+fn refresh_library_cancel_still_reaches_a_removed_librarys_refresh() {
+    let (_dir, root, state) = library();
+    let first = published(&root, &state);
+    let watches = WatchState::default();
+    let cancelled = std::cell::Cell::new(None);
+    let outcome = refresh_blocking(
+        &state,
+        LIB,
+        "refresh-removed",
+        Some(&first.catalog_token),
+        || {
+            remove_library_watched(&state, &watches, LIB).unwrap();
+            cancelled.set(Some(cancel_scan_domain(&state, LIB, "refresh-removed")));
+        },
+        || {},
+    )
+    .unwrap();
+    assert_eq!(cancelled.take().unwrap(), Ok(true));
+    assert_eq!(outcome.status, "cancelled");
+    assert_clean(&state);
+    assert_eq!(
+        cancel_scan_domain(&state, LIB, "never-registered")
+            .unwrap_err()
+            .message,
+        "Unknown library ID"
+    );
+}
+
+#[test]
+fn refresh_library_folder_unavailable_message_is_pinned() {
+    // The frontend maps this exact message to "Library folder unavailable" and re-arms the watch on recovery.
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../fixtures/refresh-messages.json")).unwrap();
+    let error = AppError::scan(Path::new("/missing"), "Library root unavailable");
+    assert_eq!(fixture["folderUnavailable"], error.message.as_str());
+}

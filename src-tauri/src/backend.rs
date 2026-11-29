@@ -1854,10 +1854,11 @@ pub(crate) fn cancel_scan_domain(
         .libraries
         .iter()
         .any(|library| library.id == library_id);
-    if !approved {
+    let key = (library_id.to_owned(), scan_id.to_owned());
+    // A refresh or scan of a library removed meanwhile is still registered and must stay cancellable.
+    if !approved && !inner.scan_cancellations.contains_key(&key) {
         return Err(AppError::from("Unknown library ID"));
     }
-    let key = (library_id.to_owned(), scan_id.to_owned());
     let Some(cancellation) = inner.scan_cancellations.get(&key) else {
         return Ok(false);
     };
@@ -1992,10 +1993,20 @@ pub(crate) fn refresh_blocking(
     if !same_root || inner.rename.current_generation() != generation {
         return Ok(RefreshOutcome::bare("stale"));
     }
+    // In-place edits (notes, Trash, rename apply) patch the snapshot rows but keep its token, so the rows
+    // must match too before the snapshot counts as current.
     let snapshot_current = inner
         .scan_snapshots
         .get(library_id)
-        .is_some_and(|snapshot| snapshot.root == root && snapshot.token == result.catalog_token);
+        .is_some_and(|snapshot| {
+            snapshot.root == root
+                && snapshot.token == result.catalog_token
+                && snapshot.assets.len() == result.assets.len()
+                && result
+                    .assets
+                    .iter()
+                    .all(|asset| snapshot.assets.get(&asset.id) == Some(asset))
+        });
     let committed = !snapshot_current;
     if committed && !commit_scan(&mut inner, library_id, &root, &result)? {
         return Ok(RefreshOutcome::bare("stale"));
