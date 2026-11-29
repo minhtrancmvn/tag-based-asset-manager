@@ -189,6 +189,8 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     signal(signal): void {
       if (disposed) return;
       if (signal.kind === "changed") {
+        // Something changed (for example a missing folder came back), so retry now rather than after the error backoff.
+        backoffUntil = 0;
         markDirty();
       } else if (mode !== "degraded") {
         setMode("degraded");
@@ -205,7 +207,7 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     },
     visible(visible): void {
       if (disposed) return;
-      if (visible && !isVisible) markDirty();
+      // Becoming visible re-arms the watch, and `armed` (or a failed arm) marks the refresh due: one start per return (C67).
       isVisible = visible;
       evaluate();
     },

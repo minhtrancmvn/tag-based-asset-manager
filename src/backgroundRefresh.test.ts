@@ -98,15 +98,39 @@ describe("background refresh scheduler", () => {
     expect(start).toHaveBeenCalledTimes(1);
   });
 
-  it("dirties on becoming visible even inside the focus throttle", () => {
+  it("leaves the refresh on becoming visible to the re-arm that follows, so a return starts once (C67)", () => {
     const { scheduler, start } = setup();
     scheduler.signal(changed);
     scheduler.finished("unchanged");
     vi.advanceTimersByTime(MIN_GAP_MS + 1_000);
-    scheduler.focus();
-    expect(start).toHaveBeenCalledTimes(1);
     scheduler.visible(false);
     scheduler.visible(true);
+    expect(start).toHaveBeenCalledTimes(1);
+    scheduler.armed(true);
+    expect(start).toHaveBeenCalledTimes(2);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(MIN_GAP_MS * 2);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("ends the error backoff on a change signal", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("error");
+    vi.advanceTimersByTime(10_000);
+    scheduler.signal(changed);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the error backoff for focus and degraded signals", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("error");
+    vi.advanceTimersByTime(FOCUS_THROTTLE_MS + 10_000);
+    scheduler.focus();
+    scheduler.signal(degraded);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(DEGRADED_MS - FOCUS_THROTTLE_MS - 10_000);
     expect(start).toHaveBeenCalledTimes(2);
   });
 

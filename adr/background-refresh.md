@@ -31,8 +31,7 @@ Design: `docs/design/background-refresh.md`. Plan: `docs/design/background-refre
    - A `notify` recursive watcher on the approved root of the active library feeds our coalescer. It sends a pathless `Changed` 2 s after activity settles, or 30 s after the activity began if it never settles, whichever comes first. The first four signals of an activity are at least 5 s apart; after that, or after a signal forced by the 30 s cap, at most one per 30 s until a minute passes without a signal (revised in T16 and T17).
    - The frontend also refreshes:
      - on focus (throttled to once per 30 s);
-     - on becoming visible again after being hidden;
-     - after every successful watch arm;
+     - after every watch arm, including the re-arm on becoming visible again after being hidden, so a return starts one refresh (C67, T17);
      - every 5 min while healthy, or 60 s while degraded.
    - "Degraded" means any of: arming failed; the volume is not local; the root matches a no-alert entry recorded by the S2/S4 probes; or the Mac watcher is switched off at build time. Those entries are matched against the approved root path, never against event paths.
    - "Healthy" only means armed. notify 9.0.0 reports Windows overflows as rescan events and Windows read failures as errors, but a Windows root rename or delete-then-recreate can still end the watch silently, and FSEvents has no error channel after start. So the safety rescans run on their own schedule whatever the watcher reports, and neither the UI nor the docs claim that overflows or watcher failures are always detected (dependency audits, 2026-11-12 and 2026-11-28).

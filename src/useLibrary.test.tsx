@@ -3,7 +3,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { MIN_GAP_MS } from "./backgroundRefresh";
+import { FOCUS_THROTTLE_MS, MIN_GAP_MS } from "./backgroundRefresh";
 import { useLibrary } from "./useLibrary";
 import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
@@ -1729,12 +1729,11 @@ async function setupRefresh(overrides: Partial<LibraryClient> = {}) {
   return { api, ticks, renders, ...hook };
 }
 
-/** Dirties the scheduler (hidden, then visible) after the minimum gap, so a refresh starts. */
+/** Dirties the scheduler with a window focus past the focus throttle, so a refresh starts. */
 async function startRefresh(result: { current: Hook }, ticks: ReturnType<typeof manualClock>) {
   await act(async () => {
-    ticks.advance(MIN_GAP_MS);
-    result.current.setRefreshVisible(false);
-    result.current.setRefreshVisible(true);
+    ticks.advance(FOCUS_THROTTLE_MS);
+    result.current.notifyRefreshFocus();
   });
 }
 
@@ -2165,6 +2164,19 @@ describe("background refresh watch lifecycle", () => {
     act(() => result.current.setRefreshVisible(true));
     await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
     expect(watchLibrary.mock.calls[1]![0]).toBe("root1");
+  });
+
+  it("starts one refresh per return to the window (C67)", async () => {
+    const { watchLibrary } = watchHarness([{ token: 1, healthy: true, reason: null }, { token: 2, healthy: true, reason: null }]);
+    const { api, ticks, result } = await setupWatch({ watchLibrary });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { ticks.advance(DEGRADED_TEST_MS); result.current.setRefreshVisible(false); });
+    await act(async () => { result.current.setRefreshVisible(true); });
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(2));
+    await act(async () => { ticks.advance(MIN_GAP_MS * 2); });
+    await act(async () => {});
+    expect(api.refresh).toHaveBeenCalledTimes(2);
   });
 
   it("unwatches an arm that resolves after its effect was cleaned up", async () => {

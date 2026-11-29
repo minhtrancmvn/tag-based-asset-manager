@@ -50,7 +50,8 @@ Libraries often live in OneDrive, Dropbox, Google Drive or iCloud Drive, and the
   - After those four, or after a refresh forced by the 30 s cap, at most one refresh per 30 s, however activity is spaced, until a minute passes without a refresh.
 - [ ] **R7: Safety net.** A refresh runs:
   - on window focus, at most once per 30 s, healthy or degraded;
-  - on becoming visible after being hidden, and after every successful watch arm, unthrottled;
+  - after every watch arm (or failed arm), unthrottled. Becoming visible after being hidden re-arms the watch, so a return to the window starts exactly one refresh (C67, measured in T17); it doesn't mark a refresh due by itself.
+  - A failed refresh waits 60 s before the next try, except that a watcher change ends that wait at once, so a folder that comes back shows within seconds (T17).
   - every 5 min while healthy, and every 60 s while degraded, counted from the end of the last refresh and never sooner than five times that refresh's duration, so a slow volume isn't polled flat out. A tick that lands while a refresh runs is dropped.
 
   "Degraded" means any of:
@@ -179,7 +180,7 @@ stale edit: failed op runs one refresh before releasing its lock, then "try agai
 - **`src/backgroundRefresh.ts` (new)** holds a pure scheduler and the blocked predicate.
   - Signal sequence numbers; dirty is cleared when a refresh starts.
   - Intervals: healthy, degraded, `MIN_GAP`, 60 s error backoff.
-  - Focus is throttled; becoming visible again and arm success are not.
+  - Focus is throttled; arm results are not, and becoming visible refreshes only through the re-arm. A change signal ends the error backoff.
   - Paused after Stop, exposed as `paused`. `unblocked()` restarts it at once when blocking ends.
   - Re-arm at most once per 60 s, transient reasons only.
   - `onStatus` fires at most once per 60 s.
