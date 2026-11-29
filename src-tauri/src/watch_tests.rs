@@ -32,15 +32,54 @@ fn watch_coalescer_fires_continuous_events_first_at_thirty_seconds() {
 }
 
 #[test]
-fn watch_coalescer_limits_events_every_three_seconds_to_five_signals() {
+fn watch_coalescer_limits_events_every_three_seconds_to_seven_signals() {
     let events: Vec<u64> = (0..=120_000).step_by(3_000).collect();
     let fired = fire_times(&events, 125_000);
-    assert!(fired.len() <= 5, "fired {fired:?}");
-    // After the lone first signal the gap is short; once activity is sustained it is 30 s.
+    assert!(fired.len() <= 7, "fired {fired:?}");
+    // The first four signals in a minute use the short gap; after that activity is sustained and the gap is 30 s.
     assert!(
-        fired[1..]
+        fired[3..]
             .windows(2)
             .all(|pair| pair[1] - pair[0] >= 30_000),
+        "fired {fired:?}"
+    );
+}
+
+#[test]
+fn watch_coalescer_allows_four_quick_signals_a_minute_then_spaces_them_thirty_seconds() {
+    // T17: Finder changes about 8 s apart; the first four show within seconds.
+    let events = [0, 8_000, 16_000, 24_000, 32_000, 40_000];
+    assert_eq!(
+        fire_times(&events, 70_000),
+        vec![2_000, 10_000, 18_000, 26_000, 56_000]
+    );
+}
+
+#[test]
+fn watch_coalescer_resets_the_burst_after_a_minute_without_signals() {
+    let events = [0, 8_000, 16_000, 24_000, 100_000, 108_000];
+    assert_eq!(
+        fire_times(&events, 120_000),
+        vec![2_000, 10_000, 18_000, 26_000, 102_000, 110_000]
+    );
+}
+
+#[test]
+fn watch_coalescer_keeps_the_thirty_second_gap_after_a_forced_signal() {
+    // 40 s of events: MAX_WAIT forces the first signal, and the tail must still wait the full gap. A later
+    // change inside the same activity waits the full gap too, until a minute passes without a signal.
+    let mut events: Vec<u64> = (0..=40_000).step_by(500).collect();
+    events.push(62_000);
+    assert_eq!(fire_times(&events, 100_000), vec![30_000, 60_000, 90_000]);
+}
+
+#[test]
+fn watch_coalescer_keeps_a_continuous_stream_thirty_seconds_apart() {
+    let events: Vec<u64> = (0..=100_000).step_by(500).collect();
+    let fired = fire_times(&events, 100_000);
+    assert!(fired.len() >= 2, "fired {fired:?}");
+    assert!(
+        fired.windows(2).all(|pair| pair[1] - pair[0] >= 30_000),
         "fired {fired:?}"
     );
 }

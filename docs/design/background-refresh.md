@@ -46,8 +46,8 @@ Libraries often live in OneDrive, Dropbox, Google Drive or iCloud Drive, and the
   - An open Details preview of the selected file may reload, and so download it, when that file changed.
 - [ ] **R6: Sync storms stay calm.**
   - The first refresh comes 2 s after activity settles, or 30 s after activity began, whichever comes first.
-  - While activity continues (the last send was forced by the 30 s cap, or came less than 60 s after the one before), at most one refresh per 30 s, however it is spaced.
-  - After a lone change, the next change can be sent 5 s later, so an edit's own sidecar write doesn't hold back the next outside change for 30 s.
+  - The first four refreshes of an activity can come 5 s apart, so a short run of Finder changes, or an edit's own sidecar write followed by an outside change, each shows within seconds (T16, T17; the user chose this short burst on 2026-11-29).
+  - After those four, or after a refresh forced by the 30 s cap, at most one refresh per 30 s, however activity is spaced, until a minute passes without a refresh.
 - [ ] **R7: Safety net.** A refresh runs:
   - on window focus, at most once per 30 s, healthy or degraded;
   - on becoming visible after being hidden, and after every successful watch arm, unthrottled;
@@ -101,8 +101,8 @@ outside change on disk
    │  OS alert (FSEvents / ReadDirectoryChangesW) via notify
    ▼
 native coalescer (own junk list, by path component):
-   first Changed at 2 s quiet or 30 s after activity began; then ≥30 s apart
-   while activity is sustained, else ≥5 s apart
+   first Changed at 2 s quiet or 30 s after activity began; the first four
+   of an activity ≥5 s apart, then ≥30 s apart until a minute without one
    ▼  Channel signal {token, kind} (no paths)
 frontend scheduler: seq++, dirty; start only if visible, not paused,
                     getRefreshBlocked() false, gap/backoff passed

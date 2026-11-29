@@ -32,18 +32,24 @@ const QUIET: Duration = Duration::from_secs(2);
 const MAX_WAIT: Duration = Duration::from_secs(30);
 /// Shortest gap between two signals during sustained activity.
 const MIN_GAP: Duration = Duration::from_secs(30);
-/// Shortest gap after a lone signal, so an edit's own sidecar write doesn't hold back the next outside change.
+/// Shortest gap between the quick signals of a burst, so a few Finder changes each show within seconds.
 const SHORT_GAP: Duration = Duration::from_secs(5);
-/// A signal sent within this long of the previous one (or forced by `MAX_WAIT`) means activity is sustained.
+/// Quick signals allowed before activity counts as sustained (T17: a short burst of user changes stays live).
+const BURST: u32 = 4;
+/// A signal this long after the previous one ends the activity: the burst count starts again.
 const SUSTAINED_WINDOW: Duration = Duration::from_secs(60);
 
 /// Turns a stream of file system events into signals sent `QUIET` after the last event or `MAX_WAIT` after the
-/// first. During sustained activity signals are at least `MIN_GAP` apart; after a lone signal, `SHORT_GAP`.
+/// first. The first `BURST` signals of an activity are at least `SHORT_GAP` apart; after that, or after a signal
+/// forced by `MAX_WAIT`, activity is sustained and signals are at least `MIN_GAP` apart until a signal comes
+/// `SUSTAINED_WINDOW` or more after the previous one.
 #[derive(Debug, Default)]
 pub(crate) struct Coalescer {
     last_event: Option<Instant>,
     pending_since: Option<Instant>,
     last_sent: Option<Instant>,
+    /// Signals sent in the current activity.
+    sent_in_activity: u32,
     sustained: bool,
 }
 
@@ -67,10 +73,15 @@ impl Coalescer {
             .is_some_and(|last| now.saturating_duration_since(last) >= QUIET);
         let waited = now.saturating_duration_since(pending_since) >= MAX_WAIT;
         if gap_ok && (quiet || waited) {
-            self.sustained = waited
-                || self
-                    .last_sent
-                    .is_some_and(|sent| now.saturating_duration_since(sent) < SUSTAINED_WINDOW);
+            let continues = self
+                .last_sent
+                .is_some_and(|sent| now.saturating_duration_since(sent) < SUSTAINED_WINDOW);
+            if !continues {
+                self.sent_in_activity = 0;
+                self.sustained = false;
+            }
+            self.sent_in_activity += 1;
+            self.sustained = self.sustained || waited || self.sent_in_activity >= BURST;
             self.pending_since = None;
             self.last_sent = Some(now);
             return true;

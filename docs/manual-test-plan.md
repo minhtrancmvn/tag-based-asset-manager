@@ -258,8 +258,8 @@ Once per OS:
 
 | ID | Action | Expected result |
 |---|---|---|
-| REFRESH-01 | Add, delete and rename files and folders from Finder or Explorer | Each change appears within about 5 s on a local volume |
-| REFRESH-02 | Copy 500 files into the library (a storm), locally and in a cloud folder | No progress bar or "Scanning library…"; background scans at most about once per 30 s; no visible jank; the parent folder row doesn't bounce |
+| REFRESH-01 | Add, delete and rename files and folders from Finder or Explorer, a few seconds apart | The first four changes in a minute each appear within about 5 s on a local volume; later ones in the same minute within about 30 s |
+| REFRESH-02 | Copy 500 files into the library (a storm), locally and in a cloud folder | No progress bar or "Scanning library…"; after at most four quick refreshes in the first minute, background scans at most about once per 30 s; no visible jank; the parent folder row doesn't bounce |
 | REFRESH-03 | Rename the library folder away, wait, rename it back | "Library folder unavailable, showing last scan" with rows kept; updates resume after it returns, without a restart |
 | REFRESH-04 | Minimize 15 s, change a file from a phone, restore | No background scans while minimized; the change appears within about 5 s of restoring |
 | REFRESH-05 | Open each dialog and menu, a notes editor, and type a tag without adding it, then make an outside change | The list doesn't change and nothing closes while open; once an outside change is waiting, the status reads "Live updates paused until the typed tag is added or cleared" for a typed tag alone and "Live updates paused until the notes edit is saved or cancelled" for a notes edit alone (also with Details hidden), and nothing names a draft whose row is scrolled out of view; changes appear right after closing, after Enter adds the tag, or after clearing the text |

@@ -28,9 +28,9 @@ Design: `docs/design/background-refresh.md`. Plan: `docs/design/background-refre
    - Background refresh pauses after Stop until the next Rescan or library switch.
    - Single delivery including the watcher (user decision D1, "All at once").
 2. **OS change alerts trigger silent full rescans, plus safety checks.**
-   - A `notify` recursive watcher on the approved root of the active library feeds our coalescer. It sends a pathless `Changed` 2 s after activity settles, or 30 s after the activity began if it never settles, whichever comes first. After that it sends at most one per 30 s.
+   - A `notify` recursive watcher on the approved root of the active library feeds our coalescer. It sends a pathless `Changed` 2 s after activity settles, or 30 s after the activity began if it never settles, whichever comes first. The first four signals of an activity are at least 5 s apart; after that, or after a signal forced by the 30 s cap, at most one per 30 s until a minute passes without a signal (revised in T16 and T17).
    - The frontend also refreshes:
-     - on focus (throttled while healthy);
+     - on focus (throttled to once per 30 s);
      - on becoming visible again after being hidden;
      - after every successful watch arm;
      - every 5 min while healthy, or 60 s while degraded.
