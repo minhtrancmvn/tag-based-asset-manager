@@ -63,6 +63,8 @@ export function AppUpdates({
 
   const [installingState, setInstallingState] = useState<UpdateProgress | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
+  /** True while `onBeforeInstall` runs, so the click shows it was taken. */
+  const [preparing, setPreparing] = useState(false);
 
   // StrictMode-safe mount tracking
   useEffect(() => {
@@ -219,11 +221,13 @@ export function AppUpdates({
     installingRef.current = true;
     if (onBeforeInstall) {
       let timer: ReturnType<typeof setTimeout> | undefined;
+      setPreparing(true);
       await Promise.race([
         onBeforeInstall().catch(() => undefined),
         new Promise<void>((resolve) => { timer = setTimeout(resolve, BEFORE_INSTALL_LIMIT_MS); }),
       ]);
       clearTimeout(timer);
+      if (mountedRef.current) setPreparing(false);
       const reason = blockedReasonRef.current ?? getBlockedReasonRef.current?.() ?? null;
       if (reason) {
         installingRef.current = false;
@@ -448,7 +452,8 @@ export function AppUpdates({
                     onClick={() => void handleInstallClick(updateCheck.version)}
                     disabled={Boolean(blockedReason)}
                   >
-                    Download and install
+                    {/* Not disabled while preparing, so focus stays in the dialog; installingRef ignores a second click. */}
+                    {preparing ? "Preparing to install…" : "Download and install"}
                   </button>
                 )}
               </div>

@@ -156,6 +156,7 @@ interface FocusRecord {
 const REFRESH_TEXT_POLLING = "Live updates unavailable for this folder; checking every minute";
 const REFRESH_TEXT_DISABLED = "Live updates are off in this version; checking every minute";
 const REFRESH_TEXT_TAG_DRAFT = "Live updates paused until the typed tag is added or cleared";
+const REFRESH_TEXT_NOTES_DRAFT = "Live updates paused until the notes edit is saved or cancelled";
 
 function AssetIcon({ asset, size = 17 }: { asset: Asset; size?: number }) {
   const props = { size, strokeWidth: 1.7, "aria-hidden": true as const };
@@ -185,7 +186,7 @@ function App() {
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,
-    liveStatus, liveReason, paused, refreshProblem,
+    liveStatus, liveReason, paused, refreshProblem, refreshHeld,
   } = useLibrary();
   const [view, setView] = useState<ViewKey>("all");
   const [query, setQuery] = useState("");
@@ -225,6 +226,10 @@ function App() {
   const [notesDraft, setNotesDraft] = useState<{ key: string; value: string; baseNotes: string } | null>(null);
   /** Typed inline tag text per asset ID; kept here so a row remount (for example after a refresh) keeps it. */
   const [tagDrafts, setTagDrafts] = useState<Record<string, string>>({});
+  const tagDraftsRef = useRef(tagDrafts);
+  tagDraftsRef.current = tagDrafts;
+  /** Whether a mounted row's tag input holds typed text: the same DOM check that blocks a refresh. */
+  const [typedTagBlocks, setTypedTagBlocks] = useState(false);
   const tableRef = useRef<HTMLTableElement>(null);
   const prevRender = useRef<RenderSnapshot | null>(null);
   const focusRecord = useRef<FocusRecord | null>(null);
@@ -280,13 +285,9 @@ function App() {
 
   const getUpdateBlockedReason = useCallback(() => {
     if (updateBlockedReason) return updateBlockedReason;
-    if (appShellRef.current) {
-      const inputs = appShellRef.current.querySelectorAll<HTMLInputElement>(".tag-add-input");
-      for (const input of inputs) {
-        if (input.value.trim().length > 0) {
-          return "Unsaved tag input draft. Press Enter to add or clear the tag before updating.";
-        }
-      }
+    // Draft state, not the DOM: a typed tag in a row scrolled out of view is still unsaved work.
+    if (Object.values(tagDraftsRef.current).some((draft) => draft.trim().length > 0)) {
+      return "Unsaved tag input draft. Press Enter to add or clear the tag before updating.";
     }
     return null;
   }, [updateBlockedReason]);
@@ -310,11 +311,18 @@ function App() {
   const getRefreshBlocked = useCallback(() => isRefreshBlocked({ ...refreshFlagsRef.current, tagInputDraft: hasTypedTagDraft(appShellRef.current) }), []);
   useEffect(() => { setGetRefreshBlocked(getRefreshBlocked); }, [setGetRefreshBlocked, getRefreshBlocked]);
   // Every commit pushes the current answer: true cancels a running refresh, false lets a waiting one start.
-  useLayoutEffect(() => { setRefreshBlocked(getRefreshBlocked()); });
-  const tagDraftOnlyBlocker = Object.values(tagDrafts).some((draft) => draft.trim().length > 0) && !isRefreshBlocked({ ...refreshFlags, tagInputDraft: false });
+  useLayoutEffect(() => {
+    setRefreshBlocked(getRefreshBlocked());
+    setTypedTagBlocks(hasTypedTagDraft(appShellRef.current));
+  });
+  // A draft is named only while a due refresh waits on it alone, so the text never claims a pause that isn't happening.
+  const otherRefreshBlock = isRefreshBlocked({ ...refreshFlags, notesDraftOpen: false, tagInputDraft: false });
+  const notesDraftOpen = notesDraft !== null;
+  const draftPauseText = !refreshHeld || otherRefreshBlock || notesDraftOpen === typedTagBlocks ? null
+    : notesDraftOpen ? REFRESH_TEXT_NOTES_DRAFT : REFRESH_TEXT_TAG_DRAFT;
   const refreshStatusText = refreshProblem
-    ?? (tagDraftOnlyBlocker ? REFRESH_TEXT_TAG_DRAFT
-      : !paused && liveStatus === "polling" ? (liveReason === "watcher-disabled" ? REFRESH_TEXT_DISABLED : REFRESH_TEXT_POLLING) : "");
+    ?? draftPauseText
+    ?? (!paused && liveStatus === "polling" ? (liveReason === "watcher-disabled" ? REFRESH_TEXT_DISABLED : REFRESH_TEXT_POLLING) : "");
 
   useEffect(() => {
     const onVisibility = () => setRefreshVisible(document.visibilityState !== "hidden");

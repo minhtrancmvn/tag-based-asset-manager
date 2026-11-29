@@ -30,6 +30,7 @@ const noFlags: RefreshBlockFlags = {
 function setup() {
   const start = vi.fn();
   const statuses: RefreshStatus[] = [];
+  const held: boolean[] = [];
   const state = { blocked: false };
   const scheduler = createRefreshScheduler({
     now: () => Date.now(),
@@ -38,8 +39,9 @@ function setup() {
     start,
     isBlocked: () => state.blocked,
     onStatus: (status) => statuses.push(status),
+    onHeld: (value) => held.push(value),
   });
-  return { scheduler, start, statuses, state };
+  return { scheduler, start, statuses, state, held };
 }
 
 const changed = { kind: "changed" } as const;
@@ -183,12 +185,42 @@ describe("background refresh scheduler", () => {
     expect(start).toHaveBeenCalledTimes(2);
   });
 
-  it("does not throttle focus while degraded", () => {
+  it("throttles focus while degraded too", () => {
     const { scheduler, start } = setup();
     scheduler.armed(false);
     scheduler.finished("unchanged");
     vi.advanceTimersByTime(MIN_GAP_MS + 1_000);
     scheduler.focus();
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(FOCUS_THROTTLE_MS - MIN_GAP_MS - 1_000);
+    scheduler.focus();
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores interval ticks while a refresh is in flight and measures the next interval from its finish", () => {
+    const { scheduler, start } = setup();
+    scheduler.armed(false);
+    expect(start).toHaveBeenCalledTimes(1);
+    // Ticks at 60 s and 120 s land while the first refresh still runs.
+    vi.advanceTimersByTime(DEGRADED_MS * 2);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(MIN_GAP_MS);
+    expect(start).toHaveBeenCalledTimes(1);
+    // A 120 s refresh sets a floor of five times its duration.
+    vi.advanceTimersByTime(5 * DEGRADED_MS * 2 - MIN_GAP_MS - 1);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts the healthy interval again from a refresh's finish", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    vi.advanceTimersByTime(10_000);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(HEALTHY_MS - 1);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
     expect(start).toHaveBeenCalledTimes(2);
   });
 
@@ -233,6 +265,77 @@ describe("background refresh scheduler", () => {
     expect(start).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(MIN_GAP_MS);
     expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["stale", "cancelled"] as const)("lets a manual scan cover a refresh that finished %s during it", (outcome) => {
+    const { scheduler, start, state } = setup();
+    scheduler.signal(changed);
+    state.blocked = true;
+    const seq = scheduler.manualScanStarted();
+    scheduler.finished(outcome);
+    scheduler.manualScanSucceeded(seq);
+    state.blocked = false;
+    scheduler.unblocked();
+    vi.advanceTimersByTime(MIN_GAP_MS);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports held only while dirty work waits on a block", () => {
+    const { scheduler, start, state, held } = setup();
+    state.blocked = true;
+    scheduler.unblocked();
+    expect(held).toEqual([]);
+    scheduler.signal(changed);
+    scheduler.signal(changed);
+    expect(held).toEqual([true]);
+    state.blocked = false;
+    scheduler.unblocked();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(held).toEqual([true, false]);
+  });
+
+  it("clears held when a manual scan covers the waiting refresh", () => {
+    const { scheduler, start, state, held } = setup();
+    state.blocked = true;
+    scheduler.signal(changed);
+    const seq = scheduler.manualScanStarted();
+    scheduler.manualScanSucceeded(seq);
+    expect(held).toEqual([true, false]);
+    state.blocked = false;
+    scheduler.unblocked();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("does not report held while paused, hidden or in flight", () => {
+    const { scheduler, state, held } = setup();
+    scheduler.setPaused(true);
+    state.blocked = true;
+    scheduler.signal(changed);
+    expect(held).toEqual([]);
+    scheduler.setPaused(false);
+    expect(held).toEqual([true]);
+    scheduler.visible(false);
+    expect(held).toEqual([true, false]);
+    scheduler.visible(true);
+    state.blocked = false;
+    scheduler.unblocked();
+    expect(held).toEqual([true, false, true, false]);
+    state.blocked = true;
+    scheduler.signal(changed);
+    expect(held).toEqual([true, false, true, false]);
+  });
+
+  it("delivers the first status after resetStatus at once", () => {
+    const { scheduler, statuses } = setup();
+    scheduler.signal(degraded);
+    vi.advanceTimersByTime(1_000);
+    scheduler.armed(true);
+    expect(statuses).toEqual(["polling"]);
+    scheduler.resetStatus();
+    scheduler.armed(true);
+    expect(statuses).toEqual(["polling", "live"]);
+    vi.advanceTimersByTime(DEGRADED_MS * 2);
+    expect(statuses).toEqual(["polling", "live"]);
   });
 
   it("allows a re-arm for transient reasons at most once per 60 s", () => {

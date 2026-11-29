@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
 import * as appUpdatesModule from "./appUpdates";
@@ -91,6 +93,7 @@ function setLibraryResult(overrides: Partial<{
   liveReason: import("./types").WatchDegradeReason | null;
   paused: boolean;
   refreshProblem: string | null;
+  refreshHeld: boolean;
 }> = {}) {
   vi.mocked(useLibrary).mockReturnValue({
     state: libraryState,
@@ -153,6 +156,7 @@ function setLibraryResult(overrides: Partial<{
     liveReason: null,
     paused: false,
     refreshProblem: null,
+    refreshHeld: false,
     ...overrides,
   });
 }
@@ -3789,10 +3793,63 @@ describe("background refresh", () => {
       expect(refreshStatus().textContent).toBe("Live updates are off in this version; checking every minute");
     });
 
-    it("says live updates are paused when a typed tag is the only blocker", () => {
+    it("says live updates are paused when a held refresh waits only on a typed tag", () => {
+      setLibraryResult({ refreshHeld: true });
       render(<App />);
       fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
       expect(refreshStatus().textContent).toBe("Live updates paused until the typed tag is added or cleared");
+    });
+
+    it("says nothing about a typed tag while no refresh is held", () => {
+      render(<App />);
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("does not blame a typed tag whose row is scrolled out of view", () => {
+      const catalog = catalogRows(200);
+      setLibraryResult({ assets: catalog, refreshHeld: true });
+      render(<App />);
+      fireEvent.change(tagInputOf("synthetic-0"), { target: { value: "draft" } });
+      expect(refreshStatus().textContent).toBe("Live updates paused until the typed tag is added or cleared");
+      fireEvent.scroll(tableScroll(), { target: { scrollTop: 150 * 40 } });
+      expect(rowNode("synthetic-0")).toBeNull();
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("says live updates are paused when a held refresh waits only on a notes draft, even with Details closed", () => {
+      const noted: Asset = { ...assets[0], notes: "Print slowly.", metadataId: "notes-uuid", metadataRevision: "revision-notes", metadataState: "valid" };
+      setLibraryResult({ assets: [noted], refreshHeld: true });
+      render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      expect(refreshStatus().textContent).toBe("Live updates paused until the notes edit is saved or cancelled");
+      fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
+      expect(refreshStatus().textContent).toBe("Live updates paused until the notes edit is saved or cancelled");
+    });
+
+    it("names neither draft when a notes draft and a typed tag both hold the refresh", () => {
+      const noted: Asset = { ...assets[0], notes: "Print slowly.", metadataId: "notes-uuid", metadataRevision: "revision-notes", metadataState: "valid" };
+      setLibraryResult({ assets: [noted], refreshHeld: true });
+      render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("gives no draft text when a draft is not the only blocker", () => {
+      setLibraryResult({ refreshHeld: true, actionBusy: true });
+      render(<App />);
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("keeps the empty status region in the accessibility tree", () => {
+      const css = readFileSync(resolve(process.cwd(), "src/App.css"), "utf8");
+      const rules = [...css.matchAll(/\.refresh-status:empty\s*\{([^}]*)\}/g)].map((match) => match[1]!);
+      expect(rules.length).toBeGreaterThan(0);
+      for (const rule of rules) expect(rule).not.toMatch(/display\s*:\s*none|visibility\s*:\s*hidden/);
     });
   });
 
@@ -4134,6 +4191,29 @@ describe("background refresh", () => {
       expect(installSpy).toHaveBeenCalledTimes(1);
     });
 
+    it("says it is preparing to install while the background refresh stops", async () => {
+      let stopped!: () => void;
+      setLibraryResult({ cancelBackgroundRefresh: () => new Promise<void>((resolve) => { stopped = resolve; }) });
+      const { installSpy, button } = await openInstall();
+      await act(async () => { fireEvent.click(button); });
+      expect(button.textContent).toBe("Preparing to install…");
+      expect(installSpy).not.toHaveBeenCalled();
+      await act(async () => stopped());
+      expect(installSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses to install while a typed tag waits in a row scrolled out of view", async () => {
+      const catalog = catalogRows(200);
+      setLibraryResult({ assets: catalog });
+      const { installSpy, button } = await openInstall();
+      fireEvent.change(tagInputOf("synthetic-0"), { target: { value: "typed" } });
+      fireEvent.scroll(tableScroll(), { target: { scrollTop: 150 * 40 } });
+      expect(rowNode("synthetic-0")).toBeNull();
+      await act(async () => { fireEvent.click(button); });
+      expect(installSpy).not.toHaveBeenCalled();
+      expect(within(screen.getByRole("dialog")).getByText(/Unsaved tag input draft/)).toBeTruthy();
+    });
+
     it("shows a blocked reason that appeared during the wait, and installs on a later click", async () => {
       let stopped!: () => void;
       const cancel = vi.fn<() => Promise<void>>()
@@ -4146,6 +4226,7 @@ describe("background refresh", () => {
       await act(async () => stopped());
       expect(installSpy).not.toHaveBeenCalled();
       expect(within(screen.getByRole("dialog")).getByText(/Unsaved tag input draft/)).toBeTruthy();
+      expect(within(screen.getByRole("dialog")).getByRole("button", { name: /download and install/i }).textContent).toBe("Download and install");
       fireEvent.change(tagInputOf("asset-1"), { target: { value: "" } });
       await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /download and install/i })); });
       await waitFor(() => expect(installSpy).toHaveBeenCalledTimes(1));

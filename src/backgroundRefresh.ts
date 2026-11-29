@@ -4,6 +4,8 @@ export const HEALTHY_MS = 300_000;
 export const DEGRADED_MS = 60_000;
 export const MIN_GAP_MS = 5_000;
 export const FOCUS_THROTTLE_MS = 30_000;
+/** The next interval waits at least this many times the last refresh's duration, so a slow volume isn't polled flat out. */
+export const COST_FACTOR = 5;
 
 /** Every state that must hold a background refresh off. One true flag blocks. */
 export interface RefreshBlockFlags {
@@ -48,6 +50,8 @@ export interface RefreshSchedulerDeps<Handle> {
   start: () => void;
   isBlocked: () => boolean;
   onStatus: (status: RefreshStatus) => void;
+  /** True while a due refresh waits only on a block (an edit, dialog, menu or operation); false once it starts or is no longer due. */
+  onHeld: (held: boolean) => void;
 }
 
 export interface RefreshScheduler {
@@ -63,13 +67,15 @@ export interface RefreshScheduler {
   manualScanSucceeded(seqAtStart: number): void;
   finished(outcome: RefreshFinish): void;
   rearmDue(reason: WatchDegradeReason): boolean;
+  /** Forgets the delivered status and its throttle, so the next library's first status shows at once. */
+  resetStatus(): void;
   dispose(): void;
 }
 
 type Mode = "healthy" | "degraded";
 
 export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle>): RefreshScheduler {
-  const { now, setTimer, clearTimer, start, isBlocked, onStatus } = deps;
+  const { now, setTimer, clearTimer, start, isBlocked, onStatus, onHeld } = deps;
   let mode: Mode = "healthy";
   let seq = 0;
   let dirty = false;
@@ -78,6 +84,8 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
   let inFlight = false;
   let disposed = false;
   let lastStartAt: number | null = null;
+  let lastDuration = 0;
+  let held = false;
   let backoffUntil = 0;
   let lastRearmAt: number | null = null;
   let deliveredStatus: RefreshStatus | null = null;
@@ -105,10 +113,15 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     start();
   }
 
+  function reportHeld(): void {
+    const next = dirty && isVisible && !paused && !inFlight && isBlocked();
+    if (next === held) return;
+    held = next;
+    onHeld(next);
+  }
+
   // Starts when every condition holds, else waits for the gap or backoff to end. Blocked states wait for `unblocked()`.
-  function evaluate(): void {
-    if (disposed) return;
-    clearRecheck();
+  function tryStart(): void {
     if (!dirty || !isVisible || paused || inFlight || isBlocked()) return;
     const earliest = Math.max(lastStartAt === null ? 0 : lastStartAt + MIN_GAP_MS, backoffUntil);
     const wait = earliest - now();
@@ -122,13 +135,24 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     startNow();
   }
 
+  function evaluate(): void {
+    if (disposed) return;
+    clearRecheck();
+    tryStart();
+    reportHeld();
+  }
+
   function scheduleInterval(): void {
     if (intervalTimer !== null) clearTimer(intervalTimer);
+    const base = mode === "healthy" ? HEALTHY_MS : DEGRADED_MS;
     intervalTimer = setTimer(() => {
+      intervalTimer = null;
+      // The refresh in flight covers this tick; its finish schedules the next one.
+      if (inFlight) return;
       markDirty();
       scheduleInterval();
       evaluate();
-    }, mode === "healthy" ? HEALTHY_MS : DEGRADED_MS);
+    }, Math.max(base, COST_FACTOR * lastDuration));
   }
 
   // Delivers the latest mode at most once per DEGRADED_MS, even when it flaps.
@@ -175,7 +199,7 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     },
     focus(): void {
       if (disposed) return;
-      const throttled = mode === "healthy" && lastStartAt !== null && now() - lastStartAt < FOCUS_THROTTLE_MS;
+      const throttled = lastStartAt !== null && now() - lastStartAt < FOCUS_THROTTLE_MS;
       if (!throttled) markDirty();
       evaluate();
     },
@@ -212,15 +236,20 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     },
     manualScanSucceeded(seqAtStart): void {
       if (seq === seqAtStart) dirty = false;
+      if (!disposed) reportHeld();
     },
     finished(outcome): void {
       inFlight = false;
+      if (disposed) return;
+      lastDuration = lastStartAt === null ? 0 : Math.max(0, now() - lastStartAt);
       if (outcome === "stale" || outcome === "cancelled") {
-        markDirty();
+        // Dirty without a new seq: a manual scan that superseded this refresh still covers it.
+        dirty = true;
       } else if (outcome === "error") {
         markDirty();
         backoffUntil = now() + DEGRADED_MS;
       }
+      scheduleInterval();
       evaluate();
     },
     rearmDue(reason): boolean {
@@ -229,6 +258,12 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
       if (lastRearmAt !== null && current - lastRearmAt < DEGRADED_MS) return false;
       lastRearmAt = current;
       return true;
+    },
+    resetStatus(): void {
+      if (statusTimer !== null) clearTimer(statusTimer);
+      statusTimer = null;
+      deliveredStatus = null;
+      lastStatusAt = null;
     },
     dispose(): void {
       disposed = true;

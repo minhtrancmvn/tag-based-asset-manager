@@ -3,6 +3,7 @@ import { createRefreshScheduler } from "./backgroundRefresh";
 import type { RefreshFinish, RefreshScheduler, RefreshStatus } from "./backgroundRefresh";
 import type { LibraryClient } from "./native";
 import { nativeClient, toAppError } from "./native";
+import { FOLDER_UNAVAILABLE_NATIVE } from "./refreshMessages";
 import { isStaleMessage } from "./staleMessages";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
@@ -11,7 +12,7 @@ import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRe
 import type {
   AppError, AppTheme, Asset, AssetAction, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
   RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UsageConsentResult, ValidationReport,
-  WatchDegradeReason, WatchSignal,
+  RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
 const emptyState: LibraryState = { libraries: [], activeLibraryId: null };
@@ -40,8 +41,13 @@ const CHANGED_SOME = "Some items changed outside the app. The list is updated; t
 const NOTES_ALSO_CHANGED = "Notes for this item also changed outside the app. Your text is kept; Save will replace them.";
 const FOLDER_UNAVAILABLE = "Library folder unavailable, showing last scan";
 const CHECK_FAILED = "Couldn't check for changes, showing last scan";
-/** Shortest gap between re-arms after a folder-unavailable notice clears. */
+/** Shortest gap between re-arms after the library folder could not be read. */
 const FOLDER_REARM_MS = 60_000;
+/**
+ * Longest wait for an earlier watch arm before arming again. Native hands out tokens at command start, so after this an
+ * arm that hung on a dead volume holds the lower token and can no longer replace the newer one.
+ */
+const ARM_WAIT_MS = 10_000;
 
 /** Exhaustive on purpose: a new AssetAction must be mapped here, or type checking fails. */
 function actionUsageEvent(action: AssetAction): UsageEvent {
@@ -201,6 +207,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const [liveStatus, setLiveStatus] = useState<RefreshStatus>("live");
   const [liveReason, setLiveReason] = useState<WatchDegradeReason | null>(null);
   const [paused, setPausedState] = useState(false);
+  /** A due refresh is waiting only on a block (an edit, dialog, menu or operation). */
+  const [refreshHeld, setRefreshHeld] = useState(false);
   const [refreshVisible, setRefreshVisibleState] = useState(true);
   /** Bumped to tear down and re-arm the library watch. */
   const [armRequest, setArmRequest] = useState(0);
@@ -233,8 +241,11 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const refreshQuietlyRef = useRef<() => Promise<void>>(async () => {});
   /** Why the current watch is degraded (null when healthy), for re-arm decisions. */
   const degradedReason = useRef<WatchDegradeReason | null>(null);
-  const refreshProblemRef = useRef<string | null>(null);
+  /** Set when a refresh or manual scan could not read the library folder; the next success re-arms the watch. */
+  const folderFailureSeen = useRef(false);
   const lastFolderRearm = useRef<number | null>(null);
+  /** The latest watch arm; each arm waits for it (up to ARM_WAIT_MS) so native sees arms in request order. */
+  const armChain = useRef<Promise<void>>(Promise.resolve());
 
   const beginOperation = () => {
     operation.current = true;
@@ -251,22 +262,27 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setPausedState(value);
   };
   const showRefreshProblem = (value: string | null) => {
-    refreshProblemRef.current = value;
     setRefreshProblem(value);
+  };
+  /**
+   * After a refresh or manual scan read the folder again following a folder failure: re-arms the watch, at most once per
+   * FOLDER_REARM_MS (a throttled re-arm stays due). Returns whether a folder failure was pending.
+   */
+  const rearmAfterFolderFailure = (): boolean => {
+    if (!folderFailureSeen.current) return false;
+    // notify can't report every dead watch (a Windows root delete or rename can go silent), so re-arm whatever the reason.
+    const now = clock.now();
+    if (lastFolderRearm.current === null || now - lastFolderRearm.current >= FOLDER_REARM_MS) {
+      lastFolderRearm.current = now;
+      folderFailureSeen.current = false;
+      setArmRequest((count) => count + 1);
+    }
+    return true;
   };
   /** After a refresh that completed a check: clears the notice and re-arms the watch when that may help. */
   const afterRefreshSuccess = () => {
-    const hadFolderProblem = refreshProblemRef.current === FOLDER_UNAVAILABLE;
     showRefreshProblem(null);
-    if (hadFolderProblem) {
-      // notify can't report every dead watch (a Windows root delete or rename can go silent), so re-arm whatever the reason.
-      const now = clock.now();
-      if (lastFolderRearm.current === null || now - lastFolderRearm.current >= FOLDER_REARM_MS) {
-        lastFolderRearm.current = now;
-        setArmRequest((count) => count + 1);
-      }
-      return;
-    }
+    if (rearmAfterFolderFailure()) return;
     const reason = degradedReason.current;
     if (reason && scheduler.current?.rearmDue(reason)) setArmRequest((count) => count + 1);
   };
@@ -290,6 +306,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         setLiveStatus(status);
         if (status === "live") setLiveReason(null);
       },
+      onHeld: (held) => { if (mounted.current) setRefreshHeld(held); },
     });
     created.setPaused(pausedRef.current);
     scheduler.current = created;
@@ -330,9 +347,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (!client.isDesktop || !libraryId) { setRefreshPaused(true); return; }
       if (operation.current || scanBusy.current || refreshBlocked.current || getRefreshBlocked.current()) { outcome = "stale"; return; }
       const epoch = operationEpoch.current;
+      const sent = appliedToken.current;
       request = { libraryId, scanId: crypto.randomUUID(), cancelled: false };
       activeRefresh.current = request;
-      const reply = await client.refresh(libraryId, request.scanId, appliedToken.current);
+      const reply = await client.refresh(libraryId, request.scanId, sent);
       outcome = reply.status;
       if (!mounted.current || stateRef.current.activeLibraryId !== libraryId) return;
       if (reply.status === "changed") {
@@ -341,8 +359,9 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         if (!request.cancelled && operationEpoch.current === epoch && !refreshBlocked.current && !getRefreshBlocked.current()) {
           applyRefreshRows(fresh, libraryId, reply.committed);
         } else {
-          // Dropped: the next refresh must send no token so native returns the rows again.
-          appliedToken.current = null;
+          // Dropped: the next refresh must send no token so native returns the rows again, unless a scan or edit has
+          // since replaced the token (compare-and-set).
+          if (appliedToken.current === sent) appliedToken.current = null;
           outcome = "stale";
         }
       }
@@ -350,8 +369,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     } catch (failure) {
       outcome = "error";
       const libraryId = request?.libraryId;
-      if (mounted.current && libraryId && stateRef.current.activeLibraryId === libraryId && rowCount.current > 0) {
-        showRefreshProblem(toAppError(failure).message === "Could not scan library" ? FOLDER_UNAVAILABLE : CHECK_FAILED);
+      if (mounted.current && libraryId && stateRef.current.activeLibraryId === libraryId) {
+        const folderFailed = toAppError(failure).message === FOLDER_UNAVAILABLE_NATIVE;
+        if (folderFailed) folderFailureSeen.current = true;
+        if (rowCount.current > 0) showRefreshProblem(folderFailed ? FOLDER_UNAVAILABLE : CHECK_FAILED);
       }
     } finally {
       if (request && activeRefresh.current === request) activeRefresh.current = null;
@@ -368,9 +389,14 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
    */
   const recoverStale = useCallback(async (libraryId: string, message: string | null | undefined, describe: (refreshed: ScanResult) => AppError): Promise<ScanResult | null> => {
     if (!isStaleMessage(message)) return null;
+    const scanId = crypto.randomUUID();
+    let reply: RefreshOutcome | null = null;
     try {
-      const scanId = crypto.randomUUID();
-      const reply = await client.refresh(libraryId, scanId, null);
+      reply = await client.refresh(libraryId, scanId, null);
+    } catch {
+      // Keep the native error; the scheduler retries on its own.
+    }
+    if (reply) {
       if (!mounted.current || stateRef.current.activeLibraryId !== libraryId) return null;
       const fresh = reply.result;
       if (reply.status === "changed" && fresh && fresh.libraryId === libraryId && fresh.scanId === scanId) {
@@ -379,8 +405,6 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         applyRefreshRows(fresh, libraryId, reply.committed);
         return fresh;
       }
-    } catch {
-      // Keep the native error; the scheduler retries on its own.
     }
     scheduler.current?.nudge();
     return null;
@@ -419,6 +443,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       setProgress(result.assets.length);
       appliedToken.current = result.catalogToken;
       scheduler.current?.manualScanSucceeded(seqAtStart);
+      rearmAfterFolderFailure();
       const updated = {
         ...stateRef.current,
         libraries: stateRef.current.libraries.map((library) => library.id === libraryId
@@ -435,6 +460,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (current()) {
         const failed = toAppError(failure);
         appliedToken.current = null;
+        if (failed.message === FOLDER_UNAVAILABLE_NATIVE) folderFailureSeen.current = true;
         scanError.current = { libraryId, error: failed };
         setError(failed);
       }
@@ -484,6 +510,9 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     cancelActiveRefresh();
     appliedToken.current = null;
     showRefreshProblem(null);
+    folderFailureSeen.current = false;
+    // The next library's first status shows at once, not after the previous library's throttle.
+    if (next.activeLibraryId !== stateRef.current.activeLibraryId) scheduler.current?.resetStatus();
     stateRef.current = next;
     setState(next);
     setValidation(null);
@@ -532,21 +561,29 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (!client.isDesktop || !activeLibraryId || !refreshVisible) return;
     let disposed = false;
     let token: number | null = null;
-    const onSignal = (signal: WatchSignal) => {
-      if (disposed || signal.token !== token) return;
+    /** Signals sent before the arm resolved (native can send before the invoke returns); replayed for the arm's token. */
+    let early: WatchSignal[] | null = [];
+    const deliver = (signal: WatchSignal) => {
       if (signal.kind === "degraded") {
         degradedReason.current = signal.reason;
         setLiveReason(signal.reason);
       }
       scheduler.current?.signal(signal);
     };
-    client.watchLibrary(activeLibraryId, onSignal).then((arm) => {
+    const onSignal = (signal: WatchSignal) => {
+      if (disposed) return;
+      if (early) early.push(signal);
+      else if (signal.token === token) deliver(signal);
+    };
+    const onArm = (arm: WatchArm) => {
       if (disposed) {
         // Resolved after cleanup or a newer arm: release it at once.
         void client.unwatchLibrary(arm.token).catch(() => {});
         return;
       }
       token = arm.token;
+      const replay = (early ?? []).filter((signal) => signal.token === arm.token);
+      early = null;
       degradedReason.current = arm.healthy ? null : arm.reason;
       scheduler.current?.armed(arm.healthy);
       if (arm.healthy) {
@@ -555,17 +592,33 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         setLiveReason(arm.reason);
         scheduler.current?.signal({ kind: "degraded", reason: arm.reason });
       }
-    }, () => {
+      for (const signal of replay) deliver(signal);
+    };
+    const onArmFailed = () => {
+      early = null;
       if (disposed) return;
       degradedReason.current = "watch-unavailable";
       setLiveReason("watch-unavailable");
       scheduler.current?.armed(false);
+    };
+    // One arm at a time, so native allocates tokens in request order and the newest arm wins.
+    const previous = armChain.current;
+    let waitTimer: unknown = null;
+    const waited = new Promise<void>((resolve) => {
+      waitTimer = clock.setTimer(resolve, ARM_WAIT_MS);
+      void previous.then(resolve, resolve);
     });
+    const arming = waited.then(() => {
+      clock.clearTimer(waitTimer);
+      if (disposed) return;
+      return client.watchLibrary(activeLibraryId, onSignal).then(onArm, onArmFailed);
+    });
+    armChain.current = arming;
     return () => {
       disposed = true;
       if (token !== null) void client.unwatchLibrary(token).catch(() => {});
     };
-  }, [client, activeLibraryId, refreshVisible, armRequest]);
+  }, [client, clock, activeLibraryId, refreshVisible, armRequest]);
 
   const mutateRegistration = useCallback(async (action: () => Promise<LibraryState | null>) => {
     if (!client.isDesktop || operation.current) return;
@@ -616,6 +669,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (!current()) return false;
       if (updated.id !== asset.id || updated.relativePath !== asset.relativePath) throw new Error("Metadata response did not match the selected asset.");
       setAssets((rows) => rows.map((row) => row.id === asset.id ? updated : row));
+      // The rows shown no longer match a scan token, so the next refresh asks for rows (a reverted disk still shows).
+      appliedToken.current = null;
       trackUsage({ name: "tag_edit" });
       return true;
     } catch (failure) {
@@ -644,6 +699,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (!current()) return false;
       if (updated.id !== asset.id || updated.relativePath !== asset.relativePath) throw new Error("Notes response did not match the selected asset.");
       setAssets((rows) => rows.map((row) => row.id === asset.id ? updated : row));
+      appliedToken.current = null;
       return true;
     } catch (failure) {
       if (!current()) return false;
@@ -680,7 +736,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       const updated = new Map(result.assets.map((asset) => [asset.id, asset]));
       setAssets((rows) => rows.map((row) => updated.get(row.id) ?? row));
       // Committed rows count even when the batch later failed; a zero-row result changed nothing.
-      if (result.assets.length > 0) trackUsage({ name: "bulk_tag_edit" });
+      if (result.assets.length > 0) {
+        appliedToken.current = null;
+        trackUsage({ name: "bulk_tag_edit" });
+      }
       if (result.error) {
         const partial = result.error;
         appliedToken.current = null;
@@ -864,7 +923,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (!current()) return false;
       const requested = new Map(targets.map((asset) => [asset.id, asset]));
       if (new Set(result.completedIds).size !== result.completedIds.length || result.completedIds.some((id) => !requested.has(id))) throw new Error("Delete response did not match selected assets.");
-      if (result.completedIds.length > 0) trackUsage({ name: "asset_trash" });
+      if (result.completedIds.length > 0) {
+        appliedToken.current = null;
+        trackUsage({ name: "asset_trash" });
+      }
       const removed = result.completedIds.map((id) => requested.get(id)!);
       setAssets((rows) => rows.filter((row) => !removed.some((asset) => row.id === asset.id || (asset.kind === "folder" && row.relativePath.startsWith(`${asset.relativePath}/`)))));
       setValidation(null);
@@ -993,6 +1055,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       validateRenameApply(result, pending, stateRef.current.savedSearches ?? []);
       // Everything below runs only for a fully validated result, including partial results that carry an error.
       if (result.committed.length > 0) {
+        appliedToken.current = null;
         trackUsage({ name: "tag_rename" });
         const committed = new Map(result.committed.map((asset) => [asset.id, asset]));
         setAssets((rows) => rows.map((row) => committed.get(row.id) ?? row));
@@ -1056,6 +1119,6 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     dismissError, isDesktop: client.isDesktop,
     setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,
-    liveStatus, liveReason, paused, refreshProblem,
+    liveStatus, liveReason, paused, refreshProblem, refreshHeld,
   };
 }

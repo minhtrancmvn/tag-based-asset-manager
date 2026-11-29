@@ -2234,3 +2234,241 @@ describe("background refresh watch lifecycle", () => {
     expect(watchLibrary).toHaveBeenCalledTimes(2);
   });
 });
+
+const unchangedReply: RefreshOutcome = { status: "unchanged", committed: false, result: null };
+const folderFailure = { message: "Could not scan library", path: null, details: null };
+
+describe("background refresh after local changes", () => {
+  const bulkRow: Asset = { ...baseRow, tags: ["x"], metadataRevision: "rev-bulk", metadataState: "valid", status: "ready" };
+  it.each([
+    ["a tag edit", (hook: Hook) => hook.editTags(baseRow, ["x"], [])],
+    ["a notes edit", (hook: Hook) => hook.editNotes(baseRow, "note")],
+    ["a bulk edit", (hook: Hook) => hook.bulkEditTags([baseRow], ["x"], [])],
+    ["a delete", (hook: Hook) => hook.deleteAssets([baseRow])],
+  ] as const)("sends no token on the refresh after %s, so a reverted disk still returns rows", async (_name, run) => {
+    const { api, ticks, result } = await setupRefresh({ bulkEditTags: vi.fn().mockResolvedValue({ assets: [bulkRow], error: null } satisfies BulkTagResult) });
+    await act(async () => { await run(result.current); });
+    await startRefresh(result, ticks);
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.refresh).mock.calls[0]![2]).toBeNull();
+  });
+
+  it("sends no token on the refresh after a rename apply that committed rows", async () => {
+    const ticks = manualClock();
+    const api = client({ load: vi.fn().mockResolvedValue(renameState), previewTagRename: readyPreview(), applyTagRename: vi.fn(async () => applyResult()), watchLibrary: vi.fn(() => new Promise<WatchArm>(() => {})) });
+    const { result } = renderHook(() => useLibrary(api, ticks.clock));
+    await waitFor(() => expect(result.current.assets).toHaveLength(1));
+    expect((await previewNow(result)).status).toBe("ready");
+    expect((await applyNow(result, queryBinding("old"))).status).toBe("applied");
+    await startRefresh(result, ticks);
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.refresh).mock.calls[0]![2]).toBeNull();
+  });
+
+  it("keeps a manual scan's token when the refresh it superseded is dropped", async () => {
+    const pending = deferred<RefreshOutcome>();
+    const scan = vi.fn<LibraryClient["scan"]>()
+      .mockImplementationOnce(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId }))
+      .mockImplementation(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, catalogToken: "token-rescan" }));
+    const refresh = vi.fn<LibraryClient["refresh"]>().mockImplementationOnce(() => pending.promise).mockResolvedValue(unchangedReply);
+    const { ticks, result } = await setupRefresh({ scan, refresh });
+    await startRefresh(result, ticks);
+    const scanId = refresh.mock.calls[0]![1];
+    await act(async () => { await result.current.rescan(); });
+    await act(async () => pending.resolve({ status: "changed", committed: true, result: { ...scanResult, scanId, assets: [outsideRow], catalogToken: "token-changed" } }));
+    await startRefresh(result, ticks);
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    expect(refresh.mock.calls[1]![2]).toBe("token-rescan");
+  });
+
+  it("reports a refresh held by a block and clears it once the refresh starts", async () => {
+    const { api, ticks, result } = await setupRefresh();
+    let blocked = true;
+    act(() => result.current.setGetRefreshBlocked(() => blocked));
+    expect(result.current.refreshHeld).toBe(false);
+    await startRefresh(result, ticks);
+    expect(result.current.refreshHeld).toBe(true);
+    expect(api.refresh).not.toHaveBeenCalled();
+    blocked = false;
+    await act(async () => { result.current.setRefreshBlocked(false); });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    expect(result.current.refreshHeld).toBe(false);
+  });
+
+  it("keeps the native error and nudges the scheduler when the recovery refresh is rejected", async () => {
+    const message = "Metadata changed since scan; rescan before editing";
+    const refresh = vi.fn<LibraryClient["refresh"]>().mockRejectedValueOnce({ message: "boom", path: null, details: null }).mockResolvedValue(unchangedReply);
+    const { api, ticks, result } = await setupRefresh({ refresh, editTags: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+    let edited: boolean | undefined;
+    await act(async () => { edited = await result.current.editTags(baseRow, ["x"], []); });
+    expect(edited).toBe(false);
+    expect(result.current.error?.message).toBe(message);
+    expect(result.current.refreshProblem).toBeNull();
+    await act(async () => { ticks.advance(MIN_GAP_MS); });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("background refresh watch arming", () => {
+  it("replays a degraded signal that arrived before its arm resolved", async () => {
+    const watchLibrary = vi.fn<LibraryClient["watchLibrary"]>(async (_libraryId, onSignal) => {
+      onSignal({ token: 1, kind: "degraded", reason: "watch-error" });
+      onSignal({ token: 99, kind: "degraded", reason: "watch-unavailable" });
+      return { token: 1, healthy: true, reason: null };
+    });
+    const { ticks, result } = await setupWatch({ watchLibrary });
+    await waitFor(() => expect(result.current.liveReason).toBe("watch-error"));
+    await act(async () => { ticks.advance(DEGRADED_TEST_MS); });
+    expect(result.current.liveStatus).toBe("polling");
+  });
+
+  it("replays a change signal that arrived before its arm resolved", async () => {
+    const watchLibrary = vi.fn<LibraryClient["watchLibrary"]>(async (_libraryId, onSignal) => {
+      onSignal({ token: 1, kind: "changed" });
+      return { token: 1, healthy: true, reason: null };
+    });
+    const { api, ticks } = await setupWatch({ watchLibrary });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { ticks.advance(MIN_GAP_MS); });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(2));
+  });
+
+  it("waits for a pending arm before arming again and skips an arm whose effect is gone", async () => {
+    const first = deferred<WatchArm>();
+    const watchLibrary = vi.fn<LibraryClient["watchLibrary"]>()
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValue({ token: 2, healthy: true, reason: null });
+    const { api, result } = await setupWatch({ watchLibrary });
+    act(() => result.current.setRefreshVisible(false));
+    act(() => result.current.setRefreshVisible(true));
+    act(() => result.current.setRefreshVisible(false));
+    act(() => result.current.setRefreshVisible(true));
+    await act(async () => {});
+    expect(watchLibrary).toHaveBeenCalledTimes(1);
+    await act(async () => first.resolve({ token: 1, healthy: true, reason: null }));
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(watchLibrary).toHaveBeenCalledTimes(2);
+    expect(api.unwatchLibrary).toHaveBeenCalledWith(1);
+  });
+
+  it("arms anyway once an earlier arm has hung for 10 s", async () => {
+    const watchLibrary = vi.fn<LibraryClient["watchLibrary"]>()
+      .mockImplementationOnce(() => new Promise<WatchArm>(() => {}))
+      .mockResolvedValue({ token: 2, healthy: true, reason: null });
+    const { ticks, result } = await setupWatch({ watchLibrary });
+    act(() => result.current.setRefreshVisible(false));
+    act(() => result.current.setRefreshVisible(true));
+    await act(async () => { ticks.advance(9_999); });
+    expect(watchLibrary).toHaveBeenCalledTimes(1);
+    await act(async () => { ticks.advance(1); });
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+  });
+
+  it("re-arms after a folder failure once a manual Rescan succeeds", async () => {
+    const refresh = vi.fn<LibraryClient["refresh"]>()
+      .mockResolvedValueOnce(unchangedReply)
+      .mockRejectedValueOnce(folderFailure)
+      .mockResolvedValue(unchangedReply);
+    const { watchLibrary, signals } = watchHarness([{ token: 1, healthy: true, reason: null }, { token: 2, healthy: true, reason: null }]);
+    const { api, ticks, result } = await setupWatch({ watchLibrary, refresh });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { ticks.advance(MIN_GAP_MS); signals[0]!({ token: 1, kind: "changed" }); });
+    await waitFor(() => expect(result.current.refreshProblem).toBe("Library folder unavailable, showing last scan"));
+    await act(async () => { await result.current.rescan(); });
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+  });
+
+  it("re-arms after a folder failure even when no rows are shown", async () => {
+    const refresh = vi.fn<LibraryClient["refresh"]>()
+      .mockResolvedValueOnce(unchangedReply)
+      .mockRejectedValueOnce(folderFailure)
+      .mockResolvedValue(unchangedReply);
+    const { watchLibrary, signals } = watchHarness([{ token: 1, healthy: true, reason: null }, { token: 2, healthy: true, reason: null }]);
+    const { api, ticks, result } = await setupWatch({ watchLibrary, refresh, scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [] })) });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { ticks.advance(MIN_GAP_MS); signals[0]!({ token: 1, kind: "changed" }); });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(result.current.refreshProblem).toBeNull();
+    expect(watchLibrary).toHaveBeenCalledTimes(1);
+    await act(async () => { ticks.advance(DEGRADED_TEST_MS); });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+  });
+
+  it("re-arms after a manual scan's folder failure once a refresh succeeds", async () => {
+    const scan = vi.fn<LibraryClient["scan"]>()
+      .mockImplementationOnce(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId }))
+      .mockRejectedValueOnce(folderFailure)
+      .mockImplementation(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId }));
+    const { watchLibrary, signals } = watchHarness([{ token: 1, healthy: true, reason: null }, { token: 2, healthy: true, reason: null }]);
+    const { api, ticks, result } = await setupWatch({ watchLibrary, scan });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { await result.current.rescan(); });
+    expect(result.current.error?.message).toBe("Could not scan library");
+    expect(watchLibrary).toHaveBeenCalledTimes(1);
+    await act(async () => { ticks.advance(MIN_GAP_MS); signals[0]!({ token: 1, kind: "changed" }); });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps a throttled folder re-arm due until the next success after the throttle", async () => {
+    const ok: LibraryClient["scan"] = async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId });
+    const scan = vi.fn<LibraryClient["scan"]>()
+      .mockImplementationOnce(ok)
+      .mockRejectedValueOnce(folderFailure)
+      .mockImplementationOnce(ok)
+      .mockRejectedValueOnce(folderFailure)
+      .mockImplementation(ok);
+    const { watchLibrary, signals } = watchHarness([{ token: 1, healthy: true, reason: null }, { token: 2, healthy: true, reason: null }, { token: 3, healthy: true, reason: null }]);
+    const { ticks, result } = await setupWatch({ watchLibrary, scan });
+    await act(async () => { await result.current.rescan(); });
+    await act(async () => { await result.current.rescan(); });
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    // A second folder failure inside the 60 s throttle: the re-arm waits but stays due.
+    await act(async () => { await result.current.rescan(); });
+    await act(async () => { await result.current.rescan(); });
+    await act(async () => {});
+    expect(watchLibrary).toHaveBeenCalledTimes(2);
+    await act(async () => { ticks.advance(DEGRADED_TEST_MS); signals[1]!({ token: 2, kind: "changed" }); });
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(3));
+  });
+
+  it("forgets a folder failure on a library switch", async () => {
+    const other: LibraryState = { libraries: [...registered.libraries, { id: "root2", name: "Other", rootPath: "/other", assetCount: 0, lastScanAt: null }], activeLibraryId: "root2" };
+    const refresh = vi.fn<LibraryClient["refresh"]>()
+      .mockResolvedValueOnce(unchangedReply)
+      .mockRejectedValueOnce(folderFailure)
+      .mockResolvedValue(unchangedReply);
+    const otherScan = deferred<ScanResult>();
+    const scan = vi.fn<LibraryClient["scan"]>()
+      .mockImplementationOnce(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId }))
+      .mockImplementationOnce(() => otherScan.promise);
+    const { watchLibrary, signals } = watchHarness([{ token: 1, healthy: true, reason: null }, { token: 2, healthy: true, reason: null }, { token: 3, healthy: true, reason: null }]);
+    const { api, ticks, result } = await setupWatch({ watchLibrary, refresh, scan, activate: vi.fn().mockResolvedValue(other) });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { ticks.advance(MIN_GAP_MS); signals[0]!({ token: 1, kind: "changed" }); });
+    await waitFor(() => expect(result.current.refreshProblem).not.toBeNull());
+    await act(async () => { await result.current.activateLibrary("root2"); });
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+    // The new library's own scan finishes after its arm; the old library's folder failure must not re-arm it.
+    const scanId = scan.mock.calls[1]![1];
+    await act(async () => otherScan.resolve({ ...scanResult, libraryId: "root2", scanId }));
+    await waitFor(() => expect(result.current.scanning).toBe(false));
+    await act(async () => {});
+    await act(async () => {});
+    expect(watchLibrary).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the new library's status at once after a switch", async () => {
+    const other: LibraryState = { libraries: [...registered.libraries, { id: "root2", name: "Other", rootPath: "/other", assetCount: 0, lastScanAt: null }], activeLibraryId: "root2" };
+    const { watchLibrary } = watchHarness([{ token: 1, healthy: false, reason: "volume-non-local" }, { token: 2, healthy: true, reason: null }]);
+    const { result } = await setupWatch({ watchLibrary, activate: vi.fn().mockResolvedValue(other) });
+    await waitFor(() => expect(result.current.liveStatus).toBe("polling"));
+    await act(async () => { await result.current.activateLibrary("root2"); });
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.liveStatus).toBe("live"));
+  });
+});
