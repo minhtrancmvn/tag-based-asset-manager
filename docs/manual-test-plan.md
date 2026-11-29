@@ -262,7 +262,7 @@ Once per OS:
 | REFRESH-02 | Copy 500 files into the library (a storm), locally and in a cloud folder | No progress bar or "Scanning library…"; background scans at most about once per 30 s; no visible jank; the parent folder row doesn't bounce |
 | REFRESH-03 | Rename the library folder away, wait, rename it back | "Library folder unavailable, showing last scan" with rows kept; updates resume after it returns, without a restart |
 | REFRESH-04 | Minimize 15 s, change a file from a phone, restore | No background scans while minimized; the change appears within about 5 s of restoring |
-| REFRESH-05 | Open each dialog and menu, a notes editor, and type a tag without adding it, then make an outside change | The list doesn't change and nothing closes while open; the status reads "Live updates paused until the typed tag is added or cleared" for the typed tag; changes appear right after closing, after Enter adds the tag, or after clearing the text |
+| REFRESH-05 | Open each dialog and menu, a notes editor, and type a tag without adding it, then make an outside change | The list doesn't change and nothing closes while open; once an outside change is waiting, the status reads "Live updates paused until the typed tag is added or cleared" for a typed tag alone and "Live updates paused until the notes edit is saved or cancelled" for a notes edit alone (also with Details hidden), and nothing names a draft whose row is scrolled out of view; changes appear right after closing, after Enter adds the tag, or after clearing the text |
 | REFRESH-06 | Rescan while a background refresh runs | The refresh is cancelled; one normal scan runs |
 | REFRESH-07 | Stop a scan, then make outside changes | No background scan until the next Rescan; the status stays empty |
 | REFRESH-08 | Keyboard navigation and VoiceOver/Narrator during a storm | Focus never falls to the page; the focused row or its neighbour keeps focus; the search box keeps focus when it had it; status changes are announced without repetition |
@@ -270,6 +270,12 @@ Once per OS:
 | REFRESH-13 | Click Validate metadata while a refresh runs | The window never freezes |
 | REFRESH-14 | Idle 10 minutes with no outside changes, on the `refresh-debug-counter` feature build | Settings file unchanged; a rename preview stays valid; the debug start counter shows no more starts than the safety net allows |
 | REFRESH-15 | Build with `TAG_ASSET_MANAGER_MAC_WATCHER=off` (macOS) | Status reads "Live updates are off in this version; checking every minute"; outside changes still appear on focus and within a minute; a build with any value other than empty, `on` or `off` fails |
+| REFRESH-18 | Add a tag in the app, then within 30 s add a file from Finder or Explorer | The new file appears within about 5 s, not 30 s |
+| REFRESH-19 | Sleep the computer for 10 minutes with the app visible, wake it, then change a file | The change appears within about 5 s, or on the first focus; no stale folder-unavailable notice stays once the volume is back |
+| REFRESH-20 | Use a library on a large SMB share | Status says it checks every minute; record one background check's duration; checks are never closer than five times that duration; the window stays responsive |
+| REFRESH-21 | Use a 50,000-file local library | Record one background refresh's duration and memory; typing and scrolling stay responsive while it runs |
+| REFRESH-22 | On an exFAT drive (macOS), delete a tagged file in Finder, then Put Back | The row shows as missing with its tags, then returns ready with the same tags after Put Back; the sidecar entry is unchanged |
+| REFRESH-23 | Install an update while a background refresh runs on a large library | The button reads "Preparing to install…"; the install starts within 10 s, or the dialog says to wait; the app never hangs |
 
 Windows only:
 

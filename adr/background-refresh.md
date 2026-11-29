@@ -1,11 +1,11 @@
 # ADR: Background library refresh
 
 **Date:** 2026-11-12. Revised the same day after consultation rounds 1, 2 and 3 (`adr/background-refresh/concerns.md`).
-**Status:** Accepted. Not implemented. Code starts after PR #21 merges. Order of checks:
-- Gate S1 (in-app Windows evidence) runs before Track A.
-- S3 (scan cost) is T3, right after T1.
-- The zero-code alert probes S2 and S4 run before watcher code (T5).
-- The `notify` audit S5 completes before `notify` is added (T6).
+**Status:** Accepted. Implemented on `feature/background-refresh` through T16 (independent review and its fixes, 2026-11-29); not merged. T17 (macOS native proof) and T18 (Windows proof, PR, merge) are still to run. Order of checks, with their state:
+- Gate S1 (in-app Windows evidence) runs before Track A. Done for OneDrive on 2026-11-18: the packaged app scanned online-only placeholders like local files, so Track A was not started. Dropbox, Google Drive and iCloud in-app evidence on Windows is still owed and runs with T18's CLOUD-W rows; if any of them shows the reparse-point problem, Track A comes back before Track B merges.
+- S3 (scan cost) is T3, right after T1. Done 2026-11-28.
+- The zero-code alert probes S2 and S4 run before watcher code (T5). Done 2026-11-28.
+- The `notify` audit S5 completes before `notify` is added (T6). Done, then redone for `notify` 9.0 on 2026-11-28.
 
 **Complexity:** Medium. It adds a native watcher module and a new Rust dependency (`notify`), a new `refresh_library` command beside the unchanged `scan_library`, a catalog token on scan results, an async `cancel_scan`, a frontend scheduler, and possibly a Windows placeholder change.
 

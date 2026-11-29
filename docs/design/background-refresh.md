@@ -1,6 +1,6 @@
 # Design: Background library refresh
 
-Status: approved by the user on 2026-11-12. Revised the same day after consultation rounds 1 to 3 (`adr/background-refresh/concerns.md`, C1–C67) and the user's decision D1 (one delivery, watcher included). No code written.
+Status: approved by the user on 2026-11-12. Revised the same day after consultation rounds 1 to 3 (`adr/background-refresh/concerns.md`, C1–C67) and the user's decision D1 (one delivery, watcher included). Implemented on `feature/background-refresh` through T16 (review fixes, 2026-11-29); R6 and R7 below describe the timing as revised by that review. Not merged; T17 and T18 are still to run.
 
 ## Problem Statement
 
@@ -46,11 +46,12 @@ Libraries often live in OneDrive, Dropbox, Google Drive or iCloud Drive, and the
   - An open Details preview of the selected file may reload, and so download it, when that file changed.
 - [ ] **R6: Sync storms stay calm.**
   - The first refresh comes 2 s after activity settles, or 30 s after activity began, whichever comes first.
-  - After that, at most one refresh per 30 s while activity continues, however it is spaced.
+  - While activity continues (the last send was forced by the 30 s cap, or came less than 60 s after the one before), at most one refresh per 30 s, however it is spaced.
+  - After a lone change, the next change can be sent 5 s later, so an edit's own sidecar write doesn't hold back the next outside change for 30 s.
 - [ ] **R7: Safety net.** A refresh runs:
-  - on window focus, at most once per 30 s while the watch is healthy;
+  - on window focus, at most once per 30 s, healthy or degraded;
   - on becoming visible after being hidden, and after every successful watch arm, unthrottled;
-  - every 5 min while healthy, and every 60 s while degraded.
+  - every 5 min while healthy, and every 60 s while degraded, counted from the end of the last refresh and never sooner than five times that refresh's duration, so a slow volume isn't polled flat out. A tick that lands while a refresh runs is dropped.
 
   "Degraded" means any of:
   - arming failed, or the Mac watcher is switched off at build time;
@@ -101,6 +102,7 @@ outside change on disk
    ▼
 native coalescer (own junk list, by path component):
    first Changed at 2 s quiet or 30 s after activity began; then ≥30 s apart
+   while activity is sustained, else ≥5 s apart
    ▼  Channel signal {token, kind} (no paths)
 frontend scheduler: seq++, dirty; start only if visible, not paused,
                     getRefreshBlocked() false, gap/backoff passed

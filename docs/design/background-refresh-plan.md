@@ -1,6 +1,6 @@
 # Implementation Plan: Background library refresh
 
-Status: approved by the user on 2026-11-12. Consultation PROCEED after 4 rounds; the round-4 execution conditions C68–C75 are applied below as the pre-dispatch patch. It was revised the same day after consultation rounds 1 to 3 (`adr/background-refresh/concerns.md`, C1–C67) and decision D1 (one delivery, watcher included). No code written. Code waits for PR #21 to merge and for Gate C.
+Status: approved by the user on 2026-11-12. Consultation PROCEED after 4 rounds; the round-4 execution conditions C68–C75 are applied below as the pre-dispatch patch. It was revised the same day after consultation rounds 1 to 3 (`adr/background-refresh/concerns.md`, C1–C67) and decision D1 (one delivery, watcher included). Progress on 2026-11-29: Gate S1 done for OneDrive only (no Track A; the other three services wait for T18), T1–T15 done, T16 review and fixes done (see `docs/progress-log.md`). T17 and T18 are still to run; T18 only on the user's word.
 
 - Design: `docs/design/background-refresh.md`. ADR: `adr/background-refresh.md`. The worktree files are authoritative; the `.feature/state/` checkpoints are the first-approved versions.
 - `$W` means `/Users/coffeemug/Programming/tag-based-asset-manager/.feature/worktrees/background-refresh`. Every path below is under it unless stated otherwise.

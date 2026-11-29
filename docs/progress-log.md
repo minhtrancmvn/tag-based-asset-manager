@@ -676,3 +676,47 @@ Automated results at the Wave 2 commit: Rust 399 passed and 2 ignored, clippy cl
 
 Deterministic gates (T15) at `996aed1` on macOS arm64: `cargo fmt --check` exit 0; `cargo clippy --locked --all-targets -- -D warnings` exit 0, also with `--features refresh-debug-counter`; `cargo test --locked` exit 0 (399 passed, 2 ignored: the two benchmarks); `pnpm exec tsc --noEmit` exit 0; `pnpm test` exit 0 (27 files, 1199 tests); `pnpm build` exit 0. GitNexus re-indexed the worktree (4,453 nodes, 300 flows); `detect_changes` against the main merge base `121ea50` reports risk critical, with 499 changed symbols in 38 files and 123 affected flows, as expected for a change that touches the scanner, `useLibrary` and App. The existing tag rename flows appear among them because `backend.rs` and `useLibrary.ts` changed around them; their tests pass unchanged.
 
+
+### Independent review (T16, 2026-11-29)
+
+Three independent reviewers read the branch after T15: silent failures (APPROVE WITH CHANGES), concurrency (APPROVE WITH CHANGES) and production readiness (SHIP WITH CHANGES, gated on the T17 and T18 native proofs). The main session triaged their findings: 16 accepted and fixed, 6 deferred with the reasons below. Every fix was written test-first, and each new rule was then broken on purpose to confirm a test fails.
+
+Native fixes (`bd74a35`):
+- The watcher's coalescer keeps the 30 s gap only while activity is sustained (the last send was forced by the 30 s cap, or came less than 60 s after the one before). After a lone change the next one can go out 5 s later, so an in-app edit's own sidecar write no longer holds back the next outside change for 30 s.
+- `commit_scan` treats the snapshot as current only when its rows match too, not just its token, so a refresh after an in-place edit commits.
+- A refresh of a library removed meanwhile stays cancellable.
+- "Could not scan library" is pinned in `fixtures/refresh-messages.json` for Rust and TypeScript.
+
+Frontend fixes (`704cf8d`):
+- Every committed local row change clears the applied token: tag edit, notes edit, bulk edit, delete and rename apply. The next refresh then returns rows even if the disk reverted to its earlier bytes. A dropped refresh clears the token only if it is still the one sent.
+- Watch signals that arrive before their arm resolves are replayed for that arm's token.
+- Arms run one at a time, each waiting at most 10 s for the previous one, so native hands out tokens in request order. The cap keeps an arm that hung on a dead volume from holding up the next library: its token is the lower one and can't replace the newer arm.
+- A refresh or manual scan that fails with "Could not scan library" marks a folder failure, whether or not rows or the notice are shown. The next successful refresh or manual scan re-arms the watch; this is throttled to once per 60 s, and a throttled re-arm stays due. A library switch forgets the failure.
+- Scheduler changes:
+  - a refresh that finished stale or cancelled leaves dirt that a manual scan covers;
+  - the next interval runs from the end of the last refresh, never sooner than five times its duration;
+  - ticks that land while a refresh runs are dropped;
+  - focus is throttled to once per 30 s in every mode;
+  - the status throttle resets on a library switch.
+- The scheduler reports a held refresh (due but blocked). The status names a typed tag or an open notes edit only while a refresh is held and that draft is the only blocker, including with Details hidden. The tag check is the same DOM check that blocks, so a draft in a row scrolled out of view isn't named.
+- The update guard reads tag drafts from App state, so a draft in an unmounted row still blocks an install. The button reads "Preparing to install…" while the background refresh stops.
+- The empty status region stays in the accessibility tree (visually hidden rather than `display: none`), and `recoverStale` catches only the refresh call.
+- Docs: ADR, design and plan status headers; R6 and R7 timing; the README now says Windows removable drives are polled and records the dead-volume limit; REFRESH-05 updated; REFRESH-18 to -23 added.
+
+Deferred, with reasons:
+- Re-arm doubling polling while a transient re-arm keeps failing: performance only, same pattern as the deferred C67; revisit with T17 counter data.
+- The watch failure cause isn't shown to the user: diagnostic only; revisit if field reports need it.
+- A refresh hung on a dead volume: cooperative cancellation can't interrupt a blocked file system call (the existing Stop limit); now documented in the README.
+- The "Stop scans…" update refusal after the 10 s cap: C75 accepted this wording; revisit after T17.
+- A real App-plus-hook integration test: T17's native proof covers the wiring; revisit if T17 finds wiring bugs.
+- Three concurrency nits (`choose_library`'s `before` read, `disarm_unless` reading outside the lock, `watch_root_text` on the async worker): harmless as written; defense in depth only.
+
+Gates repeated at `704cf8d` (docs uncommitted, no code change after) on macOS arm64:
+- `cargo fmt --check` exit 0.
+- `cargo clippy --locked --all-targets -- -D warnings` exit 0, also with `--features refresh-debug-counter`.
+- `cargo test` exit 0: 403 passed, 2 ignored (the two benchmarks).
+- `pnpm test` exit 0: 28 files, 1234 tests.
+- `pnpm exec tsc --noEmit` exit 0; `pnpm build` exit 0.
+- `detect_changes` over the frontend fix reports risk critical (59 symbols in 14 files, 17 flows). The changed hunks are only in the refresh scheduler, the hook's refresh, watch and edit-success paths, App's refresh status and update guard, and AppUpdates. Tag rename preview, theme and library-choice flows are listed only because the index's line ranges predate the edit; those functions are unchanged and their tests pass.
+
+Not verified yet: any native run of these fixes (T17 macOS, T18 Windows).
