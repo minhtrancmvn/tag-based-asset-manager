@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEGRADED_MS, FOCUS_THROTTLE_MS, HEALTHY_MS, MIN_GAP_MS, createRefreshScheduler, isRefreshBlocked } from "./backgroundRefresh";
+import { ARM_GRACE_MS, DEGRADED_MS, FOCUS_THROTTLE_MS, HEALTHY_MS, MIN_GAP_MS, createRefreshScheduler, isRefreshBlocked } from "./backgroundRefresh";
 import type { RefreshBlockFlags, RefreshStatus } from "./backgroundRefresh";
 
 const noFlags: RefreshBlockFlags = {
@@ -88,13 +88,15 @@ describe("background refresh scheduler", () => {
     expect(start).toHaveBeenCalledTimes(1);
   });
 
-  it("delays the start while hidden", () => {
+  it("delays the start while hidden, then until the re-arm", () => {
     const { scheduler, start } = setup();
     scheduler.visible(false);
     scheduler.signal(changed);
     vi.advanceTimersByTime(10_000);
     expect(start).not.toHaveBeenCalled();
     scheduler.visible(true);
+    expect(start).not.toHaveBeenCalled();
+    scheduler.armed(true);
     expect(start).toHaveBeenCalledTimes(1);
   });
 
@@ -110,6 +112,47 @@ describe("background refresh scheduler", () => {
     expect(start).toHaveBeenCalledTimes(2);
     scheduler.finished("unchanged");
     vi.advanceTimersByTime(MIN_GAP_MS * 2);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([["before", true], ["after", false]])("waits for the re-arm when a window focus comes %s the return, so a return starts once (C67)", (_order, focusFirst) => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(FOCUS_THROTTLE_MS + 1_000);
+    scheduler.visible(false);
+    if (focusFirst) scheduler.focus();
+    scheduler.visible(true);
+    if (!focusFirst) scheduler.focus();
+    vi.advanceTimersByTime(MIN_GAP_MS);
+    expect(start).toHaveBeenCalledTimes(1);
+    scheduler.armed(true);
+    expect(start).toHaveBeenCalledTimes(2);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(MIN_GAP_MS * 2);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts a due refresh when the re-arm after a return never reports", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(FOCUS_THROTTLE_MS + 1_000);
+    scheduler.visible(false);
+    scheduler.visible(true);
+    scheduler.focus();
+    vi.advanceTimersByTime(ARM_GRACE_MS - 1);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("still starts at once on a window focus without a return", () => {
+    const { scheduler, start } = setup();
+    scheduler.signal(changed);
+    scheduler.finished("unchanged");
+    vi.advanceTimersByTime(FOCUS_THROTTLE_MS + 1_000);
+    scheduler.focus();
     expect(start).toHaveBeenCalledTimes(2);
   });
 
@@ -341,6 +384,10 @@ describe("background refresh scheduler", () => {
     scheduler.visible(false);
     expect(held).toEqual([true, false]);
     scheduler.visible(true);
+    // Waiting for the re-arm too, so not held by the block alone.
+    expect(held).toEqual([true, false]);
+    scheduler.armed(true);
+    expect(held).toEqual([true, false, true]);
     state.blocked = false;
     scheduler.unblocked();
     expect(held).toEqual([true, false, true, false]);

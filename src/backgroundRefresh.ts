@@ -4,6 +4,8 @@ export const HEALTHY_MS = 300_000;
 export const DEGRADED_MS = 60_000;
 export const MIN_GAP_MS = 5_000;
 export const FOCUS_THROTTLE_MS = 30_000;
+/** After a return to the window, refreshes wait this long at most for the re-arm (the hook may wait 10 s for an earlier arm). */
+export const ARM_GRACE_MS = 15_000;
 /** The next interval waits at least this many times the last refresh's duration, so a slow volume isn't polled flat out. */
 export const COST_FACTOR = 5;
 
@@ -93,6 +95,8 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
   let recheckTimer: Handle | null = null;
   let intervalTimer: Handle | null = null;
   let statusTimer: Handle | null = null;
+  /** Set from a return to the window until its re-arm reports (or ARM_GRACE_MS passes); no refresh starts meanwhile. */
+  let armWaitTimer: Handle | null = null;
 
   function markDirty(): void {
     seq += 1;
@@ -106,6 +110,21 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     }
   }
 
+  function stopArmWait(): void {
+    if (armWaitTimer !== null) {
+      clearTimer(armWaitTimer);
+      armWaitTimer = null;
+    }
+  }
+
+  function startArmWait(): void {
+    stopArmWait();
+    armWaitTimer = setTimer(() => {
+      armWaitTimer = null;
+      evaluate();
+    }, ARM_GRACE_MS);
+  }
+
   function startNow(): void {
     dirty = false;
     inFlight = true;
@@ -114,7 +133,7 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
   }
 
   function reportHeld(): void {
-    const next = dirty && isVisible && !paused && !inFlight && isBlocked();
+    const next = dirty && isVisible && !paused && !inFlight && armWaitTimer === null && isBlocked();
     if (next === held) return;
     held = next;
     onHeld(next);
@@ -122,7 +141,7 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
 
   // Starts when every condition holds, else waits for the gap or backoff to end. Blocked states wait for `unblocked()`.
   function tryStart(): void {
-    if (!dirty || !isVisible || paused || inFlight || isBlocked()) return;
+    if (!dirty || !isVisible || paused || inFlight || armWaitTimer !== null || isBlocked()) return;
     const earliest = Math.max(lastStartAt === null ? 0 : lastStartAt + MIN_GAP_MS, backoffUntil);
     const wait = earliest - now();
     if (wait > 0) {
@@ -208,11 +227,14 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     visible(visible): void {
       if (disposed) return;
       // Becoming visible re-arms the watch, and `armed` (or a failed arm) marks the refresh due: one start per return (C67).
+      // A window focus usually comes with the return, before or after it; what it marks waits for that arm too.
+      if (visible && !isVisible) startArmWait();
       isVisible = visible;
       evaluate();
     },
     armed(healthy): void {
       if (disposed) return;
+      stopArmWait();
       setMode(healthy ? "healthy" : "degraded");
       markDirty();
       emitStatus();
@@ -270,6 +292,7 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     dispose(): void {
       disposed = true;
       clearRecheck();
+      stopArmWait();
       if (intervalTimer !== null) clearTimer(intervalTimer);
       if (statusTimer !== null) clearTimer(statusTimer);
       intervalTimer = null;

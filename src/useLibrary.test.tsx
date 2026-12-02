@@ -2179,6 +2179,23 @@ describe("background refresh watch lifecycle", () => {
     expect(api.refresh).toHaveBeenCalledTimes(2);
   });
 
+  it.each([["before", true], ["after", false]])("starts one refresh per return when a window focus comes %s it (C67)", async (_order, focusFirst) => {
+    const { watchLibrary } = watchHarness([{ token: 1, healthy: true, reason: null }, { token: 2, healthy: true, reason: null }]);
+    const { api, ticks, result } = await setupWatch({ watchLibrary });
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { ticks.advance(DEGRADED_TEST_MS); result.current.setRefreshVisible(false); });
+    await act(async () => {
+      if (focusFirst) result.current.notifyRefreshFocus();
+      result.current.setRefreshVisible(true);
+      if (!focusFirst) result.current.notifyRefreshFocus();
+    });
+    await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.refresh).toHaveBeenCalledTimes(2));
+    await act(async () => { ticks.advance(MIN_GAP_MS * 2); });
+    await act(async () => {});
+    expect(api.refresh).toHaveBeenCalledTimes(2);
+  });
+
   it("unwatches an arm that resolves after its effect was cleaned up", async () => {
     const late = deferred<WatchArm>();
     const watchLibrary = vi.fn<LibraryClient["watchLibrary"]>()

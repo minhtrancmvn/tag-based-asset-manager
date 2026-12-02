@@ -50,7 +50,7 @@ Libraries often live in OneDrive, Dropbox, Google Drive or iCloud Drive, and the
   - After those four, or after a refresh forced by the 30 s cap, at most one refresh per 30 s, however activity is spaced, until a minute passes without a refresh.
 - [ ] **R7: Safety net.** A refresh runs:
   - on window focus, at most once per 30 s, healthy or degraded;
-  - after every watch arm (or failed arm), unthrottled. Becoming visible after being hidden re-arms the watch, so a return to the window starts exactly one refresh (C67, measured in T17); it doesn't mark a refresh due by itself.
+  - after every watch arm (or failed arm), unthrottled. Becoming visible after being hidden re-arms the watch, so a return to the window starts exactly one refresh (C67, measured in T17); it doesn't mark a refresh due by itself. The window focus that usually comes with a return, before or after it, waits for that re-arm too (at most 15 s, then it starts anyway), because T17 measured two starts at d1bc0e4 when only becoming visible waited.
   - A failed refresh waits 60 s before the next try, except that a watcher change ends that wait at once, so a folder that comes back shows within seconds (T17).
   - every 5 min while healthy, and every 60 s while degraded, counted from the end of the last refresh and never sooner than five times that refresh's duration, so a slow volume isn't polled flat out. A tick that lands while a refresh runs is dropped.
 
@@ -180,7 +180,7 @@ stale edit: failed op runs one refresh before releasing its lock, then "try agai
 - **`src/backgroundRefresh.ts` (new)** holds a pure scheduler and the blocked predicate.
   - Signal sequence numbers; dirty is cleared when a refresh starts.
   - Intervals: healthy, degraded, `MIN_GAP`, 60 s error backoff.
-  - Focus is throttled; arm results are not, and becoming visible refreshes only through the re-arm. A change signal ends the error backoff.
+  - Focus is throttled; arm results are not, and becoming visible refreshes only through the re-arm. After a return, nothing starts until the re-arm reports or `ARM_GRACE_MS` (15 s) passes. A change signal ends the error backoff.
   - Paused after Stop, exposed as `paused`. `unblocked()` restarts it at once when blocking ends.
   - Re-arm at most once per 60 s, transient reasons only.
   - `onStatus` fires at most once per 60 s.
@@ -242,6 +242,6 @@ stale edit: failed op runs one refresh before releasing its lock, then "try agai
 - **Windows locks:** while the window is visible, the folders above the library are locked, and a USB library can't be ejected.
 - **Stale rows while blocked:** rows can be out of date while the app is blocked.
 - **A cancel that races a refresh's registration** may let one refresh commit. A rename preview started in that instant then reports its existing "out of date" outcome.
-- **Restore cost:** returning from hidden may cost two scans (visible, then armed). Measured in T17 and fixed only if confirmed (C67).
+- **Restore cost:** returning from hidden cost two scans (focus or visible, then armed). Measured in T17 (C67) and fixed: a return waits for its re-arm.
 - **Slow fallback for silent services:** where a watch arms but alerts never arrive and the probes missed it, changes appear on focus or within 5 min.
 - **Not handled:** iCloud `.Name.icloud` stubs on macOS 13 and older.
