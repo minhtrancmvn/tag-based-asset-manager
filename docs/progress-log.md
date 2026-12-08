@@ -720,3 +720,38 @@ Gates repeated at `704cf8d` (docs uncommitted, no code change after) on macOS ar
 - `detect_changes` over the frontend fix reports risk critical (59 symbols in 14 files, 17 flows). The changed hunks are only in the refresh scheduler, the hook's refresh, watch and edit-success paths, App's refresh status and update guard, and AppUpdates. Tag rename preview, theme and library-choice flows are listed only because the index's line ranges predate the edit; those functions are unchanged and their tests pass.
 
 Not verified yet: any native run of these fixes (T17 macOS, T18 Windows).
+
+### macOS native proof (T17, 2026-11-29 to 2026-12-08)
+
+The manual acceptance in "Background refresh acceptance" ran natively on macOS against test builds with the identifier `com.tagbasedassetmanager.refreshcheck` (product name "TAM Refresh Check"), so no real app data or real library was touched. Libraries were disposable: a sparse disk image, an exFAT image, and `TAM-refresh-check` folders in Dropbox, OneDrive, iCloud Drive and Google Drive (through CloudMounter). The driver was a Swift accessibility tool plus Finder scripting; all evidence is in an untracked `results.jsonl`, one entry per measurement, each naming the build SHA.
+
+Builds: `pnpm tauri build --bundles app --config refreshcheck.conf.json -- --locked` (main), the same with `--features refresh-debug-counter` (counter, prints the refresh start count), and `TAG_ASSET_MANAGER_MAC_WATCHER=off pnpm tauri build ...` (off). Built at `d1bc0e4` for the cloud rows and rebuilt at `45b5a96` for the local rows.
+
+Two behaviors were decided during T17 and fixed. At `d1bc0e4` a refresh start came with each return of the window plus a start for the window focus that comes with it, which gave two starts per restore (C67); `45b5a96` makes a focus on return wait for the re-arm, or 15 s, so there is one start per return. A watcher change now ends the 60 s error backoff (REFRESH-03, `d1bc0e4`). The coalescer is four quick signals at least 5 s apart, then one every 30 s until a minute passes with no signal (`9c7df62`).
+
+| Row | Build | Result |
+|---|---|---|
+| REFRESH-S1 to S6 (Dropbox, OneDrive, iCloud, Google Drive) | `d1bc0e4` | Pass. A new file from the PC shows in 2.0 to 4.3 s. Online-only files stay `dataless`. S6 shows the notes-specific message. On S5 the retry always needs a click, because focus leaves the tag input after the stale recovery; this is a follow-up, not a failure. |
+| REFRESH-S3 | `d1bc0e4` | Dropbox conflicted copy: warning after 5.76 s. OneDrive copy: 3.93 s. iCloud can't produce a conflict copy (no pause). CloudMounter has no sync engine, so the row doesn't apply. |
+| REFRESH-01 | `45b5a96` | Pass. Add folder 2.89 s, add file 2.85 s, rename folder 2.53 s, rename file 2.45 s (first four changes in a minute). Delete folder 25.9 s and delete file 25.3 s (5th and 6th, so held to the 30 s rule). No scan bar. |
+| REFRESH-02 | `45b5a96` | Pass. Local burst of 500 files: 1 start. Local trickle over 100 s: starts at 30.2, 60.4, 91.9 and 121.9 s, no scan bar, the parent folder row held one position. Dropbox copy of 500 files: 4 starts in the first 45 s (3.7, 12.6, 33.6, 45.0 s), no scan bar. |
+| REFRESH-03 | `45b5a96` | Pass. Notice after 2.8 s with rows kept; cleared 2.7 s after the folder returned (three runs: 2.69, 2.72, 2.78 s); a change after the return showed in 2.7 s. |
+| REFRESH-04 | `45b5a96` | Pass. 0 starts while minimized, the row 1.1 s after restore, one start per restore, on 4 attempts. |
+| REFRESH-05 | `45b5a96` | Pass. Pause texts correct for a typed tag (3.1 s) and a notes draft (2.6 s, also with Details hidden). The Saved search dialog, row context menu and sidebar tag menu hold the list for 12 s and stay open; the row appears 0.2 to 0.3 s after closing. The Color theme menu doesn't block, by design (R3). The plan wording now names the blocking menus. |
+| REFRESH-06 | `45b5a96` | Pass. One scan run, correct count. |
+| REFRESH-07 | `45b5a96` | Pass. After Stop: no rows, no scan, empty status; the next Rescan works. |
+| REFRESH-08 | `d1bc0e4` | Pass with VoiceOver on. Focus and status text were checked by automation; speech was not verified by ear. |
+| REFRESH-09 | `45b5a96` | Pass. Top row `Animals` anchored and focus kept while 50 items were added above (4 to 54 items). |
+| REFRESH-13 | `45b5a96` | Pass. Validate metadata passed during a refresh; slowest accessibility read 0.37 s. |
+| REFRESH-14 | `45b5a96` | Pass. 10 minutes idle: starts only at 298.7 and 598.7 s (the 5-minute safety net), settings file unchanged. A rename preview stayed valid for 330 s with no starts, and applying it renamed 2 files and 1 folder. |
+| REFRESH-15 | `45b5a96` | Pass. With the watcher off, status reads "Live updates are off in this version; checking every minute"; a change showed after 53.8 s with no focus, and 0.83 s after a window focus. |
+| REFRESH-18 | `45b5a96` | Pass. New folder shown 4.24 s after a tag edit (counted by item count). |
+| REFRESH-19 | `d1bc0e4` | Pass. The Mac slept about 6 minutes rather than 10; the change showed 3.08 s after wake. |
+| REFRESH-21 | `45b5a96` | Pass. 50,000 files: manual Rescan 1.55 s, background change shown in 4.0 s, 166 to 184 MiB, accessibility reads at most 0.37 s. |
+| REFRESH-22 | `45b5a96` | Pass. exFAT: Missing with tags after 2.76 s, Ready with tags 2.35 s after Put Back, sidecar unchanged. |
+| REFRESH-20 | | Not run. No SMB share was available and the account owner doesn't use one. |
+| REFRESH-23 | | Not run. The update feed URL is compiled in, so a real install would replace the test bundle with the production app and its real app data. |
+
+Measurement bugs found and fixed in the harness, not the app: the list is virtualized, so name lookups against rendered rows time out for rows scrolled out of view (REFRESH-01, 02 and 18 first read `null` or empty; they now count items, and the library was reset to a small baseline); the scroll anchor keeps the top visible row fixed, so rows inserted above the view stay off screen; typing a name that matches an existing tag opens the suggestion popup, so tests use new tag names; a screen lock during REFRESH-14 failed its rename step. A one-off 20 s notice clear on REFRESH-03 did not reproduce in three runs on a clean baseline and is attributed to the 40 leftover test folders from earlier rows.
+
+Follow-ups, not fixed here: after a stale recovery the focus leaves the tag input, so the retry needs a click (S5); on exFAT the catalog lists macOS AppleDouble files such as `._.asset-tags.json` as rows, which the scanner did before this branch.
