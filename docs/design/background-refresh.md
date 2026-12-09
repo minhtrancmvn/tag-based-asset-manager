@@ -197,7 +197,7 @@ stale edit: failed op runs one refresh before releasing its lock, then "try agai
 - **`src/App.tsx`, `src/components/AppUpdates.tsx`.**
   - A synchronous `getRefreshBlocked()` built from App state. It includes `notesDraft !== null`.
   - On `stale-refreshed`: the notes draft is moved to the new revision, keeping its text, and the bulk and delete dialogs close.
-  - `visibilitychange` and `focus` listeners.
+  - `visibilitychange` and `focus` listeners, plus the native window's minimized state on resize and focus changes (WebView2 on Windows reports a minimized window as visible).
   - Apply-time scroll anchoring, but none when the previous `scrollTop` was 0.
   - The focus fallback: the same index, else the previous row, else the table (`tabIndex={-1}`), with `focusedRowId` tracked via `focusin`.
   - An always-mounted status region in the summary strip. It stays empty while refresh is paused.

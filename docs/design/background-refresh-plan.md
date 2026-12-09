@@ -44,7 +44,7 @@ Status: approved by the user on 2026-11-12. Consultation PROCEED after 4 rounds;
 5. **The watcher has its own junk list,** matched by path component, never `backend::ignored` (C1, C51).
 6. **No library-volume file system call under `Inner` on background paths** (C27, C59). That means root validation, traversal and sidecar reads. The app-data settings write in `commit_scan` stays under the lock, as in `scan_library`. `cancel_scan` becomes async with the same name and arguments, so the `native.test.ts` pins hold.
 7. **S2/S4 run before T5.** Their results fill `NO_ALERT_ROOT_PREFIXES`/`NO_ALERT_FS_NAMES` (C37, C43).
-8. **Visibility uses `document.visibilityState`.** T17/T18 record what each webview reports for minimized and for covered windows.
+8. **Visibility uses `document.visibilityState` and, in desktop builds, the native window's minimized state.** T17/T18 record what each webview reports for minimized and for covered windows. T18 found that WebView2 on Windows keeps `visibilityState` "visible" for a minimized window, so the watch stayed armed and parent-folder renames were refused (REFRESH-10). The app now also asks `isMinimized()` on every resize and focus change, using permissions `core:default` already grants.
 9. **An open validation report is left as is.**
 10. **Self-induced refresh after edits is accepted for v1** (C35).
 

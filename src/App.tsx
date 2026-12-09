@@ -33,6 +33,7 @@ import { normalizeRenameMapping } from "./tagRename";
 import type { RenameMapping, RenameMode } from "./tagRename";
 import { themeCssVariables } from "./themes";
 import { getAppVersion } from "./appVersion";
+import { watchWindowVisibility } from "./windowVisibility";
 import appIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
 
@@ -325,13 +326,11 @@ function App() {
     ?? (!paused && liveStatus === "polling" ? (liveReason === "watcher-disabled" ? REFRESH_TEXT_DISABLED : REFRESH_TEXT_POLLING) : "");
 
   useEffect(() => {
-    const onVisibility = () => setRefreshVisible(document.visibilityState !== "hidden");
+    const stopVisibility = watchWindowVisibility(setRefreshVisible);
     const onFocus = () => notifyRefreshFocus();
-    onVisibility();
-    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", onFocus);
     return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
+      stopVisibility();
       window.removeEventListener("focus", onFocus);
     };
   }, [setRefreshVisible, notifyRefreshFocus]);

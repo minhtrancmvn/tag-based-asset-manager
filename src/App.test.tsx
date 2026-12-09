@@ -7,6 +7,7 @@ import App from "./App";
 import * as appUpdatesModule from "./appUpdates";
 import { DEVELOPMENT_VERSION, getAppVersion } from "./appVersion";
 import { useLibrary } from "./useLibrary";
+import { watchWindowVisibility } from "./windowVisibility";
 import { deriveRenameMigration } from "./tagRename";
 import { themePalettes } from "./themes";
 import { usageMessageText } from "./components/UsageConsentDialog";
@@ -15,6 +16,10 @@ import type { RenameMigration } from "./tagRename";
 import type { Asset, LibraryState, LibrarySummary, RenameApplyResult, RenameMapping, RenamePreview, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue } from "./types";
 
 vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
+vi.mock("./windowVisibility", async (importActual) => {
+  const actual = await importActual<typeof import("./windowVisibility")>();
+  return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
+});
 vi.mock("./appVersion", () => ({ DEVELOPMENT_VERSION: "Development build · version unavailable", getAppVersion: vi.fn() }));
 vi.mock("./appUpdates", () => ({
   checkForUpdates: vi.fn(),
@@ -4157,6 +4162,21 @@ describe("background refresh", () => {
       act(() => { window.dispatchEvent(new Event("focus")); });
       expect(hookValue().notifyRefreshFocus).toHaveBeenCalled();
       hidden.mockRestore();
+    });
+
+    it("treats a minimized window as hidden even while the page says visible", () => {
+      // WebView2 on Windows keeps visibilityState "visible" when minimized (T18, REFRESH-10).
+      let report!: (visible: boolean) => void;
+      const stop = vi.fn();
+      vi.mocked(watchWindowVisibility).mockImplementationOnce((onChange) => { report = onChange; return stop; });
+      const { unmount } = render(<App />);
+      act(() => report(false));
+      expect(document.visibilityState).toBe("visible");
+      expect(hookValue().setRefreshVisible).toHaveBeenLastCalledWith(false);
+      act(() => report(true));
+      expect(hookValue().setRefreshVisible).toHaveBeenLastCalledWith(true);
+      unmount();
+      expect(stop).toHaveBeenCalledTimes(1);
     });
 
     it("waits for the background refresh to stop before installing", async () => {
