@@ -81,6 +81,8 @@ jobs:
       BUNDLES: ${{ matrix.bundles }}
       TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
       TAG_ASSET_MANAGER_USAGE_ENDPOINT: ${{ vars.USAGE_ENDPOINT }}
+      # macOS watcher kill switch; unset or empty means on, `off` turns it off.
+      TAG_ASSET_MANAGER_MAC_WATCHER: ${{ vars.MAC_WATCHER }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

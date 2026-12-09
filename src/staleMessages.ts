@@ -1,0 +1,18 @@
+/**
+ * Native errors meaning a row changed outside the app since the last scan ("rescan before…").
+ * Pinned to fixtures/stale-messages.json by staleMessages.test.ts, and that fixture to the Rust sources by refresh_tests.rs.
+ * "Duplicate metadata UUID…" is deliberately absent: a refresh can't fix it.
+ */
+export const STALE_MESSAGES: readonly string[] = [
+  "Asset was absent during scan; rescan before deleting",
+  "Asset changed since scan; rescan before deleting",
+  "Metadata changed since scan; rescan before editing",
+  "Manifest changed since scan; rescan before editing",
+  "Manifest changed before replacement; rescan before editing",
+  "Asset was blocked, missing or absent during scan; rescan before editing",
+  "Manifest changed during bulk preflight; rescan before editing",
+];
+
+export function isStaleMessage(message: string | null | undefined): boolean {
+  return typeof message === "string" && STALE_MESSAGES.includes(message);
+}

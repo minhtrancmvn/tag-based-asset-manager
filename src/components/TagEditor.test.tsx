@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { TagEditor } from "./TagEditor";
+import { useState, type ComponentProps } from "react";
+import { TagEditor as ControlledTagEditor } from "./TagEditor";
+
+/** App owns the draft; this keeps it in local state the way App's per-asset drafts do. */
+function TagEditor(props: Omit<ComponentProps<typeof ControlledTagEditor>, "value" | "onValueChange">) {
+  const [value, setValue] = useState("");
+  return <ControlledTagEditor {...props} value={value} onValueChange={setValue} />;
+}
 
 afterEach(cleanup);
 
@@ -100,5 +107,19 @@ describe("TagEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove tag category:animal" }));
     expect(onAdd).not.toHaveBeenCalled();
     expect(onRemove).not.toHaveBeenCalled();
+  });
+});
+
+describe("TagEditor draft ownership", () => {
+  it("shows the value it is given and reports typing, so a remount keeps the draft", () => {
+    const onValueChange = vi.fn();
+    const first = render(<ControlledTagEditor tags={[]} availableTags={[]} onAdd={vi.fn(async () => true)} onRemove={vi.fn(async () => true)} value="half typed" onValueChange={onValueChange} />);
+    const input = screen.getByRole("combobox", { name: "Add tag" }) as HTMLInputElement;
+    expect(input.value).toBe("half typed");
+    fireEvent.change(input, { target: { value: "half typed more" } });
+    expect(onValueChange).toHaveBeenCalledWith("half typed more");
+    first.unmount();
+    render(<ControlledTagEditor tags={[]} availableTags={[]} onAdd={vi.fn(async () => true)} onRemove={vi.fn(async () => true)} value="half typed" onValueChange={onValueChange} />);
+    expect((screen.getByRole("combobox", { name: "Add tag" }) as HTMLInputElement).value).toBe("half typed");
   });
 });

@@ -18,7 +18,12 @@ export interface AppUpdatesProps {
   onInstallingChange: (installing: boolean) => void;
   /** Reports whether the update dialog is open, so App can keep other dialogs from opening over it. */
   onOpenChange?: (open: boolean) => void;
+  /** Awaited (at most 10 s) before installing, for example to stop a background refresh; blocking is re-checked afterwards. */
+  onBeforeInstall?: () => Promise<void>;
 }
+
+/** Longest wait for `onBeforeInstall` before installing anyway; native still refuses while a scan is registered. */
+const BEFORE_INSTALL_LIMIT_MS = 10_000;
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
@@ -34,6 +39,7 @@ export function AppUpdates({
   getBlockedReason,
   onInstallingChange,
   onOpenChange,
+  onBeforeInstall,
 }: AppUpdatesProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
@@ -43,6 +49,11 @@ export function AppUpdates({
   const installingRef = useRef<boolean>(false);
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
+  // Read after the pre-install wait, so a reason that appeared meanwhile is seen.
+  const blockedReasonRef = useRef(blockedReason);
+  blockedReasonRef.current = blockedReason;
+  const getBlockedReasonRef = useRef(getBlockedReason);
+  getBlockedReasonRef.current = getBlockedReason;
 
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
@@ -52,6 +63,8 @@ export function AppUpdates({
 
   const [installingState, setInstallingState] = useState<UpdateProgress | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
+  /** True while `onBeforeInstall` runs, so the click shows it was taken. */
+  const [preparing, setPreparing] = useState(false);
 
   // StrictMode-safe mount tracking
   useEffect(() => {
@@ -204,7 +217,24 @@ export function AppUpdates({
       }
     }
 
+    // Set before the wait, so a double click can't start two installs.
     installingRef.current = true;
+    if (onBeforeInstall) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      setPreparing(true);
+      await Promise.race([
+        onBeforeInstall().catch(() => undefined),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, BEFORE_INSTALL_LIMIT_MS); }),
+      ]);
+      clearTimeout(timer);
+      if (mountedRef.current) setPreparing(false);
+      const reason = blockedReasonRef.current ?? getBlockedReasonRef.current?.() ?? null;
+      if (reason) {
+        installingRef.current = false;
+        if (mountedRef.current) setDynamicBlockedReason(reason);
+        return;
+      }
+    }
     setInstallError(null);
     setInstallingState({ phase: "downloading", downloaded: 0, total: null });
     onInstallingChange(true);
@@ -422,7 +452,8 @@ export function AppUpdates({
                     onClick={() => void handleInstallClick(updateCheck.version)}
                     disabled={Boolean(blockedReason)}
                   >
-                    Download and install
+                    {/* Not disabled while preparing, so focus stays in the dialog; installingRef ignores a second click. */}
+                    {preparing ? "Preparing to install…" : "Download and install"}
                   </button>
                 )}
               </div>

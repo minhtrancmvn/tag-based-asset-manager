@@ -621,3 +621,161 @@ Deviations:
 Cleanup: the test package and its app data were removed from the test account, and the disposable libraries were deleted. The test certificate stays installed until a Store release replaces the test package in the owner's main account, because removing it earlier could stop that copy from opening.
 
 Google Analytics follow-up for T18: the standard report for 2026-11-12 shows only `edition` = `github`, `app_version` = `0.7.1` on macOS. That is 18 events from 2 users at 01:00, 1 event at 10:00 and 4 events from 1 user at 11:00, which matches the test windows above.
+
+## Background refresh: scan cost (S3, T3, 2026-11-28)
+
+`refresh_library_scan_cost_benchmark` (ignored test in `src-tauri/src/backend.rs`) times `scan_tree`, which now includes the catalog token, then the token alone. Each size uses a fresh `tam-bench-<uuid>` subfolder with 100 files per folder, which the test deletes afterwards.
+
+Local run: Apple M2 (arm64), APFS internal disk, macOS temp folder, release profile (`cargo test --release --manifest-path src-tauri/Cargo.toml refresh_library_scan_cost_benchmark -- --ignored --nocapture`). The code was T1 and T2 uncommitted on top of `121ea50`.
+
+| Files | Rows | `scan_tree` with token | Token alone |
+|---:|---:|---:|---:|
+| 1,000 | 1,011 | 20.5 ms | 1.2 ms |
+| 10,000 | 10,101 | 197.8 ms | 12.4 ms |
+| 50,000 | 50,501 | 982.2 ms | 62.0 ms |
+
+10k files took 0.2 s, under the 2 s local stop threshold. The token adds about 6% to the scan.
+
+Cloud run on macOS, with the account owner's OK: the same release binary at `bb2013c`, `TAM_BENCH_SIZES=10000`, in a new `TAM-refresh-check` folder in the CloudMounter Google Drive File Provider folder. 10,000 files (10,101 rows) scanned in 234.4 ms including the token (token alone 12.4 ms), under the 5 s cloud stop threshold. The files were local when scanned, because the benchmark had just created them. The subfolder was deleted afterwards.
+
+Windows run: the release test binary built by Windows CI on the branch-only `ci/windows-bench` commit `ca97b2c` ([run 46142616216](https://github.com/minhtrancmvn/tag-based-asset-manager/actions/runs/46142616216), SHA-256 `41ad73c9571dbb0b3dcb2059947539fbdc7b1cbc1fb67f5da6ac1c3319284544`, checked before the run), started by the account owner in their main Windows account with `TAM_BENCH_ROOT` in a OneDrive `TAM-refresh-check` folder and `TAM_BENCH_SIZES=10000`. 10,000 files (10,101 rows) scanned in 1.408 s including the token (token alone 24.2 ms), under the 5 s cloud stop threshold. OneDrive was syncing the new files during the scan. Windows PowerShell 5.1 turned the benchmark's stderr line into a terminating error, so the run stopped before its own cleanup; the leftover subfolder was removed by a script that checked it held only the benchmark's files.
+
+## Background refresh: alert probes (S2, S4, 2026-11-28)
+
+The account owner created, renamed and deleted a file in each service's `TAM-refresh-check` from the web or a phone. Probes logged event times, counts and flag names only, never paths.
+
+S2, macOS (FSEvents, `FileEvents | NoDefer | WatchRoot`, 0.2 s latency):
+
+| Service | Remote create | Rename and delete | Latency | Dataless after a metadata-only `stat` |
+|---|---|---|---|---|
+| OneDrive (File Provider) | events | events | about 6 s | stays dataless, 0 blocks |
+| Dropbox (File Provider) | events | events | about 2 s | stays dataless, 0 blocks |
+| Google Drive through CloudMounter (File Provider) | events | events | under 60 s | not observed: the 2 KB file was downloaded at once |
+| iCloud Drive | events | events | under 60 s | not observed: the 2 KB file was downloaded at once |
+
+Latency is the gap between the file's server-side time and the event where the file kept that time (OneDrive, Dropbox); otherwise it is bounded by the minute the owner reported. Every macOS service raised events, so no macOS root prefix needs to go into `NO_ALERT_ROOT_PREFIXES`.
+
+S4, Windows (`System.IO.FileSystemWatcher` with `IncludeSubdirectories`, in the owner's main account; the watchers started after the uploads, so only rename and delete were observed):
+
+| Service | Rename and delete | Volume |
+|---|---|---|
+| OneDrive | events, within about 20 s of the Mac's | `D:`, fixed, NTFS |
+| Dropbox | events, within about 1 s of the Mac's | `D:`, fixed, NTFS |
+| iCloud Drive | events, within about 5 s of the Mac's | `C:` (user profile), fixed, NTFS |
+| Google Drive through CloudMounter | **no events**; the folder listing showed the delete when read | drive type `Removable`, file system name `CloudMounter/googledrive` |
+
+Result for T5: `CloudMounter/googledrive` goes into `NO_ALERT_FS_NAMES`. Not covered: Google Drive for desktop on Windows (not installed), and other CloudMounter providers, which may report other `CloudMounter/` names.
+
+## Background refresh: implementation (Waves 1 and 2, 2026-11-28)
+
+Local commits on `feature/background-refresh`, not pushed. Native (T1 to T7): the catalog token and `commit_scan`, `refresh_library` with async `cancel_scan`, the S3 benchmark, the pure watch parts (coalescer, junk filter, volume classifier), the watcher thread, and the watch commands with token fences and the macOS kill switch. Frontend (T8 to T13): the native client types, the refresh scheduler, refresh and stale-edit recovery in `useLibrary`, the watch lifecycle, and the App wiring (blocked flags, scroll anchoring, focus fallback, status line, install guard).
+
+Dependency: the account owner chose notify 9.0.0 over the audited 8.2.2. An independent re-audit (`adr/background-refresh/audit/notify-9.0-audit-2026-11-28.md`, not committed) approved it with conditions: pin `=9.0.0`; the lock adds xxhash-rust 0.8.21 and moves notify-types to 2.3.1, against main 8 added packages and none changed; event paths follow the form passed to `watch()`, so the watcher canonicalizes the root; keep the safety rescans independent of the watcher; the Windows proof adds the overflow and root-recreate rows (REFRESH-16 and 17). Re-audit at notify 9.0.1 or 9.1.
+
+Automated results at the Wave 2 commit: Rust 399 passed and 2 ignored, clippy clean with and without the `refresh-debug-counter` feature, fmt clean; frontend 1199 passed in three consecutive runs, `tsc` and `pnpm build` clean; capabilities and CSP unchanged. Key behaviors were mutation-checked (deliberately broken and confirmed to fail a test). Not verified yet: any native run of the watcher or refresh in the app (T17 macOS, T18 Windows), and Windows compilation of the watch commands beyond CI, which runs on the first push.
+
+Deterministic gates (T15) at `996aed1` on macOS arm64: `cargo fmt --check` exit 0; `cargo clippy --locked --all-targets -- -D warnings` exit 0, also with `--features refresh-debug-counter`; `cargo test --locked` exit 0 (399 passed, 2 ignored: the two benchmarks); `pnpm exec tsc --noEmit` exit 0; `pnpm test` exit 0 (27 files, 1199 tests); `pnpm build` exit 0. GitNexus re-indexed the worktree (4,453 nodes, 300 flows); `detect_changes` against the main merge base `121ea50` reports risk critical, with 499 changed symbols in 38 files and 123 affected flows, as expected for a change that touches the scanner, `useLibrary` and App. The existing tag rename flows appear among them because `backend.rs` and `useLibrary.ts` changed around them; their tests pass unchanged.
+
+
+### Independent review (T16, 2026-11-29)
+
+Three independent reviewers read the branch after T15: silent failures (APPROVE WITH CHANGES), concurrency (APPROVE WITH CHANGES) and production readiness (SHIP WITH CHANGES, gated on the T17 and T18 native proofs). The main session triaged their findings: 16 accepted and fixed, 6 deferred with the reasons below. Every fix was written test-first, and each new rule was then broken on purpose to confirm a test fails.
+
+Native fixes (`bd74a35`):
+- The watcher's coalescer keeps the 30 s gap only while activity is sustained (the last send was forced by the 30 s cap, or came less than 60 s after the one before). After a lone change the next one can go out 5 s later, so an in-app edit's own sidecar write no longer holds back the next outside change for 30 s.
+- `commit_scan` treats the snapshot as current only when its rows match too, not just its token, so a refresh after an in-place edit commits.
+- A refresh of a library removed meanwhile stays cancellable.
+- "Could not scan library" is pinned in `fixtures/refresh-messages.json` for Rust and TypeScript.
+
+Frontend fixes (`704cf8d`):
+- Every committed local row change clears the applied token: tag edit, notes edit, bulk edit, delete and rename apply. The next refresh then returns rows even if the disk reverted to its earlier bytes. A dropped refresh clears the token only if it is still the one sent.
+- Watch signals that arrive before their arm resolves are replayed for that arm's token.
+- Arms run one at a time, each waiting at most 10 s for the previous one, so native hands out tokens in request order. The cap keeps an arm that hung on a dead volume from holding up the next library: its token is the lower one and can't replace the newer arm.
+- A refresh or manual scan that fails with "Could not scan library" marks a folder failure, whether or not rows or the notice are shown. The next successful refresh or manual scan re-arms the watch; this is throttled to once per 60 s, and a throttled re-arm stays due. A library switch forgets the failure.
+- Scheduler changes:
+  - a refresh that finished stale or cancelled leaves dirt that a manual scan covers;
+  - the next interval runs from the end of the last refresh, never sooner than five times its duration;
+  - ticks that land while a refresh runs are dropped;
+  - focus is throttled to once per 30 s in every mode;
+  - the status throttle resets on a library switch.
+- The scheduler reports a held refresh (due but blocked). The status names a typed tag or an open notes edit only while a refresh is held and that draft is the only blocker, including with Details hidden. The tag check is the same DOM check that blocks, so a draft in a row scrolled out of view isn't named.
+- The update guard reads tag drafts from App state, so a draft in an unmounted row still blocks an install. The button reads "Preparing to install…" while the background refresh stops.
+- The empty status region stays in the accessibility tree (visually hidden rather than `display: none`), and `recoverStale` catches only the refresh call.
+- Docs: ADR, design and plan status headers; R6 and R7 timing; the README now says Windows removable drives are polled and records the dead-volume limit; REFRESH-05 updated; REFRESH-18 to -23 added.
+
+Deferred, with reasons:
+- Re-arm doubling polling while a transient re-arm keeps failing: performance only, same pattern as the deferred C67; revisit with T17 counter data.
+- The watch failure cause isn't shown to the user: diagnostic only; revisit if field reports need it.
+- A refresh hung on a dead volume: cooperative cancellation can't interrupt a blocked file system call (the existing Stop limit); now documented in the README.
+- The "Stop scans…" update refusal after the 10 s cap: C75 accepted this wording; revisit after T17.
+- A real App-plus-hook integration test: T17's native proof covers the wiring; revisit if T17 finds wiring bugs.
+- Three concurrency nits (`choose_library`'s `before` read, `disarm_unless` reading outside the lock, `watch_root_text` on the async worker): harmless as written; defense in depth only.
+
+Gates repeated at `704cf8d` (docs uncommitted, no code change after) on macOS arm64:
+- `cargo fmt --check` exit 0.
+- `cargo clippy --locked --all-targets -- -D warnings` exit 0, also with `--features refresh-debug-counter`.
+- `cargo test` exit 0: 403 passed, 2 ignored (the two benchmarks).
+- `pnpm test` exit 0: 28 files, 1234 tests.
+- `pnpm exec tsc --noEmit` exit 0; `pnpm build` exit 0.
+- `detect_changes` over the frontend fix reports risk critical (59 symbols in 14 files, 17 flows). The changed hunks are only in the refresh scheduler, the hook's refresh, watch and edit-success paths, App's refresh status and update guard, and AppUpdates. Tag rename preview, theme and library-choice flows are listed only because the index's line ranges predate the edit; those functions are unchanged and their tests pass.
+
+Not verified yet: any native run of these fixes (T17 macOS, T18 Windows).
+
+### macOS native proof (T17, 2026-11-29 to 2026-12-08)
+
+The manual acceptance in "Background refresh acceptance" ran natively on macOS against test builds with the identifier `com.tagbasedassetmanager.refreshcheck` (product name "TAM Refresh Check"), so no real app data or real library was touched. Libraries were disposable: a sparse disk image, an exFAT image, and `TAM-refresh-check` folders in Dropbox, OneDrive, iCloud Drive and Google Drive (through CloudMounter). The driver was a Swift accessibility tool plus Finder scripting; all evidence is in an untracked `results.jsonl`, one entry per measurement, each naming the build SHA.
+
+Builds: `pnpm tauri build --bundles app --config refreshcheck.conf.json -- --locked` (main), the same with `--features refresh-debug-counter` (counter, prints the refresh start count), and `TAG_ASSET_MANAGER_MAC_WATCHER=off pnpm tauri build ...` (off). Built at `d1bc0e4` for the cloud rows and rebuilt at `45b5a96` for the local rows.
+
+Two behaviors were decided during T17 and fixed. At `d1bc0e4` a refresh start came with each return of the window plus a start for the window focus that comes with it, which gave two starts per restore (C67); `45b5a96` makes a focus on return wait for the re-arm, or 15 s, so there is one start per return. A watcher change now ends the 60 s error backoff (REFRESH-03, `d1bc0e4`). The coalescer is four quick signals at least 5 s apart, then one every 30 s until a minute passes with no signal (`9c7df62`).
+
+| Row | Build | Result |
+|---|---|---|
+| REFRESH-S1 to S6 (Dropbox, OneDrive, iCloud, Google Drive) | `d1bc0e4` | Pass. A new file from the PC shows in 2.0 to 4.3 s. Online-only files stay `dataless`. S6 shows the notes-specific message. On S5 the retry always needs a click, because focus leaves the tag input after the stale recovery; this is a follow-up, not a failure. |
+| REFRESH-S3 | `d1bc0e4` | Dropbox conflicted copy: warning after 5.76 s. OneDrive copy: 3.93 s. iCloud can't produce a conflict copy (no pause). CloudMounter has no sync engine, so the row doesn't apply. |
+| REFRESH-01 | `45b5a96` | Pass. Add folder 2.89 s, add file 2.85 s, rename folder 2.53 s, rename file 2.45 s (first four changes in a minute). Delete folder 25.9 s and delete file 25.3 s (5th and 6th, so held to the 30 s rule). No scan bar. |
+| REFRESH-02 | `45b5a96` | Pass. Local burst of 500 files: 1 start. Local trickle over 100 s: starts at 30.2, 60.4, 91.9 and 121.9 s, no scan bar, the parent folder row held one position. Dropbox copy of 500 files: 4 starts in the first 45 s (3.7, 12.6, 33.6, 45.0 s), no scan bar. |
+| REFRESH-03 | `45b5a96` | Pass. Notice after 2.8 s with rows kept; cleared 2.7 s after the folder returned (three runs: 2.69, 2.72, 2.78 s); a change after the return showed in 2.7 s. |
+| REFRESH-04 | `45b5a96` | Pass. 0 starts while minimized, the row 1.1 s after restore, one start per restore, on 4 attempts. |
+| REFRESH-05 | `45b5a96` | Pass. Pause texts correct for a typed tag (3.1 s) and a notes draft (2.6 s, also with Details hidden). The Saved search dialog, row context menu and sidebar tag menu hold the list for 12 s and stay open; the row appears 0.2 to 0.3 s after closing. The Color theme menu doesn't block, by design (R3). The plan wording now names the blocking menus. |
+| REFRESH-06 | `45b5a96` | Pass. One scan run, correct count. |
+| REFRESH-07 | `45b5a96` | Pass. After Stop: no rows, no scan, empty status; the next Rescan works. |
+| REFRESH-08 | `d1bc0e4` | Pass with VoiceOver on. Focus and status text were checked by automation; speech was not verified by ear. |
+| REFRESH-09 | `45b5a96` | Pass. Top row `Animals` anchored and focus kept while 50 items were added above (4 to 54 items). |
+| REFRESH-13 | `45b5a96` | Pass. Validate metadata passed during a refresh; slowest accessibility read 0.37 s. |
+| REFRESH-14 | `45b5a96` | Pass. 10 minutes idle: starts only at 298.7 and 598.7 s (the 5-minute safety net), settings file unchanged. A rename preview stayed valid for 330 s with no starts, and applying it renamed 2 files and 1 folder. |
+| REFRESH-15 | `45b5a96` | Pass. With the watcher off, status reads "Live updates are off in this version; checking every minute"; a change showed after 53.8 s with no focus, and 0.83 s after a window focus. |
+| REFRESH-18 | `45b5a96` | Pass. New folder shown 4.24 s after a tag edit (counted by item count). |
+| REFRESH-19 | `d1bc0e4` | Pass. The Mac slept about 6 minutes rather than 10; the change showed 3.08 s after wake. |
+| REFRESH-21 | `45b5a96` | Pass. 50,000 files: manual Rescan 1.55 s, background change shown in 4.0 s, 166 to 184 MiB, accessibility reads at most 0.37 s. |
+| REFRESH-22 | `45b5a96` | Pass. exFAT: Missing with tags after 2.76 s, Ready with tags 2.35 s after Put Back, sidecar unchanged. |
+| REFRESH-20 | | Not run. No SMB share was available and the account owner doesn't use one. |
+| REFRESH-23 | | Not run. The update feed URL is compiled in, so a real install would replace the test bundle with the production app and its real app data. |
+
+Measurement bugs found and fixed in the harness, not the app: the list is virtualized, so name lookups against rendered rows time out for rows scrolled out of view (REFRESH-01, 02 and 18 first read `null` or empty; they now count items, and the library was reset to a small baseline); the scroll anchor keeps the top visible row fixed, so rows inserted above the view stay off screen; typing a name that matches an existing tag opens the suggestion popup, so tests use new tag names; a screen lock during REFRESH-14 failed its rename step. A one-off 20 s notice clear on REFRESH-03 did not reproduce in three runs on a clean baseline and is attributed to the 40 leftover test folders from earlier rows.
+
+Follow-ups, not fixed here: after a stale recovery the focus leaves the tag input, so the retry needs a click (S5); on exFAT the catalog lists macOS AppleDouble files such as `._.asset-tags.json` as rows, which the scanner did before this branch.
+
+### Windows native proof (T18, 2026-12-08 to 2026-12-09)
+
+The Windows rows ran on the owner's PC (Windows 11, `D:` NTFS) against CI builds from the throwaway branches `ci/windows-refresh-check` and `ci/windows-refresh-check-id`. Neither branch is the feature branch, and the feature branch was not pushed. The `-id` branch differs from the feature branch only in `tauri.conf.json`: identifier `com.tagbasedassetmanager.refreshcheck`, product name "TAM Refresh Check", so the test build installs per-user next to the real app and keeps its own settings. Local rows first ran in the standard test account; when its OneDrive and Dropbox clients could not be set up, the owner approved running in the main account with the test identity. The driver ran on the Mac over SSH and read the app through WebView2 remote debugging; evidence is in an untracked `win-results.jsonl`.
+
+Builds: `pnpm tauri build --bundles nsis --no-sign --ci -- --locked` in the "Windows checks" workflow. Runs 48014780629 (`132dbbd`, production identity, standard account only), 48133354037 (`e405df8`, test identity) and 48221457848 (`b73d60c`, the fix `7fcc4ae` with the test identity). Each run passed Rust (395 passed, 2 ignored; the Mac runs 407 because some tests are macOS-only) and frontend (1252 at the fix) on `windows-latest`; installer hashes were checked against the run's log before installing.
+
+Finding, fixed in `7fcc4ae`: WebView2 on Windows keeps `document.visibilityState` "visible" for a minimized window (`IsIconic` true). The app kept its watch, so Windows refused to rename the library's parent and grandparent folders while minimized (REFRESH-10, "Access denied" in all four cases on `e405df8`). The app now also asks the native window `isMinimized()` on every resize and focus change (`src/windowVisibility.ts`), using permissions `core:default` already grants. Written test-first; both key rules (minimized means hidden, a late answer can't overwrite a newer one) were broken on purpose and failed a test. macOS was not rerun at this SHA by the owner's decision: macOS already reported a minimized window as hidden, and the unit tests cover the combined rule.
+
+| Row | Build | Result |
+|---|---|---|
+| REFRESH-10 | `7fcc4ae` | Pass. Minimized: parent and grandparent renames succeed, rows kept, the folder-unavailable notice shows on restore and clears about 54 s after the rename back (the minute poll), then a new file shows in 2.3 s. Visible: Windows refuses both renames ("Access denied"), which the row records rather than fails. |
+| REFRESH-11 | `7fcc4ae` | Pass. Renaming the parent on the OneDrive website while the app is visible: OneDrive reports the folder as in use and leaves the local folder alone; the app keeps its rows with no notice. After minimizing, OneDrive applies the rename within about 90 s; on restore the notice shows with rows kept. Renamed back on the website with the app visible: no OneDrive error, the notice clears (the exact recovery time fell between two recordings; at most about a minute), and a new file shows in 3.7 s. |
+| REFRESH-12 | | Not run: no USB drive was available. |
+| REFRESH-16 | `7fcc4ae` | Pass. A `robocopy /MT:64` copy of 8,000 files took 257 s; all 8,001 items showed 0.7 s after it ended. A single file copied 10 s later showed in 22 s, inside the coalescer's 30 s limit because the copy's activity was still within its minute. |
+| REFRESH-17 | `7fcc4ae` | Delete and recreate: "Library folder unavailable" after 2.5 s, rows kept, the recreated folder shown after 59 s (error backoff), then a new file in 2.2 s with no hide/show. Rename away and back: no notice while away (70 s), changes shown 2.1 s after the return and live updates resumed (2.2 s). Same results on `e405df8`. |
+| REFRESH-S1 OneDrive | `7fcc4ae` | Pass. Time from the change reaching the PC's disk to the app: second upload under 3 s, delete 2 s, a local create in the same folder under about 2 s. The first upload took 73 s, which matches the 5-minute safety rescan after the library opened; no live signal reached the app for that one create. The rename was not timed. |
+| REFRESH-S1 Dropbox | `7fcc4ae` | Pass. Uploads 2 s and 4 s, rename 17 s, delete 2 s. |
+| REFRESH-S2 | `7fcc4ae` | Pass. OneDrive: both uploads stayed online-only (Offline + RecallOnDataAccess) after the app scanned them. Dropbox downloaded uploads in full on arrival; after the owner made one online-only in Explorer, an app refresh left it at 0 of 438,228 bytes on disk. |
+| REFRESH-S3 to S6 | | Not run by the owner's decision: each needs a second device editing the sidecar, and the Mac no longer had Dropbox and had not synced the new OneDrive folder. |
+
+Harness problems found and fixed, not app bugs: the app stores and compares the canonical root, which on Windows is the verbatim `\\?\D:\...` form, so seeded settings must use it ("Approved library root path changed" otherwise); `settings.json` must be written without a byte-order mark; multi-line PowerShell over SSH needs a script file rather than `-Command -`; Windows OpenSSH ends a session's child processes when the session closes, so a long copy needs its own open connection; and stopping the test app by process name could also close the owner's real app, so it is stopped by install path.
+
+Follow-ups, not fixed here: during a long bulk copy on Windows the list showed no partial progress until the copy ended (on macOS the trickle refreshed about every 30 s); one OneDrive download-create on Windows was caught only by the safety rescan; a Dropbox rename took 17 s against 2 to 4 s for other changes.

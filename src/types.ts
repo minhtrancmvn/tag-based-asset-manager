@@ -133,6 +133,30 @@ export interface ScanResult {
   assets: Asset[];
   issues: ScanIssue[];
   scannedAt: string;
+  /** Native content hash of assets and issues; equal tokens mean an unchanged catalog. */
+  catalogToken: string;
+}
+
+/** Why native could not (or can no longer) watch a library; the UI falls back to safety rescans. */
+export type WatchDegradeReason = "watch-unavailable" | "watch-error" | "volume-non-local" | "volume-no-alerts" | "watcher-disabled";
+
+/** Result of a background refresh; `result` is set only when the catalog changed. */
+export interface RefreshOutcome {
+  status: "unchanged" | "changed" | "stale" | "cancelled";
+  committed: boolean;
+  result: ScanResult | null;
+}
+
+/** Signal pushed over the watch channel; `token` identifies the arm that produced it. */
+export type WatchSignal =
+  | { token: number; kind: "changed" }
+  | { token: number; kind: "degraded"; reason: WatchDegradeReason };
+
+/** Reply to `watch_library`; an unhealthy arm carries the degrade reason. */
+export interface WatchArm {
+  token: number;
+  healthy: boolean;
+  reason: WatchDegradeReason | null;
 }
 
 export type ViewKey = "all" | "untagged" | "attention";

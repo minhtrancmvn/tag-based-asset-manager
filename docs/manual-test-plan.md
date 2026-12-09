@@ -2,7 +2,7 @@
 
 ## MVP scope
 
-Use disposable test folders on Windows 11 and macOS (Apple Silicon and Intel). Scope: native approved scan, single/bulk tags, tag and prefix-group rename, All/Any/NOT and kind filters, saved searches, open/reveal/copy, validation, confirmed same-folder reconnect and JSON export. Also verify Stop cancellation, folders-first sorting, confirmed Trash / Recycle Bin and bounded Details previews. Notes read-only; import, arbitrary moves/rename and permanent delete deferred. Inert model placeholders in `fixtures/sample-library/` are not printable models. Choose a copy explicitly through picker; never mutate canonical repository fixture during manual checks.
+Use disposable test folders on Windows 11 and macOS (Apple Silicon and Intel). Scope: native approved scan, single/bulk tags, tag and prefix-group rename, All/Any/NOT and kind filters, saved searches, open/reveal/copy, validation, confirmed same-folder reconnect and JSON export. Also verify Stop cancellation, folders-first sorting, confirmed Trash / Recycle Bin, bounded Details previews and background refresh of outside changes. Notes read-only; import, arbitrary moves/rename and permanent delete deferred. Inert model placeholders in `fixtures/sample-library/` are not printable models. Choose a copy explicitly through picker; never mutate canonical repository fixture during manual checks.
 
 Record OS version, architecture, build, test ID, library location, expected/actual result and technical details. These cases are a plan, not execution evidence; see [progress log](progress-log.md) for checks actually run.
 
@@ -25,7 +25,7 @@ Record OS version, architecture, build, test ID, library location, expected/actu
 | M2-06 | Remove registration; Cancel, Escape, then confirm | In-app dialog states that files and folders are not changed and how many of this library's saved searches are deleted. Cancel and Escape change nothing; confirm unregisters the library and deletes only its saved searches; all assets/manifests unchanged |
 | M2-07 | Search `"Articulated Octopus"` | Case-insensitive filename/relative-path text match; unquoted tokens remain required tags |
 | M2-08 | Sort, resize/hide columns, Shift/Ctrl/Command select, keyboard Enter | Dense table works; Name/Tags remain visible; details follow selection |
-| M2-09 | Add/remove external asset then rescan | New listing replaces prior rows; removed selected asset no stale inspector |
+| M2-09 | Add/remove external asset, wait, then also Rescan | Background refresh shows the change without Rescan (refresh recovers; Rescan also works); removed selected asset leaves no stale inspector |
 | M2-10 | Scan empty folder | Empty-library explanation; root row still available; count includes root |
 | M2-11 | Scan many nested assets | Progress updates; window stays responsive; no duplicate scans by repeated Rescan click |
 | M2-12 | Unreadable nested directory | Scan continues other entries, issue path/details under Needs attention |
@@ -50,7 +50,7 @@ Record OS version, architecture, build, test ID, library location, expected/actu
 | M3-08 | Break JSON, unsupported schema, invalid tag types/UUID/key | Visible blocked state/error; attempted edits preserve original manifest bytes |
 | M3-09 | Rename/delete asset externally then rescan | Missing reference shown and not deleted; tags remain, editing missing target blocked |
 | M3-10 | Duplicate UUID or parent+self folder ownership conflict | Involved rows warning/blocked, no silent merge or write |
-| M3-11 | Change target tags externally after scan then edit | Stale revision rejected; no overwrite, Rescan recovers |
+| M3-11 | Change target tags externally after scan then edit | No overwrite. If the change has not appeared yet, the edit reports "This item changed outside the app. The list is updated; try again." and the retry succeeds (refresh recovers; Rescan also works) |
 | M3-12 | Edit two sibling rows sequentially | Both edits succeed without whole-library rescan; unrelated/latest entries preserved |
 | M3-13 | Add unknown JSON fields/stale entries then edit valid row | Unknown fields, notes and stale metadata retained |
 | M3-14 | Deny sidecar write/replace or disconnect during edit | Clear error, old manifest preserved, input retained, no optimistic chips |
@@ -237,7 +237,55 @@ Notes:
 | PLATFORM-03 | Native picker Windows drive/UNC root and macOS path alias | Canonical selected root registered; scan valid on host; reopening restores it |
 | PLATFORM-04 | OneDrive locally available library | Read-only scan works without OneDrive API/sign-in inside app; sidecars unchanged |
 | PLATFORM-05 | OneDrive Files On-Demand placeholder/reparse entry | Skipped with visible issue where policy rejects reparse points; no content hydration requested by app |
-| PLATFORM-06 | OneDrive sync/download during scan | Recoverable issues; manual rescan refreshes; app performs no metadata merge/delete |
+| PLATFORM-06 | OneDrive sync/download during scan | Recoverable issues; background refresh picks up synced changes (refresh recovers; Rescan also works); app performs no metadata merge/delete |
+
+## Background refresh acceptance
+
+Use disposable libraries only, with the macOS test identifier `com.tagbasedassetmanager.refreshcheck`, and `TAM-refresh-check` folders in cloud services. Changes must appear without Rescan unless a row says otherwise; never claim an overflow or a dead watch was detected, only record what happened. Record OS, build SHA, service, row ID, expected and actual result, and latency where asked.
+
+Per service (OneDrive, Dropbox, Google Drive, iCloud Drive) and OS:
+
+| ID | Action | Expected result |
+|---|---|---|
+| REFRESH-S1 | Change a file in the library from the web or a phone | Change appears without Rescan; record the latency (macOS S2 probe 2026-11-28: OneDrive about 6 s, Dropbox about 2 s, others under a minute; Windows CloudMounter sends none and is polled every minute) |
+| REFRESH-S2 | Leave an online-only file unopened while the app runs refreshes | It stays online-only (`ls -lO` shows `dataless` on macOS; Files On-Demand status on Windows) unless its Details preview was opened |
+| REFRESH-S3 | Make the service create a sidecar conflict copy | The copy's name and the "Possible metadata conflict copy" warning appear within the service's recorded latency |
+| REFRESH-S4 | Change tags on another computer, including a sidecar-only change | The row's tags update without Rescan |
+| REFRESH-S5 | After a sync change, edit that row's tags inline before the refresh lands | First attempt says "This item changed outside the app. The list is updated; try again."; the typed tag stays; the Enter retry succeeds with no "rescan" text. Note whether a click was needed before the retry |
+| REFRESH-S6 | After a sync change, edit that row's notes | The typed text is kept, the message appears (the notes-specific one when the notes changed too), and Save succeeds |
+
+Once per OS:
+
+| ID | Action | Expected result |
+|---|---|---|
+| REFRESH-01 | Add, delete and rename files and folders from Finder or Explorer, a few seconds apart | The first four changes in a minute each appear within about 5 s on a local volume; later ones in the same minute within about 30 s |
+| REFRESH-02 | Copy 500 files into the library (a storm), locally and in a cloud folder | No progress bar or "Scanning library…"; after at most four quick refreshes in the first minute, background scans at most about once per 30 s; no visible jank; the parent folder row doesn't bounce |
+| REFRESH-03 | Rename the library folder away, wait, rename it back | "Library folder unavailable, showing last scan" with rows kept; the notice clears within about 5 s of the folder returning and updates resume, without a restart |
+| REFRESH-04 | Minimize 15 s, change a file from a phone, restore | No background scans while minimized; one background scan per restore; the change appears within about 5 s of restoring |
+| REFRESH-05 | Open each dialog (such as Save current filters) and each menu that acts on a row, a tag or a library (the row context menu, the sidebar tag menu, Remove library), a notes editor, and type a tag without adding it, then make an outside change. Menus that only change the view, such as Color theme, don't block | The list doesn't change and nothing closes while open; once an outside change is waiting, the status reads "Live updates paused until the typed tag is added or cleared" for a typed tag alone and "Live updates paused until the notes edit is saved or cancelled" for a notes edit alone (also with Details hidden), and nothing names a draft whose row is scrolled out of view; changes appear right after closing, after Enter adds the tag, or after clearing the text |
+| REFRESH-06 | Rescan while a background refresh runs | The refresh is cancelled; one normal scan runs |
+| REFRESH-07 | Stop a scan, then make outside changes | No background scan until the next Rescan; the status stays empty |
+| REFRESH-08 | Keyboard navigation and VoiceOver/Narrator during a storm | Focus never falls to the page; the focused row or its neighbour keeps focus; the search box keeps focus when it had it; status changes are announced without repetition |
+| REFRESH-09 | Scroll partway down, then insert rows above from outside | The top visible row stays where it was; selection, sort and filters unchanged |
+| REFRESH-13 | Click Validate metadata while a refresh runs | The window never freezes |
+| REFRESH-14 | Idle 10 minutes with no outside changes, on the `refresh-debug-counter` feature build | Settings file unchanged; a rename preview stays valid; the debug start counter shows no more starts than the safety net allows |
+| REFRESH-15 | Build with `TAG_ASSET_MANAGER_MAC_WATCHER=off` (macOS) | Status reads "Live updates are off in this version; checking every minute"; outside changes still appear on focus and within a minute; a build with any value other than empty, `on` or `off` fails |
+| REFRESH-18 | Add a tag in the app, then within 30 s add a file from Finder or Explorer | The new file appears within about 5 s, not 30 s |
+| REFRESH-19 | Sleep the computer for 10 minutes with the app visible, wake it, then change a file | The change appears within about 5 s, or on the first focus; no stale folder-unavailable notice stays once the volume is back |
+| REFRESH-20 | Use a library on a large SMB share | Status says it checks every minute; record one background check's duration; checks are never closer than five times that duration; the window stays responsive |
+| REFRESH-21 | Use a 50,000-file local library | Record one background refresh's duration and memory; typing and scrolling stay responsive while it runs |
+| REFRESH-22 | On an exFAT drive (macOS), delete a tagged file in Finder, then Put Back | The row shows as missing with its tags, then returns ready with the same tags after Put Back; the sidecar entry is unchanged |
+| REFRESH-23 | Install an update while a background refresh runs on a large library | The button reads "Preparing to install…"; the install starts within 10 s, or the dialog says to wait; the app never hangs |
+
+Windows only:
+
+| ID | Action | Expected result |
+|---|---|---|
+| REFRESH-10 | Rename the library's parent and grandparent folders while the app is visible, and while minimized | Renaming works while minimized; while visible, record whether Windows refuses it; the app shows the folder-unavailable notice rather than wrong rows |
+| REFRESH-11 | Rename the library's parent folder from OneDrive on the web | Record whether OneDrive reports a sync error; the app recovers once the path is valid |
+| REFRESH-12 | Eject a USB library while the app is minimized, then reinsert it | Folder-unavailable notice with rows kept; updates resume after reinsertion |
+| REFRESH-16 | Copy enough files at once to overflow the watcher buffer, then later copy a single file | The bulk copy still shows up (notify 9.0 sends a rescan on overflow); the later single-file copy appears within about 5 s |
+| REFRESH-17 | Delete the library folder and recreate it, and separately rename it away and back, while visible | Record whether a "Library folder unavailable" refresh happened before the folder returned. If it didn't, live updates resume only after a hide/show or a library switch; that is the accepted watcher gap, not a pass of the folder-return requirement |
 
 Path-based revalidation is not protection against hostile local process swapping paths between checks and OS operations. Run stable-directory tests, not adversarial concurrent mutation of valuable data. Handle-relative hardening remains known limitation.
 

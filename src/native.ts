@@ -1,8 +1,8 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AppError, AppTheme, Asset, AssetAction, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
-  PreviewResult, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, ScanProgress, ScanResult,
-  SearchFilters, TrashResult, UsageConsentResult, ValidationReport,
+  PreviewResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, ScanProgress, ScanResult,
+  SearchFilters, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
 import type { UsageEvent } from "./usage";
 
@@ -15,6 +15,9 @@ export interface LibraryClient {
   remove: (libraryId: string) => Promise<LibraryState>;
   scan: (libraryId: string, scanId: string, onProgress: (progress: ScanProgress) => void) => Promise<ScanResult | null>;
   cancelScan: (libraryId: string, scanId: string) => Promise<boolean>;
+  refresh: (libraryId: string, scanId: string, knownToken: string | null) => Promise<RefreshOutcome>;
+  watchLibrary: (libraryId: string, onSignal: (signal: WatchSignal) => void) => Promise<WatchArm>;
+  unwatchLibrary: (token: number) => Promise<void>;
   deleteAssets: (libraryId: string, targets: BulkTagTarget[]) => Promise<TrashResult>;
   previewAsset: (libraryId: string, assetId: string) => Promise<PreviewResult>;
   editTags: (libraryId: string, assetId: string, expectedRevision: string, addTags: string[], removeTags: string[]) => Promise<Asset>;
@@ -69,6 +72,13 @@ export const nativeClient: LibraryClient = {
     return invoke<ScanResult | null>("scan_library", { libraryId, scanId, onProgress: channel });
   },
   cancelScan: (libraryId, scanId) => invoke<boolean>("cancel_scan", { libraryId, scanId }),
+  refresh: (libraryId, scanId, knownToken) => invoke<RefreshOutcome>("refresh_library", { libraryId, scanId, knownToken }),
+  watchLibrary: (libraryId, onSignal) => {
+    const channel = new Channel<WatchSignal>();
+    channel.onmessage = onSignal;
+    return invoke<WatchArm>("watch_library", { libraryId, onChange: channel });
+  },
+  unwatchLibrary: (token) => invoke<void>("unwatch_library", { token }),
   deleteAssets: (libraryId, targets) => invoke<TrashResult>("delete_assets", { libraryId, targets }),
   previewAsset: (libraryId, assetId) => invoke<PreviewResult>("preview_asset", { libraryId, assetId }),
   previewTagRename: (request, onProgress) => {

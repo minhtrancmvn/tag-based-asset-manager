@@ -1,11 +1,11 @@
 use super::persist;
 use super::tag_rename::*;
 use super::{
-    bulk_edit_tags_domain, cancel_scan, edit_notes_domain, edit_tags_domain, prepare_tag_target,
-    record_edit_snapshot, remove_library_domain, scan_library, scan_tree, set_app_theme_domain,
-    upsert_saved_search_domain, AppError, AppTheme, Asset, BackendState, BulkTagTarget,
-    LibrarySummary, MatchMode, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters,
-    SearchKind, SearchView,
+    bulk_edit_tags_domain, cancel_scan_domain, edit_notes_domain, edit_tags_domain,
+    prepare_tag_target, record_edit_snapshot, refresh_blocking, remove_library_domain,
+    scan_library, scan_tree, seal_token, set_app_theme_domain, upsert_saved_search_domain,
+    AppError, AppTheme, Asset, BackendState, BulkTagTarget, LibrarySummary, MatchMode, SavedSearch,
+    ScanIssue, ScanProgress, ScanResult, SearchFilters, SearchKind, SearchView,
 };
 use crate::manifest;
 use serde::Deserialize;
@@ -829,6 +829,20 @@ fn dto_request() -> RenamePreviewRequest {
     }
 }
 
+/// A fixture scan whose `catalogToken` is the real token of its rows.
+fn dto_scan(scan_id: &str, assets: Vec<Asset>, issues: Vec<ScanIssue>, at: &str) -> ScanResult {
+    let mut scan = ScanResult {
+        library_id: "lib-1".into(),
+        scan_id: scan_id.into(),
+        assets,
+        issues,
+        scanned_at: at.into(),
+        catalog_token: String::new(),
+    };
+    seal_token(&mut scan);
+    scan
+}
+
 fn dto_preview() -> RenamePreview {
     let old = dto_asset_with(
         "Models/old.stl",
@@ -853,13 +867,12 @@ fn dto_preview() -> RenamePreview {
         library_id: "lib-1".into(),
         scan_id: "scan-1".into(),
         mapping: state_mapping(),
-        scan: ScanResult {
-            library_id: "lib-1".into(),
-            scan_id: "scan-1".into(),
-            assets: vec![archive(false), dragon(false), part(false), old, copy],
-            issues: vec![dto_issue()],
-            scanned_at: "2026-11-04T09:00:00.000Z".into(),
-        },
+        scan: dto_scan(
+            "scan-1",
+            vec![archive(false), dragon(false), part(false), old, copy],
+            vec![dto_issue()],
+            "2026-11-04T09:00:00.000Z",
+        ),
         targets: vec![
             summary(&archive(false), "Archive", 0),
             summary(&dragon(false), "Models", 1),
@@ -887,13 +900,12 @@ fn dto_retry_preview() -> RenamePreview {
         library_id: "lib-1".into(),
         scan_id: "scan-2".into(),
         mapping: state_mapping(),
-        scan: ScanResult {
-            library_id: "lib-1".into(),
-            scan_id: "scan-2".into(),
-            assets: vec![archive(true), dragon(true), part(true)],
-            issues: vec![],
-            scanned_at: "2026-11-04T09:30:00.000Z".into(),
-        },
+        scan: dto_scan(
+            "scan-2",
+            vec![archive(true), dragon(true), part(true)],
+            vec![],
+            "2026-11-04T09:30:00.000Z",
+        ),
         targets: vec![],
         file_count: 0,
         folder_count: 0,
@@ -2075,8 +2087,6 @@ fn tag_rename_preview_settings_retry_requires_a_proof_with_an_identical_mapping(
 fn tag_rename_preview_cancellation_through_the_registry_yields_cancelled() {
     let (_dir, _root, state) = simple_library();
     let before_generation = lock(&state).rename.current_generation();
-    let app = tauri::test::mock_app();
-    app.manage(state.clone());
     let saw_registration = std::cell::Cell::new(false);
     let outcome = preview_tag_rename_domain(
         &state,
@@ -2087,8 +2097,7 @@ fn tag_rename_preview_cancellation_through_the_registry_yields_cancelled() {
                 Err("Stop scans and wait for them to finish before updating".to_string()),
                 "the preview scan is visible to updater exclusion"
             );
-            let cancelled =
-                cancel_scan(LIB.into(), "cancel-1".into(), app.state::<BackendState>()).unwrap();
+            let cancelled = cancel_scan_domain(&state, LIB, "cancel-1").unwrap();
             saw_registration.set(cancelled);
         },
         &mut FsPreviewEnv,
@@ -2100,6 +2109,52 @@ fn tag_rename_preview_cancellation_through_the_registry_yields_cancelled() {
     assert!(!has_snapshot(&state), "cancelled previews publish nothing");
     assert!(!lock(&state).rename.has_pending_preview(LIB));
     assert_eq!(lock(&state).rename.current_generation(), before_generation);
+}
+
+#[test]
+fn refresh_library_after_rename_preview_reports_a_change_against_the_known_token() {
+    // Added after the preview republished the snapshot: committed.
+    let (_dir, root, state) = simple_library();
+    let before = snapshot_scan(&root, &state);
+    run_ready(&state, status_to_state("preview-1"));
+    touch(&root, "added.stl");
+    let outcome = refresh_blocking(
+        &state,
+        LIB,
+        "refresh-1",
+        Some(&before.catalog_token),
+        || {},
+        || {},
+    )
+    .unwrap();
+    assert_eq!(outcome.status, "changed");
+    assert!(outcome.committed);
+    assert_eq!(registrations(&state), 0);
+
+    // Added before it: the preview's snapshot already matches, so nothing to
+    // commit, but the UI still holds the pre-preview token.
+    let (_dir, root, state) = simple_library();
+    let before = snapshot_scan(&root, &state);
+    touch(&root, "added.stl");
+    run_ready(&state, status_to_state("preview-2"));
+    let outcome = refresh_blocking(
+        &state,
+        LIB,
+        "refresh-2",
+        Some(&before.catalog_token),
+        || {},
+        || {},
+    )
+    .unwrap();
+    assert_eq!(outcome.status, "changed");
+    assert!(!outcome.committed);
+    assert!(outcome
+        .result
+        .unwrap()
+        .assets
+        .iter()
+        .any(|asset| asset.relative_path == "added.stl"));
+    assert_eq!(registrations(&state), 0);
 }
 
 struct HookEnv<F: FnMut()> {
@@ -2122,14 +2177,10 @@ impl<F: FnMut()> PreviewEnv for HookEnv<F> {
 #[test]
 fn tag_rename_preview_cancelled_before_traversal_stops_immediately() {
     let (_dir, _root, state) = simple_library();
-    let app = tauri::test::mock_app();
-    app.manage(state.clone());
     let mut env = HookEnv {
         inner: FsPreviewEnv,
         hook: || {
-            assert!(
-                cancel_scan(LIB.into(), "cancel-2".into(), app.state::<BackendState>()).unwrap()
-            );
+            assert!(cancel_scan_domain(&state, LIB, "cancel-2").unwrap());
         },
     };
     let outcome =

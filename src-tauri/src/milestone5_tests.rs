@@ -1071,3 +1071,63 @@ fn removal_refresh_failure_returns_committed_rows_with_visible_issue() {
     };
     assert!(!manifest.items.contains_key("gone.stl"));
 }
+
+#[test]
+fn catalog_token_repair_fallback_results_are_resealed() {
+    let (_reconnect_dir, root, state) = library();
+    let missing = missing_setup(&root, &state);
+    let moved = root.with_file_name("temporarily-offline");
+    let reconnected = super::milestone5::reconnect_with_writer(
+        &state,
+        "library",
+        &missing.id,
+        &missing.metadata_revision,
+        "path:猫 replacement.stl",
+        |path, expected, bytes| {
+            manifest::write_atomic(path, expected, bytes)?;
+            fs::rename(&root, &moved).map_err(|error| error.to_string())
+        },
+    )
+    .unwrap();
+    fs::rename(&moved, &root).unwrap();
+    assert!(reconnected
+        .issues
+        .iter()
+        .any(|issue| issue.message == "Reconnect saved; library refresh failed"));
+    assert_eq!(
+        reconnected.catalog_token,
+        catalog_token(&reconnected.assets, &reconnected.issues)
+    );
+    assert_eq!(
+        state.inner.lock().unwrap().scan_snapshots["library"].token,
+        reconnected.catalog_token
+    );
+
+    let (_removal_dir, root, state) = library();
+    let (missing, _) = removal_setup(&root, &state);
+    let moved = root.with_file_name("temporarily-offline");
+    let removed = remove_missing_with_writer(
+        &state,
+        "library",
+        &missing.id,
+        &missing.metadata_revision,
+        |path, expected, bytes| {
+            manifest::write_atomic(path, expected, bytes)?;
+            fs::rename(&root, &moved).map_err(|error| error.to_string())
+        },
+    )
+    .unwrap();
+    fs::rename(&moved, &root).unwrap();
+    assert!(removed
+        .issues
+        .iter()
+        .any(|issue| issue.message == "Missing entry removed; library refresh failed"));
+    assert_eq!(
+        removed.catalog_token,
+        catalog_token(&removed.assets, &removed.issues)
+    );
+    assert_eq!(
+        state.inner.lock().unwrap().scan_snapshots["library"].token,
+        removed.catalog_token
+    );
+}

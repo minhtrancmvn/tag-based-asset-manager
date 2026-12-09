@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
 import * as appUpdatesModule from "./appUpdates";
 import { DEVELOPMENT_VERSION, getAppVersion } from "./appVersion";
 import { useLibrary } from "./useLibrary";
+import { watchWindowVisibility } from "./windowVisibility";
 import { deriveRenameMigration } from "./tagRename";
 import { themePalettes } from "./themes";
 import { usageMessageText } from "./components/UsageConsentDialog";
@@ -13,6 +16,10 @@ import type { RenameMigration } from "./tagRename";
 import type { Asset, LibraryState, LibrarySummary, RenameApplyResult, RenameMapping, RenamePreview, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue } from "./types";
 
 vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
+vi.mock("./windowVisibility", async (importActual) => {
+  const actual = await importActual<typeof import("./windowVisibility")>();
+  return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
+});
 vi.mock("./appVersion", () => ({ DEVELOPMENT_VERSION: "Development build · version unavailable", getAppVersion: vi.fn() }));
 vi.mock("./appUpdates", () => ({
   checkForUpdates: vi.fn(),
@@ -37,8 +44,8 @@ const libraryState: LibraryState = { libraries: [library, secondLibrary], active
 const actions = {
   setTheme: vi.fn<(_: import("./themes").AppTheme) => Promise<boolean>>(),
   editTags: vi.fn<(_: Asset, __: string[], ___: string[]) => Promise<boolean>>(),
-  editNotes: vi.fn<(_: Asset, __: string) => Promise<boolean>>(),
-  bulkEditTags: vi.fn<(_: Asset[], __: string[], ___: string[]) => Promise<boolean>>(),
+  editNotes: vi.fn<(_: Asset, __: string, ___?: string) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
+  bulkEditTags: vi.fn<(_: Asset[], __: string[], ___: string[]) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
   saveSearch: vi.fn<(_: string, __: import("./types").SearchFilters, ___?: string) => Promise<boolean>>(),
   deleteSearch: vi.fn<(_: string) => Promise<boolean>>(),
   chooseLibrary: vi.fn<() => Promise<void>>(),
@@ -53,7 +60,7 @@ const actions = {
   getReconnectTargets: vi.fn<(_: Asset) => Promise<Asset[] | null>>(),
   reconnectAsset: vi.fn<(_: Asset, __: Asset) => Promise<boolean>>(),
   removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean>>(),
-  deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean>>(),
+  deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewTagRename: vi.fn<(_: import("./useLibrary").RenamePreviewInput) => Promise<import("./useLibrary").RenamePreviewResult>>(),
   cancelTagRenamePreview: vi.fn<() => Promise<boolean>>(),
@@ -86,6 +93,12 @@ function setLibraryResult(overrides: Partial<{
   renamePreviewing: boolean;
   renameApplying: boolean;
   renameProgress: number;
+  cancelBackgroundRefresh: () => Promise<void>;
+  liveStatus: "live" | "polling";
+  liveReason: import("./types").WatchDegradeReason | null;
+  paused: boolean;
+  refreshProblem: string | null;
+  refreshHeld: boolean;
 }> = {}) {
   vi.mocked(useLibrary).mockReturnValue({
     state: libraryState,
@@ -139,6 +152,16 @@ function setLibraryResult(overrides: Partial<{
     renamePreviewing: false,
     renameApplying: false,
     renameProgress: 0,
+    setRefreshBlocked: vi.fn(),
+    setGetRefreshBlocked: vi.fn(),
+    setRefreshVisible: vi.fn(),
+    notifyRefreshFocus: vi.fn(),
+    cancelBackgroundRefresh: vi.fn().mockResolvedValue(undefined),
+    liveStatus: "live",
+    liveReason: null,
+    paused: false,
+    refreshProblem: null,
+    refreshHeld: false,
     ...overrides,
   });
 }
@@ -551,7 +574,8 @@ describe("scanned library UI", () => {
   it("shows one scan status and one rescan action", () => {
     setLibraryResult({ scanning: true, progress: 165539, assets: [] });
     const { rerender } = render(<App />);
-    expect(screen.getAllByRole("status")).toHaveLength(1);
+    // The background refresh status region is separate and empty here.
+    expect(screen.getAllByRole("status").filter((node) => !node.classList.contains("refresh-status"))).toHaveLength(1);
     expect(screen.getAllByText(`${(165539).toLocaleString()} entries visited`)).toHaveLength(1);
     expect(screen.getAllByText("Scanning library…")).toHaveLength(1);
     expect(within(screen.getByRole("region", { name: "Assets catalog" })).getByRole("status")).toBeTruthy();
@@ -563,7 +587,7 @@ describe("scanned library UI", () => {
     expect(actions.cancelScan).toHaveBeenCalledOnce();
     setLibraryResult();
     rerender(<App />);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryAllByRole("status").filter((node) => !node.classList.contains("refresh-status"))).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: /^Rescan$/ }));
     expect(actions.rescan).toHaveBeenCalledOnce();
   });
@@ -934,7 +958,7 @@ describe("scanned library UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
-    expect(actions.editNotes).toHaveBeenCalledWith(noted, "");
+    expect(actions.editNotes).toHaveBeenCalledWith(noted, "", noted.notes ?? "");
     expect(screen.queryByRole("textbox", { name: "Notes" })).toBeNull();
   });
 
@@ -1436,7 +1460,8 @@ describe("scanned library UI", () => {
       const installBtn = within(dialog).getByRole("button", { name: /download and install/i });
       fireEvent.click(installBtn);
 
-      expect(installSpy).toHaveBeenCalledWith("0.5.0", expect.any(Function));
+      // Install first waits for a running background refresh to stop.
+      await waitFor(() => expect(installSpy).toHaveBeenCalledWith("0.5.0", expect.any(Function)));
     });
 
     it("blocks install when busy with scans, editing notes, or open dialogs", async () => {
@@ -1546,7 +1571,7 @@ describe("scanned library UI", () => {
       fireEvent.click(installBtn);
 
       const appShell = container.querySelector(".app-shell");
-      expect(appShell?.hasAttribute("inert")).toBe(true);
+      await waitFor(() => expect(appShell?.hasAttribute("inert")).toBe(true));
 
       expect(appShell?.contains(dialog)).toBe(false);
       expect(document.body.contains(dialog)).toBe(true);
@@ -1933,7 +1958,7 @@ describe("tag rename integration", () => {
     const mapping = overrides.mapping ?? exact;
     return {
       previewId: "preview-1", libraryId: library.id, scanId: "scan-1", mapping,
-      scan: { libraryId: library.id, scanId: "scan-1", assets: catalog.map((asset) => ({ ...asset, metadataRevision: "rev-scan" })), issues: [], scannedAt: "2026-11-04T00:00:00Z" },
+      scan: { libraryId: library.id, scanId: "scan-1", assets: catalog.map((asset) => ({ ...asset, metadataRevision: "rev-scan" })), issues: [], scannedAt: "2026-11-04T00:00:00Z", catalogToken: "token-scan-1" },
       targets: [target("Gear.stl"), target("Models/Dragon.stl"), target("Models/Deep/Knight.stl")],
       fileCount: 3, folderCount: 1, sidecarCount: 3, destinationExists: false, collisions: [], duplicatesCollapsed: 0,
       skipped: [], uninspectable: [], savedSearchUpdateCount: 0, settingsRetry: false,
@@ -3495,7 +3520,8 @@ describe("usage events from the app", () => {
       render(<App />);
       fireEvent.click(gearRow());
       expect(await screen.findByText("hello preview")).toBeTruthy();
-      expect(tracked(mocks)).toEqual([{ name: "asset_preview" }]);
+      // Reported from the preview's shown callback, which can run a tick after the text renders.
+      await waitFor(() => expect(tracked(mocks)).toEqual([{ name: "asset_preview" }]));
     });
 
     it("is not sent for an unsupported preview", async () => {
@@ -3608,5 +3634,622 @@ describe("usage install gate", () => {
     await openUpdate();
     expect(installButton().button.disabled).toBe(true);
     expect(installButton().dialog.textContent).toContain("Usage data dialog open");
+  });
+});
+
+// Background refresh (T13): the App side of the contract, against the mocked hook.
+
+function last<T>(items: readonly T[]): T | undefined {
+  return items[items.length - 1];
+}
+
+function hookValue(): ReturnType<typeof useLibrary> {
+  return last(vi.mocked(useLibrary).mock.results)!.value as ReturnType<typeof useLibrary>;
+}
+function refreshGetter(): () => boolean {
+  return last(vi.mocked(hookValue().setGetRefreshBlocked).mock.calls)![0];
+}
+function lastBlockedPush(): boolean | undefined {
+  return last(vi.mocked(hookValue().setRefreshBlocked).mock.calls)?.[0];
+}
+function catalogRows(count: number, prefix = "synthetic"): Asset[] {
+  return Array.from({ length: count }, (_, index) => ({ ...assets[0], id: `${prefix}-${index}`, name: `${prefix}-${String(index).padStart(6, "0")}.stl`, relativePath: `${prefix}-${String(index).padStart(6, "0")}.stl`, metadataRevision: `rev-${prefix}-${index}` }));
+}
+function rowNode(id: string): HTMLTableRowElement | null {
+  return document.querySelector<HTMLTableRowElement>(`tr[data-asset-id="${id}"]`);
+}
+function tableScroll(): HTMLElement {
+  return screen.getByRole("table").parentElement!;
+}
+function refreshStatus(): HTMLElement {
+  return document.querySelector<HTMLElement>(".refresh-status")!;
+}
+function tagInputOf(id: string): HTMLInputElement {
+  return within(rowNode(id)!).getByRole<HTMLInputElement>("combobox", { name: "Add tag" });
+}
+
+describe("background refresh", () => {
+  describe("blocked table", () => {
+    it("is not blocked with nothing open", () => {
+      render(<App />);
+      expect(refreshGetter()()).toBe(false);
+      expect(lastBlockedPush()).toBe(false);
+    });
+
+    it.each([
+      ["scanning", { scanning: true }],
+      ["loading", { loading: true }],
+      ["a tag save", { editingAssetId: "asset-1" }],
+      ["a notes save", { editingNotesAssetId: "asset-1" }],
+      ["a bulk edit", { bulkEditing: true }],
+      ["a recovery", { recoveryBusy: true }],
+      ["a file action", { actionBusy: true }],
+      ["a theme save", { savingTheme: true }],
+      ["a search save", { savingSearch: true }],
+      ["a rename preview", { renamePreviewing: true }],
+      ["a rename apply", { renameApplying: true }],
+    ])("blocks while %s runs", (_label, flags) => {
+      setLibraryResult(flags);
+      render(<App />);
+      expect(refreshGetter()()).toBe(true);
+      expect(lastBlockedPush()).toBe(true);
+    });
+
+    it("blocks while a row menu is open, then unblocks", () => {
+      render(<App />);
+      fireEvent.contextMenu(assetRows()[0]);
+      expect(refreshGetter()()).toBe(true);
+      expect(lastBlockedPush()).toBe(true);
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      expect(refreshGetter()()).toBe(false);
+      expect(lastBlockedPush()).toBe(false);
+    });
+
+    it("blocks while a sidebar tag menu is open", () => {
+      setLibraryResult({ assets: [{ ...assets[0], tags: ["favorite"], metadataId: "meta", metadataState: "valid" }] });
+      render(<App />);
+      fireEvent.contextMenu(screen.getByTitle("Filter by favorite"));
+      expect(screen.getByRole("menu")).toBeTruthy();
+      expect(refreshGetter()()).toBe(true);
+    });
+
+    it("blocks while the bulk tag dialog, delete dialog or saved search dialog is open", () => {
+      render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(assetRows()[1], { metaKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Edit tags in bulk" }));
+      expect(refreshGetter()()).toBe(true);
+      fireEvent.keyDown(document.querySelector(".app-shell")!, { key: "Escape" });
+      expect(refreshGetter()()).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+      expect(refreshGetter()()).toBe(true);
+      fireEvent.keyDown(document.querySelector(".app-shell")!, { key: "Escape" });
+      expect(refreshGetter()()).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Save search" }));
+      expect(refreshGetter()()).toBe(true);
+    });
+
+    it("blocks while a notes draft is open", () => {
+      const noted: Asset = { ...assets[0], notes: "Print slowly.", metadataId: "notes-uuid", metadataRevision: "revision-notes", metadataState: "valid" };
+      setLibraryResult({ assets: [noted] });
+      render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      expect(refreshGetter()()).toBe(true);
+      expect(lastBlockedPush()).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel notes" }));
+      expect(refreshGetter()()).toBe(false);
+    });
+
+    it("blocks while a tag input holds text, and the input event pushes it at once", () => {
+      render(<App />);
+      const before = vi.mocked(hookValue().setRefreshBlocked).mock.calls.length;
+      fireEvent.input(tagInputOf("asset-1"), { target: { value: "draft" } });
+      expect(vi.mocked(hookValue().setRefreshBlocked).mock.calls.slice(before).some(([blocked]) => blocked)).toBe(true);
+      expect(refreshGetter()()).toBe(true);
+    });
+
+    it("unblocks after Enter adds the typed tag, with no further input event", async () => {
+      actions.editTags.mockResolvedValue(true);
+      render(<App />);
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
+      expect(refreshGetter()()).toBe(true);
+      await act(async () => { fireEvent.keyDown(tagInputOf("asset-1"), { key: "Enter" }); });
+      expect(actions.editTags).toHaveBeenCalledWith(assets[0], ["draft"], []);
+      expect(tagInputOf("asset-1").value).toBe("");
+      expect(refreshGetter()()).toBe(false);
+      expect(lastBlockedPush()).toBe(false);
+    });
+  });
+
+  describe("status region", () => {
+    it("exists and is empty when healthy", () => {
+      render(<App />);
+      expect(refreshStatus().getAttribute("role")).toBe("status");
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("changes between the problem and polling texts in the same node", () => {
+      setLibraryResult({ refreshProblem: "Library folder unavailable, showing last scan" });
+      const { rerender } = render(<App />);
+      const node = refreshStatus();
+      expect(node.textContent).toBe("Library folder unavailable, showing last scan");
+      setLibraryResult({ liveStatus: "polling", liveReason: "volume-no-alerts" });
+      rerender(<App />);
+      expect(refreshStatus()).toBe(node);
+      expect(node.textContent).toBe("Live updates unavailable for this folder; checking every minute");
+    });
+
+    it("is not inside the toolbar actions", () => {
+      render(<App />);
+      expect(refreshStatus().closest(".toolbar-actions")).toBeNull();
+      expect(refreshStatus().closest(".summary-strip")).not.toBeNull();
+    });
+
+    it("stays empty while paused, even when polling", () => {
+      setLibraryResult({ paused: true, liveStatus: "polling", liveReason: "watch-error" });
+      render(<App />);
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("says live updates are off when the watcher is disabled", () => {
+      setLibraryResult({ liveStatus: "polling", liveReason: "watcher-disabled" });
+      render(<App />);
+      expect(refreshStatus().textContent).toBe("Live updates are off in this version; checking every minute");
+    });
+
+    it("says live updates are paused when a held refresh waits only on a typed tag", () => {
+      setLibraryResult({ refreshHeld: true });
+      render(<App />);
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
+      expect(refreshStatus().textContent).toBe("Live updates paused until the typed tag is added or cleared");
+    });
+
+    it("says nothing about a typed tag while no refresh is held", () => {
+      render(<App />);
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("does not blame a typed tag whose row is scrolled out of view", () => {
+      const catalog = catalogRows(200);
+      setLibraryResult({ assets: catalog, refreshHeld: true });
+      render(<App />);
+      fireEvent.change(tagInputOf("synthetic-0"), { target: { value: "draft" } });
+      expect(refreshStatus().textContent).toBe("Live updates paused until the typed tag is added or cleared");
+      fireEvent.scroll(tableScroll(), { target: { scrollTop: 150 * 40 } });
+      expect(rowNode("synthetic-0")).toBeNull();
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("says live updates are paused when a held refresh waits only on a notes draft, even with Details closed", () => {
+      const noted: Asset = { ...assets[0], notes: "Print slowly.", metadataId: "notes-uuid", metadataRevision: "revision-notes", metadataState: "valid" };
+      setLibraryResult({ assets: [noted], refreshHeld: true });
+      render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      expect(refreshStatus().textContent).toBe("Live updates paused until the notes edit is saved or cancelled");
+      fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
+      expect(refreshStatus().textContent).toBe("Live updates paused until the notes edit is saved or cancelled");
+    });
+
+    it("names neither draft when a notes draft and a typed tag both hold the refresh", () => {
+      const noted: Asset = { ...assets[0], notes: "Print slowly.", metadataId: "notes-uuid", metadataRevision: "revision-notes", metadataState: "valid" };
+      setLibraryResult({ assets: [noted], refreshHeld: true });
+      render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("gives no draft text when a draft is not the only blocker", () => {
+      setLibraryResult({ refreshHeld: true, actionBusy: true });
+      render(<App />);
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
+      expect(refreshStatus().textContent).toBe("");
+    });
+
+    it("keeps the empty status region in the accessibility tree", () => {
+      const css = readFileSync(resolve(process.cwd(), "src/App.css"), "utf8");
+      const rules = [...css.matchAll(/\.refresh-status:empty\s*\{([^}]*)\}/g)].map((match) => match[1]!);
+      expect(rules.length).toBeGreaterThan(0);
+      for (const rule of rules) expect(rule).not.toMatch(/display\s*:\s*none|visibility\s*:\s*hidden/);
+    });
+  });
+
+  describe("anchoring", () => {
+    it("keeps the anchor row's offset when 40 rows are inserted above", () => {
+      const catalog = catalogRows(100);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      fireEvent.scroll(tableScroll(), { target: { scrollTop: 1200 } });
+      setLibraryResult({ assets: [...catalogRows(40, "aaa"), ...catalog] });
+      rerender(<App />);
+      expect(tableScroll().scrollTop).toBe(1200 + 40 * 40);
+    });
+
+    it("stays at the top after a sort change at the top and then new rows", () => {
+      const catalog = catalogRows(100);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: /^Name/ }));
+      expect(tableScroll().scrollTop).toBe(0);
+      setLibraryResult({ assets: [...catalog, ...catalogRows(40, "zzz")] });
+      rerender(<App />);
+      expect(tableScroll().scrollTop).toBe(0);
+    });
+
+    it("stays at the top for a row inserted first while focus is in row 0, keeping that focus", () => {
+      const catalog = catalogRows(100);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      const first = rowNode("synthetic-0")!;
+      act(() => first.focus());
+      setLibraryResult({ assets: [...catalogRows(1, "aaa"), ...catalog] });
+      rerender(<App />);
+      expect(tableScroll().scrollTop).toBe(0);
+      expect(assetRows()[0]!.getAttribute("data-asset-id")).toBe("aaa-0");
+      expect(document.activeElement).toBe(first);
+    });
+
+    it("stays at the top after a query change and then new rows", () => {
+      const catalog = catalogRows(100);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: '"synthetic"' } });
+      setLibraryResult({ assets: [...catalogRows(40, "synthetic-a"), ...catalog] });
+      rerender(<App />);
+      expect(tableScroll().scrollTop).toBe(0);
+    });
+
+    it("writes no scrollTop when the rows are unchanged", () => {
+      const catalog = catalogRows(100);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      fireEvent.scroll(tableScroll(), { target: { scrollTop: 1200 } });
+      const setter = vi.spyOn(tableScroll(), "scrollTop", "set");
+      setLibraryResult({ assets: catalog.map((asset) => ({ ...asset })) });
+      rerender(<App />);
+      expect(setter).not.toHaveBeenCalled();
+      setter.mockRestore();
+    });
+
+    it("anchors on a focused row near the top and keeps its focus when 40 rows are inserted above", async () => {
+      const catalog = catalogRows(100);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      act(() => rowNode("synthetic-3")!.focus());
+      setLibraryResult({ assets: [...catalogRows(40, "aaa"), ...catalog] });
+      rerender(<App />);
+      expect(tableScroll().scrollTop).toBe(43 * 40 - 3 * 40);
+      await waitFor(() => expect((document.activeElement as HTMLElement).dataset.assetId).toBe("synthetic-3"));
+    });
+  });
+
+  describe("focus", () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it("leaves focus in the search box when a row is removed", () => {
+      const catalog = catalogRows(10);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      const search = screen.getByRole("textbox", { name: "Search assets and tags" });
+      act(() => search.focus());
+      setLibraryResult({ assets: catalog.slice(1) });
+      rerender(<App />);
+      expect(document.activeElement).toBe(search);
+    });
+
+    it("does not restore focus after the user left the row deliberately", async () => {
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      const catalog = catalogRows(10);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      const row = rowNode("synthetic-2")!;
+      act(() => row.focus());
+      await act(async () => { row.blur(); });
+      setLibraryResult({ assets: catalog.filter((asset) => asset.id !== "synthetic-2") });
+      rerender(<App />);
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("focuses the row now at the removed row's index after a window blur", async () => {
+      const catalog = catalogRows(10);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      const row = rowNode("synthetic-2")!;
+      act(() => row.focus());
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      await act(async () => { row.blur(); });
+      setLibraryResult({ assets: catalog.filter((asset) => asset.id !== "synthetic-2") });
+      rerender(<App />);
+      expect((document.activeElement as HTMLElement).dataset.assetId).toBe("synthetic-3");
+    });
+
+    it("focuses the new last row when the focused last row is removed", () => {
+      const catalog = catalogRows(5);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      act(() => rowNode("synthetic-4")!.focus());
+      setLibraryResult({ assets: catalog.slice(0, 4) });
+      rerender(<App />);
+      expect((document.activeElement as HTMLElement).dataset.assetId).toBe("synthetic-3");
+    });
+
+    it("focuses the table, not the page, when all rows are removed", () => {
+      const catalog = catalogRows(3);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      act(() => rowNode("synthetic-1")!.focus());
+      setLibraryResult({ assets: [] });
+      rerender(<App />);
+      expect(document.activeElement).toBe(screen.getByRole("table"));
+    });
+
+    it("keeps following focus it restored itself, even without focusin events", () => {
+      const catalog = catalogRows(10);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      act(() => rowNode("synthetic-2")!.focus());
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      const suppress = (event: Event) => event.stopPropagation();
+      window.addEventListener("focusin", suppress, true);
+      try {
+        setLibraryResult({ assets: catalog.filter((asset) => asset.id !== "synthetic-2") });
+        rerender(<App />);
+        expect((document.activeElement as HTMLElement).dataset.assetId).toBe("synthetic-3");
+        setLibraryResult({ assets: catalog.filter((asset) => asset.id !== "synthetic-2" && asset.id !== "synthetic-3") });
+        rerender(<App />);
+        expect((document.activeElement as HTMLElement).dataset.assetId).toBe("synthetic-4");
+      } finally {
+        window.removeEventListener("focusin", suppress, true);
+      }
+    });
+
+    it("keeps the record when focus is still inside the row after a focusout", async () => {
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      const catalog = catalogRows(10);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      const row = rowNode("synthetic-2")!;
+      act(() => row.focus());
+      await act(async () => { fireEvent.focusOut(row, { relatedTarget: null }); });
+      expect(document.activeElement).toBe(row);
+      setLibraryResult({ assets: catalog.filter((asset) => asset.id !== "synthetic-2") });
+      rerender(<App />);
+      expect((document.activeElement as HTMLElement).dataset.assetId).toBe("synthetic-3");
+    });
+
+    it("does not restore focus to a row that was scrolled out of view and back", () => {
+      const catalog = catalogRows(200);
+      setLibraryResult({ assets: catalog });
+      const { rerender } = render(<App />);
+      act(() => rowNode("synthetic-0")!.focus());
+      fireEvent.scroll(tableScroll(), { target: { scrollTop: 150 * 40 } });
+      expect(rowNode("synthetic-0")).toBeNull();
+      fireEvent.scroll(tableScroll(), { target: { scrollTop: 0 } });
+      expect(rowNode("synthetic-0")).not.toBeNull();
+      setLibraryResult({ assets: catalog.map((asset) => asset.id === "synthetic-5" ? { ...asset, tags: ["new"] } : asset) });
+      rerender(<App />);
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
+  describe("drafts", () => {
+    it("keeps a row's tag draft when the row gets a new revision", () => {
+      const { rerender } = render(<App />);
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "half typed" } });
+      setLibraryResult({ assets: [{ ...assets[0], metadataRevision: "rev-outside" }, assets[1]!] });
+      rerender(<App />);
+      expect(tagInputOf("asset-1").value).toBe("half typed");
+    });
+
+    it("keeps the typed tag when a stale recovery inserts 9 rows above and remounts the row", async () => {
+      const catalog = catalogRows(100);
+      setLibraryResult({ assets: catalog });
+      const pending = { resolve: (_value: boolean) => {} };
+      actions.editTags.mockImplementation(() => new Promise<boolean>((resolve) => { pending.resolve = resolve; }));
+      const { rerender } = render(<App />);
+      const lastMounted = last(assetRows())!.getAttribute("data-asset-id")!;
+      const input = tagInputOf(lastMounted);
+      fireEvent.change(input, { target: { value: "keep me" } });
+      await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+      setLibraryResult({ assets: [...catalogRows(9, "aaa"), ...catalog.map((asset) => asset.id === lastMounted ? { ...asset, metadataRevision: "rev-outside" } : asset)] });
+      rerender(<App />);
+      await act(async () => pending.resolve(false));
+      expect(rowNode(lastMounted)).toBeNull();
+      fireEvent.scroll(tableScroll(), { target: { scrollTop: 30 * 40 } });
+      const remounted = tagInputOf(lastMounted);
+      expect(remounted).not.toBe(input);
+      expect(remounted.value).toBe("keep me");
+    });
+
+    it("keeps notes text under the new revision after a stale save, and saves against it", async () => {
+      const noted: Asset = { ...assets[0], notes: "Original", metadataId: "notes-uuid", metadataRevision: "revision-notes", metadataState: "valid" };
+      const refreshed: Asset = { ...noted, notes: "Changed elsewhere", metadataRevision: "revision-outside" };
+      setLibraryResult({ assets: [noted] });
+      let finish!: (value: { status: "stale-refreshed"; asset: Asset }) => void;
+      actions.editNotes.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+      const { rerender } = render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "My text" } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
+      expect(actions.editNotes).toHaveBeenLastCalledWith(noted, "My text", "Original");
+      // The recovery refresh lands first (the row has a new revision while the save is still running).
+      setLibraryResult({ assets: [refreshed], editingNotesAssetId: noted.id });
+      await act(async () => { rerender(<App />); });
+      setLibraryResult({ assets: [refreshed] });
+      await act(async () => { rerender(<App />); finish({ status: "stale-refreshed", asset: refreshed }); });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" }).value).toBe("My text");
+      actions.editNotes.mockResolvedValue(true);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
+      expect(actions.editNotes).toHaveBeenLastCalledWith(refreshed, "My text", "Changed elsewhere");
+    });
+
+    it("passes empty base notes for an item with no notes field", async () => {
+      const bare: Asset = { ...assets[0], metadataId: "notes-uuid", metadataRevision: "revision-notes", metadataState: "valid" };
+      setLibraryResult({ assets: [bare] });
+      actions.editNotes.mockResolvedValue(false);
+      render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "Typed" } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
+      expect(actions.editNotes).toHaveBeenLastCalledWith(bare, "Typed", "");
+    });
+
+    it("shows the also-changed text with the outside notes under Technical details", () => {
+      setLibraryResult({ error: { message: "Notes for this item also changed outside the app. Your text is kept; Save will replace them.", path: null, details: "Changed elsewhere" } });
+      render(<App />);
+      const alert = screen.getByRole("alert");
+      expect(within(alert).getByText("Notes for this item also changed outside the app. Your text is kept; Save will replace them.")).toBeTruthy();
+      expect(within(alert).getByText("Technical details")).toBeTruthy();
+      expect(within(alert).getByText("Changed elsewhere")).toBeTruthy();
+    });
+
+    it("closes the delete dialog on a stale refresh and keeps the selection", async () => {
+      actions.deleteAssets.mockResolvedValue({ status: "stale-refreshed" });
+      render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(assetRows()[1], { metaKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Review delete" }));
+      await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Delete 2 items" })); });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(assetRows().filter((row) => row.getAttribute("aria-selected") === "true")).toHaveLength(2);
+    });
+
+    it("closes the bulk tag dialog on a stale refresh", async () => {
+      actions.bulkEditTags.mockResolvedValue({ status: "stale-refreshed" });
+      render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(assetRows()[1], { metaKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Edit tags in bulk" }));
+      const dialog = screen.getByRole("dialog");
+      const input = within(dialog).getByRole("combobox", { name: "Add tags" });
+      fireEvent.change(input, { target: { value: "favorite" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Confirm changes" })); });
+      expect(actions.bulkEditTags).toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  describe("visibility and install", () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function openInstall() {
+      vi.spyOn(appUpdatesModule, "checkForUpdates").mockResolvedValue({ status: "available", version: "0.5.0", notes: "Release notes" });
+      const installSpy = vi.spyOn(appUpdatesModule, "installUpdate").mockReturnValue(new Promise(() => {}));
+      render(<App />);
+      await waitFor(() => expect(screen.getByRole("button", { name: /update available/i })).toBeDefined());
+      fireEvent.click(screen.getByRole("button", { name: /update available/i }));
+      const button = within(screen.getByRole("dialog")).getByRole("button", { name: /download and install/i });
+      return { installSpy, button };
+    }
+
+    it("reports visibility changes and window focus", () => {
+      render(<App />);
+      const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(hookValue().setRefreshVisible).toHaveBeenLastCalledWith(false);
+      hidden.mockReturnValue("visible");
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(hookValue().setRefreshVisible).toHaveBeenLastCalledWith(true);
+      act(() => { window.dispatchEvent(new Event("focus")); });
+      expect(hookValue().notifyRefreshFocus).toHaveBeenCalled();
+      hidden.mockRestore();
+    });
+
+    it("treats a minimized window as hidden even while the page says visible", () => {
+      // WebView2 on Windows keeps visibilityState "visible" when minimized (T18, REFRESH-10).
+      let report!: (visible: boolean) => void;
+      const stop = vi.fn();
+      vi.mocked(watchWindowVisibility).mockImplementationOnce((onChange) => { report = onChange; return stop; });
+      const { unmount } = render(<App />);
+      act(() => report(false));
+      expect(document.visibilityState).toBe("visible");
+      expect(hookValue().setRefreshVisible).toHaveBeenLastCalledWith(false);
+      act(() => report(true));
+      expect(hookValue().setRefreshVisible).toHaveBeenLastCalledWith(true);
+      unmount();
+      expect(stop).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for the background refresh to stop before installing", async () => {
+      let stopped!: () => void;
+      setLibraryResult({ cancelBackgroundRefresh: () => new Promise<void>((resolve) => { stopped = resolve; }) });
+      const { installSpy, button } = await openInstall();
+      fireEvent.click(button);
+      await act(async () => {});
+      expect(installSpy).not.toHaveBeenCalled();
+      await act(async () => stopped());
+      expect(installSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("installs once on a double click", async () => {
+      let stopped!: () => void;
+      setLibraryResult({ cancelBackgroundRefresh: () => new Promise<void>((resolve) => { stopped = resolve; }) });
+      const { installSpy, button } = await openInstall();
+      fireEvent.click(button);
+      fireEvent.click(button);
+      await act(async () => stopped());
+      expect(installSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("installs after 10 s when the background refresh never stops", async () => {
+      setLibraryResult({ cancelBackgroundRefresh: () => new Promise<void>(() => {}) });
+      const { installSpy, button } = await openInstall();
+      vi.useFakeTimers();
+      fireEvent.click(button);
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+      expect(installSpy).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(installSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("says it is preparing to install while the background refresh stops", async () => {
+      let stopped!: () => void;
+      setLibraryResult({ cancelBackgroundRefresh: () => new Promise<void>((resolve) => { stopped = resolve; }) });
+      const { installSpy, button } = await openInstall();
+      await act(async () => { fireEvent.click(button); });
+      expect(button.textContent).toBe("Preparing to install…");
+      expect(installSpy).not.toHaveBeenCalled();
+      await act(async () => stopped());
+      expect(installSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses to install while a typed tag waits in a row scrolled out of view", async () => {
+      const catalog = catalogRows(200);
+      setLibraryResult({ assets: catalog });
+      const { installSpy, button } = await openInstall();
+      fireEvent.change(tagInputOf("synthetic-0"), { target: { value: "typed" } });
+      fireEvent.scroll(tableScroll(), { target: { scrollTop: 150 * 40 } });
+      expect(rowNode("synthetic-0")).toBeNull();
+      await act(async () => { fireEvent.click(button); });
+      expect(installSpy).not.toHaveBeenCalled();
+      expect(within(screen.getByRole("dialog")).getByText(/Unsaved tag input draft/)).toBeTruthy();
+    });
+
+    it("shows a blocked reason that appeared during the wait, and installs on a later click", async () => {
+      let stopped!: () => void;
+      const cancel = vi.fn<() => Promise<void>>()
+        .mockImplementationOnce(() => new Promise<void>((resolve) => { stopped = resolve; }))
+        .mockResolvedValue(undefined);
+      setLibraryResult({ cancelBackgroundRefresh: cancel });
+      const { installSpy, button } = await openInstall();
+      fireEvent.click(button);
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "typed" } });
+      await act(async () => stopped());
+      expect(installSpy).not.toHaveBeenCalled();
+      expect(within(screen.getByRole("dialog")).getByText(/Unsaved tag input draft/)).toBeTruthy();
+      expect(within(screen.getByRole("dialog")).getByRole("button", { name: /download and install/i }).textContent).toBe("Download and install");
+      fireEvent.change(tagInputOf("asset-1"), { target: { value: "" } });
+      await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /download and install/i })); });
+      await waitFor(() => expect(installSpy).toHaveBeenCalledTimes(1));
+    });
   });
 });

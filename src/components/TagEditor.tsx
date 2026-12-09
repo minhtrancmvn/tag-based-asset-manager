@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useId, useMemo, useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { Plus, X } from "lucide-react";
 
 interface TagEditorProps {
@@ -10,16 +10,18 @@ interface TagEditorProps {
   onFilter?: (tag: string) => void;
   onAdd: (tag: string) => Promise<boolean>;
   onRemove: (tag: string) => Promise<boolean>;
+  /** The typed draft. App owns it, keyed by asset, so it survives the row remounting after a refresh. */
+  value: string;
+  onValueChange: (value: string) => void;
 }
 
 function stopRowEvent(event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>): void {
   event.stopPropagation();
 }
 
-export function TagEditor({ tags, availableTags, disabled = false, busy = false, compact = false, onFilter, onAdd, onRemove }: TagEditorProps) {
+export function TagEditor({ tags, availableTags, disabled = false, busy = false, compact = false, onFilter, onAdd, onRemove, value, onValueChange }: TagEditorProps) {
   const inputId = useId();
   const addPending = useRef(false);
-  const [value, setValue] = useState("");
   const normalizedValue = value.trim().toLowerCase();
   const suggestions = useMemo(() => normalizedValue ? availableTags
     .filter((tag) => tag.toLowerCase().startsWith(normalizedValue) && !tags.some((current) => current.toLowerCase() === tag.toLowerCase()))
@@ -31,7 +33,7 @@ export function TagEditor({ tags, availableTags, disabled = false, busy = false,
     addPending.current = true;
     try {
       if (await onAdd(tag)) {
-        setValue("");
+        onValueChange("");
       }
     } finally {
       addPending.current = false;
@@ -71,7 +73,7 @@ export function TagEditor({ tags, availableTags, disabled = false, busy = false,
             disabled={disabled || busy}
             aria-label="Add tag"
             list={`tag-options-${inputId}`}
-            onChange={(event) => setValue(event.target.value)}
+            onChange={(event) => onValueChange(event.target.value)}
             onKeyDown={handleKeyDown}
             onClick={stopRowEvent}
           />

@@ -1,7 +1,11 @@
 use crate::manifest;
 use crate::usage::{self, UsageConsent};
+use crate::watch::WatchState;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+#[cfg(feature = "refresh-debug-counter")]
+use std::sync::atomic::AtomicU64;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
@@ -242,6 +246,25 @@ pub struct ScanResult {
     pub assets: Vec<Asset>,
     pub issues: Vec<ScanIssue>,
     pub scanned_at: String,
+    /// Hex SHA-256 of the rows (`catalog_token`); ignores `scan_id` and `scanned_at`.
+    pub catalog_token: String,
+}
+
+/// Identifies a catalog by content: hex SHA-256 over the (already sorted)
+/// assets and the issues sorted by `(path, message, details)`, so two scans
+/// of an unchanged tree give the same token whatever their scan ID or time.
+pub(crate) fn catalog_token(assets: &[Asset], issues: &[ScanIssue]) -> String {
+    let mut sorted = issues.to_vec();
+    sorted
+        .sort_by(|a, b| (&a.path, &a.message, &a.details).cmp(&(&b.path, &b.message, &b.details)));
+    let mut hasher = Sha256::new();
+    serde_json::to_writer(&mut hasher, &(assets, &sorted)).expect("catalog rows always serialize");
+    format!("{:x}", hasher.finalize())
+}
+
+/// Recomputes `catalog_token` after a caller changes a result's rows.
+pub(crate) fn seal_token(result: &mut ScanResult) {
+    result.catalog_token = catalog_token(&result.assets, &result.issues);
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -332,6 +355,8 @@ struct EditSnapshot {
     root: PathBuf,
     editable_ids: HashSet<String>,
     assets: HashMap<String, Asset>,
+    /// `catalog_token` of the result this snapshot was built from.
+    token: String,
 }
 
 fn record_edit_snapshot(inner: &mut Inner, root: &Path, result: &ScanResult) {
@@ -350,8 +375,54 @@ fn record_edit_snapshot(inner: &mut Inner, root: &Path, result: &ScanResult) {
                 .iter()
                 .map(|asset| (asset.id.clone(), asset.clone()))
                 .collect(),
+            token: result.catalog_token.clone(),
         },
     );
+}
+
+/// Persists a finished scan's library summary, then publishes its edit
+/// snapshot and invalidates rename previews. Returns `Ok(false)`, changing
+/// nothing, when the library is gone or its root changed since the scan began.
+fn commit_scan(
+    inner: &mut Inner,
+    library_id: &str,
+    root: &Path,
+    result: &ScanResult,
+) -> Result<bool, AppError> {
+    let previous_libraries = inner.libraries.clone();
+    let previous_active = inner.active_library_id.clone();
+    let Some(library) = inner
+        .libraries
+        .iter_mut()
+        .find(|l| l.id == library_id && l.root_path == root.to_string_lossy())
+    else {
+        return Ok(false);
+    };
+    library.asset_count = result.assets.len();
+    library.last_scan_at = Some(result.scanned_at.clone());
+    if let Err(error) = persist(inner) {
+        inner.libraries = previous_libraries;
+        inner.active_library_id = previous_active;
+        return Err(AppError {
+            message: "Could not save library settings".into(),
+            path: Some(inner.settings_path.to_string_lossy().into_owned()),
+            details: Some(error),
+        });
+    }
+    record_edit_snapshot(inner, root, result);
+    inner.rename.note_mutation();
+    Ok(true)
+}
+
+/// The canonical root for stored root text, which must already be canonical.
+/// Makes library-volume calls: never hold the backend lock around it.
+pub(crate) fn approved_root(root_text: &str) -> Result<PathBuf, AppError> {
+    let root = PathBuf::from(root_text);
+    let canonical = validate_root(&root).map_err(|error| AppError::scan(&root, error))?;
+    if canonical != root {
+        return Err(AppError::scan(&root, "Approved library root path changed"));
+    }
+    Ok(canonical)
 }
 
 impl BackendState {
@@ -480,6 +551,38 @@ impl BackendState {
             theme: inner.theme,
             usage: usage_summary(&inner),
         })
+    }
+
+    /// The active library ID, for the watch disarm comparison.
+    fn active_library_id(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|inner| inner.active_library_id.clone())
+    }
+
+    /// A library's stored root text and the settings folder, read under the
+    /// lock with no file system calls (the watch path validates outside it).
+    pub(crate) fn watch_root_text(&self, library_id: &str) -> Result<(String, PathBuf), AppError> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        if let Some(issue) = &inner.startup_issue {
+            return Err(issue.clone());
+        }
+        let root_text = inner
+            .libraries
+            .iter()
+            .find(|library| library.id == library_id)
+            .map(|library| library.root_path.clone())
+            .ok_or_else(|| AppError::from("Unknown library ID"))?;
+        let settings_dir = inner
+            .settings_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        Ok((root_text, settings_dir))
     }
 
     fn mutate<T>(&self, f: impl FnOnce(&mut Inner) -> Result<T, String>) -> CommandResult<T> {
@@ -740,7 +843,9 @@ fn set_app_theme_domain(state: &BackendState, theme: AppTheme) -> CommandResult<
 pub async fn choose_library(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
+    watch: State<'_, WatchState>,
 ) -> CommandResult<Option<LibraryState>> {
+    let before = state.active_library_id();
     let selected = app.dialog().file().blocking_pick_folder();
     let Some(selected) = selected else {
         return Ok(None);
@@ -785,13 +890,54 @@ pub async fn choose_library(
                 usage: usage_summary(inner),
             })
         })
-        .map(Some)
+        .map(|chosen| {
+            disarm_if_switched(
+                &watch,
+                before.as_deref(),
+                chosen.active_library_id.as_deref(),
+            );
+            Some(chosen)
+        })
 }
 
 #[tauri::command]
 pub fn activate_library(
     library_id: String,
     state: State<'_, BackendState>,
+    watch: State<'_, WatchState>,
+) -> CommandResult<LibraryState> {
+    activate_library_watched(&state, &watch, &library_id)
+}
+
+/// Commands that can change the active library disarm a watch for any other
+/// library, but only after they succeed and only when the active ID changed.
+fn disarm_if_switched(watch: &WatchState, before: Option<&str>, after: Option<&str>) {
+    if before == after {
+        return;
+    }
+    if let Some(stale) = crate::watch::disarm_unless(watch, after) {
+        tauri::async_runtime::spawn_blocking(move || drop(stale));
+    }
+}
+
+pub(crate) fn activate_library_watched(
+    state: &BackendState,
+    watch: &WatchState,
+    library_id: &str,
+) -> CommandResult<LibraryState> {
+    let before = state.active_library_id();
+    let result = activate_library_domain(state, library_id.to_owned())?;
+    disarm_if_switched(
+        watch,
+        before.as_deref(),
+        result.active_library_id.as_deref(),
+    );
+    Ok(result)
+}
+
+fn activate_library_domain(
+    state: &BackendState,
+    library_id: String,
 ) -> CommandResult<LibraryState> {
     state.mutate(|inner| {
         if !inner
@@ -816,8 +962,24 @@ pub fn activate_library(
 pub fn remove_library(
     library_id: String,
     state: State<'_, BackendState>,
+    watch: State<'_, WatchState>,
 ) -> CommandResult<LibraryState> {
-    remove_library_domain(&state, &library_id)
+    remove_library_watched(&state, &watch, &library_id)
+}
+
+pub(crate) fn remove_library_watched(
+    state: &BackendState,
+    watch: &WatchState,
+    library_id: &str,
+) -> CommandResult<LibraryState> {
+    let before = state.active_library_id();
+    let result = remove_library_domain(state, library_id)?;
+    disarm_if_switched(
+        watch,
+        before.as_deref(),
+        result.active_library_id.as_deref(),
+    );
+    Ok(result)
 }
 
 fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResult<LibraryState> {
@@ -1645,27 +1807,7 @@ pub async fn scan_library(
             if cancellation.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            let previous_libraries = inner.libraries.clone();
-            let previous_active = inner.active_library_id.clone();
-            if let Some(library) = inner
-                .libraries
-                .iter_mut()
-                .find(|l| l.id == library_id && l.root_path == root.to_string_lossy())
-            {
-                library.asset_count = result.assets.len();
-                library.last_scan_at = Some(result.scanned_at.clone());
-                if let Err(error) = persist(&inner) {
-                    inner.libraries = previous_libraries;
-                    inner.active_library_id = previous_active;
-                    return Err(AppError {
-                        message: "Could not save library settings".into(),
-                        path: Some(inner.settings_path.to_string_lossy().into_owned()),
-                        details: Some(error),
-                    });
-                }
-                record_edit_snapshot(&mut inner, &root, &result);
-                inner.rename.note_mutation();
-            }
+            commit_scan(&mut inner, &library_id, &root, &result)?;
             Ok(Some(result))
         })();
         if let Ok(mut inner) = state.lock() {
@@ -1685,11 +1827,24 @@ pub async fn scan_library(
     .map_err(|e| AppError::from(format!("Scanner task failed: {e}")))?
 }
 
+/// Async so a long-held backend lock (a commit or a settings write) never
+/// blocks the IPC thread; the lookup itself runs in `spawn_blocking`.
 #[tauri::command]
-pub fn cancel_scan(
+pub async fn cancel_scan(
     library_id: String,
     scan_id: String,
     state: State<'_, BackendState>,
+) -> CommandResult<bool> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || cancel_scan_domain(&state, &library_id, &scan_id))
+        .await
+        .map_err(|e| AppError::from(format!("Cancel task failed: {e}")))?
+}
+
+pub(crate) fn cancel_scan_domain(
+    state: &BackendState,
+    library_id: &str,
+    scan_id: &str,
 ) -> CommandResult<bool> {
     let inner = state
         .inner
@@ -1699,14 +1854,198 @@ pub fn cancel_scan(
         .libraries
         .iter()
         .any(|library| library.id == library_id);
-    if !approved {
+    let key = (library_id.to_owned(), scan_id.to_owned());
+    // A refresh or scan of a library removed meanwhile is still registered and must stay cancellable.
+    if !approved && !inner.scan_cancellations.contains_key(&key) {
         return Err(AppError::from("Unknown library ID"));
     }
-    let Some(cancellation) = inner.scan_cancellations.get(&(library_id, scan_id)) else {
+    let Some(cancellation) = inner.scan_cancellations.get(&key) else {
         return Ok(false);
     };
     cancellation.store(true, Ordering::Relaxed);
     Ok(true)
+}
+
+/// Refresh starts, for the counts-only debug build (`refresh-debug-counter`).
+#[cfg(feature = "refresh-debug-counter")]
+static REFRESH_STARTS: AtomicU64 = AtomicU64::new(0);
+
+fn note_refresh_start() {
+    #[cfg(feature = "refresh-debug-counter")]
+    {
+        let starts = REFRESH_STARTS.fetch_add(1, Ordering::Relaxed) + 1;
+        eprintln!("refresh-debug-counter: starts={starts}");
+    }
+}
+
+/// What a background refresh found. `status` is `unchanged`, `changed`,
+/// `stale` or `cancelled`; only `changed` carries the result. `committed`
+/// means the scan summary and edit snapshot were replaced.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshOutcome {
+    pub status: &'static str,
+    pub committed: bool,
+    pub result: Option<ScanResult>,
+}
+
+impl RefreshOutcome {
+    fn bare(status: &'static str) -> Self {
+        Self {
+            status,
+            committed: false,
+            result: None,
+        }
+    }
+}
+
+/// RAII owner of a refresh's `scan_cancellations` entry, like the rename
+/// `ScanRegistration`. Deadlock rule: `Drop` takes the backend mutex, so
+/// declare it BEFORE any `MutexGuard` in the same scope (locals drop in
+/// reverse order). A poisoned mutex is recovered, never propagated.
+struct RefreshRegistration {
+    inner: Arc<Mutex<Inner>>,
+    key: (String, String),
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for RefreshRegistration {
+    fn drop(&mut self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        // Only remove our own entry: a later scan may have replaced the key.
+        if inner
+            .scan_cancellations
+            .get(&self.key)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.flag))
+        {
+            inner.scan_cancellations.remove(&self.key);
+        }
+    }
+}
+
+/// Rescans a library in the background and reports whether the catalog the
+/// UI holds (`known_token`) is out of date. Root validation and traversal run
+/// without the backend lock; only the commit (an app-data settings write)
+/// holds it. `before_validate` and `after_scan` are test seams.
+pub(crate) fn refresh_blocking(
+    state: &BackendState,
+    library_id: &str,
+    scan_id: &str,
+    known_token: Option<&str>,
+    before_validate: impl FnOnce(),
+    after_scan: impl FnOnce(),
+) -> Result<RefreshOutcome, AppError> {
+    note_refresh_start();
+    let key = (library_id.to_owned(), scan_id.to_owned());
+    let (root_text, generation, flag) = {
+        let mut inner = state
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        if let Some(issue) = &inner.startup_issue {
+            return Err(issue.clone());
+        }
+        let root_text = inner
+            .libraries
+            .iter()
+            .find(|library| library.id == library_id)
+            .map(|library| library.root_path.clone())
+            .ok_or_else(|| AppError::from("Unknown library ID"))?;
+        let generation = inner.rename.current_generation();
+        let flag = Arc::new(AtomicBool::new(false));
+        inner.scan_cancellations.insert(key.clone(), flag.clone());
+        (root_text, generation, flag)
+    };
+    let _registration = RefreshRegistration {
+        inner: state.inner.clone(),
+        key,
+        flag: flag.clone(),
+    };
+    before_validate();
+    let root = PathBuf::from(&root_text);
+    let canonical = validate_root(&root).map_err(|error| AppError::scan(&root, error))?;
+    if canonical != root {
+        return Err(AppError::scan(&root, "Approved library root path changed"));
+    }
+    let result = match scan_tree_cancellable(
+        &canonical,
+        library_id,
+        scan_id,
+        |_| {},
+        || flag.load(Ordering::Relaxed),
+    ) {
+        Ok(result) => result,
+        Err(error) if error == "SCAN_CANCELLED" => return Ok(RefreshOutcome::bare("cancelled")),
+        Err(error) => return Err(AppError::scan(&root, error)),
+    };
+    after_scan();
+    let mut inner = state
+        .inner
+        .lock()
+        .map_err(|_| AppError::from("Library state unavailable"))?;
+    if flag.load(Ordering::Relaxed) {
+        return Ok(RefreshOutcome::bare("cancelled"));
+    }
+    let same_root = inner
+        .libraries
+        .iter()
+        .any(|library| library.id == library_id && library.root_path == root_text);
+    if !same_root || inner.rename.current_generation() != generation {
+        return Ok(RefreshOutcome::bare("stale"));
+    }
+    // In-place edits (notes, Trash, rename apply) patch the snapshot rows but keep its token, so the rows
+    // must match too before the snapshot counts as current.
+    let snapshot_current = inner
+        .scan_snapshots
+        .get(library_id)
+        .is_some_and(|snapshot| {
+            snapshot.root == root
+                && snapshot.token == result.catalog_token
+                && snapshot.assets.len() == result.assets.len()
+                && result
+                    .assets
+                    .iter()
+                    .all(|asset| snapshot.assets.get(&asset.id) == Some(asset))
+        });
+    let committed = !snapshot_current;
+    if committed && !commit_scan(&mut inner, library_id, &root, &result)? {
+        return Ok(RefreshOutcome::bare("stale"));
+    }
+    if known_token == Some(result.catalog_token.as_str()) {
+        return Ok(RefreshOutcome {
+            status: "unchanged",
+            committed,
+            result: None,
+        });
+    }
+    Ok(RefreshOutcome {
+        status: "changed",
+        committed,
+        result: Some(result),
+    })
+}
+
+/// Background refresh command.
+#[tauri::command]
+pub async fn refresh_library(
+    library_id: String,
+    scan_id: String,
+    known_token: Option<String>,
+    state: State<'_, BackendState>,
+) -> CommandResult<RefreshOutcome> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        refresh_blocking(
+            &state,
+            &library_id,
+            &scan_id,
+            known_token.as_deref(),
+            || {},
+            || {},
+        )
+    })
+    .await
+    .map_err(|e| AppError::from(format!("Refresh task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -2046,12 +2385,14 @@ fn scan_tree_cancellable(
         scan_id: scan_id.into(),
         visited,
     });
+    let catalog_token = catalog_token(&assets, &issues);
     Ok(ScanResult {
         library_id: library_id.into(),
         scan_id: scan_id.into(),
         assets,
         issues,
         scanned_at,
+        catalog_token,
     })
 }
 
@@ -2459,6 +2800,10 @@ mod milestone4_tests;
 #[cfg(test)]
 #[path = "milestone5_tests.rs"]
 mod milestone5_tests;
+
+#[cfg(test)]
+#[path = "refresh_tests.rs"]
+mod refresh_tests;
 
 #[cfg(test)]
 #[path = "tag_rename_tests.rs"]
@@ -4041,5 +4386,176 @@ mod tests {
         assert!(!json.contains(STORED_ID));
         assert!(!json.to_ascii_lowercase().contains("clientid"));
         assert!(json.contains(r#""usage":{"available":"#));
+    }
+
+    fn token_asset(relative: &str) -> Asset {
+        Asset {
+            id: format!("path:{relative}"),
+            name: relative.into(),
+            relative_path: relative.into(),
+            kind: "file".into(),
+            extension: Some("stl".into()),
+            modified_at: Some("2026-11-28T09:00:00.000Z".into()),
+            size_bytes: Some(10),
+            tags: vec!["favorite".into()],
+            status: "ready".into(),
+            notes: None,
+            metadata_id: Some("76bfd01c-2055-43b1-996a-c3f9f4ab8f7e".into()),
+            metadata_state: "valid".into(),
+            metadata_revision: "revision".into(),
+        }
+    }
+
+    fn token_issue(path: &str, message: &str) -> ScanIssue {
+        ScanIssue {
+            message: message.into(),
+            path: path.into(),
+            details: "details".into(),
+        }
+    }
+
+    /// S3 scan-cost benchmark. Release profile only, so thresholds compare:
+    /// `cargo test --release --manifest-path src-tauri/Cargo.toml
+    /// refresh_library_scan_cost_benchmark -- --ignored --nocapture`.
+    /// `TAM_BENCH_ROOT` (default: a temp dir) and `TAM_BENCH_SIZES` (default
+    /// `1000,10000,50000`). Each size gets a fresh `tam-bench-<uuid>` subfolder,
+    /// 100 files per folder, which is always deleted afterwards.
+    #[test]
+    #[ignore = "S3 benchmark; run with --release --ignored --nocapture"]
+    fn refresh_library_scan_cost_benchmark() {
+        struct RemoveOnDrop(PathBuf);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let temporary = tempdir().unwrap();
+        let base = std::env::var_os("TAM_BENCH_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| temporary.path().to_path_buf());
+        let sizes: Vec<usize> = std::env::var("TAM_BENCH_SIZES")
+            .unwrap_or_else(|_| "1000,10000,50000".into())
+            .split(',')
+            .map(|size| {
+                size.trim()
+                    .parse()
+                    .expect("TAM_BENCH_SIZES lists file counts")
+            })
+            .collect();
+        for size in sizes {
+            let run = base.join(format!("tam-bench-{}", Uuid::new_v4()));
+            fs::create_dir(&run).unwrap();
+            let root = fs::canonicalize(&run).unwrap();
+            let _cleanup = RemoveOnDrop(root.clone());
+            for index in 0..size {
+                let folder = root.join(format!("folder-{:04}", index / 100));
+                if index % 100 == 0 {
+                    fs::create_dir(&folder).unwrap();
+                }
+                fs::write(folder.join(format!("asset-{index:06}.stl")), b"bench").unwrap();
+            }
+            let start = std::time::Instant::now();
+            let result = scan_tree(&root, "bench", "bench", |_| {}).unwrap();
+            let scan = start.elapsed();
+            let start = std::time::Instant::now();
+            let token = catalog_token(&result.assets, &result.issues);
+            let token_alone = start.elapsed();
+            assert_eq!(token, result.catalog_token);
+            assert_eq!(result.assets.len(), 1 + size + size.div_ceil(100));
+            eprintln!(
+                "bench files={size} rows={} scan_tree_with_token={scan:?} token_alone={token_alone:?} root={}",
+                result.assets.len(),
+                root.display()
+            );
+        }
+    }
+
+    #[test]
+    fn catalog_token_ignores_scan_id_and_scanned_at() {
+        let (_dir, root, _state) = tag_test_library();
+        fs::write(root.join("model.stl"), b"asset").unwrap();
+        let first = scan_tree(&root, "library", "first", |_| {}).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = scan_tree(&root, "library", "second", |_| {}).unwrap();
+        assert_ne!(first.scan_id, second.scan_id);
+        assert_ne!(first.scanned_at, second.scanned_at);
+        assert_eq!(first.catalog_token, second.catalog_token);
+        let mut relabelled = first.clone();
+        relabelled.scan_id = "other".into();
+        relabelled.scanned_at = "2000-01-01T00:00:00.000Z".into();
+        seal_token(&mut relabelled);
+        assert_eq!(relabelled.catalog_token, first.catalog_token);
+    }
+
+    #[test]
+    fn catalog_token_changes_for_tag_size_modified_at_or_issue_change() {
+        let assets = vec![token_asset("a.stl"), token_asset("b.stl")];
+        let issues = vec![token_issue("./gone.stl", "Metadata reference is missing")];
+        let base = catalog_token(&assets, &issues);
+        assert_eq!(catalog_token(&assets, &issues), base);
+        let mut tagged = assets.clone();
+        tagged[1].tags.push("printed".into());
+        let mut resized = assets.clone();
+        resized[0].size_bytes = Some(11);
+        let mut touched = assets.clone();
+        touched[1].modified_at = Some("2026-11-28T09:00:01.000Z".into());
+        let mut reworded = issues.clone();
+        reworded[0].details = "other details".into();
+        for (label, token) in [
+            ("tag", catalog_token(&tagged, &issues)),
+            ("size", catalog_token(&resized, &issues)),
+            ("modified_at", catalog_token(&touched, &issues)),
+            ("issue details", catalog_token(&assets, &reworded)),
+            ("issue removed", catalog_token(&assets, &[])),
+        ] {
+            assert_ne!(token, base, "{label} change kept the token");
+        }
+    }
+
+    #[test]
+    fn catalog_token_is_the_same_for_permuted_issues() {
+        let assets = vec![token_asset("a.stl")];
+        let issues = vec![
+            token_issue("./b.stl", "Metadata reference is missing"),
+            token_issue("./a.stl", "Metadata reference is missing"),
+            token_issue("./a.stl", "Duplicate metadata entry"),
+        ];
+        let base = catalog_token(&assets, &issues);
+        let mut reversed = issues.clone();
+        reversed.reverse();
+        let mut rotated = issues.clone();
+        rotated.rotate_left(1);
+        assert_eq!(catalog_token(&assets, &reversed), base);
+        assert_eq!(catalog_token(&assets, &rotated), base);
+    }
+
+    #[test]
+    fn catalog_token_every_scan_tree_result_has_64_hex_token() {
+        let fixture = fs::canonicalize(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/sample-library"),
+        )
+        .unwrap();
+        let empty_dir = tempdir().unwrap();
+        let empty = fs::canonicalize(empty_dir.path()).unwrap();
+        let results = [
+            scan_tree(&fixture, "fixture", "scan", |_| {}).unwrap(),
+            scan_tree(&empty, "empty", "scan", |_| {}).unwrap(),
+            scan_tree_cancellable(&fixture, "fixture", "cancellable", |_| {}, || false).unwrap(),
+        ];
+        for result in &results {
+            assert_eq!(result.catalog_token.len(), 64);
+            assert!(result
+                .catalog_token
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+            assert_eq!(
+                result.catalog_token,
+                catalog_token(&result.assets, &result.issues)
+            );
+        }
+        assert!(!results[0].issues.is_empty());
+        assert_ne!(results[0].catalog_token, results[1].catalog_token);
+        let json = serde_json::to_value(&results[0]).unwrap();
+        assert_eq!(json["catalogToken"], results[0].catalog_token.as_str());
     }
 }
