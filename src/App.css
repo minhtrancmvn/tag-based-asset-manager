@@ -657,6 +657,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .recovery-source small { overflow-wrap: anywhere; color: var(--error-ink); font-family: var(--mono); font-size: var(--fs-micro); }
 .update-dialog .bulk-review + .bulk-warning, .update-progress { display: grid; gap: 12px; }
 .update-release-notes { max-height: 220px; margin: 0; padding: 12px 14px; overflow: auto; overflow-wrap: anywhere; border-radius: var(--radius-card); background: var(--panel); color: var(--ink); font-family: var(--font); font-size: var(--fs-body); line-height: 1.55; }
+.update-release-notes-plain { white-space: pre-wrap; }
 .update-release-notes > :first-child { margin-top: 0; }
 .update-release-notes > :last-child { margin-bottom: 0; }
 .update-release-notes :is(h1, h2, h3, h4, h5, h6) { margin: 14px 0 6px; font-size: var(--fs-body); font-weight: 600; line-height: 1.4; }

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -14,6 +16,12 @@ vi.mock("../appUpdates", () => ({
 describe("AppUpdates", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+  });
+
+  it("loads the release-notes renderer only when needed, keeping marked and DOMPurify out of the main bundle", () => {
+    const source = readFileSync(resolve(import.meta.dirname, "AppUpdates.tsx"), "utf8");
+    expect(source).not.toMatch(/^import[^;]*["']\.\.\/releaseNotes["']/m);
+    expect(source).toMatch(/import\(["']\.\.\/releaseNotes["']\)/);
   });
 
   afterEach(() => {
@@ -143,7 +151,13 @@ describe("AppUpdates", () => {
       )
     ).toBeDefined();
 
+    // While the renderer loads, the notes show as plain text: escaped by React, nothing interpreted.
+    const plain = document.querySelector<HTMLElement>(".update-release-notes")!;
+    expect(plain.textContent).toBe(rawNotes);
+    expect(plain.querySelector("*")).toBeNull();
+
     // Markdown becomes elements; anything executable is removed before it reaches the DOM.
+    await waitFor(() => { expect(document.querySelector(".update-release-notes h2")).not.toBeNull(); });
     const notesEl = document.querySelector<HTMLElement>(".update-release-notes")!;
     expect(notesEl.querySelector("h2")?.textContent).toBe("What's Changed");
     expect(notesEl.querySelector("li strong")?.textContent).toBe("markdown bold");
