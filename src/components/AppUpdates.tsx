@@ -57,6 +57,8 @@ export function AppUpdates({
 
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
+  /** Sanitized HTML for the notes it was made from; until it is ready (or if loading fails) the notes show as plain text. */
+  const [renderedNotes, setRenderedNotes] = useState<{ notes: string; html: string } | null>(null);
   const [isChecking, setIsChecking] = useState<boolean>(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [dynamicBlockedReason, setDynamicBlockedReason] = useState<string | null>(null);
@@ -115,6 +117,17 @@ export function AppUpdates({
   useEffect(() => {
     onOpenChangeRef.current?.(modalOpen);
   }, [modalOpen]);
+
+  // marked and DOMPurify load only when the dialog shows notes, so they stay out of the main bundle.
+  const availableNotes = modalOpen && updateCheck?.status === "available" ? updateCheck.notes : null;
+  useEffect(() => {
+    if (availableNotes === null) return;
+    let current = true;
+    void import("../releaseNotes").then(({ renderReleaseNotes }) => {
+      if (current) setRenderedNotes({ notes: availableNotes, html: renderReleaseNotes(availableNotes) });
+    }, () => { /* keep the plain-text notes */ });
+    return () => { current = false; };
+  }, [availableNotes]);
 
   // Focus trap and initial focus on modal open
   useEffect(() => {
@@ -391,12 +404,15 @@ export function AppUpdates({
 
                   <div className="dialog-field">
                     <span>Release notes</span>
-                    <pre
-                      className="update-release-notes"
-                      style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                    >
-                      {updateCheck.notes}
-                    </pre>
+                    {renderedNotes?.notes === updateCheck.notes ? (
+                      // Sanitized by renderReleaseNotes: formatting elements only, no attributes.
+                      <div
+                        className="update-release-notes"
+                        dangerouslySetInnerHTML={{ __html: renderedNotes.html }}
+                      />
+                    ) : (
+                      <div className="update-release-notes update-release-notes-plain">{updateCheck.notes}</div>
+                    )}
                   </div>
 
                   <p className="bulk-warning">

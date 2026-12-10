@@ -1,5 +1,10 @@
 import type { Asset } from "./types";
 
+/** Whether `path` is somewhere below `folder` ("" is the library root). */
+export function isInsideFolder(path: string, folder: string): boolean {
+  return folder === "" ? path !== "" : path.startsWith(`${folder}/`);
+}
+
 export function parentFolder(relativePath: string): string {
   const separator = relativePath.lastIndexOf("/");
   return separator < 0 ? "" : relativePath.slice(0, separator);

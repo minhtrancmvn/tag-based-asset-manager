@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { folderBreadcrumbs, folderIndex, parentFolder } from "./folderBrowse";
+import { folderBreadcrumbs, folderIndex, isInsideFolder, parentFolder } from "./folderBrowse";
 import { mockAssets } from "./data/mockAssets";
 
 describe("current folder browsing", () => {
@@ -21,5 +21,20 @@ describe("current folder browsing", () => {
     expect(parentFolder("")).toBe("");
     expect(parentFolder("Figures")).toBe("");
     expect(parentFolder("Figures/Animals")).toBe("Figures");
+  });
+});
+
+describe("isInsideFolder", () => {
+  it("treats every non-root path as inside the library root", () => {
+    expect(isInsideFolder("Models", "")).toBe(true);
+    expect(isInsideFolder("Models/Parts", "")).toBe(true);
+    expect(isInsideFolder("", "")).toBe(false);
+  });
+
+  it("matches whole path segments only", () => {
+    expect(isInsideFolder("Models/Parts", "Models")).toBe(true);
+    expect(isInsideFolder("Models", "Models")).toBe(false);
+    expect(isInsideFolder("Models-old/Parts", "Models")).toBe(false);
+    expect(isInsideFolder("", "Models")).toBe(false);
   });
 });

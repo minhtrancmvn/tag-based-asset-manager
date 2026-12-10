@@ -397,6 +397,94 @@ describe("scanned library UI", () => {
     expect(assetRows()).toHaveLength(2);
     expect(within(screen.getByRole("table")).queryByText("Gear.stl", { selector: ".name-content span" })).toBeNull();
   });
+  describe("filters across folder navigation", () => {
+    // A folder found by its tag used to open empty: the tag filter kept applying to its untagged contents.
+    const kitFolder: Asset = { id: "kit", name: "Models", relativePath: "Models", kind: "folder", extension: null, modifiedAt: null, sizeBytes: null, tags: ["kit"], status: "ready" };
+    const otherFolder: Asset = { ...kitFolder, id: "other", name: "Other", relativePath: "Other", tags: [], status: "untagged" };
+    const nestedFile: Asset = { ...assets[0], id: "nested-gear", name: "Gear.stl", relativePath: "Models/Gear.stl", tags: [], status: "untagged" };
+    const partsFolder: Asset = { ...kitFolder, id: "parts", name: "Parts", relativePath: "Models/Parts", tags: ["parts"] };
+    const deepFile: Asset = { ...assets[0], id: "deep", name: "Deep.stl", relativePath: "Models/Parts/Deep.stl", tags: [], status: "untagged" };
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
+    const rowNames = () => assetRows().map((row) => within(row).getAllByText(/./)[0].textContent);
+    const open = (name: string) => fireEvent.doubleClick(within(screen.getByRole("table")).getByText(name, { selector: ".folder-name" }));
+    const crumb = (name: string) => fireEvent.click(within(screen.getByRole("navigation", { name: "Folder path" })).getByRole("button", { name }));
+
+    beforeEach(() => { setLibraryResult({ assets: [kitFolder, otherFolder, nestedFile, partsFolder, deepFile] }); });
+
+    it("opens a folder found by its tag with its contents shown and no filter applied", () => {
+      render(<App />);
+      fireEvent.change(search(), { target: { value: "kit" } });
+      expect(rowNames()).toEqual(["Models"]);
+      open("Models");
+      expect(search().value).toBe("");
+      expect(screen.queryByRole("button", { name: "Clear active filter" })).toBeNull();
+      expect(rowNames().sort()).toEqual(["Gear.stl", "Parts"]);
+    });
+
+    it("brings the filter back when going up to the folder it was set in", () => {
+      render(<App />);
+      fireEvent.change(search(), { target: { value: "kit" } });
+      open("Models");
+      fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
+      expect(search().value).toBe("kit");
+      expect(rowNames()).toEqual(["Models"]);
+    });
+
+    it("restores the view, match mode and kind with the query", () => {
+      const saved: import("./types").SavedSearch = { id: "kit-folders", libraryId: library.id, name: "Kit folders", filters: { query: "kit", view: "all", matchMode: "any", kind: "folder" } };
+      setLibraryResult({ assets: [kitFolder, otherFolder, nestedFile, partsFolder, deepFile], savedSearches: [saved] });
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: /Kit folders/ }));
+      open("Models");
+      expect(screen.queryByRole("button", { name: "Clear active filter" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
+      expect(search().value).toBe("kit");
+      expect(screen.getByText(/any required tag/)).toBeTruthy();
+      expect(rowNames()).toEqual(["Models"]);
+    });
+
+    it("restores the right level from a breadcrumb two levels down, and opens the level in between unfiltered", () => {
+      render(<App />);
+      fireEvent.change(search(), { target: { value: "kit" } });
+      open("Models");
+      fireEvent.change(search(), { target: { value: "parts" } });
+      expect(rowNames()).toEqual(["Parts"]);
+      open("Parts");
+      expect(search().value).toBe("");
+      expect(rowNames()).toEqual(["Deep.stl"]);
+      crumb("Library");
+      expect(search().value).toBe("kit");
+      expect(rowNames()).toEqual(["Models"]);
+      open("Models");
+      expect(search().value).toBe("");
+      expect(rowNames().sort()).toEqual(["Gear.stl", "Parts"]);
+    });
+
+    it("keeps a filter set inside a folder while staying there", () => {
+      render(<App />);
+      open("Models");
+      fireEvent.change(search(), { target: { value: "parts" } });
+      expect(rowNames()).toEqual(["Parts"]);
+      fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
+      expect(search().value).toBe("");
+      expect(rowNames().sort()).toEqual(["Models", "Other"]);
+    });
+
+    it("forgets remembered filters when the library changes", () => {
+      const { rerender } = render(<App />);
+      fireEvent.change(search(), { target: { value: "kit" } });
+      open("Models");
+      setLibraryResult({ library: secondLibrary, assets: [] });
+      rerender(<App />);
+      setLibraryResult({ assets: [kitFolder, otherFolder, nestedFile, partsFolder, deepFile] });
+      rerender(<App />);
+      open("Models");
+      fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
+      expect(search().value).toBe("");
+      expect(rowNames().sort()).toEqual(["Models", "Other"]);
+    });
+  });
+
   it("keeps folder Up navigation in the catalog toolbar, outside the sidebar", () => {
     const folder: Asset = { ...assets[1], id: "folder-codes", name: "Codes", relativePath: "Codes" };
     const nested: Asset = { ...assets[0], id: "nested", name: "Example.ts", relativePath: "Codes/Example.ts" };
@@ -3855,6 +3943,27 @@ describe("background refresh", () => {
       const rules = [...css.matchAll(/\.refresh-status:empty\s*\{([^}]*)\}/g)].map((match) => match[1]!);
       expect(rules.length).toBeGreaterThan(0);
       for (const rule of rules) expect(rule).not.toMatch(/display\s*:\s*none|visibility\s*:\s*hidden/);
+    });
+  });
+
+  describe("tag chip padding", () => {
+    // The chip gives up its right padding for the remove button; at rest the button is hidden, so the chip
+    // must get it back, or the label looks clipped on the right (6 px left, 1 px right before the fix).
+    const css = () => readFileSync(resolve(process.cwd(), "src/App.css"), "utf8");
+    const rule = (selector: RegExp) => [...css().matchAll(new RegExp(`${selector.source}\\s*\\{([^}]*)\\}`, "g"))].map((match) => match[1]!);
+
+    it("gives a resting table chip the same right padding as its left", () => {
+      const [small] = rule(/\n\.tag-small/);
+      const left = /padding:\s*0\s+(\d+px)/.exec(small!)?.[1];
+      const resting = rule(/:not\(:hover\):not\(:focus-within\):not\(\.selected-row\) \.tag-editor-compact \.tag-small/);
+      expect(left).toBe("6px");
+      expect(resting.map((body) => /padding-right:\s*(\d+px)/.exec(body)?.[1])).toEqual([left]);
+    });
+
+    it("tightens the right padding only while the remove button can show", () => {
+      expect(css()).not.toMatch(/\.tag-(chip|small):has\(\.tag-remove\)\s*\{/);
+      expect(rule(/\.tag-small:has\(\.tag-remove:not\(:disabled\)\)/)).toHaveLength(1);
+      expect(rule(/\.tag-chip:has\(\.tag-remove:not\(:disabled\)\)/)).toHaveLength(1);
     });
   });
 

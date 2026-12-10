@@ -403,10 +403,10 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
   border: 0; border-radius: var(--radius-chip); background: var(--tag-bg); color: var(--tag-ink);
   font-size: var(--fs-small); font-weight: 500; white-space: nowrap; text-overflow: ellipsis;
 }
-.tag-chip:has(.tag-remove) { padding-right: 2px; }
+.tag-chip:has(.tag-remove:not(:disabled)) { padding-right: 2px; }
 button.tag-chip:hover { filter: brightness(.96); }
 .tag-small { height: 22px; padding: 0 6px; }
-.tag-small:has(.tag-remove) { padding-right: 1px; }
+.tag-small:has(.tag-remove:not(:disabled)) { padding-right: 1px; }
 .tag-label-button { max-width: 100%; min-width: 0; overflow: hidden; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .tag-label-button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
 .tag-label-button:disabled { cursor: default; background: transparent; color: inherit; }
@@ -428,6 +428,8 @@ button.tag-chip:hover { filter: brightness(.96); }
 .tag-editor-compact .tag-add-input { width: 66px; }
 /* In the table, remove buttons and the add field rest out of sight until the row is pointed at, focused or selected. */
 .asset-table tr[data-asset-id]:not(:hover):not(:focus-within):not(.selected-row) .tag-editor-compact .tag-remove:not(:focus-visible) { width: 0; margin: 0; opacity: 0; }
+/* With the remove button out of sight, the chip gets back the right padding it gave up for it. */
+.asset-table tr[data-asset-id]:not(:hover):not(:focus-within):not(.selected-row) .tag-editor-compact .tag-small { padding-right: 6px; }
 .asset-table tr[data-asset-id]:not(:hover):not(:focus-within):not(.selected-row) .tag-editor-compact .tags-content:has(.tag-chip) .tag-add-wrap:not(:focus-within) { opacity: 0; }
 .asset-table tr.selected-row .tag-chip { background: color-mix(in srgb, var(--paper) 62%, var(--tag-bg)); }
 .chip-button { flex: 0 0 auto; max-width: 48%; padding: 0; border: 0; background: none; }
@@ -654,7 +656,21 @@ button.tag-chip:hover { filter: brightness(.96); }
 .recovery-source strong { overflow-wrap: anywhere; color: var(--error-ink); font-family: var(--mono); font-size: var(--fs-body); font-weight: 500; }
 .recovery-source small { overflow-wrap: anywhere; color: var(--error-ink); font-family: var(--mono); font-size: var(--fs-micro); }
 .update-dialog .bulk-review + .bulk-warning, .update-progress { display: grid; gap: 12px; }
-.update-release-notes { max-height: 220px; margin: 0; padding: 12px 14px; overflow: auto; border-radius: var(--radius-card); background: var(--panel); color: var(--ink); font-family: var(--font); font-size: var(--fs-body); line-height: 1.55; white-space: pre-wrap; }
+.update-release-notes { max-height: 220px; margin: 0; padding: 12px 14px; overflow: auto; overflow-wrap: anywhere; border-radius: var(--radius-card); background: var(--panel); color: var(--ink); font-family: var(--font); font-size: var(--fs-body); line-height: 1.55; }
+.update-release-notes-plain { white-space: pre-wrap; }
+.update-release-notes > :first-child { margin-top: 0; }
+.update-release-notes > :last-child { margin-bottom: 0; }
+.update-release-notes :is(h1, h2, h3, h4, h5, h6) { margin: 14px 0 6px; font-size: var(--fs-body); font-weight: 600; line-height: 1.4; }
+.update-release-notes :is(p, ul, ol, blockquote, pre) { margin: 0 0 8px; }
+.update-release-notes :is(ul, ol) { padding-left: 20px; }
+.update-release-notes ul { list-style: disc; }
+.update-release-notes ol { list-style: decimal; }
+.update-release-notes li + li { margin-top: 2px; }
+.update-release-notes code { padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 8%, transparent); font-family: var(--mono); font-size: .92em; }
+.update-release-notes pre { overflow-x: auto; white-space: pre-wrap; }
+.update-release-notes pre code { padding: 0; background: none; }
+.update-release-notes blockquote { padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.update-release-notes hr { margin: 10px 0; border: 0; border-top: 1px solid var(--line); }
 .update-dialog .dialog-actions { margin-top: 2px; }
 
 /* Tag rename dialog. */
