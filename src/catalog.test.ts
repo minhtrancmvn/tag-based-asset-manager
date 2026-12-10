@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addRequiredTag, formatSize, matchesAsset, parseQuery, sortAssets, tagGroup, tokenizeQuery } from "./catalog";
+import { addRequiredTag, formatSize, matchesAsset, parseQuery, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery } from "./catalog";
 import type { CatalogQuery, QueryToken } from "./catalog";
 import { mockAssets } from "./data/mockAssets";
 
@@ -272,5 +272,33 @@ describe("sorting and formatting", () => {
   });
   it.each([[null, "—"], [0, "0 B"], [512, "512 B"], [1536, "1.5 KB"], [1572864, "1.5 MB"]])("formats size %s", (bytes, expected) => {
     expect(formatSize(bytes as number | null)).toBe(expected);
+  });
+});
+
+describe("removeRequiredTag", () => {
+  it("removes the required tag and keeps the other tokens in order", () => {
+    expect(removeRequiredTag("material:pla favorite status:printed", "favorite")).toBe("material:pla status:printed");
+  });
+
+  it("matches the tag ignoring case and removes every required copy", () => {
+    expect(removeRequiredTag("Favorite material:pla FAVORITE", "favorite")).toBe("material:pla");
+  });
+
+  it("leaves exclusions and quoted path text alone", () => {
+    expect(removeRequiredTag('-favorite "favorite" favorite', "favorite")).toBe('-favorite "favorite"');
+  });
+
+  it("returns the input unchanged when the tag isn't required", () => {
+    expect(removeRequiredTag("material:pla  -favorite", "favorite")).toBe("material:pla  -favorite");
+    expect(removeRequiredTag("material:pla", "")).toBe("material:pla");
+  });
+
+  it("returns an empty query when the tag was the only token", () => {
+    expect(removeRequiredTag(" favorite ", "favorite")).toBe("");
+  });
+
+  it("undoes addRequiredTag", () => {
+    const start = 'material:pla "Flexi Dragon"';
+    expect(removeRequiredTag(addRequiredTag(start, "favorite"), "favorite")).toBe(start);
   });
 });

@@ -131,6 +131,18 @@ export function addRequiredTag(input: string, tag: string): string {
   return `${base} ${value}`.trim();
 }
 
+/**
+ * Query after a tag filter is turned off: every token that requires the tag is dropped and the rest keep their order.
+ * Exclusions of the tag and quoted path text are left alone. Unchanged when the query doesn't require the tag.
+ */
+export function removeRequiredTag(input: string, tag: string): string {
+  const value = tag.trim().toLowerCase();
+  if (!value) return input;
+  const tokens = tokenizeQuery(input);
+  const kept = tokens.filter((token) => !(token.role === "required" && queryTokenTagValue(token) === value));
+  return kept.length === tokens.length ? input : kept.map((token) => token.text).join(" ");
+}
+
 export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, matchMode: TagMatchMode = "all", kind: KindFilter = "all"): boolean {
   if (kind !== "all" && asset.kind !== kind) return false;
   if (view === "untagged" && (asset.tags.length > 0 || asset.metadataState === "blocked")) return false;

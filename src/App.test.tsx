@@ -953,19 +953,89 @@ describe("scanned library UI", () => {
     expect(assetRows()).toHaveLength(1);
     expect(assetRows()[0].getAttribute("data-asset-id")).toBe(tagged.id);
   });
-  it("adds a clicked tag to the search once, even when two clicks land before a render", () => {
+  it("adds a tag clicked in a row to the search once, even when two clicks land before a render", () => {
     setLibraryResult({ assets: [{ ...assets[0], tags: ["favorite"], status: "ready" }] });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "Library navigation" });
     const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
-    const favorite = within(sidebar).getByRole("button", { name: "favorite1" });
-    act(() => { favorite.click(); favorite.click(); });
+    const chip = within(assetRows()[0]).getByRole("button", { name: "favorite" });
+    act(() => { chip.click(); chip.click(); });
     expect(search.value).toBe("favorite");
-    fireEvent.click(favorite);
+    fireEvent.click(within(assetRows()[0]).getByRole("button", { name: "favorite" }));
     expect(search.value).toBe("favorite");
-    fireEvent.change(search, { target: { value: "-favorite" } });
-    fireEvent.click(favorite);
-    expect(search.value).toBe("favorite");
+  });
+
+  describe("sidebar tag toggles", () => {
+    const pla: Asset = { ...assets[0], id: "pla", name: "Pla.stl", relativePath: "Pla.stl", tags: ["favorite", "material:pla"], status: "ready" };
+    const petg: Asset = { ...assets[0], id: "petg", name: "Petg.stl", relativePath: "Petg.stl", tags: ["material:petg"], status: "ready" };
+    const sidebar = () => screen.getByRole("complementary", { name: "Library navigation" });
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
+    const tag = (name: string) => within(sidebar()).getByRole("button", { name });
+    const rowIds = () => assetRows().map((row) => row.getAttribute("data-asset-id"));
+
+    beforeEach(() => { setLibraryResult({ assets: [pla, petg] }); });
+
+    it("turns a tag's filter on with one click and off with the next, showing its state", () => {
+      render(<App />);
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(tag("favorite1"));
+      expect(search().value).toBe("favorite");
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
+      expect(tag("favorite1").title).toBe("Stop filtering by favorite");
+      expect(rowIds()).toEqual(["pla"]);
+      fireEvent.click(tag("favorite1"));
+      expect(search().value).toBe("");
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("false");
+      expect(tag("favorite1").title).toBe("Filter by favorite");
+      expect(rowIds().sort()).toEqual(["petg", "pla"]);
+    });
+
+    it("shows a tag typed in the search as on, and turning it off keeps the rest of the query", () => {
+      render(<App />);
+      fireEvent.change(search(), { target: { value: 'Material:PLA favorite "Pla"' } });
+      expect(tag("pla1").getAttribute("aria-pressed")).toBe("true");
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
+      expect(tag("petg1").getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(tag("pla1"));
+      expect(search().value).toBe('favorite "Pla"');
+      expect(tag("pla1").getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("marks an excluded tag and turns it into a filter when clicked", () => {
+      render(<App />);
+      fireEvent.change(search(), { target: { value: "-favorite" } });
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("false");
+      expect(tag("favorite1").classList.contains("tag-nav-excluded")).toBe(true);
+      expect(tag("favorite1").title).toBe("Excluded from the filter. Click to filter by favorite instead");
+      fireEvent.click(tag("favorite1"));
+      expect(search().value).toBe("favorite");
+      expect(tag("favorite1").classList.contains("tag-nav-excluded")).toBe(false);
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("toggles on then off when two clicks land before a render", () => {
+      render(<App />);
+      const favorite = tag("favorite1");
+      act(() => { favorite.click(); favorite.click(); });
+      expect(search().value).toBe("");
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("keeps the current view when turning a filter off", () => {
+      const warned: Asset = { ...pla, status: "warning" };
+      const saved: import("./types").SavedSearch = { id: "attention-favorites", libraryId: library.id, name: "Attention favorites", filters: { query: "favorite", view: "attention", matchMode: "all", kind: "all" } };
+      setLibraryResult({ assets: [warned, petg], savedSearches: [saved] });
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: /Attention favorites/ }));
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(tag("favorite1"));
+      expect(search().value).toBe("");
+      expect(screen.getByRole("button", { name: /Needs attention/ }).className).toContain("active");
+    });
+
+    it("explains the toggle in the sidebar hint", () => {
+      render(<App />);
+      expect(within(sidebar()).getByText("Click a tag to turn its filter on or off. Right-click to rename.")).toBeTruthy();
+    });
   });
   it("updates prefix groups for the current folder and live tag changes", () => {
     const folder: Asset = { ...assets[1], tags: ["category:model"] };
@@ -3517,6 +3587,16 @@ describe("usage events from the app", () => {
       const { container } = render(<App />);
       fireEvent.click(sidebarTag(container));
       expect(searchBox().value).toBe("favorite");
+      expect(tracked(mocks)).toEqual([{ name: "tag_filter_click" }]);
+    });
+
+    it("sends nothing when a sidebar tag's filter is turned off", () => {
+      const mocks = usageMocks();
+      setUsage({ assets: [tagged, assets[1]!], mocks });
+      const { container } = render(<App />);
+      fireEvent.click(sidebarTag(container));
+      fireEvent.click(container.querySelector<HTMLElement>('.tag-nav[aria-pressed="true"]')!);
+      expect(searchBox().value).toBe("");
       expect(tracked(mocks)).toEqual([{ name: "tag_filter_click" }]);
     });
 
