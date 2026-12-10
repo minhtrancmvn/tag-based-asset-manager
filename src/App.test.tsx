@@ -3946,6 +3946,27 @@ describe("background refresh", () => {
     });
   });
 
+  describe("tag chip padding", () => {
+    // The chip gives up its right padding for the remove button; at rest the button is hidden, so the chip
+    // must get it back, or the label looks clipped on the right (6 px left, 1 px right before the fix).
+    const css = () => readFileSync(resolve(process.cwd(), "src/App.css"), "utf8");
+    const rule = (selector: RegExp) => [...css().matchAll(new RegExp(`${selector.source}\\s*\\{([^}]*)\\}`, "g"))].map((match) => match[1]!);
+
+    it("gives a resting table chip the same right padding as its left", () => {
+      const [small] = rule(/\n\.tag-small/);
+      const left = /padding:\s*0\s+(\d+px)/.exec(small!)?.[1];
+      const resting = rule(/:not\(:hover\):not\(:focus-within\):not\(\.selected-row\) \.tag-editor-compact \.tag-small/);
+      expect(left).toBe("6px");
+      expect(resting.map((body) => /padding-right:\s*(\d+px)/.exec(body)?.[1])).toEqual([left]);
+    });
+
+    it("tightens the right padding only while the remove button can show", () => {
+      expect(css()).not.toMatch(/\.tag-(chip|small):has\(\.tag-remove\)\s*\{/);
+      expect(rule(/\.tag-small:has\(\.tag-remove:not\(:disabled\)\)/)).toHaveLength(1);
+      expect(rule(/\.tag-chip:has\(\.tag-remove:not\(:disabled\)\)/)).toHaveLength(1);
+    });
+  });
+
   describe("anchoring", () => {
     it("keeps the anchor row's offset when 40 rows are inserted above", () => {
       const catalog = catalogRows(100);

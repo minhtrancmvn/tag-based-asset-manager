@@ -403,10 +403,10 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
   border: 0; border-radius: var(--radius-chip); background: var(--tag-bg); color: var(--tag-ink);
   font-size: var(--fs-small); font-weight: 500; white-space: nowrap; text-overflow: ellipsis;
 }
-.tag-chip:has(.tag-remove) { padding-right: 2px; }
+.tag-chip:has(.tag-remove:not(:disabled)) { padding-right: 2px; }
 button.tag-chip:hover { filter: brightness(.96); }
 .tag-small { height: 22px; padding: 0 6px; }
-.tag-small:has(.tag-remove) { padding-right: 1px; }
+.tag-small:has(.tag-remove:not(:disabled)) { padding-right: 1px; }
 .tag-label-button { max-width: 100%; min-width: 0; overflow: hidden; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .tag-label-button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
 .tag-label-button:disabled { cursor: default; background: transparent; color: inherit; }
@@ -428,6 +428,8 @@ button.tag-chip:hover { filter: brightness(.96); }
 .tag-editor-compact .tag-add-input { width: 66px; }
 /* In the table, remove buttons and the add field rest out of sight until the row is pointed at, focused or selected. */
 .asset-table tr[data-asset-id]:not(:hover):not(:focus-within):not(.selected-row) .tag-editor-compact .tag-remove:not(:focus-visible) { width: 0; margin: 0; opacity: 0; }
+/* With the remove button out of sight, the chip gets back the right padding it gave up for it. */
+.asset-table tr[data-asset-id]:not(:hover):not(:focus-within):not(.selected-row) .tag-editor-compact .tag-small { padding-right: 6px; }
 .asset-table tr[data-asset-id]:not(:hover):not(:focus-within):not(.selected-row) .tag-editor-compact .tags-content:has(.tag-chip) .tag-add-wrap:not(:focus-within) { opacity: 0; }
 .asset-table tr.selected-row .tag-chip { background: color-mix(in srgb, var(--paper) 62%, var(--tag-bg)); }
 .chip-button { flex: 0 0 auto; max-width: 48%; padding: 0; border: 0; background: none; }
