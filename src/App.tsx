@@ -13,7 +13,7 @@ import { isRefreshBlocked } from "./backgroundRefresh";
 import type { RefreshBlockFlags } from "./backgroundRefresh";
 import type { Asset, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
 import { TagEditor } from "./components/TagEditor";
-import { folderBreadcrumbs, folderIndex, parentFolder } from "./folderBrowse";
+import { folderBreadcrumbs, folderIndex, isInsideFolder, parentFolder } from "./folderBrowse";
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog";
 import { RemoveLibraryDialog } from "./components/RemoveLibraryDialog";
@@ -36,6 +36,8 @@ import { getAppVersion } from "./appVersion";
 import { watchWindowVisibility } from "./windowVisibility";
 import appIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
+
+const CLEARED_FILTERS: SearchFilters = { query: "", view: "all", matchMode: "all", kind: "all" };
 
 // Match fixed catalog row/header heights in App.css.
 const rowHeight = 40;
@@ -205,6 +207,8 @@ function App() {
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [columnWidths, setColumnWidths] = useState(defaultWidths);
   const tableScrollRef = useRef<HTMLDivElement>(null);
+  /** Filters of the folder levels above the current one, kept when a subfolder opens and restored on the way back up. */
+  const folderFilters = useRef(new Map<string, SearchFilters>());
   const pendingRowFocus = useRef<string | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [currentFolder, setCurrentFolder] = useState("");
@@ -737,9 +741,28 @@ function App() {
     setAnchorId(null);
   }
 
+  function applyFilters(filters: SearchFilters) {
+    // A pending typing count belongs to the text being replaced.
+    if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    searchTimer.current = null;
+    setQuery(filters.query);
+    setView(filters.view);
+    setMatchMode(filters.matchMode);
+    setKindFilter(filters.kind);
+  }
+
   function navigateFolder(path: string) {
     if (busy || path === currentFolder || (path && !foldersByPath.has(path))) return;
     trackUsage({ name: "folder_navigate" });
+    // Filters apply to one folder level: a folder found by its tag opens unfiltered, and going back up
+    // (Up or a breadcrumb) brings back the filters that level had. Reaching a level from below always
+    // means it was opened from first, so its entry is never stale.
+    if (isInsideFolder(path, currentFolder)) {
+      folderFilters.current.set(currentFolder, currentFilters);
+      applyFilters(CLEARED_FILTERS);
+    } else {
+      applyFilters(folderFilters.current.get(path) ?? CLEARED_FILTERS);
+    }
     setCurrentFolder(path);
     setSelectedIds([]);
     setAnchorId(null);
