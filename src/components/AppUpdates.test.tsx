@@ -115,8 +115,8 @@ describe("AppUpdates", () => {
     expect(checkSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("renders literal untrusted notes without HTML/markdown interpretation, preview channel and restart warning", async () => {
-    const rawNotes = "<script>alert('xss')</script>\n<p>HTML paragraph</p>\n**markdown bold**";
+  it("renders the notes' Markdown as sanitized formatting, with preview channel and restart warning", async () => {
+    const rawNotes = "<script>alert('xss')</script>\n<p onclick=\"alert(1)\">HTML paragraph</p>\n\n## What's Changed\n* **markdown bold**";
     vi.spyOn(appUpdatesModule, "checkForUpdates").mockResolvedValue({
       status: "available",
       version: "2.1.0-preview.3",
@@ -143,17 +143,17 @@ describe("AppUpdates", () => {
       )
     ).toBeDefined();
 
-    // Check pre-wrapped literal notes (no html element injected)
-    const notesEl = screen.getByText((content, element) => {
-      return (
-        element?.tagName.toLowerCase() === "pre" &&
-        content.includes("<script>alert('xss')</script>")
-      );
-    });
-    expect(notesEl).toBeDefined();
-    expect(notesEl.className).toContain("update-release-notes");
-    expect(document.querySelector("script[src]")).toBeNull();
+    // Markdown becomes elements; anything executable is removed before it reaches the DOM.
+    const notesEl = document.querySelector<HTMLElement>(".update-release-notes")!;
+    expect(notesEl.querySelector("h2")?.textContent).toBe("What's Changed");
+    expect(notesEl.querySelector("li strong")?.textContent).toBe("markdown bold");
+    expect(notesEl.textContent).not.toMatch(/##|\*\*/);
+    expect(notesEl.querySelector("script")).toBeNull();
+    expect(notesEl.querySelector("[onclick]")).toBeNull();
+    expect(notesEl.textContent).toContain("HTML paragraph");
+    expect(notesEl.textContent).not.toContain("alert");
   });
+
 
   it("disables download and install when blockedReason is provided", async () => {
     vi.spyOn(appUpdatesModule, "checkForUpdates").mockResolvedValue({

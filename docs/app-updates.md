@@ -152,7 +152,7 @@ OS-level code signing warnings remain distinct from updater cryptographic signin
 
 - **Once-Per-Launch Background Check**: If compiled with `TAURI_UPDATER_PUBLIC_KEY`, the client performs a background query against `update-preview/latest.json` once on startup (and on explicit user request via **Check for updates** in the top bar). If no public key was compiled in, updater functionality is completely disabled and no network requests are made.
 - **Explicit User Confirmation**: In-app updates are strictly opt-in. The application never downloads update binaries in the background. Choosing "Later" or dismissing the modal dismisses the notice with zero network download.
-- **Literal Release Notes**: Release notes from `latest.json` are rendered as literal text without HTML/SVG execution or external resource fetches.
+- **Sanitized Release Notes**: Release notes from `latest.json` are rendered as Markdown (`marked`), then sanitized with DOMPurify to formatting elements only (headings, paragraphs, lists, emphasis, code, quotes, rules) with no attributes. Scripts, event handlers, styles, images, frames and forms are removed, and links keep their text but not their target, so nothing executes, fetches an external resource or navigates the app window. Notes longer than 20,000 characters are cut before parsing (`src/releaseNotes.ts`).
 - **Safety Locks & Operation Blocking**: The update install action is disabled and blocked whenever:
   - A directory scan is active (including during scan cancellation wind-down)
   - A metadata sidecar write or bulk edit is in progress

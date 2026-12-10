@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { checkForUpdates, installUpdate } from "../appUpdates";
 import type { UpdateCheck, UpdateProgress } from "../appUpdates";
+import { renderReleaseNotes } from "../releaseNotes";
 
 export interface AppUpdatesProps {
   enabled: boolean;
@@ -391,12 +392,11 @@ export function AppUpdates({
 
                   <div className="dialog-field">
                     <span>Release notes</span>
-                    <pre
+                    {/* Sanitized by renderReleaseNotes: formatting elements only, no attributes. */}
+                    <div
                       className="update-release-notes"
-                      style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                    >
-                      {updateCheck.notes}
-                    </pre>
+                      dangerouslySetInnerHTML={{ __html: renderReleaseNotes(updateCheck.notes) }}
+                    />
                   </div>
 
                   <p className="bulk-warning">
