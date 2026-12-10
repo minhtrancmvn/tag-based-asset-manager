@@ -779,3 +779,18 @@ Finding, fixed in `7fcc4ae`: WebView2 on Windows keeps `document.visibilityState
 Harness problems found and fixed, not app bugs: the app stores and compares the canonical root, which on Windows is the verbatim `\\?\D:\...` form, so seeded settings must use it ("Approved library root path changed" otherwise); `settings.json` must be written without a byte-order mark; multi-line PowerShell over SSH needs a script file rather than `-Command -`; Windows OpenSSH ends a session's child processes when the session closes, so a long copy needs its own open connection; and stopping the test app by process name could also close the owner's real app, so it is stopped by install path.
 
 Follow-ups, not fixed here: during a long bulk copy on Windows the list showed no partial progress until the copy ended (on macOS the trickle refreshed about every 30 s); one OneDrive download-create on Windows was caught only by the safety rescan; a Dropbox rename took 17 s against 2 to 4 s for other changes.
+
+## macOS Trash for online-only cloud items (2026-12-10)
+
+Deleting an online-only iCloud Drive file from the app showed Finder's "needs to be downloaded" alert and left the Delete dialog on "Deleting…" until the alert was dismissed. The cause is the `trash` crate's default macOS method, which asks Finder to delete through AppleScript. Delete now calls `trashItemAtURL` first and falls back to Finder only when that fails and the item is still in place (`move_to_trash` and `trash_with_fallback` in `src-tauri/src/asset_operations.rs`). Windows is unchanged.
+
+Measured on macOS 27.2.1 with disposable `TAM-trash-check` folders, files made online-only with `evictUbiquitousItem` and confirmed dataless with 0 bytes on disk:
+
+| Item | Finder | `trashItemAtURL` |
+|---|---|---|
+| iCloud online-only file or folder | Fails with the alert (owner's report) | Moves to iCloud's trash in 0.01 to 0.06 s and stays online-only; moving it back restores it still online-only |
+| iCloud downloaded file | Not measured | Moves to iCloud's trash |
+| OneDrive online-only file or folder | Inconsistent: once deleted in 2 s into OneDrive's online recycle bin (owner confirmed), once failed after 8 s with error -8013 "needs to be downloaded" after starting a download, and once blocked for over 120 s | Fails at once: "the volume doesn't have a trash" |
+| OneDrive downloaded file | Not measured | Moves to the Mac's Trash with a Put Back location recorded |
+
+The app's own `move_to_trash` was run against the same kinds of items: iCloud online-only file and folder succeeded directly; OneDrive online-only items fell back to Finder with the results above. Deleting online-only OneDrive items therefore behaves as before this change, including Finder's inconsistency; the Finder Automation permission prompt now appears only when the fallback is needed. Not checked in the packaged app by hand.
