@@ -485,6 +485,76 @@ describe("scanned library UI", () => {
     });
   });
 
+  describe("sidebar tag groups", () => {
+    const pla: Asset = { ...assets[0], id: "pla", name: "Pla.stl", relativePath: "Pla.stl", tags: ["material:pla", "favorite"], status: "ready" };
+    const petg: Asset = { ...assets[0], id: "petg", name: "Petg.stl", relativePath: "Petg.stl", tags: ["material:petg", "status:printed"], status: "ready" };
+    const sidebar = () => screen.getByRole("complementary", { name: "Library navigation" });
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
+    const header = (group: string) => [...sidebar().querySelectorAll<HTMLButtonElement>(".group-toggle")].find((button) => button.querySelector("span")?.textContent === group)!;
+    const shownTags = () => [...sidebar().querySelectorAll(".tag-nav")].map((button) => button.textContent);
+
+    beforeEach(() => { setLibraryResult({ assets: [pla, petg] }); });
+
+    it("heads each group with an expanded toggle that names the group and its item count, with no colour swatch", () => {
+      // Like every count in the panel, the header counts items: one carrying two of its tags counts once.
+      const both: Asset = { ...pla, id: "both", name: "Both.stl", relativePath: "Both.stl", tags: ["material:pla", "material:petg"] };
+      setLibraryResult({ assets: [pla, petg, both] });
+      render(<App />);
+      const material = header("material");
+      expect(material.getAttribute("aria-expanded")).toBe("true");
+      expect(material.textContent).toBe("material3");
+      // A plain tag can share its group's name, so the header carries its own accessible name.
+      expect(within(sidebar()).getByRole("button", { name: "material group, 3 items" })).toBe(material);
+      expect(within(sidebar()).getByRole("button", { name: "pla2" })).toBeTruthy();
+      const list = document.getElementById(material.getAttribute("aria-controls")!)!;
+      expect(list.getAttribute("role")).toBe("group");
+      expect(list.getAttribute("aria-label")).toBe("material");
+      expect(sidebar().querySelector(".group-swatch")).toBeNull();
+    });
+
+    it("collapses and expands a group on click", () => {
+      render(<App />);
+      fireEvent.click(header("material"));
+      expect(header("material").getAttribute("aria-expanded")).toBe("false");
+      expect(header("material").title).toBe("Expand material");
+      expect(shownTags()).not.toContain("pla1");
+      expect(shownTags()).toContain("printed1");
+      fireEvent.click(header("material"));
+      expect(header("material").getAttribute("aria-expanded")).toBe("true");
+      expect(header("material").title).toBe("Collapse material");
+      expect(shownTags()).toEqual(expect.arrayContaining(["pla1", "petg1"]));
+    });
+
+    it("keeps checked and excluded tags in view while their group is collapsed", () => {
+      render(<App />);
+      fireEvent.change(search(), { target: { value: "material:pla" } });
+      fireEvent.click(header("material"));
+      expect(shownTags()).toContain("pla1");
+      expect(shownTags()).not.toContain("petg1");
+      fireEvent.change(search(), { target: { value: "-material:petg" } });
+      expect(shownTags()).toContain("petg1");
+      expect(shownTags()).not.toContain("pla1");
+    });
+
+    it("opens the prefix rename menu from right-click on the header, not from a click", () => {
+      render(<App />);
+      fireEvent.click(header("material"));
+      expect(screen.queryByRole("menu")).toBeNull();
+      fireEvent.contextMenu(header("material"));
+      expect(within(screen.getByRole("menu", { name: "Actions for prefix group material:" })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename prefix group material:"]);
+    });
+
+    it("expands every group again when the library changes", () => {
+      const { rerender } = render(<App />);
+      fireEvent.click(header("material"));
+      setLibraryResult({ library: secondLibrary, assets: [] });
+      rerender(<App />);
+      setLibraryResult({ assets: [pla, petg] });
+      rerender(<App />);
+      expect(header("material").getAttribute("aria-expanded")).toBe("true");
+    });
+  });
+
   it("keeps folder Up navigation in the catalog toolbar, outside the sidebar", () => {
     const folder: Asset = { ...assets[1], id: "folder-codes", name: "Codes", relativePath: "Codes" };
     const nested: Asset = { ...assets[0], id: "nested", name: "Example.ts", relativePath: "Codes/Example.ts" };
@@ -938,7 +1008,7 @@ describe("scanned library UI", () => {
     render(<App />);
     const sidebar = screen.getByRole("complementary", { name: "Library navigation" });
     // A plain tag that would only repeat its own name as a heading lists flat, ahead of the prefix groups.
-    expect([...sidebar.querySelectorAll(".group-label")].map((label) => label.textContent)).toEqual(["material", "oole", "other"]);
+    expect([...sidebar.querySelectorAll(".group-toggle span")].map((label) => label.textContent)).toEqual(["material", "oole", "other"]);
     expect([...sidebar.querySelectorAll(".tag-group-plain .tag-nav")].map((button) => button.textContent)).toEqual(["favorite1"]);
     expect(within(sidebar).queryByText("Other")).toBeNull();
     expect(within(sidebar).getByRole("button", { name: "favorite1" })).toBeTruthy();
@@ -1041,13 +1111,42 @@ describe("scanned library UI", () => {
       render(<App />);
       const mark = (name: string) => tag(name).querySelector(".tag-check")!;
       expect(mark("favorite1").getAttribute("aria-hidden")).toBe("true");
-      expect(mark("favorite1").querySelector("svg")).toBeNull();
       fireEvent.change(search(), { target: { value: "favorite -material:petg" } });
-      expect(mark("favorite1").querySelector("svg.lucide-check")).not.toBeNull();
-      expect(mark("petg1").querySelector("svg.lucide-minus")).not.toBeNull();
-      expect(mark("pla1").querySelector("svg")).toBeNull();
-      // The mark adds no text, so names and labels stay the tag and its count.
+      expect(tag("favorite1").classList.contains("tag-nav-on")).toBe(true);
+      expect(tag("petg1").classList.contains("tag-nav-excluded")).toBe(true);
+      expect(tag("pla1").className).toBe("tag-nav");
+      // The mark is drawn by CSS on the box itself, so it adds no element and no text to the button.
+      for (const name of ["favorite1", "petg1", "pla1"]) expect(mark(name).childNodes).toHaveLength(0);
       expect(tag("favorite1").textContent).toBe("favorite1");
+    });
+
+    it("draws the tick and the minus centred in the box", () => {
+      const css = readFileSync(resolve(process.cwd(), "src/App.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      const box = /\.tag-check \{[^}]*\bwidth:\s*(\d+)px;[^}]*\bheight:\s*(\d+)px/.exec(css)!;
+      const size = Number(box[1]);
+      expect(Number(box[2])).toBe(size);
+      const markOf = (selector: string) => {
+        const block = css.split("}").find((part) => part.trim().startsWith(selector + " {") || part.includes("\n" + selector + " {"))!;
+        const svg = decodeURIComponent(/url\("data:image\/svg\+xml,([^"]+)"\)/.exec(block)![1]!);
+        const viewBox = /viewBox='0 0 (\d+) (\d+)'/.exec(svg)!;
+        const stroke = Number(/stroke-width='([\d.]+)'/.exec(svg)![1]);
+        const numbers = /d='M([^']+)'/.exec(svg)![1]!.trim().split(/[\s,]+/).map(Number);
+        const xs = numbers.filter((_, index) => index % 2 === 0), ys = numbers.filter((_, index) => index % 2 === 1);
+        // Round caps and joins reach half the stroke past every point, so the ink's edges are the points' box plus that.
+        const centre = (values: number[]) => (Math.min(...values) + Math.max(...values)) / 2;
+        return { viewBox: [Number(viewBox[1]), Number(viewBox[2])], cx: centre(xs), cy: centre(ys), stroke, block };
+      };
+      const tick = markOf(".tag-nav.tag-nav-on .tag-check::after");
+      const minus = markOf(".tag-nav.tag-nav-excluded .tag-check::after");
+      for (const mark of [tick, minus]) {
+        expect(mark.viewBox).toEqual([size, size]);
+        expect(mark.block).toMatch(new RegExp(`mask-size:\\s*${size}px ${size}px`));
+        expect(Math.abs(mark.cx - size / 2)).toBeLessThan(0.01);
+      }
+      // A tick's ink sits low in its box, so it is raised a fifth of a pixel to look centred; the minus is exact.
+      expect(size / 2 - tick.cy).toBeGreaterThan(0.1);
+      expect(size / 2 - tick.cy).toBeLessThan(0.3);
+      expect(Math.abs(minus.cy - size / 2)).toBeLessThan(0.01);
     });
 
     it("marks on and excluded tags without a row fill or a weight change", () => {
@@ -1065,7 +1164,7 @@ describe("scanned library UI", () => {
     const nested: Asset = { ...assets[0], relativePath: "Models/Gear.stl", tags: ["material:pla"] };
     setLibraryResult({ assets: [folder, nested] });
     const { rerender } = render(<App />);
-    const labels = () => [...screen.getByRole("complementary", { name: "Library navigation" }).querySelectorAll(".group-label")].map((label) => label.textContent);
+    const labels = () => [...screen.getByRole("complementary", { name: "Library navigation" }).querySelectorAll(".group-toggle span")].map((label) => label.textContent);
     expect(labels()).toEqual(["category"]);
     fireEvent.doubleClick(within(screen.getByRole("table")).getByText("Models", { selector: ".folder-name" }));
     expect(labels()).toEqual(["material"]);
@@ -1816,7 +1915,7 @@ describe("tag rename menus", () => {
     return within(sidebar()).getByRole<HTMLButtonElement>("button", { name });
   }
   function groupButton(group: string): HTMLButtonElement {
-    return within(sidebar()).getByRole<HTMLButtonElement>("button", { name: `Actions for prefix group ${group}:` });
+    return [...sidebar().querySelectorAll<HTMLButtonElement>(".group-toggle")].find((button) => button.querySelector("span")?.textContent === group)!;
   }
   function renameRequest(): { mode: string | null; source: string | null } {
     const dialog = screen.queryByRole("dialog", { name: /^Rename (tag|prefix group)$/ });
@@ -1832,7 +1931,7 @@ describe("tag rename menus", () => {
   function mockRects(): void {
     rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const box = (left: number, top: number, width: number, height: number) => ({ x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON: () => ({}) });
-      if (this.classList.contains("tag-nav") || this.classList.contains("group-action")) return box(40, 180, 200, 26);
+      if (this.classList.contains("tag-nav") || this.classList.contains("group-toggle")) return box(40, 180, 200, 26);
       if (this.classList.contains("asset-context-menu")) return box(0, 0, 224, 90);
       return box(0, 0, 0, 0);
     });
@@ -1860,7 +1959,7 @@ describe("tag rename menus", () => {
     render(<App />);
     fireEvent.contextMenu(tagButton("favorite1"));
     expect(menuItems(screen.getByRole("menu", { name: "Actions for tag favorite" }))).toEqual(["Rename tag favorite"]);
-    expect(within(sidebar()).queryByRole("button", { name: "Actions for prefix group favorite:" })).toBeNull();
+    expect(groupButton("favorite")).toBeUndefined();
   });
 
   it("keeps a plain tag exact-only when a colon-bearing tag shares its first segment", () => {
@@ -1881,10 +1980,11 @@ describe("tag rename menus", () => {
     expect(menuItems(menu)).toEqual(["Rename prefix group status:"]);
   });
 
-  it("opens the group menu from a click on the group action", () => {
+  it("collapses the group on a click on its header instead of opening the menu", () => {
     render(<App />);
     fireEvent.click(groupButton("oole"));
-    expect(menuItems(screen.getByRole("menu"))).toEqual(["Rename prefix group oole:"]);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(groupButton("oole").getAttribute("aria-expanded")).toBe("false");
   });
 
   it("labels the full normalized name and mode, not the displayed suffix or raw casing", () => {
@@ -2323,7 +2423,7 @@ describe("tag rename integration", () => {
       noTagMenu();
       fireEvent.contextMenu(other, { clientX: 40, clientY: 40 });
       noTagMenu();
-      fireEvent.click(within(sidebar()).getByRole("button", { name: "Actions for prefix group status:" }));
+      fireEvent.contextMenu(within(sidebar()).getByRole("button", { name: /^status group, / }));
       noTagMenu();
 
       expect(screen.getAllByRole("dialog", { name: /^Rename/ })).toHaveLength(1);

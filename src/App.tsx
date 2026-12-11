@@ -4,7 +4,7 @@ import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3, FileArchive, FileBox, FileImage, FileText, Folder,
   FolderOpen, LayoutList, PanelRightClose, PanelRightOpen,
-  Pencil, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, Check, Minus,
+  Pencil, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2,
 } from "lucide-react";
 import { addRequiredTag, formatDate, formatSize, matchesAsset, parseQuery, removeRequiredTag, sortAssets, tagGroup } from "./catalog";
 import { useLibrary } from "./useLibrary";
@@ -207,6 +207,8 @@ function App() {
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [columnWidths, setColumnWidths] = useState(defaultWidths);
   const tableScrollRef = useRef<HTMLDivElement>(null);
+  /** Sidebar tag groups the user collapsed; session-only, and cleared when the library changes. */
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
   /** Filters of the folder levels above the current one, kept when a subfolder opens and restored on the way back up. */
   const folderFilters = useRef(new Map<string, SearchFilters>());
   const pendingRowFocus = useRef<string | null>(null);
@@ -356,6 +358,7 @@ function App() {
     setMatchMode("all");
     setKindFilter("all");
     setCurrentFolder("");
+    setCollapsedGroups(new Set());
     setSelectedIds([]);
     setAnchorId(null);
     setBulkTargets(null);
@@ -485,6 +488,12 @@ function App() {
     }
     return [...grouped].sort(([a], [b]) => a.localeCompare(b));
   }, [tagCounts]);
+  // Items in the current folder carrying any tag of each group, so a header counts items like its tags do.
+  const groupItemCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const asset of directChildren) for (const group of new Set(asset.tags.map(tagGroup))) counts.set(group, (counts.get(group) ?? 0) + 1);
+    return counts;
+  }, [directChildren]);
   // A group that holds only its own plain tag would repeat the name as heading and row, so those tags list flat.
   const plainTags = useMemo(() => tagGroups.filter(([group, tags]) => tags.length === 1 && tags[0][0] === group).map(([, tags]) => tags[0]), [tagGroups]);
   const prefixGroups = useMemo(() => tagGroups.filter(([group, tags]) => !(tags.length === 1 && tags[0][0] === group)), [tagGroups]);
@@ -826,11 +835,20 @@ function App() {
     setView("all");
   }
 
+  function toggleGroup(group: string) {
+    setCollapsedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(group)) next.delete(group);
+      else next.add(group);
+      return next;
+    });
+  }
+
   function sidebarTagButton(tag: string, count: number, label: string, menuGroup: string) {
     const value = tag.toLowerCase();
     const state = queryTags.required.has(value) ? "on" : queryTags.excluded.has(value) ? "excluded" : "off";
     const title = state === "on" ? `Stop filtering by ${tag}` : state === "excluded" ? `Excluded from the filter. Click to filter by ${tag} instead` : `Filter by ${tag}`;
-    return <button className={`tag-nav${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...tagMenuProps(`exact:${tag}`, tag, menuGroup)}><i className="tag-check" aria-hidden="true">{state === "on" ? <Check size={11} strokeWidth={3} /> : state === "excluded" ? <Minus size={11} strokeWidth={3} /> : null}</i><span>{label}</span><em>{count}</em></button>;
+    return <button className={`tag-nav${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...tagMenuProps(`exact:${tag}`, tag, menuGroup)}><i className="tag-check" aria-hidden="true" /><span>{label}</span><em>{count}</em></button>;
   }
 
   function addFilter(tag: string) {
@@ -1145,13 +1163,18 @@ function App() {
             <div ref={tagsHeaderRef} tabIndex={-1} className="nav-section-label section-between tags-panel-header">Tags <span className="section-note">{tagCounts.length}</span></div>
             {tagCounts.length > 0 && <p className="nav-hint">Check to filter, right-click to rename.</p>}
             {plainTags.length > 0 && <div className="tag-group tag-group-plain">{plainTags.map(([tag, count]) => sidebarTagButton(tag, count, tag, tag))}</div>}
-            {prefixGroups.map(([group, tags]) => {
+            {prefixGroups.map(([group, tags], index) => {
               // Only a group holding a colon-bearing tag is a prefix group; a lone plain tag stays exact-only.
               const groupSource = tags.some(([tag]) => tag.includes(":")) ? renameSource("prefix", group) : null;
               const groupKey = `prefix:${group}`;
+              const collapsed = collapsedGroups.has(group);
+              const listId = `sidebar-tag-group-${index}`;
+              const itemCount = groupItemCounts.get(group) ?? 0;
+              // A collapsed group still shows the tags the search uses, so no filter is ever out of sight.
+              const shown = collapsed ? tags.filter(([tag]) => queryTags.required.has(tag.toLowerCase()) || queryTags.excluded.has(tag.toLowerCase())) : tags;
               return <div className="tag-group" key={group}>
-                <div className="group-label"><span className="group-swatch" />{groupSource === null ? group : <button className="group-action" type="button" disabled={busy} aria-haspopup="menu" aria-label={`Actions for prefix group ${groupSource}:`} title={`Rename prefix group ${groupSource}:`} {...tagMenuProps(groupKey, null, group)} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); openTagMenu(event.currentTarget, groupKey, null, group, rect.left, rect.bottom); }}>{group}</button>}</div>
-                {tags.map(([tag, count]) => sidebarTagButton(tag, count, tag.includes(":") ? tag.slice(tag.indexOf(":") + 1) : tag, group))}
+                <div className="group-label"><button className="group-toggle" type="button" aria-label={`${group} group, ${itemCount} ${itemCount === 1 ? "item" : "items"}`} aria-expanded={!collapsed} aria-controls={listId} title={`${collapsed ? "Expand" : "Collapse"} ${group}`} onClick={() => toggleGroup(group)} {...(groupSource === null ? {} : tagMenuProps(groupKey, null, group))}><ChevronRight className="group-chevron" size={14} aria-hidden="true" /><span>{group}</span><em>{itemCount}</em></button></div>
+                <div id={listId} role="group" aria-label={group}>{shown.map(([tag, count]) => sidebarTagButton(tag, count, tag.includes(":") ? tag.slice(tag.indexOf(":") + 1) : tag, group))}</div>
               </div>;
             })}
           </div>
