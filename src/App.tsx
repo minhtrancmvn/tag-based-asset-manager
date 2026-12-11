@@ -6,7 +6,7 @@ import {
   FolderOpen, LayoutList, PanelRightClose, PanelRightOpen,
   Pencil, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2,
 } from "lucide-react";
-import { addRequiredTag, formatDate, formatSize, matchesAsset, parseQuery, sortAssets, tagGroup } from "./catalog";
+import { addRequiredTag, formatDate, formatSize, matchesAsset, parseQuery, removeRequiredTag, sortAssets, tagGroup } from "./catalog";
 import { useLibrary } from "./useLibrary";
 import type { StaleRefreshed } from "./useLibrary";
 import { isRefreshBlocked } from "./backgroundRefresh";
@@ -502,6 +502,11 @@ function App() {
   }, [directChildren]);
   const distinctIssueCount = metadataIssueCount + visibleIssues.filter((issue) => !blockedPaths.has(issue.path)).length;
   const availableTags = tagCounts.map(([tag]) => tag);
+  // Which sidebar tags the search turns on (required) or marks excluded; the query is the only source of filter state.
+  const queryTags = useMemo(() => {
+    const parsed = parseQuery(query);
+    return { required: new Set(parsed.requiredTags), excluded: new Set(parsed.excludedTags) };
+  }, [query]);
   const filtered = useMemo(() => {
     const parsed = parseQuery(query);
     return sortAssets(directChildren.filter((asset) => matchesAsset(asset, parsed, view, matchMode, kindFilter)), sortKey, sortDirection);
@@ -806,6 +811,26 @@ function App() {
     setKindFilter(search.filters.kind);
     setSelectedIds([]);
     setAnchorId(null);
+  }
+
+  /** Sidebar tags are on/off filters: a click requires the tag, or removes it when the search already requires it. */
+  function toggleFilter(tag: string) {
+    // Decide from the latest query, not this render's copy: two clicks can land before the next render.
+    const current = latestQuery.current;
+    const on = parseQuery(current).requiredTags.includes(tag.trim().toLowerCase());
+    const next = on ? removeRequiredTag(current, tag) : addRequiredTag(current, tag);
+    latestQuery.current = next;
+    setQuery(next);
+    if (on) return;
+    trackUsage({ name: "tag_filter_click" });
+    setView("all");
+  }
+
+  function sidebarTagButton(tag: string, count: number, label: string, menuGroup: string) {
+    const value = tag.toLowerCase();
+    const state = queryTags.required.has(value) ? "on" : queryTags.excluded.has(value) ? "excluded" : "off";
+    const title = state === "on" ? `Stop filtering by ${tag}` : state === "excluded" ? `Excluded from the filter. Click to filter by ${tag} instead` : `Filter by ${tag}`;
+    return <button className={`tag-nav${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...tagMenuProps(`exact:${tag}`, tag, menuGroup)}><span>{label}</span><em>{count}</em></button>;
   }
 
   function addFilter(tag: string) {
@@ -1118,15 +1143,15 @@ function App() {
             <button type="button" className="nav-hint saved-search-manage" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}>Save current filters</button>
             {librarySavedSearches.length ? <nav className="saved-search-list" aria-label="Saved searches">{librarySavedSearches.map((search) => <button key={search.id} className="saved-search-item" type="button" onClick={() => loadSavedSearch(search)} disabled={busy} title={`Load ${search.name}`}><Search size={13} /><span>{search.name}</span></button>)}</nav> : <p className="nav-hint">No saved searches for this library.</p>}
             <div ref={tagsHeaderRef} tabIndex={-1} className="nav-section-label section-between tags-panel-header">Tags <span className="section-note">{tagCounts.length}</span></div>
-            {tagCounts.length > 0 && <p className="nav-hint">Click to filter, right-click to rename.</p>}
-            {plainTags.length > 0 && <div className="tag-group tag-group-plain">{plainTags.map(([tag, count]) => <button className="tag-nav" key={tag} type="button" disabled={busy} onClick={() => addFilter(tag)} title={`Filter by ${tag}`} {...tagMenuProps(`exact:${tag}`, tag, tag)}><span>{tag}</span><em>{count}</em></button>)}</div>}
+            {tagCounts.length > 0 && <p className="nav-hint">Click a tag to turn its filter on or off. Right-click to rename.</p>}
+            {plainTags.length > 0 && <div className="tag-group tag-group-plain">{plainTags.map(([tag, count]) => sidebarTagButton(tag, count, tag, tag))}</div>}
             {prefixGroups.map(([group, tags]) => {
               // Only a group holding a colon-bearing tag is a prefix group; a lone plain tag stays exact-only.
               const groupSource = tags.some(([tag]) => tag.includes(":")) ? renameSource("prefix", group) : null;
               const groupKey = `prefix:${group}`;
               return <div className="tag-group" key={group}>
                 <div className="group-label"><span className="group-swatch" />{groupSource === null ? group : <button className="group-action" type="button" disabled={busy} aria-haspopup="menu" aria-label={`Actions for prefix group ${groupSource}:`} title={`Rename prefix group ${groupSource}:`} {...tagMenuProps(groupKey, null, group)} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); openTagMenu(event.currentTarget, groupKey, null, group, rect.left, rect.bottom); }}>{group}</button>}</div>
-                {tags.map(([tag, count]) => <button className="tag-nav" key={tag} type="button" disabled={busy} onClick={() => addFilter(tag)} title={`Filter by ${tag}`} {...tagMenuProps(`exact:${tag}`, tag, group)}><span>{tag.includes(":") ? tag.slice(tag.indexOf(":") + 1) : tag}</span><em>{count}</em></button>)}
+                {tags.map(([tag, count]) => sidebarTagButton(tag, count, tag.includes(":") ? tag.slice(tag.indexOf(":") + 1) : tag, group))}
               </div>;
             })}
           </div>

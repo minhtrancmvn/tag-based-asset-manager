@@ -199,6 +199,11 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .tag-group-plain .tag-nav { padding-left: 10px; }
 .tag-nav span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tag-nav:disabled { background: transparent; color: var(--disabled-ink); }
+/* A sidebar tag whose filter is on: tinted, bold, with an accent bar; an excluded tag is struck through. */
+.tag-nav.tag-nav-on, .tag-nav.tag-nav-on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+.tag-nav.tag-nav-on em { color: var(--ink); }
+.tag-nav.tag-nav-on:disabled { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.tag-nav.tag-nav-excluded span { color: var(--muted); text-decoration: line-through; }
 
 .library-picker { margin: 0; }
 .library-picker .select-menu-trigger { min-height: 48px; padding: 6px 10px 6px 8px; gap: 10px; border-color: var(--line); background: var(--paper); }
@@ -743,6 +748,7 @@ button.tag-chip:hover { filter: brightness(.96); }
   .theme-trigger, .theme-popover, .theme-option, .theme-popover-close, .page-content, .asset-context-menu, .select-menu-popup, .workflow-dialog { border: 1px solid ButtonText; }
   .theme-trigger-swatch, .theme-option-swatch { border: 1px solid ButtonText; forced-color-adjust: none; }
   .theme-option[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: 1px; }
+  .tag-nav[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .theme-selected-indicator, .theme-pending-indicator { border: 2px solid ButtonText; color: ButtonText; background: Canvas; forced-color-adjust: none; }
   .group-swatch, .status-dot, .offline-dot { forced-color-adjust: none; background: CanvasText; }
   .asset-table tr.selected-row .row-marker span { background: Highlight; forced-color-adjust: none; }

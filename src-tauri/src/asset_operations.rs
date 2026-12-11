@@ -48,8 +48,51 @@ pub(super) fn delete_assets_domain(
     library_id: &str,
     targets: &[BulkTagTarget],
 ) -> CommandResult<TrashResult> {
-    delete_assets_with_dispatcher(state, library_id, targets, |path| {
-        trash::delete(path).map_err(|error| error.to_string())
+    delete_assets_with_dispatcher(state, library_id, targets, move_to_trash)
+}
+
+/// macOS: the system call first, Finder only when it fails. Finder (the trash crate's default)
+/// can't trash an online-only iCloud item without downloading it: it shows a "needs to be
+/// downloaded" alert and blocks until dismissed. `trashItemAtURL` moves such an item into
+/// iCloud's own trash without downloading. OneDrive online-only items are the reverse: the
+/// direct call fails ("the volume doesn't have a trash") while Finder hands them to OneDrive's
+/// online recycle bin. Measured on macOS 27 (2026-12-10).
+#[cfg(target_os = "macos")]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+    trash_with_fallback(
+        path,
+        |item| {
+            let mut direct = trash::TrashContext::default();
+            direct.set_delete_method(DeleteMethod::NsFileManager);
+            direct.delete(item).map_err(|error| error.to_string())
+        },
+        |item| trash::delete(item).map_err(|error| error.to_string()),
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    trash::delete(path).map_err(|error| error.to_string())
+}
+
+/// Tries `direct`, then `fallback` only while the item is still in place, so a direct call that
+/// moved the item but reported an error never sends a second request for a path that is gone.
+#[cfg(any(target_os = "macos", test))]
+fn trash_with_fallback(
+    path: &Path,
+    direct: impl FnOnce(&Path) -> Result<(), String>,
+    fallback: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let direct_error = match direct(path) {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    if fs::symlink_metadata(path).is_err() {
+        return Err(direct_error);
+    }
+    fallback(path).map_err(|fallback_error| {
+        format!("{direct_error}; Finder could not move it either: {fallback_error}")
     })
 }
 
@@ -461,6 +504,81 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn trash_fallback_skips_finder_when_the_direct_call_works() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("item.txt");
+        fs::write(&path, "x").unwrap();
+        let finder_calls = RefCell::new(0);
+        let result = trash_with_fallback(
+            &path,
+            |_| Ok(()),
+            |_| {
+                *finder_calls.borrow_mut() += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(*finder_calls.borrow(), 0);
+    }
+
+    #[test]
+    fn trash_fallback_uses_finder_when_the_direct_call_fails_and_the_item_is_still_there() {
+        // iCloud online-only items trash directly; OneDrive online-only items fail directly
+        // ("the volume doesn't have a trash") and need Finder, which hands them to OneDrive.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("item.txt");
+        fs::write(&path, "x").unwrap();
+        let finder_calls = RefCell::new(Vec::new());
+        let result = trash_with_fallback(
+            &path,
+            |_| Err("no trash on this volume".into()),
+            |item| {
+                finder_calls.borrow_mut().push(item.to_path_buf());
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(*finder_calls.borrow(), vec![path.clone()]);
+    }
+
+    #[test]
+    fn trash_fallback_reports_both_errors_when_both_fail() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("item.txt");
+        fs::write(&path, "x").unwrap();
+        let error = trash_with_fallback(
+            &path,
+            |_| Err("no trash on this volume".into()),
+            |_| Err("Finder refused".into()),
+        )
+        .unwrap_err();
+        assert!(error.contains("no trash on this volume"), "{error}");
+        assert!(error.contains("Finder refused"), "{error}");
+    }
+
+    #[test]
+    fn trash_fallback_never_asks_finder_about_an_item_that_is_gone() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("item.txt");
+        fs::write(&path, "x").unwrap();
+        let finder_calls = RefCell::new(0);
+        let error = trash_with_fallback(
+            &path,
+            |item| {
+                fs::remove_file(item).unwrap();
+                Err("moved but reported an error".into())
+            },
+            |_| {
+                *finder_calls.borrow_mut() += 1;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("moved but reported an error"), "{error}");
+        assert_eq!(*finder_calls.borrow(), 0);
     }
 
     #[test]
