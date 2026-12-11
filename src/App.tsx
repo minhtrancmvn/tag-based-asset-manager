@@ -4,7 +4,7 @@ import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3, FileArchive, FileBox, FileImage, FileText, Folder,
   FolderOpen, LayoutList, PanelRightClose, PanelRightOpen,
-  Pencil, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2,
+  Pencil, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, Check, Minus,
 } from "lucide-react";
 import { addRequiredTag, formatDate, formatSize, matchesAsset, parseQuery, removeRequiredTag, sortAssets, tagGroup } from "./catalog";
 import { useLibrary } from "./useLibrary";
@@ -830,7 +830,7 @@ function App() {
     const value = tag.toLowerCase();
     const state = queryTags.required.has(value) ? "on" : queryTags.excluded.has(value) ? "excluded" : "off";
     const title = state === "on" ? `Stop filtering by ${tag}` : state === "excluded" ? `Excluded from the filter. Click to filter by ${tag} instead` : `Filter by ${tag}`;
-    return <button className={`tag-nav${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...tagMenuProps(`exact:${tag}`, tag, menuGroup)}><span>{label}</span><em>{count}</em></button>;
+    return <button className={`tag-nav${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...tagMenuProps(`exact:${tag}`, tag, menuGroup)}><i className="tag-check" aria-hidden="true">{state === "on" ? <Check size={11} strokeWidth={3} /> : state === "excluded" ? <Minus size={11} strokeWidth={3} /> : null}</i><span>{label}</span><em>{count}</em></button>;
   }
 
   function addFilter(tag: string) {
@@ -1143,7 +1143,7 @@ function App() {
             <button type="button" className="nav-hint saved-search-manage" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}>Save current filters</button>
             {librarySavedSearches.length ? <nav className="saved-search-list" aria-label="Saved searches">{librarySavedSearches.map((search) => <button key={search.id} className="saved-search-item" type="button" onClick={() => loadSavedSearch(search)} disabled={busy} title={`Load ${search.name}`}><Search size={13} /><span>{search.name}</span></button>)}</nav> : <p className="nav-hint">No saved searches for this library.</p>}
             <div ref={tagsHeaderRef} tabIndex={-1} className="nav-section-label section-between tags-panel-header">Tags <span className="section-note">{tagCounts.length}</span></div>
-            {tagCounts.length > 0 && <p className="nav-hint">Click a tag to turn its filter on or off. Right-click to rename.</p>}
+            {tagCounts.length > 0 && <p className="nav-hint">Check to filter, right-click to rename.</p>}
             {plainTags.length > 0 && <div className="tag-group tag-group-plain">{plainTags.map(([tag, count]) => sidebarTagButton(tag, count, tag, tag))}</div>}
             {prefixGroups.map(([group, tags]) => {
               // Only a group holding a colon-bearing tag is a prefix group; a lone plain tag stays exact-only.

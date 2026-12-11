@@ -1034,7 +1034,30 @@ describe("scanned library UI", () => {
 
     it("explains the toggle in the sidebar hint", () => {
       render(<App />);
-      expect(within(sidebar()).getByText("Click a tag to turn its filter on or off. Right-click to rename.")).toBeTruthy();
+      expect(within(sidebar()).getByText("Check to filter, right-click to rename.")).toBeTruthy();
+    });
+
+    it("shows each tag's state as a checkbox mark hidden from screen readers", () => {
+      render(<App />);
+      const mark = (name: string) => tag(name).querySelector(".tag-check")!;
+      expect(mark("favorite1").getAttribute("aria-hidden")).toBe("true");
+      expect(mark("favorite1").querySelector("svg")).toBeNull();
+      fireEvent.change(search(), { target: { value: "favorite -material:petg" } });
+      expect(mark("favorite1").querySelector("svg.lucide-check")).not.toBeNull();
+      expect(mark("petg1").querySelector("svg.lucide-minus")).not.toBeNull();
+      expect(mark("pla1").querySelector("svg")).toBeNull();
+      // The mark adds no text, so names and labels stay the tag and its count.
+      expect(tag("favorite1").textContent).toBe("favorite1");
+    });
+
+    it("marks on and excluded tags without a row fill or a weight change", () => {
+      const css = readFileSync(resolve(process.cwd(), "src/App.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({ selectors: match[1]!.split(",").map((part) => part.trim()), body: match[2]! }));
+      // Rules on the row itself (its state classes, with or without :hover/:disabled), not on its children.
+      const rowRules = blocks.filter((block) => block.selectors.some((selector) => /^\.tag-nav\.tag-nav-(on|excluded)(:[^\s]+)*$/.test(selector)));
+      for (const { body } of rowRules) expect(body).not.toMatch(/background|box-shadow|font-weight/);
+      const checkOn = blocks.filter((block) => block.selectors.includes(".tag-nav.tag-nav-on .tag-check"));
+      expect(checkOn.map((block) => block.body).join(" ")).toMatch(/background:\s*var\(--accent\)/);
     });
   });
   it("updates prefix groups for the current folder and live tag changes", () => {
