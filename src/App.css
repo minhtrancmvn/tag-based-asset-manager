@@ -186,24 +186,48 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 
 .tag-group { margin: 2px 0 10px; }
 .tag-group-plain { margin-bottom: 6px; }
-.group-label { display: flex; align-items: center; min-height: 26px; margin: 0 10px; gap: 8px; color: var(--ink); font-size: var(--fs-small); font-weight: 600; }
-.group-swatch { flex: 0 0 6px; width: 6px; height: 6px; border-radius: 2px; background: var(--accent); }
-.group-label .group-action { flex: 1; min-width: 0; padding: 0; overflow: hidden; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
-.group-label .group-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
-.group-label .group-action:disabled { background: transparent; color: var(--disabled-ink); }
+/* A group header is a disclosure row on the same two columns as its tags: the chevron sits in the checkbox column and
+   the name on the labels' line, so every box in the panel shares one left edge. The accent stays with checked boxes. */
+.group-toggle {
+  display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; gap: 8px;
+  border: 0; border-radius: var(--radius-control); background: transparent; color: var(--ink);
+  font-size: var(--fs-small); font-weight: 600; text-align: left;
+}
+.group-toggle span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-toggle em { color: var(--muted); font-style: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
+.group-toggle:hover { background: var(--active); }
+.group-chevron { flex: 0 0 14px; color: var(--muted); transition: transform 120ms var(--ease); }
+.group-toggle[aria-expanded="true"] .group-chevron { transform: rotate(90deg); }
 .tag-nav {
-  display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px 0 24px; gap: 8px;
+  display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; gap: 8px;
   border: 0; border-radius: var(--radius-control); background: transparent; color: var(--ink);
   font-size: var(--fs-body); text-align: left;
 }
-.tag-group-plain .tag-nav { padding-left: 10px; }
 .tag-nav span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tag-nav:disabled { background: transparent; color: var(--disabled-ink); }
-/* A sidebar tag whose filter is on: tinted, bold, with an accent bar; an excluded tag is struck through. */
-.tag-nav.tag-nav-on, .tag-nav.tag-nav-on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+/* Each sidebar tag carries a checkbox mark in a fixed slot: empty when off, a check when its filter is on, a minus when the
+   search excludes it. The mark alone carries the state, so the row fill stays the hover and the label keeps its weight. */
+.tag-check {
+  position: relative; display: block; flex: 0 0 14px; width: 14px; height: 14px;
+  border: 1.5px solid var(--control); border-radius: 4px; color: var(--accent-ink); font-style: normal;
+  transition: background-color 120ms var(--ease), border-color 120ms var(--ease);
+}
+/* The marks are drawn on the box, centred on its outer edge: the 14px mask is centred on the padding box, whose centre
+   is the border box's for any border width. Engines round the 1.5px border differently, which moved an icon placed
+   inside it by half a pixel. */
+.tag-nav.tag-nav-on .tag-check::after, .tag-nav.tag-nav-excluded .tag-check::after {
+  content: ""; position: absolute; inset: 0; background: currentColor;
+  -webkit-mask-position: center; mask-position: center; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+}
+.tag-nav.tag-nav-on .tag-check::after { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3.625 6.8 5.875 9.05 10.375 4.55' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3.625 6.8 5.875 9.05 10.375 4.55' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); -webkit-mask-size: 14px 14px; mask-size: 14px 14px; }
+.tag-nav.tag-nav-excluded .tag-check::after { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M4.5 7 9.5 7' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M4.5 7 9.5 7' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); -webkit-mask-size: 14px 14px; mask-size: 14px 14px; }
+.tag-nav:hover:not(:disabled) .tag-check { border-color: var(--muted); }
+.tag-nav.tag-nav-on .tag-check, .tag-nav.tag-nav-on:hover:not(:disabled) .tag-check { border-color: var(--accent); background: var(--accent); }
 .tag-nav.tag-nav-on em { color: var(--ink); }
-.tag-nav.tag-nav-on:disabled { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.tag-nav.tag-nav-excluded span { color: var(--muted); text-decoration: line-through; }
+.tag-nav.tag-nav-excluded .tag-check { border-color: var(--muted); color: var(--muted); }
+.tag-nav.tag-nav-excluded span { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.tag-nav:disabled .tag-check { border-color: var(--disabled-ink); }
+.tag-nav.tag-nav-on:disabled .tag-check { border-color: var(--disabled-ink); background: var(--disabled-ink); }
 
 .library-picker { margin: 0; }
 .library-picker .select-menu-trigger { min-height: 48px; padding: 6px 10px 6px 8px; gap: 10px; border-color: var(--line); background: var(--paper); }
@@ -724,7 +748,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(6px) scale(.99); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .workflow-dialog, .progress-spinner { animation: none; }
-  .select-menu-chevron, .issues-panel > summary::after, .primary-button { transition: none; }
+  .select-menu-chevron, .issues-panel > summary::after, .primary-button, .tag-check, .group-chevron { transition: none; }
 }
 @media (max-width: 1240px) {
   .inspector { flex-basis: 248px; }
@@ -748,9 +772,11 @@ button.tag-chip:hover { filter: brightness(.96); }
   .theme-trigger, .theme-popover, .theme-option, .theme-popover-close, .page-content, .asset-context-menu, .select-menu-popup, .workflow-dialog { border: 1px solid ButtonText; }
   .theme-trigger-swatch, .theme-option-swatch { border: 1px solid ButtonText; forced-color-adjust: none; }
   .theme-option[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: 1px; }
-  .tag-nav[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .tag-check { border-color: ButtonText; forced-color-adjust: none; color: ButtonText; background: Canvas; }
+  .tag-nav[aria-pressed="true"] .tag-check { border-color: Highlight; background: Highlight; color: HighlightText; }
+  .tag-nav.tag-nav-excluded .tag-check { border-color: ButtonText; color: ButtonText; }
   .theme-selected-indicator, .theme-pending-indicator { border: 2px solid ButtonText; color: ButtonText; background: Canvas; forced-color-adjust: none; }
-  .group-swatch, .status-dot, .offline-dot { forced-color-adjust: none; background: CanvasText; }
+  .status-dot, .offline-dot { forced-color-adjust: none; background: CanvasText; }
   .asset-table tr.selected-row .row-marker span { background: Highlight; forced-color-adjust: none; }
 }
 

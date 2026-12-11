@@ -154,7 +154,9 @@ describe("theme styling", () => {
   });
 
   it("draws bullets and status dots in tested colours, never in the surface colour", () => {
-    expect(rule(".group-swatch")).toContain("background: var(--accent)");
+    // Group headers carry a chevron rather than an accent swatch; the accent fills only checked tag boxes.
+    expect(css).not.toContain(".group-swatch");
+    expect(rule(".tag-nav.tag-nav-on .tag-check, .tag-nav.tag-nav-on:hover:not(:disabled) .tag-check")).toContain("background: var(--accent)");
     expect(rule(".status-dot")).toContain("background: var(--success-ink)");
     expect(rule(".offline-dot")).toContain("background: var(--success-ink)");
     expect(css).not.toMatch(/(?:dot|swatch)[^{]*\{[^}]*background: var\(--(?:paper|floor|panel)\)/);
