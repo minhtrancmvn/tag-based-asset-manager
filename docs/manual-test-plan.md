@@ -23,7 +23,7 @@ Record OS version, architecture, build, test ID, library location, expected/actu
 | M2-04 | Add second folder; switch active library | One active at a time; no old rows/selection/progress leak |
 | M2-05 | Quit/reopen | Registrations and active library retained from app-data; fresh scan starts |
 | M2-06 | Remove registration; Cancel, Escape, then confirm | In-app dialog states that files and folders are not changed and how many of this library's saved searches are deleted. Cancel and Escape change nothing; confirm unregisters the library and deletes only its saved searches; all assets/manifests unchanged |
-| M2-07 | Search `"Articulated Octopus"` | Case-insensitive filename/relative-path text match; unquoted tokens remain required tags |
+| M2-07 | Type `octopus articulated` in the search box, then the name of a folder the item sits in | Case-insensitive name match with every word required in any order; a folder name in the path matches nothing; tags never appear in the box; the box's X clears only the text |
 | M2-08 | Sort, resize/hide columns, Shift/Ctrl/Command select, keyboard Enter | Dense table works; Name/Tags remain visible; details follow selection |
 | M2-09 | Add/remove external asset, wait, then also Rescan | Background refresh shows the change without Rescan (refresh recovers; Rescan also works); removed selected asset leaves no stale inspector |
 | M2-10 | Scan empty folder | Empty-library explanation; root row still available; count includes root |
@@ -45,7 +45,7 @@ Record OS version, architecture, build, test ID, library location, expected/actu
 | M3-03 | Add/remove tag on folder | New folder own `.` manifest; no descendant tags inherited |
 | M3-04 | Remove all tags then readd | Same UUID and notes retained; metadata entry not deleted |
 | M3-05 | Restart and rescan | Tags/notes/UUIDs restored from sidecars, no global path catalog dependency |
-| M3-06 | Filter `category:animal style:flexi -status:printed` | AND/NOT matches manifest data; clicking chip adds filter without changing selection |
+| M3-06 | Check `animal` and `flexi` in the sidebar, then right-click `printed` and choose Exclude tag status:printed | AND/NOT matches manifest data; the excluded tag shows a minus and strike-through until Stop excluding tag; clicking a chip adds the filter without changing selection |
 | M3-07 | Autocomplete suggestion versus typed-prefix Enter | Clicking suggestion selects full tag; Enter creates exact typed tag, not unwanted first suggestion |
 | M3-08 | Break JSON, unsupported schema, invalid tag types/UUID/key | Visible blocked state/error; attempted edits preserve original manifest bytes |
 | M3-09 | Rename/delete asset externally then rescan | Missing reference shown and not deleted; tags remain, editing missing target blocked |
@@ -70,13 +70,14 @@ Record OS version, architecture, build, test ID, library location, expected/actu
 | M4-05 | Include missing/blocked/stale selected row | Entire preflight rejected before any writes, no silent skipping |
 | M4-06 | Fail replacement in second directory | Earlier completed rows stay saved; error identifies completed/selected count; failed original sidecar unchanged |
 | M4-07 | Change selection behind modal or rescan/switch library | Targets frozen; rescan/library changes cancel stale dialog; no writes to unintended targets |
-| M4-08 | Required tags All versus Any, exclusions and quoted text | Any changes positive tag combination only; NOT/text still required; no required tags allows all |
+| M4-08 | Required tags All versus Any, exclusions and name text | Any changes positive tag combination only; NOT/name text still required; no required tags allows all; Clear filters resets text, tags, match mode and kind |
 | M4-09 | Filter files/folders plus Untagged/Needs attention | Filters combine consistently; root counted as folder |
 | M4-10 | Save named query/view/mode/kind then restart | Same filters load from local app-data; no library metadata changed by saving |
 | M4-11 | Update search explicitly, rename; Delete… then Keep search, Delete… then Escape, Delete… then Delete search | Update replaces filters; rename preserves stored filters; Delete… only shows an in-app second step; Keep search and Escape keep the search and the dialog; confirmed deletion changes app settings only |
 | M4-12 | Duplicate/empty names, invalid settings filter type, settings write failure | Clear errors, drafts retained, prior registrations/searches preserved |
 | M4-13 | Two libraries with saved searches | Searches scoped per library; remove registration removes its searches only, no assets/sidecars deleted |
 | M4-14 | Save/search changes during tag save | Controls serialized; no hidden race or catalogue-clearing rescan |
+| M4-15 | Upgrade with a saved search holding folder path text such as `favorite "Models/Gear"`; choose Not now, switch libraries and back, restart, then Update to names | Sidebar offer names the count; Not now hides it for that library until the app restarts; Update rewrites it to `favorite "Gear"` in app-data, keeps tags, view, mode and kind, and the offer disappears |
 
 ## Native actions, validation and recovery acceptance
 
@@ -136,7 +137,7 @@ Status: **Apple Silicon macOS only** (2026-11-06, see [progress log](progress-lo
 | RENAME-07 | Rename onto an existing tag, with a saved search `-status:printed` and the same term in the active query | Dialog discloses the merge and that migrated searches match differently (the excluded term also excludes rows already tagged with the destination); no duplicate tags in any sidecar |
 | RENAME-08 | Include a missing row, a metadata-blocked row and an unreadable manifest | Missing and blocked rows listed with reasons and unchanged; unreadable metadata listed as uninspectable; none silently dropped |
 | RENAME-09 | Type a new name containing a space, a leading quotation mark, or a leading minus while a saved search or the active query uses the old tag | Refused before any preview, with a blocker naming the saved search or "Active query"; nothing is scanned or changed |
-| RENAME-10 | Complete a rename with saved searches in two libraries and a quoted phrase such as `"status:printed"` | Required and excluded tag terms in this library's searches and active query are rewritten; quoted path text, search names and the other library's searches are unchanged |
+| RENAME-10 | Complete a rename with saved searches in two libraries and a quoted phrase such as `"status:printed"` | Required and excluded tag terms in this library's searches and active query are rewritten; quoted name text, search names and the other library's searches are unchanged |
 | RENAME-11 | Preview, then edit a tag on another row or change a sidecar externally, then Confirm | Rejected with a message to preview again; no sidecar changed |
 | RENAME-12 | Make one directory's sidecar unwritable in the disposable copy and confirm | Partial result lists committed, failed and unattempted rows and the failing sidecar; earlier sidecars stay renamed; saved searches and active query unchanged; notice remains after closing the dialog; **Preview remaining rows** completes after the cause is fixed |
 | RENAME-13 | After sidecars commit, make the disposable settings file unwritable | "Rename saved, search update failed"; rows stay renamed, searches keep the old name; retry updates only the searches. After quitting the app the retry is gone and the searches need hand correction |

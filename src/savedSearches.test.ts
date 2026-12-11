@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultFilters, deserializeFilters, serializeFilters } from "./savedSearches";
+import { defaultFilters, deserializeFilters, hasPathText, migratePathText, serializeFilters } from "./savedSearches";
 
 describe("saved-search filter serialization", () => {
   it("round trips query, view, ANY and folder filtering", () => {
@@ -19,4 +19,21 @@ describe("saved-search filter serialization", () => {
     '{"query":"","view":["all"],"matchMode":"all","kind":"all"}',
     '{"query":"","view":"all","matchMode":["any"],"kind":"all"}',
   ])("rejects invalid filters %s", (value) => expect(() => deserializeFilters(value)).toThrow());
+});
+
+describe("saved searches with folder path text", () => {
+  it("finds quoted text that names a folder path", () => {
+    expect(hasPathText('"Models/Gear" favorite')).toBe(true);
+    expect(hasPathText('"Models\\Gear"')).toBe(true);
+    expect(hasPathText('"Gear" favorite material:pla/petg')).toBe(false);
+    expect(hasPathText("favorite")).toBe(false);
+  });
+
+  it("keeps the last path segment, the only part a name can hold, and every tag", () => {
+    expect(migratePathText('favorite "Models/Gear" -status:printed')).toBe('favorite -status:printed "Gear"');
+    expect(migratePathText('"Models/Big Gears/" "flexi"')).toBe('"Big Gears flexi"');
+    expect(migratePathText('"Models/" favorite')).toBe('favorite "Models"');
+    expect(migratePathText('"/" favorite')).toBe("favorite");
+    expect(migratePathText("favorite")).toBe("favorite");
+  });
 });

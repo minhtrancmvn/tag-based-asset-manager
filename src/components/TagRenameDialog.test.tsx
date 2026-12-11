@@ -162,7 +162,7 @@ describe("TagRenameDialog draft", () => {
 describe("TagRenameDialog pre-preview blockers", () => {
   const reasons = [
     { label: "whitespace", destination: "state printed", phrase: /spaces would split into several query terms/ },
-    { label: "quote-leading", destination: '"state', phrase: /quotation mark would be read as quoted path text/ },
+    { label: "quote-leading", destination: '"state', phrase: /quotation mark would be read as name search text/ },
     { label: "leading-minus", destination: "-state", phrase: /minus sign would be read as an exclusion/ },
   ] as const;
   const sources = [
