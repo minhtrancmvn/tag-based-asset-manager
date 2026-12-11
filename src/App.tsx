@@ -4,15 +4,16 @@ import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3, FileArchive, FileBox, FileImage, FileText, Folder,
   FolderOpen, LayoutList, PanelRightClose, PanelRightOpen,
-  Pencil, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2,
+  Pencil, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Undo2,
 } from "lucide-react";
-import { addRequiredTag, formatDate, formatSize, matchesAsset, parseQuery, removeRequiredTag, sortAssets, tagGroup } from "./catalog";
+import { addExcludedTag, addRequiredTag, formatDate, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
 import type { StaleRefreshed } from "./useLibrary";
 import { isRefreshBlocked } from "./backgroundRefresh";
 import type { RefreshBlockFlags } from "./backgroundRefresh";
 import type { Asset, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
 import { TagEditor } from "./components/TagEditor";
+import { hasPathText, migratePathText } from "./savedSearches";
 import { folderBreadcrumbs, folderIndex, isInsideFolder, parentFolder } from "./folderBrowse";
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog";
@@ -60,6 +61,8 @@ interface TagMenuState {
   originKey: string;
   exactSource: string | null;
   prefixSource: string | null;
+  /** Tag the menu can exclude or stop excluding; null for a group header or a tag that can't be a query token. */
+  filterTag: string | null;
   x: number;
   y: number;
 }
@@ -209,6 +212,8 @@ function App() {
   const tableScrollRef = useRef<HTMLDivElement>(null);
   /** Sidebar tag groups the user collapsed; session-only, and cleared when the library changes. */
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  /** Libraries whose saved-search migration offer was declined this session. */
+  const [declinedPathMigration, setDeclinedPathMigration] = useState<ReadonlySet<string>>(() => new Set());
   /** Filters of the folder levels above the current one, kept when a subfolder opens and restored on the way back up. */
   const folderFilters = useRef(new Map<string, SearchFilters>());
   const pendingRowFocus = useRef<string | null>(null);
@@ -473,21 +478,33 @@ function App() {
   const directChildren = useMemo(() => folderTree.get(currentFolder) ?? [], [folderTree, currentFolder]);
   const foldersByPath = useMemo(() => new Map(assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing").map((asset) => [asset.relativePath, asset])), [assets]);
   const visibleIssues = useMemo(() => issues.filter((issue) => parentFolder(issue.path.replace(/^\.\//, "")) === currentFolder), [issues, currentFolder]);
+  // Which sidebar tags the search turns on (required) or marks excluded; the query is the only source of filter state.
+  const queryTags = useMemo(() => {
+    const parsed = parseQuery(query);
+    return { required: new Set(parsed.requiredTags), excluded: new Set(parsed.excludedTags) };
+  }, [query]);
   const tagCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const asset of directChildren) for (const tag of asset.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     return [...counts].sort(([a], [b]) => a.localeCompare(b));
   }, [directChildren]);
+  // The sidebar also lists tags the search uses that nothing in this folder carries, with a count of 0, so a filter
+  // that empties the list can still be seen and turned off.
+  const sidebarTagCounts = useMemo(() => {
+    const present = new Set(tagCounts.map(([tag]) => tag.trim().toLowerCase()));
+    const absent = [...new Set([...queryTags.required, ...queryTags.excluded])].filter((tag) => !present.has(tag));
+    return absent.length === 0 ? tagCounts : [...tagCounts, ...absent.map((tag): [string, number] => [tag, 0])].sort(([a], [b]) => a.localeCompare(b));
+  }, [tagCounts, queryTags]);
   const tagGroups = useMemo(() => {
     const grouped = new Map<string, [string, number][]>();
-    for (const entry of tagCounts) {
+    for (const entry of sidebarTagCounts) {
       const group = tagGroup(entry[0]);
       const tags = grouped.get(group);
       if (tags) tags.push(entry);
       else grouped.set(group, [entry]);
     }
     return [...grouped].sort(([a], [b]) => a.localeCompare(b));
-  }, [tagCounts]);
+  }, [sidebarTagCounts]);
   // Items in the current folder carrying any tag of each group, so a header counts items like its tags do.
   const groupItemCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -511,11 +528,7 @@ function App() {
   }, [directChildren]);
   const distinctIssueCount = metadataIssueCount + visibleIssues.filter((issue) => !blockedPaths.has(issue.path)).length;
   const availableTags = tagCounts.map(([tag]) => tag);
-  // Which sidebar tags the search turns on (required) or marks excluded; the query is the only source of filter state.
-  const queryTags = useMemo(() => {
-    const parsed = parseQuery(query);
-    return { required: new Set(parsed.requiredTags), excluded: new Set(parsed.excludedTags) };
-  }, [query]);
+  const nameText = queryNameText(query);
   const filtered = useMemo(() => {
     const parsed = parseQuery(query);
     return sortAssets(directChildren.filter((asset) => matchesAsset(asset, parsed, view, matchMode, kindFilter)), sortKey, sortDirection);
@@ -835,6 +848,30 @@ function App() {
     setView("all");
   }
 
+  function clearFilters() {
+    latestQuery.current = "";
+    setQuery("");
+    setMatchMode("all");
+    setKindFilter("all");
+  }
+
+  /** Excludes the menu's tag, or stops excluding it, and closes the menu with focus back on the tag. */
+  function toggleExclusion(tag: string) {
+    const current = latestQuery.current;
+    const next = parseQuery(current).excludedTags.includes(tag) ? removeExcludedTag(current, tag) : addExcludedTag(current, tag);
+    latestQuery.current = next;
+    setQuery(next);
+    if (tagMenu) pendingTagFocus.current = tagMenu.originKey;
+    setTagMenu(null);
+  }
+
+  /** Rewrites this library's saved searches that look for folder paths to name text, one at a time. */
+  async function migratePathSearches(searches: SavedSearch[]) {
+    for (const search of searches) {
+      if (!await saveSearch(search.name, { ...search.filters, query: migratePathText(search.filters.query) }, search.id)) return;
+    }
+  }
+
   function toggleGroup(group: string) {
     setCollapsedGroups((current) => {
       const next = new Set(current);
@@ -845,7 +882,8 @@ function App() {
   }
 
   function sidebarTagButton(tag: string, count: number, label: string, menuGroup: string) {
-    const value = tag.toLowerCase();
+    // The query holds tags trimmed and lowercased, as toggleFilter writes them.
+    const value = tag.trim().toLowerCase();
     const state = queryTags.required.has(value) ? "on" : queryTags.excluded.has(value) ? "excluded" : "off";
     const title = state === "on" ? `Stop filtering by ${tag}` : state === "excluded" ? `Excluded from the filter. Click to filter by ${tag} instead` : `Filter by ${tag}`;
     return <button className={`tag-nav${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...tagMenuProps(`exact:${tag}`, tag, menuGroup)}><i className="tag-check" aria-hidden="true" /><span>{label}</span><em>{count}</em></button>;
@@ -858,15 +896,18 @@ function App() {
     setView("all");
   }
 
+  /** The search box edits only the name text; the query's tag tokens stay as they are. */
   function changeSearchText(text: string): void {
-    setQuery(text);
+    const next = withNameText(latestQuery.current, text);
+    latestQuery.current = next;
+    setQuery(next);
     if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
     searchTimer.current = null;
     if (text.length === 0) return;
     // Counts typing only, and only text that is still there after 2 s; the event never carries the text.
     searchTimer.current = window.setTimeout(() => {
       searchTimer.current = null;
-      if (latestQuery.current.length > 0) trackUsage({ name: "search_used" });
+      if (queryNameText(latestQuery.current).trim().length > 0) trackUsage({ name: "search_used" });
     }, 2000);
   }
 
@@ -1003,9 +1044,10 @@ function App() {
     if (busy || tagRenameRequest !== null || !library) return;
     const exactSource = tag === null ? null : renameSource("exact", tag);
     const prefixSource = tag === null || tag.includes(":") ? renameSource("prefix", group) : null;
-    if (exactSource === null && prefixSource === null) return;
+    const filterTag = tag !== null && isQueryTag(tag) ? tag.trim().toLowerCase() : null;
+    if (exactSource === null && prefixSource === null && filterTag === null) return;
     setContextTarget(null);
-    setTagMenu({ origin, originKey, exactSource, prefixSource, x, y });
+    setTagMenu({ origin, originKey, exactSource, prefixSource, filterTag, x, y });
   }
 
   function tagMenuProps(originKey: string, tag: string | null, group: string) {
@@ -1128,6 +1170,10 @@ function App() {
 
   const tagMenuExact = tagMenu?.exactSource ?? null;
   const tagMenuPrefix = tagMenu?.prefixSource ?? null;
+  const tagMenuFilter = tagMenu?.filterTag ?? null;
+  // Saved searches that look for folder paths, which name search can't match; the offer to rewrite them is per session.
+  const pathSearches = librarySavedSearches.filter((search) => hasPathText(search.filters.query));
+  const showPathMigration = library !== null && pathSearches.length > 0 && !declinedPathMigration.has(library.id);
   const noLibrary = !library;
   const hasLibraryChildren = directChildren.length > 0;
   const isEmptyLibrary = Boolean(library) && !hasLibraryChildren && !scanning && !scanStopped && !error;
@@ -1159,9 +1205,10 @@ function App() {
             </nav>
             <div className="nav-section-label section-between">Saved searches <button type="button" className="tiny-icon" title="Save current filters" aria-label="Manage saved searches" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}><Plus size={14} /></button></div>
             <button type="button" className="nav-hint saved-search-manage" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}>Save current filters</button>
+            {showPathMigration && <div className="saved-search-migration" role="status" aria-label="Saved searches with folder paths"><p>{pathSearches.length === 1 ? "1 saved search looks" : `${pathSearches.length} saved searches look`} for folder paths. Search now matches names only.</p><div><button className="quiet-button" type="button" disabled={busy} onClick={() => void migratePathSearches(pathSearches)}>Update to names</button><button className="quiet-button" type="button" onClick={() => setDeclinedPathMigration((current) => new Set(current).add(library.id))}>Not now</button></div></div>}
             {librarySavedSearches.length ? <nav className="saved-search-list" aria-label="Saved searches">{librarySavedSearches.map((search) => <button key={search.id} className="saved-search-item" type="button" onClick={() => loadSavedSearch(search)} disabled={busy} title={`Load ${search.name}`}><Search size={13} /><span>{search.name}</span></button>)}</nav> : <p className="nav-hint">No saved searches for this library.</p>}
             <div ref={tagsHeaderRef} tabIndex={-1} className="nav-section-label section-between tags-panel-header">Tags <span className="section-note">{tagCounts.length}</span></div>
-            {tagCounts.length > 0 && <p className="nav-hint">Check to filter, right-click to rename.</p>}
+            {tagCounts.length > 0 && <p className="nav-hint">Check to filter, right-click to exclude or rename.</p>}
             {plainTags.length > 0 && <div className="tag-group tag-group-plain">{plainTags.map(([tag, count]) => sidebarTagButton(tag, count, tag, tag))}</div>}
             {prefixGroups.map(([group, tags], index) => {
               // Only a group holding a colon-bearing tag is a prefix group; a lone plain tag stays exact-only.
@@ -1171,7 +1218,7 @@ function App() {
               const listId = `sidebar-tag-group-${index}`;
               const itemCount = groupItemCounts.get(group) ?? 0;
               // A collapsed group still shows the tags the search uses, so no filter is ever out of sight.
-              const shown = collapsed ? tags.filter(([tag]) => queryTags.required.has(tag.toLowerCase()) || queryTags.excluded.has(tag.toLowerCase())) : tags;
+              const shown = collapsed ? tags.filter(([tag]) => queryTags.required.has(tag.trim().toLowerCase()) || queryTags.excluded.has(tag.trim().toLowerCase())) : tags;
               return <div className="tag-group" key={group}>
                 <div className="group-label"><button className="group-toggle" type="button" aria-label={`${group} group, ${itemCount} ${itemCount === 1 ? "item" : "items"}`} aria-expanded={!collapsed} aria-controls={listId} title={`${collapsed ? "Expand" : "Collapse"} ${group}`} onClick={() => toggleGroup(group)} {...(groupSource === null ? {} : tagMenuProps(groupKey, null, group))}><ChevronRight className="group-chevron" size={14} aria-hidden="true" /><span>{group}</span><em>{itemCount}</em></button></div>
                 <div id={listId} role="group" aria-label={group}>{shown.map(([tag, count]) => sidebarTagButton(tag, count, tag.includes(":") ? tag.slice(tag.indexOf(":") + 1) : tag, group))}</div>
@@ -1214,8 +1261,7 @@ function App() {
               <div className="toolbar-title">{library && <button type="button" className="folder-up icon-button" onClick={navigateUp} disabled={!currentFolder || busy} aria-label="Go up one folder" title="Go up one folder"><ArrowUp size={16} /></button>}{library && <nav className="folder-breadcrumbs" aria-label="Folder path"><button type="button" onClick={() => navigateFolder("")} aria-current={!currentFolder ? "location" : undefined}>Library</button>{breadcrumbs.map((crumb) => <span key={crumb.path} className="breadcrumb-segment"><span aria-hidden="true">/</span><button type="button" onClick={() => navigateFolder(crumb.path)} aria-current={crumb.path === currentFolder ? "location" : undefined}>{crumb.name}</button></span>)}</nav>}</div>
               <div className="toolbar-actions">{library && <><button className="quiet-button" type="button" disabled={busy} onClick={() => void exportMetadata()} title="Export selected library metadata as JSON backup"><Download size={15} /> Export JSON</button></>}{library && <button className="quiet-button" type="button" disabled={busy} onClick={() => void rescan()} title="Rescan this approved library"><RotateCw size={15} /> Rescan</button>}<div className="column-menu-wrap"><button className="quiet-button" type="button" onClick={() => setColumnMenuOpen(!columnMenuOpen)} aria-expanded={columnMenuOpen} aria-label="Choose visible columns"><Columns3 size={16} /> Columns</button>{columnMenuOpen && <div className="column-menu"><strong>Visible columns</strong><p>Name and Tags stay visible.</p>{(["path", "modified", "size", "status"] as const).map((key) => <label key={key}><input type="checkbox" checked={visibleColumns[key]} onChange={() => setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))} /> {key[0].toUpperCase() + key.slice(1)}</label>)}</div>}</div></div>
             </div>
-            <div className="filter-bar"><label className="search-field"><Search size={18} aria-hidden="true" /><span className="sr-only">Search assets and tags</span><input value={query} onChange={(event) => changeSearchText(event.target.value)} placeholder={'Tags, -tag to exclude, "text" in paths'} disabled={!library} />{query && <button className="clear-search" type="button" onClick={() => setQuery("")} aria-label="Clear search"><X size={15} /></button>}</label><div className="filter-selector"><span>Match</span><SelectMenu className="filter-menu" label="Required tag match" listLabel="Required tag matching" options={[{ value: "all", label: "All tags" }, { value: "any", label: "Any tag" }]} value={matchMode} onChange={(value) => { setMatchMode(value as TagMatchMode); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div><div className="filter-selector"><span>Kind</span><SelectMenu className="filter-menu" label="Asset kind" listLabel="Asset kinds" options={[{ value: "all", label: "Files & folders" }, { value: "file", label: "Files" }, { value: "folder", label: "Folders" }]} value={kindFilter} onChange={(value) => { setKindFilter(value as KindFilter); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div><button className="quiet-button save-current-button" type="button" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}>Save search</button></div>
-            {(query || matchMode !== "all" || kindFilter !== "all") && <div className="active-query"><span>Filter</span><code>{query || "No tag query"}{matchMode === "any" ? " · any required tag" : " · all required tags"} · {kindFilter === "all" ? "files and folders" : `${kindFilter}s`}</code><button type="button" onClick={() => { setQuery(""); setMatchMode("all"); setKindFilter("all"); }} aria-label="Clear active filter"><X size={13} /></button></div>}
+            <div className="filter-bar"><label className="search-field"><Search size={18} aria-hidden="true" /><span className="sr-only">Search names</span><input value={nameText} onChange={(event) => changeSearchText(event.target.value)} placeholder="Search names" disabled={!library} />{nameText && <button className="clear-search" type="button" onClick={() => changeSearchText("")} aria-label="Clear search"><X size={15} /></button>}</label><div className="filter-selector"><span>Match</span><SelectMenu className="filter-menu" label="Required tag match" listLabel="Required tag matching" options={[{ value: "all", label: "All tags" }, { value: "any", label: "Any tag" }]} value={matchMode} onChange={(value) => { setMatchMode(value as TagMatchMode); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div><div className="filter-selector"><span>Kind</span><SelectMenu className="filter-menu" label="Asset kind" listLabel="Asset kinds" options={[{ value: "all", label: "Files & folders" }, { value: "file", label: "Files" }, { value: "folder", label: "Folders" }]} value={kindFilter} onChange={(value) => { setKindFilter(value as KindFilter); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>{(query || matchMode !== "all" || kindFilter !== "all") && <button className="quiet-button clear-filters-button" type="button" onClick={clearFilters}>Clear filters</button>}<button className="quiet-button save-current-button" type="button" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}>Save search</button></div>
             {renameNotices.length > 0 && !tagRenameRequest && <section className="rename-pending" aria-label="Unfinished tag renames">{renameNotices.map((notice) => {
               const { from, to } = renameNames(notice.report);
               return <div className="rename-pending-item" key={notice.key}>
@@ -1227,6 +1273,9 @@ function App() {
             {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked")} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) setDeleteTargets(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
             {tagMenu && createPortal(<div ref={tagMenuRef} className="asset-context-menu tag-rename-menu" role="menu" aria-label={`Actions for ${tagMenu.exactSource !== null ? `tag ${tagMenu.exactSource}` : `prefix group ${tagMenu.prefixSource}:`}`} style={{ left: tagMenu.x, top: tagMenu.y }} onKeyDown={handleTagMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}>
               <div className="context-menu-title" title={tagMenu.exactSource ?? `${tagMenu.prefixSource}:`}>{tagMenu.exactSource !== null ? `Tag ${tagMenu.exactSource}` : `Prefix group ${tagMenu.prefixSource}:`}</div>
+              {tagMenuFilter !== null && (queryTags.excluded.has(tagMenuFilter)
+                ? <button role="menuitem" type="button" onClick={() => toggleExclusion(tagMenuFilter)}><Undo2 size={14} /><span>Stop excluding tag {tagMenuFilter}</span></button>
+                : <button role="menuitem" type="button" onClick={() => toggleExclusion(tagMenuFilter)}><CircleMinus size={14} /><span>Exclude tag {tagMenuFilter}</span></button>)}
               {tagMenuExact !== null && <button role="menuitem" type="button" onClick={() => beginTagRename("exact", tagMenuExact)}><Pencil size={14} /><span>Rename tag {tagMenu.exactSource}</span></button>}
               {tagMenuPrefix !== null && <button role="menuitem" type="button" onClick={() => beginTagRename("prefix", tagMenuPrefix)}><Pencil size={14} /><span>Rename prefix group {tagMenu.prefixSource}:</span></button>}
             </div>, document.body)}
@@ -1234,7 +1283,7 @@ function App() {
             {exportResult && <div className="operation-notice" role="status"><strong>JSON backup exported</strong><code title={exportResult.path}>{exportResult.path}</code><span>{exportResult.assetCount} metadata item{exportResult.assetCount === 1 ? "" : "s"} included.</span></div>}
             {scanning && <div className="scan-progress" role="status"><span className="progress-spinner" /><span>Scanning library…</span><strong>{progress.toLocaleString()} entries visited</strong><button type="button" className="scan-cancel-button" onClick={() => void cancelScan()} aria-label="Stop scanning" title="Stop scanning"><X size={14} /> Stop</button></div>}
             <div className="table-scroll" ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}><table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
-                <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => { if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return; if (asset.status !== "missing" && !busy) { if (asset.kind === "folder") navigateFolder(asset.relativePath); else void runAction(asset, "open"); } }} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span></div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => editTags(asset, [tag], [])} onRemove={(tag) => editTags(asset, [], [tag])} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td><td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another tag, path, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
+                <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => { if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return; if (asset.status !== "missing" && !busy) { if (asset.kind === "folder") navigateFolder(asset.relativePath); else void runAction(asset, "open"); } }} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span></div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => editTags(asset, [tag], [])} onRemove={(tag) => editTags(asset, [], [tag])} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td><td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another name, tag, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
             <footer className="table-footer"><span>Showing <strong>{filtered.length}</strong> of {directChildren.length} items in this folder</span><span><span className="keyboard-hint">⌘ / Ctrl</span> or <span className="keyboard-hint">Shift</span> to select multiple</span></footer>
           </section>
         </div>

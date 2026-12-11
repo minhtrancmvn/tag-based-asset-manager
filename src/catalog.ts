@@ -143,18 +143,76 @@ export function removeRequiredTag(input: string, tag: string): string {
   return kept.length === tokens.length ? input : kept.map((token) => token.text).join(" ");
 }
 
+/**
+ * Query after a tag is excluded: an exclusion is appended, and every requirement of the tag is dropped, since the pair
+ * could match nothing. Unchanged when the query already excludes the tag.
+ */
+export function addExcludedTag(input: string, tag: string): string {
+  const value = tag.trim().toLowerCase();
+  if (!value) return input;
+  const tokens = tokenizeQuery(input);
+  if (tokens.some((token) => token.role === "excluded" && queryTokenTagValue(token) === value)) return input;
+  const kept = tokens.filter((token) => !(token.role === "required" && queryTokenTagValue(token) === value));
+  const base = kept.length === tokens.length ? input.trim() : kept.map((token) => token.text).join(" ");
+  return `${base} -${value}`.trim();
+}
+
+/** Query after a tag stops being excluded: its exclusions are dropped and the rest keep their order. */
+export function removeExcludedTag(input: string, tag: string): string {
+  const value = tag.trim().toLowerCase();
+  if (!value) return input;
+  const tokens = tokenizeQuery(input);
+  const kept = tokens.filter((token) => !(token.role === "excluded" && queryTokenTagValue(token) === value));
+  return kept.length === tokens.length ? input : kept.map((token) => token.text).join(" ");
+}
+
+/** Whether a tag fits in one query token, so the sidebar can turn it into a filter or an exclusion. */
+export function isQueryTag(tag: string): boolean {
+  const value = tag.trim();
+  return value.length > 0 && !/\s/.test(value) && !/^[-"“”]/.test(value);
+}
+
+const isTextToken = (token: QueryToken): boolean => token.role === "phrase" || token.role === "negative-text";
+/**
+ * Text a quoted token searches for: a phrase without its quotes. Negative text is not part of the query language and
+ * is searched as literal text, so it is shown as written.
+ */
+const tokenText = (token: QueryToken): string => token.role === "phrase" ? token.text.slice(1, -1) : token.text;
+
+/**
+ * The name words a query searches for, as the search box shows them: the text of its quoted tokens, joined by spaces.
+ * Tag tokens are left out; the sidebar shows them.
+ */
+export function queryNameText(input: string): string {
+  return tokenizeQuery(input).filter(isTextToken).map(tokenText).join(" ");
+}
+
+/**
+ * Query with its name text replaced: tag tokens keep their order and the text becomes one quoted token at the end.
+ * Quote marks are dropped from the text, since one would end the token early. Spaces are kept while typing.
+ */
+export function withNameText(input: string, text: string): string {
+  const clean = text.replace(/["“”]/g, "");
+  const kept = tokenizeQuery(input).filter((token) => !isTextToken(token)).map((token) => token.text);
+  if (clean.length > 0) kept.push(`"${clean}"`);
+  return kept.join(" ");
+}
+
 export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, matchMode: TagMatchMode = "all", kind: KindFilter = "all"): boolean {
   if (kind !== "all" && asset.kind !== kind) return false;
   if (view === "untagged" && (asset.tags.length > 0 || asset.metadataState === "blocked")) return false;
   if (view === "attention" && asset.status !== "missing" && asset.status !== "warning" && asset.metadataState !== "blocked") return false;
-  const tags = asset.tags.map((tag) => tag.toLowerCase());
-  const path = asset.relativePath.toLowerCase();
+  // A hand-edited sidecar can hold a tag with spaces or capitals; the query holds it trimmed and lowercased.
+  const tags = asset.tags.map((tag) => tag.trim().toLowerCase());
+  // Search text matches names only: every word must appear in the item's own name, in any order.
+  const name = asset.name.toLowerCase();
+  const words = query.text.flatMap((text) => text.split(/\s+/)).filter((word) => word.length > 0);
   const required = query.requiredTags.length === 0 || (matchMode === "any"
     ? query.requiredTags.some((tag) => tags.includes(tag))
     : query.requiredTags.every((tag) => tags.includes(tag)));
   return required &&
     query.excludedTags.every((tag) => !tags.includes(tag)) &&
-    query.text.every((text) => path.includes(text));
+    words.every((word) => name.includes(word));
 }
 
 export function sortAssets(assets: Asset[], key: SortKey, direction: SortDirection): Asset[] {

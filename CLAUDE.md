@@ -46,13 +46,15 @@ Rust `src-tauri/src/main.rs` delegates to `src-tauri/src/lib.rs`, which register
 
 ## Search behavior
 
-`src/catalog.ts` owns query parsing and in-memory catalog operations. Required tags default to AND; Any mode uses OR for required tags only. Excluded tags and quoted text always required. Kind filtering combines with browse view/query:
+`src/catalog.ts` owns query parsing and in-memory catalog operations. One stored query string (`filters.query`, used by saved searches, rename and native) holds both tags and name text; the UI splits it. The search box shows and edits only the name text (`queryNameText`/`withNameText`: the quoted tokens, rewritten as one quoted token at the end, typed quote marks dropped). Tags are set only from the sidebar: a click requires the tag, the right-click menu's Exclude tag / Stop excluding tag excludes it, and tags the query uses that the current folder lacks are listed with count 0 so they can be turned off. The X clears the name text only; Clear filters clears query, match mode and kind. Required tags default to AND; Any mode uses OR for required tags only. Excluded tags and name text always required. Kind filtering combines with browse view/query:
 
-- Unquoted tokens require exact tags, including plain tags without `:`. Matching trims whitespace and ignores case; `Favorite` requires tag `favorite`, not a filename substring.
+- Unquoted tokens require exact tags, including plain tags without `:`. Matching trims whitespace and ignores case on both sides; `Favorite` requires tag `favorite`, not a filename substring.
 - `-status:printed` excludes that exact tag.
-- Quoted phrases such as `"Flexi Dragon"` match relative-path text case-insensitively.
+- Quoted phrases such as `"Flexi Dragon"` match item names only: every whitespace-separated word must appear in `asset.name`, case-insensitively and in any order. Folder path text is ignored. Negative text (`-"…"`) is not part of the language and stays literal text.
 
-Rename rewrites queries only in `src/tagRename.ts` with this tokenizer: required and excluded tag tokens whose value maps are replaced in place, quoted path text and whitespace never change, and a destination that alters the parse (whitespace, leading quote or minus, role change) blocks the rename before preview. Merging into an existing tag changes what migrated searches match (an excluded term also excludes rows that already had the destination). Native never parses or rewrites queries; do not add a Rust port. Keep these semantics distinct when changing query handling. `src/catalog.test.ts` covers parser/filter/sort helpers; `src/App.test.tsx` covers UI interaction; `src/fixtures.test.ts` covers repository fixture consistency.
+Saved searches whose quoted text holds `/` or `\` (`hasPathText` in `src/savedSearches.ts`) prompt a sidebar offer to keep only each phrase's last path segment (`migratePathText`); updates go through `saveSearch` one at a time, and "Not now" lasts for the session per library.
+
+Rename rewrites queries only in `src/tagRename.ts` with this tokenizer: required and excluded tag tokens whose value maps are replaced in place, quoted name text and whitespace never change, and a destination that alters the parse (whitespace, leading quote or minus, role change) blocks the rename before preview. Merging into an existing tag changes what migrated searches match (an excluded term also excludes rows that already had the destination). Native never parses or rewrites queries; do not add a Rust port. Keep these semantics distinct when changing query handling. `src/catalog.test.ts` covers parser/filter/sort helpers; `src/App.test.tsx` covers UI interaction; `src/fixtures.test.ts` covers repository fixture consistency.
 
 ## Metadata persistence
 

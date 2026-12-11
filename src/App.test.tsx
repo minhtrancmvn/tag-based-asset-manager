@@ -246,7 +246,7 @@ describe("scanned library UI", () => {
 
   it("filters filename text entered with native smart quotes", () => {
     render(<App />);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: '“Gear"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '“Gear"' } });
     expect(assetRows().map((row) => row.getAttribute("title"))).toEqual(["Gear.stl"]);
   });
 
@@ -254,7 +254,7 @@ describe("scanned library UI", () => {
     setLibraryResult({ assets: [{ ...assets[0], tags: ["category:gear"] }, assets[1]] });
     render(<App />);
     chooseFilter("Required tag match", "Any tag");
-    fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: 'category:gear “Missing Phrase"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: 'category:gear “Missing Phrase"' } });
     expect(assetRows()).toEqual([]);
   });
 
@@ -265,12 +265,12 @@ describe("scanned library UI", () => {
     setLibraryResult({ assets: [root, folder, nested] });
     const { rerender } = render(<App />);
     fireEvent.doubleClick(within(screen.getByRole("table")).getByText("Models", { selector: ".folder-name" }));
-    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
-    fireEvent.change(search, { target: { value: '"Gear"' } });
+    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    fireEvent.change(search, { target: { value: "Gear" } });
     const row = assetRows()[0];
     fireEvent.click(row);
     expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("Models");
-    expect(search.value).toBe('"Gear"');
+    expect(search.value).toBe("Gear");
     expect(row.getAttribute("aria-selected")).toBe("true");
 
     const trigger = screen.getByRole<HTMLButtonElement>("button", { name: "Color theme" });
@@ -287,7 +287,7 @@ describe("scanned library UI", () => {
     rerender(<App />);
 
     expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("Models");
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" }).value).toBe('"Gear"');
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("Gear");
     expect(assetRows()[0].getAttribute("aria-selected")).toBe("true");
     expect(document.documentElement.dataset.theme).toBe("aurora");
     expect(document.documentElement.style.getPropertyValue("--floor")).toBe(themePalettes.aurora.floor);
@@ -391,7 +391,7 @@ describe("scanned library UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /Nested gear/ }));
     expect(assetRows()).toHaveLength(1);
     expect(within(screen.getByRole("table")).getByText("Gear.stl", { selector: ".name-content span" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Clear active filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(assetRows()).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
     expect(assetRows()).toHaveLength(2);
@@ -404,29 +404,36 @@ describe("scanned library UI", () => {
     const nestedFile: Asset = { ...assets[0], id: "nested-gear", name: "Gear.stl", relativePath: "Models/Gear.stl", tags: [], status: "untagged" };
     const partsFolder: Asset = { ...kitFolder, id: "parts", name: "Parts", relativePath: "Models/Parts", tags: ["parts"] };
     const deepFile: Asset = { ...assets[0], id: "deep", name: "Deep.stl", relativePath: "Models/Parts/Deep.stl", tags: [], status: "untagged" };
-    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
     const rowNames = () => assetRows().map((row) => within(row).getAllByText(/./)[0].textContent);
     const open = (name: string) => fireEvent.doubleClick(within(screen.getByRole("table")).getByText(name, { selector: ".folder-name" }));
     const crumb = (name: string) => fireEvent.click(within(screen.getByRole("navigation", { name: "Folder path" })).getByRole("button", { name }));
 
     beforeEach(() => { setLibraryResult({ assets: [kitFolder, otherFolder, nestedFile, partsFolder, deepFile] }); });
 
+    const sidebarTag = (name: string) => within(screen.getByRole("complementary", { name: "Library navigation" })).getByRole("button", { name });
+    const checked = (name: string) => sidebarTag(name).getAttribute("aria-pressed") === "true";
+    const clearFilters = () => screen.queryByRole("button", { name: "Clear filters" });
+
     it("opens a folder found by its tag with its contents shown and no filter applied", () => {
       render(<App />);
-      fireEvent.change(search(), { target: { value: "kit" } });
+      fireEvent.click(sidebarTag("kit1"));
       expect(rowNames()).toEqual(["Models"]);
       open("Models");
       expect(search().value).toBe("");
-      expect(screen.queryByRole("button", { name: "Clear active filter" })).toBeNull();
+      expect(clearFilters()).toBeNull();
       expect(rowNames().sort()).toEqual(["Gear.stl", "Parts"]);
     });
 
     it("brings the filter back when going up to the folder it was set in", () => {
       render(<App />);
-      fireEvent.change(search(), { target: { value: "kit" } });
+      fireEvent.click(sidebarTag("kit1"));
+      fireEvent.change(search(), { target: { value: "mod" } });
       open("Models");
+      expect(search().value).toBe("");
       fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
-      expect(search().value).toBe("kit");
+      expect(search().value).toBe("mod");
+      expect(checked("kit1")).toBe(true);
       expect(rowNames()).toEqual(["Models"]);
     });
 
@@ -436,43 +443,45 @@ describe("scanned library UI", () => {
       render(<App />);
       fireEvent.click(screen.getByRole("button", { name: /Kit folders/ }));
       open("Models");
-      expect(screen.queryByRole("button", { name: "Clear active filter" })).toBeNull();
+      expect(clearFilters()).toBeNull();
+      expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toContain("All tags");
       fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
-      expect(search().value).toBe("kit");
-      expect(screen.getByText(/any required tag/)).toBeTruthy();
+      expect(checked("kit1")).toBe(true);
+      expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toContain("Any tag");
+      expect(screen.getByRole("combobox", { name: "Asset kind" }).textContent).toContain("Folders");
       expect(rowNames()).toEqual(["Models"]);
     });
 
     it("restores the right level from a breadcrumb two levels down, and opens the level in between unfiltered", () => {
       render(<App />);
-      fireEvent.change(search(), { target: { value: "kit" } });
+      fireEvent.click(sidebarTag("kit1"));
       open("Models");
-      fireEvent.change(search(), { target: { value: "parts" } });
+      fireEvent.click(sidebarTag("parts1"));
       expect(rowNames()).toEqual(["Parts"]);
       open("Parts");
-      expect(search().value).toBe("");
+      expect(clearFilters()).toBeNull();
       expect(rowNames()).toEqual(["Deep.stl"]);
       crumb("Library");
-      expect(search().value).toBe("kit");
+      expect(checked("kit1")).toBe(true);
       expect(rowNames()).toEqual(["Models"]);
       open("Models");
-      expect(search().value).toBe("");
+      expect(checked("parts1")).toBe(false);
       expect(rowNames().sort()).toEqual(["Gear.stl", "Parts"]);
     });
 
     it("keeps a filter set inside a folder while staying there", () => {
       render(<App />);
       open("Models");
-      fireEvent.change(search(), { target: { value: "parts" } });
+      fireEvent.click(sidebarTag("parts1"));
       expect(rowNames()).toEqual(["Parts"]);
       fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
-      expect(search().value).toBe("");
+      expect(clearFilters()).toBeNull();
       expect(rowNames().sort()).toEqual(["Models", "Other"]);
     });
 
     it("forgets remembered filters when the library changes", () => {
       const { rerender } = render(<App />);
-      fireEvent.change(search(), { target: { value: "kit" } });
+      fireEvent.click(sidebarTag("kit1"));
       open("Models");
       setLibraryResult({ library: secondLibrary, assets: [] });
       rerender(<App />);
@@ -480,8 +489,114 @@ describe("scanned library UI", () => {
       rerender(<App />);
       open("Models");
       fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
-      expect(search().value).toBe("");
+      expect(clearFilters()).toBeNull();
       expect(rowNames().sort()).toEqual(["Models", "Other"]);
+    });
+  });
+
+  describe("name search", () => {
+    const flexi: Asset = { ...assets[0], id: "flexi", name: "Flexi Dragon.stl", relativePath: "Flexi Dragon.stl", tags: ["favorite"], status: "ready" };
+    const cat: Asset = { ...assets[0], id: "cat", name: "Flexi Cat.stl", relativePath: "Flexi Cat.stl", tags: [], status: "untagged" };
+    const sidebar = () => screen.getByRole("complementary", { name: "Library navigation" });
+    const box = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    const tag = (name: string) => within(sidebar()).getByRole("button", { name });
+    const rowIds = () => assetRows().map((row) => row.getAttribute("data-asset-id"));
+
+    beforeEach(() => { setLibraryResult({ assets: [flexi, cat] }); });
+
+    it("searches names, every word in any order, and keeps tags out of the box", () => {
+      render(<App />);
+      expect(box().placeholder).toBe("Search names");
+      fireEvent.change(box(), { target: { value: "dragon flexi" } });
+      expect(rowIds()).toEqual(["flexi"]);
+      fireEvent.change(box(), { target: { value: "flexi" } });
+      expect(rowIds().sort()).toEqual(["cat", "flexi"]);
+      fireEvent.click(tag("favorite1"));
+      expect(box().value).toBe("flexi");
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
+      expect(rowIds()).toEqual(["flexi"]);
+    });
+
+    it("clears only the name text from the box, and every filter from Clear filters", () => {
+      render(<App />);
+      expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+      fireEvent.click(tag("favorite1"));
+      fireEvent.change(box(), { target: { value: "dragon" } });
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(box().value).toBe("");
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
+      fireEvent.change(box(), { target: { value: "dragon" } });
+      chooseFilter("Required tag match", "Any tag");
+      chooseFilter("Asset kind", "Files");
+      fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+      expect(box().value).toBe("");
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("false");
+      expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toBe("All tags");
+      expect(screen.getByRole("combobox", { name: "Asset kind" }).textContent).toBe("Files & folders");
+      expect(rowIds().sort()).toEqual(["cat", "flexi"]);
+    });
+
+    it("shows no filter line under the search; the sidebar and the box show the filters", () => {
+      render(<App />);
+      fireEvent.click(tag("favorite1"));
+      expect(document.querySelector(".active-query")).toBeNull();
+    });
+
+    it("excludes a tag from its right-click menu and stops excluding it the same way", () => {
+      render(<App />);
+      fireEvent.contextMenu(tag("favorite1"));
+      fireEvent.click(within(screen.getByRole("menu", { name: "Actions for tag favorite" })).getByRole("menuitem", { name: "Exclude tag favorite" }));
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(tag("favorite1").classList.contains("tag-nav-excluded")).toBe(true);
+      expect(rowIds()).toEqual(["cat"]);
+      fireEvent.contextMenu(tag("favorite1"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Stop excluding tag favorite" }));
+      expect(tag("favorite1").classList.contains("tag-nav-excluded")).toBe(false);
+      expect(rowIds().sort()).toEqual(["cat", "flexi"]);
+    });
+
+    it("lists a tag the search uses even when nothing in the folder has it, so it can be turned off", () => {
+      const saved: import("./types").SavedSearch = { id: "printed", libraryId: library.id, name: "Printed", filters: { query: "status:printed", view: "all", matchMode: "all", kind: "all" } };
+      setLibraryResult({ assets: [flexi, cat], savedSearches: [saved] });
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: /Printed/ }));
+      expect(rowIds()).toEqual([]);
+      const printed = tag("printed0");
+      expect(printed.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(printed);
+      expect(rowIds().sort()).toEqual(["cat", "flexi"]);
+      expect(within(sidebar()).queryByRole("button", { name: "printed0" })).toBeNull();
+    });
+
+    it("checks a tag stored with spaces or capitals in place, without listing it twice", () => {
+      setLibraryResult({ assets: [{ ...flexi, tags: [" Mixed:Case "] }, cat] });
+      render(<App />);
+      fireEvent.click(tag("Case1"));
+      expect(tag("Case1").getAttribute("aria-pressed")).toBe("true");
+      expect(within(sidebar()).queryByRole("button", { name: "case0" })).toBeNull();
+      expect(rowIds()).toEqual(["flexi"]);
+    });
+
+    it("offers to move saved searches with folder paths to name text", async () => {
+      const old: import("./types").SavedSearch = { id: "old", libraryId: library.id, name: "Old gear", filters: { query: 'favorite "Models/Gear"', view: "all", matchMode: "any", kind: "file" } };
+      const plain: import("./types").SavedSearch = { id: "plain", libraryId: library.id, name: "Plain", filters: { query: '"gear"', view: "all", matchMode: "all", kind: "all" } };
+      actions.saveSearch.mockResolvedValue(true);
+      setLibraryResult({ assets: [flexi, cat], savedSearches: [old, plain] });
+      render(<App />);
+      const notice = within(sidebar()).getByRole("status", { name: "Saved searches with folder paths" });
+      expect(notice.textContent).toContain("1 saved search looks for folder paths. Search now matches names only.");
+      await act(async () => { fireEvent.click(within(notice).getByRole("button", { name: "Update to names" })); });
+      expect(actions.saveSearch).toHaveBeenCalledTimes(1);
+      expect(actions.saveSearch).toHaveBeenCalledWith("Old gear", { query: 'favorite "Gear"', view: "all", matchMode: "any", kind: "file" }, "old");
+    });
+
+    it("hides the migration offer for the session when declined", () => {
+      const old: import("./types").SavedSearch = { id: "old", libraryId: library.id, name: "Old gear", filters: { query: '"Models/Gear"', view: "all", matchMode: "all", kind: "all" } };
+      setLibraryResult({ assets: [flexi, cat], savedSearches: [old] });
+      render(<App />);
+      fireEvent.click(within(sidebar()).getByRole("button", { name: "Not now" }));
+      expect(within(sidebar()).queryByRole("status", { name: "Saved searches with folder paths" })).toBeNull();
+      expect(actions.saveSearch).not.toHaveBeenCalled();
     });
   });
 
@@ -489,7 +604,7 @@ describe("scanned library UI", () => {
     const pla: Asset = { ...assets[0], id: "pla", name: "Pla.stl", relativePath: "Pla.stl", tags: ["material:pla", "favorite"], status: "ready" };
     const petg: Asset = { ...assets[0], id: "petg", name: "Petg.stl", relativePath: "Petg.stl", tags: ["material:petg", "status:printed"], status: "ready" };
     const sidebar = () => screen.getByRole("complementary", { name: "Library navigation" });
-    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
     const header = (group: string) => [...sidebar().querySelectorAll<HTMLButtonElement>(".group-toggle")].find((button) => button.querySelector("span")?.textContent === group)!;
     const shownTags = () => [...sidebar().querySelectorAll(".tag-nav")].map((button) => button.textContent);
 
@@ -527,13 +642,19 @@ describe("scanned library UI", () => {
 
     it("keeps checked and excluded tags in view while their group is collapsed", () => {
       render(<App />);
-      fireEvent.change(search(), { target: { value: "material:pla" } });
+      const tagButton = (name: string) => within(sidebar()).getByRole("button", { name });
+      fireEvent.click(tagButton("pla1"));
       fireEvent.click(header("material"));
       expect(shownTags()).toContain("pla1");
       expect(shownTags()).not.toContain("petg1");
-      fireEvent.change(search(), { target: { value: "-material:petg" } });
+      fireEvent.click(header("material"));
+      fireEvent.click(tagButton("pla1"));
+      fireEvent.contextMenu(tagButton("petg1"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Exclude tag material:petg" }));
+      fireEvent.click(header("material"));
       expect(shownTags()).toContain("petg1");
       expect(shownTags()).not.toContain("pla1");
+      expect(search().value).toBe("");
     });
 
     it("opens the prefix rename menu from right-click on the header, not from a click", () => {
@@ -611,7 +732,7 @@ describe("scanned library UI", () => {
     expect(within(screen.getByRole("table")).getByText(catalog[499].name, { selector: ".name-content span" })).toBeTruthy();
     fireEvent.doubleClick(within(screen.getByRole("table")).getByText(catalog[499].name, { selector: ".name-content span" }));
     expect(actions.performAction).toHaveBeenCalledWith(catalog[499], "open");
-    fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: '"synthetic-000001"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '"synthetic-000001"' } });
     expect(assetRows()).toHaveLength(1);
     expect(within(assetRows()[0]).getByText(catalog[1].name, { selector: ".name-content span" })).toBeTruthy();
   });
@@ -710,7 +831,7 @@ describe("scanned library UI", () => {
     setLibraryResult({ assets: [{ ...assets[0], metadataState: "blocked", status: "warning" }], issues: [] });
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: '"not-this-file"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '"not-this-file"' } });
     expect(assetRows()).toHaveLength(0);
   });
   it("shows library identity and root path only in the sidebar", () => {
@@ -869,10 +990,10 @@ describe("scanned library UI", () => {
   it("resets filters and selection when active library changes", () => {
     const { rerender } = render(<App />);
     fireEvent.click(assetRows()[0]);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: '"Gear"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "Gear" } });
     setLibraryResult({ state: { libraries: [library, secondLibrary], activeLibraryId: secondLibrary.id }, library: secondLibrary, assets: [] });
     rerender(<App />);
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" }).value).toBe("");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
     expect(screen.queryByText("Gear.stl")).toBeNull();
     expect(screen.getAllByText("Archive").length).toBeGreaterThan(0);
   });
@@ -994,7 +1115,7 @@ describe("scanned library UI", () => {
     expect(screen.getByRole("button", { name: "Untagged2" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Needs attention0" })).toBeTruthy();
     expect(screen.getAllByRole("combobox", { name: "Add tag" })).toHaveLength(2);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: '"Gear"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "Gear" } });
     expect(assetRows()).toHaveLength(1);
     expect(within(screen.getByRole("table")).getByText("Gear.stl", { selector: ".name-cell .name-content span" })).toBeTruthy();
     fireEvent.click(assetRows()[0]);
@@ -1019,28 +1140,35 @@ describe("scanned library UI", () => {
     const filter = within(sidebar).getByRole("button", { name: "identity1" });
     expect(filter.title).toBe("Filter by oole:identity");
     fireEvent.click(filter);
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" }).value).toBe("oole:identity");
+    expect(filter.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
     expect(assetRows()).toHaveLength(1);
     expect(assetRows()[0].getAttribute("data-asset-id")).toBe(tagged.id);
   });
   it("adds a tag clicked in a row to the search once, even when two clicks land before a render", () => {
     setLibraryResult({ assets: [{ ...assets[0], tags: ["favorite"], status: "ready" }] });
     render(<App />);
-    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
+    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    const sidebarFavorite = () => within(screen.getByRole("complementary", { name: "Library navigation" })).getByRole("button", { name: "favorite1" });
     const chip = within(assetRows()[0]).getByRole("button", { name: "favorite" });
     act(() => { chip.click(); chip.click(); });
-    expect(search.value).toBe("favorite");
+    expect(sidebarFavorite().getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(within(assetRows()[0]).getByRole("button", { name: "favorite" }));
-    expect(search.value).toBe("favorite");
+    expect(sidebarFavorite().getAttribute("aria-pressed")).toBe("true");
+    expect(search.value).toBe("");
   });
 
   describe("sidebar tag toggles", () => {
     const pla: Asset = { ...assets[0], id: "pla", name: "Pla.stl", relativePath: "Pla.stl", tags: ["favorite", "material:pla"], status: "ready" };
     const petg: Asset = { ...assets[0], id: "petg", name: "Petg.stl", relativePath: "Petg.stl", tags: ["material:petg"], status: "ready" };
     const sidebar = () => screen.getByRole("complementary", { name: "Library navigation" });
-    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
     const tag = (name: string) => within(sidebar()).getByRole("button", { name });
     const rowIds = () => assetRows().map((row) => row.getAttribute("data-asset-id"));
+    const exclude = (name: string, value: string) => {
+      fireEvent.contextMenu(tag(name));
+      fireEvent.click(screen.getByRole("menuitem", { name: `Exclude tag ${value}` }));
+    };
 
     beforeEach(() => { setLibraryResult({ assets: [pla, petg] }); });
 
@@ -1048,7 +1176,7 @@ describe("scanned library UI", () => {
       render(<App />);
       expect(tag("favorite1").getAttribute("aria-pressed")).toBe("false");
       fireEvent.click(tag("favorite1"));
-      expect(search().value).toBe("favorite");
+      expect(search().value).toBe("");
       expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
       expect(tag("favorite1").title).toBe("Stop filtering by favorite");
       expect(rowIds()).toEqual(["pla"]);
@@ -1059,25 +1187,29 @@ describe("scanned library UI", () => {
       expect(rowIds().sort()).toEqual(["petg", "pla"]);
     });
 
-    it("shows a tag typed in the search as on, and turning it off keeps the rest of the query", () => {
+    it("shows a saved search's tags as on, and turning one off keeps the rest of the search", () => {
+      const saved: import("./types").SavedSearch = { id: "pla-favorites", libraryId: library.id, name: "Pla favourites", filters: { query: 'Material:PLA favorite "Pla"', view: "all", matchMode: "all", kind: "all" } };
+      setLibraryResult({ assets: [pla, petg], savedSearches: [saved] });
       render(<App />);
-      fireEvent.change(search(), { target: { value: 'Material:PLA favorite "Pla"' } });
+      fireEvent.click(screen.getByRole("button", { name: /Pla favourites/ }));
       expect(tag("pla1").getAttribute("aria-pressed")).toBe("true");
       expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
       expect(tag("petg1").getAttribute("aria-pressed")).toBe("false");
+      expect(search().value).toBe("Pla");
       fireEvent.click(tag("pla1"));
-      expect(search().value).toBe('favorite "Pla"');
+      expect(search().value).toBe("Pla");
       expect(tag("pla1").getAttribute("aria-pressed")).toBe("false");
+      expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
     });
 
     it("marks an excluded tag and turns it into a filter when clicked", () => {
       render(<App />);
-      fireEvent.change(search(), { target: { value: "-favorite" } });
+      exclude("favorite1", "favorite");
       expect(tag("favorite1").getAttribute("aria-pressed")).toBe("false");
       expect(tag("favorite1").classList.contains("tag-nav-excluded")).toBe(true);
       expect(tag("favorite1").title).toBe("Excluded from the filter. Click to filter by favorite instead");
       fireEvent.click(tag("favorite1"));
-      expect(search().value).toBe("favorite");
+      expect(search().value).toBe("");
       expect(tag("favorite1").classList.contains("tag-nav-excluded")).toBe(false);
       expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
     });
@@ -1104,14 +1236,15 @@ describe("scanned library UI", () => {
 
     it("explains the toggle in the sidebar hint", () => {
       render(<App />);
-      expect(within(sidebar()).getByText("Check to filter, right-click to rename.")).toBeTruthy();
+      expect(within(sidebar()).getByText("Check to filter, right-click to exclude or rename.")).toBeTruthy();
     });
 
     it("shows each tag's state as a checkbox mark hidden from screen readers", () => {
       render(<App />);
       const mark = (name: string) => tag(name).querySelector(".tag-check")!;
       expect(mark("favorite1").getAttribute("aria-hidden")).toBe("true");
-      fireEvent.change(search(), { target: { value: "favorite -material:petg" } });
+      fireEvent.click(tag("favorite1"));
+      exclude("petg1", "material:petg");
       expect(tag("favorite1").classList.contains("tag-nav-on")).toBe(true);
       expect(tag("petg1").classList.contains("tag-nav-excluded")).toBe(true);
       expect(tag("pla1").className).toBe("tag-nav");
@@ -1340,7 +1473,9 @@ describe("scanned library UI", () => {
     const second = { ...assets[1], tags: ["style:flexi"], metadataRevision: "rev-2" };
     setLibraryResult({ assets: [first, second] });
     const { rerender } = render(<App />);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: "category:gear style:flexi" } });
+    const sidebarTag = (name: string) => within(screen.getByRole("complementary", { name: "Library navigation" })).getByRole("button", { name });
+    fireEvent.click(sidebarTag("gear1"));
+    fireEvent.click(sidebarTag("flexi1"));
     chooseFilter("Required tag match", "Any tag");
     chooseFilter("Asset kind", "Folders");
     expect(assetRows()).toHaveLength(1);
@@ -1348,11 +1483,14 @@ describe("scanned library UI", () => {
     const storedSearch: import("./types").SavedSearch = { id: "saved-1", libraryId: secondLibrary.id, name: "Gear OR flexi folders", filters: { query: "category:gear style:flexi", view: "all", matchMode: "any", kind: "folder" } };
     setLibraryResult({ state: { ...libraryState, activeLibraryId: secondLibrary.id }, library: secondLibrary, assets: [], savedSearches: [storedSearch] });
     rerender(<App />);
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" }).value).toBe("");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
     expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toBe("All tags");
     expect(screen.getByRole("combobox", { name: "Asset kind" }).textContent).toBe("Files & folders");
     fireEvent.click(screen.getByRole("button", { name: /Gear OR flexi folders/ }));
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" }).value).toBe(storedSearch.filters.query);
+    // The stored query holds only tags: the box stays empty and the sidebar shows both as checked.
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
+    expect(sidebarTag("gear0").getAttribute("aria-pressed")).toBe("true");
+    expect(sidebarTag("flexi0").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toBe("Any tag");
     expect(screen.getByRole("combobox", { name: "Asset kind" }).textContent).toBe("Folders");
   });
@@ -1391,10 +1529,10 @@ describe("scanned library UI", () => {
 
   it("manages saved searches through create and explicit update controls", () => {
     const saved: import("./types").SavedSearch = { id: "saved-1", libraryId: library.id, name: "Gear", filters: { query: "category:gear", view: "all", matchMode: "all", kind: "all" } };
-    setLibraryResult({ savedSearches: [saved] });
+    setLibraryResult({ assets: [{ ...assets[0], tags: ["category:gear"] }, assets[1]], savedSearches: [saved] });
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Save search" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: "category:gear" } });
+    fireEvent.click(within(screen.getByRole("complementary", { name: "Library navigation" })).getByRole("button", { name: "gear1" }));
     chooseFilter("Required tag match", "Any tag");
     fireEvent.click(screen.getByRole("button", { name: "Manage saved searches" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Existing saved search" }), { target: { value: saved.id } });
@@ -1875,8 +2013,8 @@ describe("scanned library UI", () => {
 
       const { container } = render(<App />);
 
-      const searchInput = screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
-      fireEvent.change(searchInput, { target: { value: '"Gear"' } });
+      const searchInput = screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+      fireEvent.change(searchInput, { target: { value: "Gear" } });
       fireEvent.click(assetRows()[0]);
       expect(assetRows()[0].getAttribute("aria-selected")).toBe("true");
 
@@ -1897,7 +2035,7 @@ describe("scanned library UI", () => {
       });
 
       expect(appShell?.hasAttribute("inert")).toBe(false);
-      expect(searchInput.value).toBe('"Gear"');
+      expect(searchInput.value).toBe("Gear");
       expect(assetRows()[0].getAttribute("aria-selected")).toBe("true");
     });
   });
@@ -1951,25 +2089,25 @@ describe("tag rename menus", () => {
     const menu = screen.getByRole("menu", { name: "Actions for tag oole:identity" });
     expect(menu.parentElement).toBe(document.body);
     expect(within(menu).getByText("Tag oole:identity")).toBeTruthy();
-    expect(menuItems(menu)).toEqual(["Rename tag oole:identity", "Rename prefix group oole:"]);
+    expect(menuItems(menu)).toEqual(["Exclude tag oole:identity", "Rename tag oole:identity", "Rename prefix group oole:"]);
     expect(menu.className).toContain("asset-context-menu");
   });
 
   it("offers only the exact action for a plain tag", () => {
     render(<App />);
     fireEvent.contextMenu(tagButton("favorite1"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag favorite" }))).toEqual(["Rename tag favorite"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag favorite" }))).toEqual(["Exclude tag favorite", "Rename tag favorite"]);
     expect(groupButton("favorite")).toBeUndefined();
   });
 
   it("keeps a plain tag exact-only when a colon-bearing tag shares its first segment", () => {
     render(<App />);
     fireEvent.contextMenu(tagButton("status1"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status" }))).toEqual(["Rename tag status"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status" }))).toEqual(["Exclude tag status", "Rename tag status"]);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.contextMenu(tagButton("printed1"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status:printed" }))).toEqual(["Rename tag status:printed", "Rename prefix group status:"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status:printed" }))).toEqual(["Exclude tag status:printed", "Rename tag status:printed", "Rename prefix group status:"]);
   });
 
   it("offers the prefix action from the group action and never an exact action there", () => {
@@ -1992,7 +2130,7 @@ describe("tag rename menus", () => {
     render(<App />);
     fireEvent.contextMenu(tagButton("Case1"));
     const menu = screen.getByRole("menu", { name: "Actions for tag mixed:case" });
-    expect(menuItems(menu)).toEqual(["Rename tag mixed:case", "Rename prefix group mixed:"]);
+    expect(menuItems(menu)).toEqual(["Exclude tag mixed:case", "Rename tag mixed:case", "Rename prefix group mixed:"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename tag mixed:case" }));
     expect(renameRequest()).toEqual({ mode: "exact", source: "mixed:case" });
   });
@@ -2055,12 +2193,15 @@ describe("tag rename menus", () => {
     fireEvent.contextMenu(tagButton("identity1"));
     const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
     expect(document.activeElement).toBe(items[0]);
+    expect(items).toHaveLength(3);
     fireEvent.keyDown(items[0], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[1]);
     fireEvent.keyDown(items[1], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0], { key: "ArrowUp" });
-    expect(document.activeElement).toBe(items[1]);
+    expect(document.activeElement).toBe(items[2]);
   });
 
   it.each([
@@ -2169,7 +2310,7 @@ describe("tag rename menus", () => {
   it("keeps a filter click as a filter and never starts a rename", () => {
     render(<App />);
     fireEvent.click(tagButton("identity1"));
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" }).value).toBe("oole:identity");
+    expect(tagButton("identity1").getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(renameRequest()).toEqual({ mode: null, source: null });
   });
@@ -2293,7 +2434,7 @@ describe("tag rename integration", () => {
     return screen.getByRole("dialog", { name: /^Rename (tag|prefix group)$/ });
   }
   function searchBox(): HTMLInputElement {
-    return screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
+    return screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
   }
   function notices(): HTMLElement | null {
     return screen.queryByRole("region", { name: "Unfinished tag renames" });
@@ -2374,7 +2515,7 @@ describe("tag rename integration", () => {
       searches = [savedSearch("s1", "Printed models", "status:printed"), savedSearch("s9", "Elsewhere", "status:printed", secondLibrary.id)];
       setLibraryResult({ assets: catalog, savedSearches: searches.filter((search) => search.libraryId === library.id) });
       const { rerender } = render(<App />);
-      fireEvent.change(searchBox(), { target: { value: "status:printed" } });
+      fireEvent.click(tagButton("printed2"));
       openRename("printed2", "Rename tag status:printed");
       typeNewName("state:printed");
       await press("Preview");
@@ -2501,14 +2642,24 @@ describe("tag rename integration", () => {
   });
 
   describe("active query", () => {
-    const quoted = 'status:printed "Flexi status:printed Dragon"';
+    // Makes the query 'status:printed "Flexi status:printed Dragon"': the tag from the sidebar, the name text from the box.
+    const nameText = "Flexi status:printed Dragon";
+    function setQuery(): void {
+      fireEvent.click(tagButton("printed2"));
+      fireEvent.change(searchBox(), { target: { value: nameText } });
+    }
 
-    it("migrates the active query on complete success and preserves quoted path text", async () => {
+    it("migrates the active query on complete success and preserves the name text", async () => {
       render(<App />);
-      fireEvent.change(searchBox(), { target: { value: quoted } });
+      setQuery();
       openRename("printed2", "Rename tag status:printed");
       await runRename();
-      expect(searchBox().value).toBe('state:printed "Flexi status:printed Dragon"');
+      expect(lastMigration!.activeQuery.before).toBe('status:printed "Flexi status:printed Dragon"');
+      expect(lastMigration!.activeQuery.after).toBe('state:printed "Flexi status:printed Dragon"');
+      expect(searchBox().value).toBe(nameText);
+      // The catalog behind the dialog still has the old tag, so the new one is listed with no items, and checked.
+      expect(tagButton("printed0").getAttribute("aria-pressed")).toBe("true");
+      expect(tagButton("printed2").getAttribute("aria-pressed")).toBe("false");
       expect(within(renameDialog()).getByText("Active query updated.")).toBeTruthy();
     });
 
@@ -2516,7 +2667,7 @@ describe("tag rename integration", () => {
       const gate = deferred();
       wireApply(resultFor(), gate.promise);
       render(<App />);
-      fireEvent.change(searchBox(), { target: { value: quoted } });
+      setQuery();
       openRename("printed2", "Rename tag status:printed");
       await toConfirm();
       await act(async () => { fireEvent.click(within(renameDialog()).getByRole("button", { name: "Confirm rename" })); });
@@ -2534,10 +2685,12 @@ describe("tag rename integration", () => {
     ])("leaves the active query alone after a %s outcome and shows the old-query limitation", async (_name, build) => {
       wireApply(build());
       render(<App />);
-      fireEvent.change(searchBox(), { target: { value: quoted } });
+      setQuery();
       openRename("printed2", "Rename tag status:printed");
       await runRename();
-      expect(searchBox().value).toBe(quoted);
+      expect(searchBox().value).toBe(nameText);
+      expect(tagButton("printed2").getAttribute("aria-pressed")).toBe("true");
+      expect(within(sidebar()).queryByRole("button", { name: "printed0" })).toBeNull();
       expect(renameDialog().textContent).toMatch(/active query/i);
       expect(renameDialog().textContent).toMatch(/still use the old name|were not changed|not updated/);
     });
@@ -3666,8 +3819,10 @@ describe("usage events from the app", () => {
   const tagged: Asset = { ...assets[0]!, tags: ["favorite"], metadataState: "valid", metadataId: "uuid-1", metadataRevision: "rev-1" };
   const gearRow = () => assetRows().find((row) => row.getAttribute("title") === "Gear.stl")!;
   const tracked = (mocks: UsageMocks) => mocks.trackUsage.mock.calls.map(([event]) => event);
-  const searchBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search assets and tags" });
+  const searchBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
   const sidebarTag = (container: HTMLElement) => container.querySelector<HTMLElement>('.tag-nav[title="Filter by favorite"]')!;
+  // Tag filters show in the sidebar, never in the name box.
+  const checkedTags = () => [...document.querySelectorAll('.tag-nav[aria-pressed="true"]')].map((button) => button.textContent);
   const savedSearch: SavedSearch = { id: "s1", libraryId: library.id, name: "Gear search", filters: { query: "favorite", view: "all", matchMode: "any", kind: "file" } };
 
   describe("search_used", () => {
@@ -3709,7 +3864,8 @@ describe("usage events from the app", () => {
       setUsage({ assets: [tagged, assets[1]!], mocks });
       const { container } = render(<App />);
       fireEvent.click(sidebarTag(container));
-      expect(searchBox().value).toBe("favorite");
+      expect(checkedTags()).toEqual(["favorite1"]);
+      expect(searchBox().value).toBe("");
       expect(tracked(mocks)).toEqual([{ name: "tag_filter_click" }]);
     });
 
@@ -3719,7 +3875,7 @@ describe("usage events from the app", () => {
       const { container } = render(<App />);
       fireEvent.click(sidebarTag(container));
       fireEvent.click(container.querySelector<HTMLElement>('.tag-nav[aria-pressed="true"]')!);
-      expect(searchBox().value).toBe("");
+      expect(checkedTags()).toEqual([]);
       expect(tracked(mocks)).toEqual([{ name: "tag_filter_click" }]);
     });
 
@@ -3728,7 +3884,8 @@ describe("usage events from the app", () => {
       setUsage({ assets: [tagged, assets[1]!], mocks });
       render(<App />);
       fireEvent.click(within(gearRow()).getByRole("button", { name: "favorite" }));
-      expect(searchBox().value).toBe("favorite");
+      expect(checkedTags()).toEqual(["favorite1"]);
+      expect(searchBox().value).toBe("");
       expect(tracked(mocks)).toEqual([{ name: "tag_filter_click" }]);
     });
 
@@ -3738,7 +3895,8 @@ describe("usage events from the app", () => {
       render(<App />);
       fireEvent.click(gearRow());
       fireEvent.click(within(screen.getByRole("complementary", { name: "Asset details" })).getByRole("button", { name: "favorite" }));
-      expect(searchBox().value).toBe("favorite");
+      expect(checkedTags()).toEqual(["favorite1"]);
+      expect(searchBox().value).toBe("");
       expect(tracked(mocks)).toEqual([{ name: "tag_filter_click" }]);
     });
   });
@@ -3749,16 +3907,16 @@ describe("usage events from the app", () => {
       setUsage({ assets: [tagged, assets[1]!], savedSearches: [savedSearch], mocks });
       render(<App />);
       fireEvent.click(screen.getByTitle("Load Gear search"));
-      expect(searchBox().value).toBe("favorite");
+      expect(checkedTags()).toEqual(["favorite1"]);
       expect(tracked(mocks)).toEqual([{ name: "saved_search_apply" }]);
     });
 
-    it("is not sent by Clear active filter", () => {
+    it("is not sent by Clear filters", () => {
       const mocks = usageMocks();
       setUsage({ assets: [tagged, assets[1]!], mocks });
       const { container } = render(<App />);
       fireEvent.click(sidebarTag(container));
-      fireEvent.click(screen.getByRole("button", { name: "Clear active filter" }));
+      fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
       expect(searchBox().value).toBe("");
       expect(tracked(mocks)).toEqual([{ name: "tag_filter_click" }]);
     });
@@ -3777,10 +3935,10 @@ describe("usage events from the app", () => {
       setUsage({ assets: [tagged, assets[1]!], mocks });
       const { container, rerender } = render(<App />);
       fireEvent.click(sidebarTag(container));
-      expect(screen.getByRole("button", { name: "Clear active filter" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
       setUsage({ assets: [tagged, assets[1]!], library: secondLibrary, state: { ...libraryState, activeLibraryId: secondLibrary.id }, mocks });
       rerender(<App />);
-      expect(screen.queryByRole("button", { name: "Clear active filter" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
       expect(tracked(mocks)).toEqual([{ name: "tag_filter_click" }]);
     });
 
@@ -4209,7 +4367,7 @@ describe("background refresh", () => {
       const catalog = catalogRows(100);
       setLibraryResult({ assets: catalog });
       const { rerender } = render(<App />);
-      fireEvent.change(screen.getByRole("textbox", { name: "Search assets and tags" }), { target: { value: '"synthetic"' } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '"synthetic"' } });
       setLibraryResult({ assets: [...catalogRows(40, "synthetic-a"), ...catalog] });
       rerender(<App />);
       expect(tableScroll().scrollTop).toBe(0);
@@ -4246,7 +4404,7 @@ describe("background refresh", () => {
       const catalog = catalogRows(10);
       setLibraryResult({ assets: catalog });
       const { rerender } = render(<App />);
-      const search = screen.getByRole("textbox", { name: "Search assets and tags" });
+      const search = screen.getByRole("textbox", { name: "Search names" });
       act(() => search.focus());
       setLibraryResult({ assets: catalog.slice(1) });
       rerender(<App />);

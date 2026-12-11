@@ -26,6 +26,13 @@ describe("SavedSearchDialog", () => {
     expect(screen.getByText("Kind: folders only")).toBeTruthy();
   });
 
+  it("summarises the name text and the tags separately", () => {
+    render(<SavedSearchDialog filters={{ ...filters, query: 'favorite -status:printed "flexi dragon"' }} searches={[]} busy={false} onCancel={vi.fn()} onSave={vi.fn(async () => true)} onDelete={vi.fn(async () => true)} />);
+    expect(screen.getByText("Name: flexi dragon")).toBeTruthy();
+    expect(screen.getByText("Tags: favorite, not status:printed")).toBeTruthy();
+    expect(screen.queryByText(/^Query:/)).toBeNull();
+  });
+
   it("does not mark identical filters changed merely because JSON key order differs", () => {
     const reordered: SearchFilters = { kind: filters.kind, matchMode: filters.matchMode, view: filters.view, query: filters.query };
     setup([{ ...saved, filters: reordered }]);

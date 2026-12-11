@@ -81,7 +81,7 @@ const mappingErrorText: Record<RenameMappingError, string> = {
 
 const reasonText: Record<RewriteFailureReason, string> = {
   whitespace: "A name with spaces would split into several query terms.",
-  "quote-leading": "A name starting with a quotation mark would be read as quoted path text.",
+  "quote-leading": "A name starting with a quotation mark would be read as name search text.",
   "leading-minus": "A name starting with a minus sign would be read as an exclusion.",
   "role-change": "The rewritten query would change meaning.",
 };

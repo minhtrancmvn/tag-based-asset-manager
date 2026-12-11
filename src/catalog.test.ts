@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addRequiredTag, formatSize, matchesAsset, parseQuery, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery } from "./catalog";
+import { addExcludedTag, addRequiredTag, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
 import type { CatalogQuery, QueryToken } from "./catalog";
 import { mockAssets } from "./data/mockAssets";
 
@@ -220,8 +220,10 @@ describe("mock catalog filtering", () => {
     expect(mockAssets.filter((asset) => matchesAsset(asset, query, "all", "any", "file")).map((asset) => asset.id)).toEqual([]);
   });
   it("ANY with no required tags matches all kinds and keeps text required", () => {
-    const query = parseQuery('"animals" -status:printed');
-    expect(mockAssets.filter((asset) => matchesAsset(asset, query, "all", "any", "file")).map((asset) => asset.id)).toEqual(["a5", "a6", "a12", "a15"]);
+    // Search text matches names, not the Animals folder the items sit in.
+    expect(mockAssets.filter((asset) => matchesAsset(asset, parseQuery('"animals" -status:printed'), "all", "any", "file"))).toEqual([]);
+    const query = parseQuery('"octopus" -status:printed');
+    expect(mockAssets.filter((asset) => matchesAsset(asset, query, "all", "any", "file")).map((asset) => asset.id)).toEqual(["a5", "a12"]);
   });
   it("filters folders independently from required tags", () => {
     expect(mockAssets.filter((asset) => matchesAsset(asset, parseQuery(""), "all", "all", "folder")).map((asset) => asset.id)).toEqual(["a1", "a4", "a7", "a9", "a14"]);
@@ -300,5 +302,72 @@ describe("removeRequiredTag", () => {
   it("undoes addRequiredTag", () => {
     const start = 'material:pla "Flexi Dragon"';
     expect(removeRequiredTag(addRequiredTag(start, "favorite"), "favorite")).toBe(start);
+  });
+});
+
+describe("name search", () => {
+  const asset = (name: string, relativePath: string) => ({ ...mockAssets[0]!, name, relativePath, tags: [] });
+  const text = (input: string) => parseQuery(input);
+
+  it("requires every word in the item's name, in any order and ignoring case", () => {
+    expect(matchesAsset(asset("Big Flexi Dragon.stl", "Big Flexi Dragon.stl"), text('"dragon FLEXI"'), "all")).toBe(true);
+    expect(matchesAsset(asset("Flexi Cat.stl", "Flexi Cat.stl"), text('"flexi dragon"'), "all")).toBe(false);
+  });
+
+  it("matches a tag stored with spaces or capitals", () => {
+    expect(matchesAsset({ ...asset("Gear.stl", "Gear.stl"), tags: [" Mixed:Case "] }, parseQuery("mixed:case"), "all")).toBe(true);
+    expect(matchesAsset({ ...asset("Gear.stl", "Gear.stl"), tags: [" Mixed:Case "] }, parseQuery("-mixed:case"), "all")).toBe(false);
+  });
+
+  it("ignores the folders in the item's path", () => {
+    expect(matchesAsset(asset("Dragon.stl", "Flexi/Dragon.stl"), text('"flexi"'), "all")).toBe(false);
+    expect(matchesAsset(asset("Dragon.stl", "Flexi/Dragon.stl"), text('"dragon"'), "all")).toBe(true);
+  });
+});
+
+describe("query name text", () => {
+  it("reads the text of quoted tokens and leaves the tags out", () => {
+    expect(queryNameText('favorite "flexi dragon" -status:printed')).toBe("flexi dragon");
+    expect(queryNameText("favorite -status:printed")).toBe("");
+    expect(queryNameText('"flexi" material:pla "dragon"')).toBe("flexi dragon");
+    // Negative text is searched as literal text, so the box shows exactly what is searched.
+    expect(queryNameText('-"no thanks"')).toBe('-"no thanks"');
+    expect(parseQuery('-"no thanks"').text).toEqual(['-"no thanks"']);
+  });
+
+  it("keeps spaces while typing, so a second word can follow", () => {
+    expect(queryNameText(withNameText("favorite", "flexi "))).toBe("flexi ");
+    expect(tokenizeQuery(withNameText("favorite", "flexi ")).map((token) => token.role)).toEqual(["required", "phrase"]);
+  });
+
+  it("replaces the text and keeps every tag token in order", () => {
+    expect(withNameText('favorite "old" -status:printed', "new words")).toBe('favorite -status:printed "new words"');
+    expect(withNameText('favorite "old"', "")).toBe("favorite");
+    expect(parseQuery(withNameText("favorite", "dragon")).requiredTags).toEqual(["favorite"]);
+  });
+
+  it("drops quote marks, which would end the text early", () => {
+    expect(withNameText("", 'say "hi” “there')).toBe('"say hi there"');
+  });
+});
+
+describe("tag exclusion", () => {
+  it("excludes a tag and drops any requirement of it", () => {
+    expect(addExcludedTag("favorite material:pla", "Favorite")).toBe("material:pla -favorite");
+    expect(addExcludedTag("-favorite", "favorite")).toBe("-favorite");
+    expect(addExcludedTag('"gear"', "favorite")).toBe('"gear" -favorite');
+  });
+
+  it("stops excluding a tag and leaves the rest alone", () => {
+    expect(removeExcludedTag('material:pla -favorite "gear"', "favorite")).toBe('material:pla "gear"');
+    expect(removeExcludedTag("material:pla", "favorite")).toBe("material:pla");
+  });
+
+  it("offers exclusion only for tags that fit in one query token", () => {
+    expect(isQueryTag("status:printed")).toBe(true);
+    expect(isQueryTag("two words")).toBe(false);
+    expect(isQueryTag("-dash")).toBe(false);
+    expect(isQueryTag('"quoted')).toBe(false);
+    expect(isQueryTag("  ")).toBe(false);
   });
 });

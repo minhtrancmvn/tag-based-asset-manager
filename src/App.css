@@ -371,10 +371,6 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .save-current-button { height: var(--control-height); border-color: var(--control); }
 .save-current-button:hover:not(:disabled) { background: var(--row-hover); }
 
-.active-query { display: flex; align-items: center; flex: 0 0 auto; min-height: 36px; padding: 4px var(--gutter); gap: 10px; border-bottom: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: var(--fs-small); }
-.active-query code { min-width: 0; overflow: hidden; color: var(--ink); font-size: var(--fs-small); text-overflow: ellipsis; white-space: nowrap; }
-.active-query button { display: grid; place-items: center; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: var(--radius-chip); background: transparent; color: var(--muted); }
-.active-query button:hover { background: var(--active); color: var(--ink); }
 
 .bulk-action-bar { display: flex; align-items: center; flex: 0 0 auto; min-height: 42px; padding: 0 calc(var(--gutter) - 8px) 0 var(--gutter); gap: 6px; border-bottom: 1px solid var(--line); background: var(--selection); color: var(--selection-ink); font-size: var(--fs-body); }
 .bulk-action-bar > span { margin-right: auto; }
@@ -795,3 +791,9 @@ button.tag-chip:hover { filter: brightness(.96); }
 .usage-consent-dialog .secondary-button[aria-disabled="true"], .usage-consent-dialog .quiet-button[aria-disabled="true"], .usage-consent-dialog .icon-button[aria-disabled="true"] { color: var(--disabled-ink); cursor: default; }
 .usage-consent-dialog .secondary-button[aria-disabled="true"]:hover { background: var(--paper); }
 .usage-consent-dialog .quiet-button[aria-disabled="true"]:hover, .usage-consent-dialog .icon-button[aria-disabled="true"]:hover { background: transparent; }
+
+/* Offer to move saved searches that look for folder paths to name text. */
+.saved-search-migration { display: grid; grid-template-columns: minmax(0, 1fr); margin: 4px 0 8px; padding: 8px 10px; gap: 4px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--panel); color: var(--ink); font-size: var(--fs-small); line-height: 1.45; }
+.saved-search-migration p { margin: 0; }
+/* The buttons' own padding would indent their text; pull the row back so it lines up with the message. */
+.saved-search-migration div { display: flex; flex-wrap: wrap; margin-left: -9px; gap: 4px; }
