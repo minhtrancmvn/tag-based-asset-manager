@@ -42,6 +42,8 @@ pub enum ModelFormat {
     ThreeMf,
     Stl,
     Obj,
+    /// Meshed in the STEP helper process only (`step_helper.rs`); `parse` runs it in-process for that helper.
+    Step,
 }
 
 impl ModelFormat {
@@ -50,6 +52,7 @@ impl ModelFormat {
             "3mf" => Some(Self::ThreeMf),
             "stl" => Some(Self::Stl),
             "obj" => Some(Self::Obj),
+            "step" | "stp" => Some(Self::Step),
             _ => None,
         }
     }
@@ -69,6 +72,8 @@ pub enum ModelError {
     Empty,
     /// A newer preview request replaced this one.
     Cancelled,
+    /// The STEP helper ran past its time limit and was stopped.
+    TimedOut,
 }
 
 impl ModelError {
@@ -97,6 +102,10 @@ impl ModelError {
             }
             Self::Empty => "This model has no shapes to show.".into(),
             Self::Cancelled => "Model preview was replaced by a newer one.".into(),
+            Self::TimedOut => format!(
+                "Model took more than {} seconds to read, the preview limit.",
+                crate::step_helper::TIMEOUT.as_secs()
+            ),
         }
     }
 }
@@ -158,6 +167,17 @@ pub fn parse<R: Read + Seek>(
         ModelFormat::ThreeMf => parse_3mf(reader, limits, cancelled)?,
         ModelFormat::Stl => parse_stl(reader, limits, cancelled)?,
         ModelFormat::Obj => parse_obj(reader, limits, cancelled)?,
+        ModelFormat::Step => {
+            let mut source = Vec::new();
+            reader
+                .take(MAX_FILE_BYTES + 1)
+                .read_to_end(&mut source)
+                .map_err(|_| ModelError::Damaged)?;
+            if source.len() as u64 > MAX_FILE_BYTES {
+                return Err(ModelError::FileTooLarge);
+            }
+            crate::step_mesh::mesh_step(&source, limits)?
+        }
     };
     if mesh.indices.is_empty() {
         return Err(ModelError::Empty);
@@ -186,6 +206,36 @@ pub fn encode(mesh: &Mesh) -> Vec<u8> {
         out.extend_from_slice(&value.to_le_bytes());
     }
     out
+}
+
+/// Whether `bytes` are a complete `encode` output within `limits`: header, lengths and every index. Used on what the
+/// STEP helper process returns before it goes to the webview.
+pub fn check_encoded(bytes: &[u8], limits: &Limits) -> bool {
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+    };
+    let (Some(version), Some(vertices), Some(triangles)) = (word(4), word(8), word(12)) else {
+        return false;
+    };
+    let (vertices, triangles) = (vertices as usize, triangles as usize);
+    if bytes.len() < 20
+        || &bytes[..4] != b"TAMM"
+        || version != MESH_FORMAT_VERSION
+        || vertices > limits.max_vertices
+        || triangles > limits.max_triangles
+        || triangles == 0
+        || bytes.len() != 20 + vertices * 12 + triangles * 12
+    {
+        return false;
+    }
+    let indices = &bytes[20 + vertices * 12..];
+    indices
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|index| (u32::from_le_bytes(*index) as usize) < vertices)
 }
 
 /// Collects the output mesh and enforces the vertex and triangle limits on every addition.

@@ -44,7 +44,7 @@ Inspector supports explicit Save/Cancel for one valid existing metadata entry. N
 
 ## MODEL-PREVIEW — 3MF preview and Space shortcut
 
-**Status:** Implemented on 2026-12-12 on a fresh design, replacing the October 2026 revisions (archived outside the repository). The owner chose: 3MF, STL and OBJ drawn as interactive 3D; the details panel shows a model on selection like an image; Space opens a larger preview window for every file the details panel previews; no risk warning or Disable switch; limits 128 MiB per file and 3,000,000 triangles. Parsing is in Rust (`model_mesh.rs`), drawing in three.js. Native Quick Look/Peek remains out of scope. STEP is a separate follow-up that needs a STEP reader and tessellator; it is not previewed yet. Native WKWebView and WebView2 acceptance (PREVIEW-04 to 08) is pending.
+**Status:** Implemented on 2026-12-12 on a fresh design, replacing the October 2026 revisions (archived outside the repository). The owner chose: 3MF, STL and OBJ drawn as interactive 3D; the details panel shows a model on selection like an image; Space opens a larger preview window for every file the details panel previews; no risk warning or Disable switch; limits 128 MiB per file and 3,000,000 triangles. Parsing is in Rust (`model_mesh.rs`), drawing in three.js. Native Quick Look/Peek remains out of scope. STEP (`.step`, `.stp`) followed on 2026-12-12 with monstertruck 0.4.3 (pure Rust, Apache-2.0), run in a helper process the app stops after 30 seconds; native acceptance is PREVIEW-09 and 10. Native WKWebView and WebView2 acceptance (PREVIEW-04 to 08) is pending.
 
 ### User request
 

@@ -7,7 +7,7 @@ import type { Asset } from "./types";
 export const PREVIEW_EXTENSIONS = {
   image: ["gif", "jpeg", "jpg", "png", "webp"],
   text: ["cfg", "csv", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
-  model: ["3mf", "obj", "stl"],
+  model: ["3mf", "obj", "step", "stl", "stp"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type PreviewKind = keyof typeof PREVIEW_EXTENSIONS;
