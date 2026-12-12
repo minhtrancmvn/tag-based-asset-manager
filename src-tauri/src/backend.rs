@@ -2092,7 +2092,17 @@ pub async fn preview_model(
     let request = LATEST_MODEL_PREVIEW.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
         let superseded = || LATEST_MODEL_PREVIEW.load(Ordering::SeqCst) != request;
-        asset_operations::preview_model_domain(&state, &library_id, &asset_id, &superseded)
+        let step = |source: &[u8], cancelled: &dyn Fn() -> bool| {
+            let helper = crate::step_helper::HelperCommand::this_executable()?;
+            crate::step_helper::mesh_in_helper(
+                &helper,
+                source,
+                crate::step_helper::TIMEOUT,
+                &crate::model_mesh::Limits::default(),
+                cancelled,
+            )
+        };
+        asset_operations::preview_model_domain(&state, &library_id, &asset_id, &superseded, &step)
             .map(tauri::ipc::Response::new)
     })
     .await

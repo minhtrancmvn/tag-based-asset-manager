@@ -169,9 +169,10 @@ const REFRESH_TEXT_NOTES_DRAFT = "Live updates paused until the notes edit is sa
 function AssetIcon({ asset, size = 17 }: { asset: Asset; size?: number }) {
   const props = { size, strokeWidth: 1.7, "aria-hidden": true as const };
   if (asset.kind === "folder") return <Folder {...props} className="icon-folder" />;
-  if (["png", "jpg", "jpeg", "svg", "webp"].includes(asset.extension ?? "")) return <FileImage {...props} className="icon-image" />;
-  if (["3mf", "stl", "step"].includes(asset.extension ?? "")) return <FileBox {...props} className="icon-model" />;
-  if (asset.extension === "zip") return <FileArchive {...props} className="icon-archive" />;
+  const extension = (asset.extension ?? "").toLowerCase();
+  if (["png", "jpg", "jpeg", "svg", "webp"].includes(extension)) return <FileImage {...props} className="icon-image" />;
+  if (["3mf", "stl", "obj", "step", "stp"].includes(extension)) return <FileBox {...props} className="icon-model" />;
+  if (extension === "zip") return <FileArchive {...props} className="icon-archive" />;
   return <FileText {...props} className="icon-document" />;
 }
 

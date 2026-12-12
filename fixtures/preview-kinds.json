@@ -1,5 +1,5 @@
 {
   "image": ["gif", "jpeg", "jpg", "png", "webp"],
   "text": ["cfg", "csv", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
-  "model": ["3mf", "obj", "stl"]
+  "model": ["3mf", "obj", "step", "stl", "stp"]
 }

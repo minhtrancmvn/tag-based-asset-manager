@@ -527,6 +527,43 @@ fn encode_writes_the_header_then_aligned_arrays() {
 }
 
 #[test]
+fn check_encoded_accepts_only_a_complete_mesh_within_the_limits() {
+    let bytes = encode(&Mesh {
+        positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        indices: vec![0, 1, 2],
+        millimetres: true,
+    });
+    let limits = Limits::default();
+    assert!(check_encoded(&bytes, &limits));
+    let with = |at: usize, value: u32| {
+        let mut changed = bytes.clone();
+        changed[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        changed
+    };
+    assert!(!check_encoded(
+        &with(0, u32::from_le_bytes(*b"TAMX")),
+        &limits
+    ));
+    assert!(!check_encoded(&with(4, MESH_FORMAT_VERSION + 1), &limits));
+    // Counts that disagree with the length, and no triangles at all.
+    assert!(!check_encoded(&with(8, 4), &limits));
+    assert!(!check_encoded(&with(12, 2), &limits));
+    assert!(!check_encoded(&bytes[..bytes.len() - 4], &limits));
+    let no_triangles = encode(&Mesh {
+        positions: vec![0.0; 9],
+        indices: Vec::new(),
+        millimetres: true,
+    });
+    assert!(!check_encoded(&no_triangles, &limits));
+    // The last index pointing one past the last vertex.
+    assert!(!check_encoded(&with(bytes.len() - 4, 3), &limits));
+    assert!(!check_encoded(&bytes, &small_limits(1, 2, u64::MAX)));
+    assert!(!check_encoded(&bytes, &small_limits(0, 3, u64::MAX)));
+    assert!(check_encoded(&bytes, &small_limits(1, 3, u64::MAX)));
+    assert!(!check_encoded(&bytes[..12], &limits));
+}
+
+#[test]
 fn messages_name_the_limits_and_never_a_path() {
     assert_eq!(
         ModelError::TooManyTriangles.message(),
@@ -550,7 +587,9 @@ fn formats_follow_the_extension_case_insensitively() {
     );
     assert_eq!(ModelFormat::from_extension("Stl"), Some(ModelFormat::Stl));
     assert_eq!(ModelFormat::from_extension("obj"), Some(ModelFormat::Obj));
-    assert_eq!(ModelFormat::from_extension("step"), None);
+    assert_eq!(ModelFormat::from_extension("STEP"), Some(ModelFormat::Step));
+    assert_eq!(ModelFormat::from_extension("stp"), Some(ModelFormat::Step));
+    assert_eq!(ModelFormat::from_extension("iges"), None);
 }
 
 /// Opt-in check against real files: `TAM_MODEL_SAMPLES=/path/to/models cargo test sample_corpus -- --ignored --nocapture`

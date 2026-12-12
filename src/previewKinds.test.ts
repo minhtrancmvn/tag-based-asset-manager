@@ -18,7 +18,9 @@ describe("preview kinds", () => {
     expect(previewKind(file("part.obj"))).toBe("model");
     expect(previewKind(file("photo.JPG", "JPG"))).toBe("image");
     expect(previewKind(file("notes.md"))).toBe("text");
-    expect(previewKind(file("drawing.step"))).toBeNull();
+    expect(previewKind(file("drawing.step"))).toBe("model");
+    expect(previewKind(file("drawing.STP", "STP"))).toBe("model");
+    expect(previewKind(file("drawing.iges"))).toBeNull();
     expect(previewKind(file("report.pdf"))).toBeNull();
     expect(previewKind(file("README", null))).toBeNull();
   });

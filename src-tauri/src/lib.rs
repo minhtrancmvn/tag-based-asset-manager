@@ -2,10 +2,19 @@ mod app_updates;
 mod backend;
 mod manifest;
 mod model_mesh;
+mod step_helper;
+mod step_mesh;
 mod usage;
 mod watch;
 
 use tauri::Manager;
+
+/// Runs the STEP preview helper instead of the app when the executable was started as one (see `step_helper.rs`).
+/// Returns the exit code then; `None` means start the app.
+pub fn run_helper_if_requested() -> Option<i32> {
+    let first = std::env::args_os().nth(1)?;
+    (first == step_helper::HELPER_FLAG).then(step_helper::helper_main)
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

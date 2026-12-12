@@ -42,6 +42,12 @@ notify = { version = "=9.0.0", default-features = false, features = ["macos_fsev
 # Both versions are already in the lock file through other dependencies.
 zip = { version = "9.1.3", default-features = false, features = ["deflate-flate2"] }
 quick-xml = "0.42.0"
+# STEP preview: pure-Rust B-rep reader and tessellator (Apache-2.0). Runs only in the helper process the app starts
+# for each STEP preview (`step_helper.rs`), because some files make it loop and it can't be stopped from outside.
+monstertruck-io = { version = "=0.4.3", default-features = false, features = ["step"] }
+monstertruck-meshing = "=0.4.3"
+monstertruck-assembly = "=0.4.3"
+monstertruck-core = "=0.4.3"
 
 [features]
 refresh-debug-counter = []
@@ -49,6 +55,8 @@ refresh-debug-counter = []
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
 tempfile = "3"
+# Builds small STEP files for the STEP preview tests.
+monstertruck-modeling = "=0.4.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
