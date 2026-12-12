@@ -69,6 +69,8 @@ pub fn run() {
             backend::bulk_edit_tags,
             backend::upsert_saved_search,
             backend::delete_saved_search,
+            backend::set_category_pinned,
+            backend::rename_pinned_category,
             backend::asset_action,
             backend::validate_metadata,
             backend::reconnect_targets,

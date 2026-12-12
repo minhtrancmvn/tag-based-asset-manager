@@ -27,6 +27,9 @@ export interface LibraryClient {
   bulkEditTags: (libraryId: string, targets: BulkTagTarget[], addTags: string[], removeTags: string[]) => Promise<BulkTagResult>;
   saveSearch: (libraryId: string, name: string, filters: SearchFilters, searchId: string | null) => Promise<LibraryState>;
   deleteSearch: (libraryId: string, searchId: string) => Promise<LibraryState>;
+  setCategoryPinned: (libraryId: string, category: string, pinned: boolean) => Promise<LibraryState>;
+  /** Moves the pin of a renamed category to its new name in one settings write; no pin means no change. */
+  renamePinnedCategory: (libraryId: string, from: string, to: string) => Promise<LibraryState>;
   performAction: (libraryId: string, assetId: string, action: AssetAction) => Promise<void>;
   validateMetadata: (libraryId: string) => Promise<ValidationReport>;
   exportMetadata: (libraryId: string) => Promise<ExportResult | null>;
@@ -62,6 +65,8 @@ export const nativeClient: LibraryClient = {
   bulkEditTags: (libraryId, targets, addTags, removeTags) => invoke<BulkTagResult>("bulk_edit_tags", { libraryId, targets, addTags, removeTags }),
   saveSearch: (libraryId, name, filters, searchId) => invoke<LibraryState>("upsert_saved_search", { libraryId, name, filters, searchId }),
   deleteSearch: (libraryId, searchId) => invoke<LibraryState>("delete_saved_search", { libraryId, searchId }),
+  setCategoryPinned: (libraryId, category, pinned) => invoke<LibraryState>("set_category_pinned", { libraryId, category, pinned }),
+  renamePinnedCategory: (libraryId, from, to) => invoke<LibraryState>("rename_pinned_category", { libraryId, from, to }),
   performAction: (libraryId, assetId, action) => invoke<void>("asset_action", { libraryId, assetId, action }),
   validateMetadata: (libraryId) => invoke<ValidationReport>("validate_metadata", { libraryId }),
   exportMetadata: (libraryId) => invoke<ExportResult | null>("export_metadata", { libraryId }),

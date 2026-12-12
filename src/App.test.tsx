@@ -51,6 +51,7 @@ const actions = {
   bulkEditTags: vi.fn<(_: Asset[], __: string[], ___: string[]) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
   saveSearch: vi.fn<(_: string, __: import("./types").SearchFilters, ___?: string) => Promise<boolean>>(),
   deleteSearch: vi.fn<(_: string) => Promise<boolean>>(),
+  setCategoryPinned: vi.fn<(_: string, __: boolean) => Promise<boolean>>(),
   chooseLibrary: vi.fn<() => Promise<void>>(),
   activateLibrary: vi.fn<(_: string) => Promise<void>>(),
   removeLibrary: vi.fn<(_: string) => Promise<void>>(),
@@ -87,6 +88,7 @@ function setLibraryResult(overrides: Partial<{
   bulkEditing: boolean;
   savingSearch: boolean;
   savedSearches: import("./types").SavedSearch[];
+  pinnedCategories: string[];
   actionBusy: boolean;
   recoveryBusy: boolean;
   validation: import("./types").ValidationReport | null;
@@ -126,6 +128,8 @@ function setLibraryResult(overrides: Partial<{
     bulkEditTags: actions.bulkEditTags,
     bulkEditing: false,
     savedSearches: [],
+    pinnedCategories: [],
+    setCategoryPinned: actions.setCategoryPinned,
     savingSearch: false,
     saveSearch: actions.saveSearch,
     deleteSearch: actions.deleteSearch,
@@ -668,7 +672,7 @@ describe("scanned library UI", () => {
       fireEvent.click(header("material"));
       expect(screen.queryByRole("menu")).toBeNull();
       fireEvent.contextMenu(header("material"));
-      expect(within(screen.getByRole("menu", { name: "Actions for prefix group material:" })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename prefix group material:"]);
+      expect(within(screen.getByRole("menu", { name: "Actions for prefix group material:" })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename prefix group material:", "Pin category material"]);
     });
 
     it("expands every group again when the library changes", () => {
@@ -1242,7 +1246,7 @@ describe("scanned library UI", () => {
 
     it("explains the toggle in the sidebar hint", () => {
       render(<App />);
-      expect(within(sidebar()).getByText("Check to filter, right-click to exclude or rename.")).toBeTruthy();
+      expect(within(sidebar()).getByText("Check to filter, right-click to exclude, rename or pin.")).toBeTruthy();
     });
 
     it("shows each tag's state as a checkbox mark hidden from screen readers", () => {
@@ -2095,7 +2099,7 @@ describe("tag rename menus", () => {
     const menu = screen.getByRole("menu", { name: "Actions for tag oole:identity" });
     expect(menu.parentElement).toBe(document.body);
     expect(within(menu).getByText("Tag oole:identity")).toBeTruthy();
-    expect(menuItems(menu)).toEqual(["Exclude tag oole:identity", "Rename tag oole:identity", "Rename prefix group oole:"]);
+    expect(menuItems(menu)).toEqual(["Exclude tag oole:identity", "Rename tag oole:identity", "Rename prefix group oole:", "Pin category oole"]);
     expect(menu.className).toContain("asset-context-menu");
   });
 
@@ -2113,7 +2117,7 @@ describe("tag rename menus", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.contextMenu(tagButton("printed1"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status:printed" }))).toEqual(["Exclude tag status:printed", "Rename tag status:printed", "Rename prefix group status:"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status:printed" }))).toEqual(["Exclude tag status:printed", "Rename tag status:printed", "Rename prefix group status:", "Pin category status"]);
   });
 
   it("offers the prefix action from the group action and never an exact action there", () => {
@@ -2121,7 +2125,67 @@ describe("tag rename menus", () => {
     fireEvent.contextMenu(groupButton("status"));
     const menu = screen.getByRole("menu", { name: "Actions for prefix group status:" });
     expect(within(menu).getByText("Prefix group status:")).toBeTruthy();
-    expect(menuItems(menu)).toEqual(["Rename prefix group status:"]);
+    expect(menuItems(menu)).toEqual(["Rename prefix group status:", "Pin category status"]);
+  });
+
+  function groupOrder(): (string | null | undefined)[] {
+    return [...sidebar().querySelectorAll<HTMLButtonElement>(".group-toggle")].map((button) => button.querySelector("span")?.textContent);
+  }
+
+  it("pins a category from the group menu, closes the menu and says where it went", async () => {
+    actions.setCategoryPinned.mockResolvedValue(true);
+    render(<App />);
+    fireEvent.contextMenu(groupButton("status"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pin category status" }));
+    expect(actions.setCategoryPinned).toHaveBeenCalledWith("status", true);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(await screen.findByText("Pinned category status. It is now at the top of the tag list.")).toBeTruthy();
+  });
+
+  it("pins from a tag's own menu too, and says nothing when the save failed", async () => {
+    actions.setCategoryPinned.mockResolvedValue(false);
+    render(<App />);
+    fireEvent.contextMenu(tagButton("identity1"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pin category oole" }));
+    expect(actions.setCategoryPinned).toHaveBeenCalledWith("oole", true);
+    // Let the rejected save settle and React flush, then check that nothing was announced.
+    await act(async () => { await actions.setCategoryPinned.mock.results[0]?.value; });
+    expect(screen.queryByText(/Pinned category/)).toBeNull();
+  });
+
+  it("lists pinned categories first, marks them by text, and offers Unpin", () => {
+    actions.setCategoryPinned.mockResolvedValue(true);
+    setLibraryResult({ assets: [taggedAsset], pinnedCategories: ["status"] });
+    render(<App />);
+    expect(groupOrder()).toEqual(["status", "oole"]);
+    expect(groupButton("status").getAttribute("aria-label")).toBe("status group, 1 item, pinned");
+    expect(groupButton("oole").getAttribute("aria-label")).toBe("oole group, 1 item");
+    expect(groupButton("status").querySelector(".group-pin")).not.toBeNull();
+    expect(groupButton("oole").querySelector(".group-pin")).toBeNull();
+    fireEvent.contextMenu(groupButton("status"));
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for prefix group status:" }))).toEqual(["Rename prefix group status:", "Unpin category status"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unpin category status" }));
+    expect(actions.setCategoryPinned).toHaveBeenCalledWith("status", false);
+  });
+
+  it("keeps alphabetical order inside the pinned and the unpinned part", () => {
+    const wide: Asset = { ...taggedAsset, tags: ["alpha:a", "beta:b", "gamma:c", "delta:d"] };
+    setLibraryResult({ assets: [wide], pinnedCategories: ["gamma", "beta"] });
+    render(<App />);
+    expect(groupOrder()).toEqual(["beta", "gamma", "alpha", "delta"]);
+  });
+
+  it("shows no group for a pinned category that nothing in this folder carries", () => {
+    setLibraryResult({ assets: [taggedAsset], pinnedCategories: ["ghost"] });
+    render(<App />);
+    expect(groupOrder()).toEqual(["oole", "status"]);
+    expect(screen.queryByText("ghost")).toBeNull();
+  });
+
+  it("does not offer a pin for a plain tag", () => {
+    render(<App />);
+    fireEvent.contextMenu(tagButton("favorite1"));
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag favorite" })).some((item) => /pin/i.test(item))).toBe(false);
   });
 
   it("collapses the group on a click on its header instead of opening the menu", () => {
@@ -2136,7 +2200,7 @@ describe("tag rename menus", () => {
     render(<App />);
     fireEvent.contextMenu(tagButton("Case1"));
     const menu = screen.getByRole("menu", { name: "Actions for tag mixed:case" });
-    expect(menuItems(menu)).toEqual(["Exclude tag mixed:case", "Rename tag mixed:case", "Rename prefix group mixed:"]);
+    expect(menuItems(menu)).toEqual(["Exclude tag mixed:case", "Rename tag mixed:case", "Rename prefix group mixed:", "Pin category mixed"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename tag mixed:case" }));
     expect(renameRequest()).toEqual({ mode: "exact", source: "mixed:case" });
   });
@@ -2167,7 +2231,7 @@ describe("tag rename menus", () => {
     render(<App />);
     const button = groupButton("status");
     expect(fireEvent.keyDown(button, { key: "F10", shiftKey: true })).toBe(false);
-    expect(menuItems(screen.getByRole("menu"))).toEqual(["Rename prefix group status:"]);
+    expect(menuItems(screen.getByRole("menu"))).toEqual(["Rename prefix group status:", "Pin category status"]);
   });
 
   it("ignores the duplicate keyboard-origin contextmenu event", () => {
@@ -2199,15 +2263,17 @@ describe("tag rename menus", () => {
     fireEvent.contextMenu(tagButton("identity1"));
     const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
     expect(document.activeElement).toBe(items[0]);
-    expect(items).toHaveLength(3);
+    expect(items).toHaveLength(4);
     fireEvent.keyDown(items[0], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[1]);
     fireEvent.keyDown(items[1], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[2]);
     fireEvent.keyDown(items[2], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[3]);
+    fireEvent.keyDown(items[3], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0], { key: "ArrowUp" });
-    expect(document.activeElement).toBe(items[2]);
+    expect(document.activeElement).toBe(items[3]);
   });
 
   it.each([

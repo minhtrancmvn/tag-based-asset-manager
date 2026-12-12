@@ -96,6 +96,14 @@ describe("native DTO bridge", () => {
       ["delete_saved_search", { libraryId: "root1", searchId: "search1" }],
     ]);
   });
+  it("pins and moves categories by library ID and plain names only", async () => {
+    await nativeClient.setCategoryPinned("root1", "category", true);
+    await nativeClient.renamePinnedCategory("root1", "category", "kind");
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["set_category_pinned", { libraryId: "root1", category: "category", pinned: true }],
+      ["rename_pinned_category", { libraryId: "root1", from: "category", to: "kind" }],
+    ]);
+  });
   it("uses ID-only native file actions and picker-only export destination", async () => {
     await nativeClient.performAction("root1", "path:猫 file.stl", "copyFullPath");
     await nativeClient.validateMetadata("root1");
