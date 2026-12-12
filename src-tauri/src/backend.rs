@@ -2076,6 +2076,29 @@ pub async fn preview_asset(
     .map_err(|error| AppError::from(format!("Asset preview task failed: {error}")))?
 }
 
+/// Latest model preview request; a running parse stops once a newer request takes this number.
+static LATEST_MODEL_PREVIEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Reads one 3MF, STL or OBJ asset and returns its triangle mesh in the `model_mesh::encode` layout, as raw bytes
+/// (an `ArrayBuffer` in the webview). Only the newest request runs to the end.
+#[tauri::command]
+pub async fn preview_model(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<tauri::ipc::Response> {
+    use std::sync::atomic::Ordering;
+    let state = state.inner().clone();
+    let request = LATEST_MODEL_PREVIEW.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        let superseded = || LATEST_MODEL_PREVIEW.load(Ordering::SeqCst) != request;
+        asset_operations::preview_model_domain(&state, &library_id, &asset_id, &superseded)
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Model preview task failed: {error}")))?
+}
+
 #[path = "asset_operations.rs"]
 mod asset_operations;
 

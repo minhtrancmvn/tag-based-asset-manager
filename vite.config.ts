@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
+  // three.js (the 3D model viewer) is its own ~560 kB chunk, loaded only when a model is first shown.
+  build: { chunkSizeWarningLimit: 600 },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

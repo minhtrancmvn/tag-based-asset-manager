@@ -1,16 +1,78 @@
 import { useEffect, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
+import type { ModelMesh } from "../modelMesh";
+import { previewKind } from "../previewKinds";
+import { toAppError } from "../native";
+import { ModelViewer } from "./ModelViewer";
 
-interface AssetPreviewProps {
+export type ShownPreview = "image" | "text" | "model";
+
+interface PreviewBodyProps {
   asset: Asset;
   libraryId: string;
   disabled: boolean;
   load: (asset: Asset) => Promise<PreviewResult | null>;
-  /** Called when an image has loaded or text has rendered; never on error or for unsupported previews. */
-  onShown?: (kind: "image" | "text") => void;
+  /** Reads a 3MF, STL or OBJ mesh. Without it, model files fall back to `load` like any other file. */
+  loadModel?: (asset: Asset) => Promise<ModelMesh | null>;
+  /** Called when an image has loaded, text has rendered or a model was drawn; never on error or for unsupported previews. */
+  onShown?: (kind: ShownPreview) => void;
+  /** The larger layout of the preview window. */
+  large?: boolean;
 }
 
-export function AssetPreview({ asset, libraryId, disabled, load, onShown }: AssetPreviewProps) {
+interface AssetPreviewProps extends PreviewBodyProps {
+  /** Opens the preview window; the button is offered only when given. */
+  onOpen?: () => void;
+}
+
+/** Details panel preview section. */
+export function AssetPreview({ onOpen, ...body }: AssetPreviewProps) {
+  return (
+    <section className="asset-preview" aria-label="Asset preview">
+      <div className="detail-heading preview-heading"><span>Preview</span>{onOpen && <button type="button" className="preview-open" onClick={onOpen} title="Open a larger preview (Space)" aria-label="Open larger preview"><Maximize2 size={13} /></button>}</div>
+      <PreviewBody {...body} />
+    </section>
+  );
+}
+
+/** The preview itself, shared by the details panel and the preview window. */
+export function PreviewBody(props: PreviewBodyProps) {
+  if (props.loadModel && previewKind(props.asset) === "model") return <ModelPreviewBody {...props} loadModel={props.loadModel} />;
+  return <FilePreviewBody {...props} />;
+}
+
+/**
+ * Model preview. A model shown before an operation started stays on screen while it runs (re-reading it would rebuild
+ * the 3D view); a new file waits until the operation ends.
+ */
+function ModelPreviewBody({ asset, libraryId, disabled, loadModel, onShown, large }: PreviewBodyProps & { loadModel: NonNullable<PreviewBodyProps["loadModel"]> }) {
+  const key = `${libraryId}\u0000${asset.id}\u0000${asset.modifiedAt ?? ""}\u0000${asset.sizeBytes ?? ""}`;
+  const [result, setResult] = useState<{ key: string; mesh: ModelMesh | null; error: string | null } | null>(null);
+  const current = result?.key === key ? result : null;
+  const settled = current !== null;
+  const onShownRef = useRef(onShown);
+  onShownRef.current = onShown;
+
+  useEffect(() => {
+    if (disabled || settled) return;
+    let cancelled = false;
+    void loadModel(asset).then((mesh) => {
+      if (!cancelled && mesh) setResult({ key, mesh, error: null });
+    }).catch((error: unknown) => {
+      if (!cancelled) setResult({ key, mesh: null, error: toAppError(error).message });
+    });
+    return () => { cancelled = true; };
+    // `asset` is captured for this key only: a new id, size or modification time is a new key.
+  }, [key, disabled, settled, loadModel]);
+
+  if (current?.mesh) return <ModelViewer mesh={current.mesh} label={asset.name} large={large} onShown={() => onShownRef.current?.("model")} />;
+  if (current?.error) return <p role="alert">{current.error}</p>;
+  if (disabled) return <p>Preview unavailable while another operation is running.</p>;
+  return <p role="status">Loading model…</p>;
+}
+
+function FilePreviewBody({ asset, libraryId, disabled, load, onShown }: PreviewBodyProps) {
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,17 +102,12 @@ export function AssetPreview({ asset, libraryId, disabled, load, onShown }: Asse
     return () => { cancelled = true; };
   }, [asset.id, asset.relativePath, asset.modifiedAt, asset.sizeBytes, asset.status, asset.kind, libraryId, disabled, load]);
 
-  return (
-    <section className="asset-preview" aria-label="Asset preview">
-      <div className="detail-heading">Preview</div>
-      {asset.status === "missing" ? <p>Missing file cannot be previewed.</p>
-        : asset.kind === "folder" ? <p>Double-click this folder to browse its contents.</p>
-          : disabled ? <p>Preview unavailable while another operation is running.</p>
-            : loading ? <p role="status">Loading preview…</p>
-              : error ? <p role="alert">{error}</p>
-                : preview?.kind === "image" && preview.content ? <img src={preview.content} alt={`Preview of ${asset.name}`} onLoad={() => onShownRef.current?.("image")} onError={() => setError("Image could not be decoded.")} />
-                  : preview?.kind === "text" && preview.content !== null ? <><pre>{preview.content || "Empty file."}</pre>{preview.truncated && <p>Showing first 64 KiB.</p>}</>
-                    : <p>{preview?.message ?? "No preview available for this file."}</p>}
-    </section>
-  );
+  return asset.status === "missing" ? <p>Missing file cannot be previewed.</p>
+    : asset.kind === "folder" ? <p>Double-click this folder to browse its contents.</p>
+      : disabled ? <p>Preview unavailable while another operation is running.</p>
+        : loading ? <p role="status">Loading preview…</p>
+          : error ? <p role="alert">{error}</p>
+            : preview?.kind === "image" && preview.content ? <img src={preview.content} alt={`Preview of ${asset.name}`} onLoad={() => onShownRef.current?.("image")} onError={() => setError("Image could not be decoded.")} />
+              : preview?.kind === "text" && preview.content !== null ? <><pre>{preview.content || "Empty file."}</pre>{preview.truncated && <p>Showing first 64 KiB.</p>}</>
+                : <p>{preview?.message ?? "No preview available for this file."}</p>;
 }

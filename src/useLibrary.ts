@@ -5,6 +5,8 @@ import type { LibraryClient } from "./native";
 import { nativeClient, toAppError } from "./native";
 import { FOLDER_UNAVAILABLE_NATIVE } from "./refreshMessages";
 import { isStaleMessage } from "./staleMessages";
+import { decodeModelMesh } from "./modelMesh";
+import type { ModelMesh } from "./modelMesh";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
 import type { UsageEvent } from "./usage";
@@ -218,6 +220,9 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const stateRef = useRef(emptyState);
   const scanGeneration = useRef(0);
   const operation = useRef(false);
+  /** Last decoded model mesh, and the model request in flight; one each, keyed by library, row, mtime and size. */
+  const modelCache = useRef<{ key: string; mesh: ModelMesh } | null>(null);
+  const modelRequest = useRef<{ key: string; promise: Promise<ModelMesh | null> } | null>(null);
   const activeRename = useRef<ActiveRename | null>(null);
   const pendingRename = useRef<PendingRename | null>(null);
   /** Guards only `setUsageConsent`; deliberately independent of `operation`, `scanBusy` and `loading`. */
@@ -959,6 +964,35 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     const result = await client.previewAsset(libraryId, asset.id);
     return mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId ? result : null;
   }, [client]);
+  /**
+   * Reads one model's mesh. The details panel and the preview window share one request and the last mesh, so showing
+   * a model in both parses it once; a new request in native replaces any older one. Not serialized with mutations: it
+   * only reads, like `previewAsset`. Native errors arrive as their messages; undecodable bytes get a plain message.
+   */
+  const previewModel = useCallback(async (asset: Asset): Promise<ModelMesh | null> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current || operation.current) return null;
+    const key = [libraryId, asset.id, asset.modifiedAt ?? "", String(asset.sizeBytes ?? "")].join("\u0000");
+    if (modelCache.current?.key === key) return modelCache.current.mesh;
+    if (modelRequest.current?.key === key) return modelRequest.current.promise;
+    const generation = scanGeneration.current;
+    const promise = (async () => {
+      const bytes = await client.previewModel(libraryId, asset.id);
+      let mesh: ModelMesh;
+      try {
+        mesh = decodeModelMesh(bytes);
+      } catch {
+        throw { message: "This model could not be shown.", path: null, details: null } satisfies AppError;
+      }
+      if (!mounted.current || generation !== scanGeneration.current || stateRef.current.activeLibraryId !== libraryId) return null;
+      modelCache.current = { key, mesh };
+      return mesh;
+    })();
+    const request = { key, promise };
+    modelRequest.current = request;
+    void promise.catch(() => {}).finally(() => { if (modelRequest.current === request) modelRequest.current = null; });
+    return promise;
+  }, [client]);
   useEffect(() => () => {
     // Unmount has no error surface. Cancellation is best effort; the stale-result guards drop whatever still arrives.
     const running = activeRename.current;
@@ -1115,7 +1149,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     bulkEditTags, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, previewAsset,
+    deleteAssets, deleting, previewAsset, previewModel,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     dismissError, isDesktop: client.isDesktop,
     setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,

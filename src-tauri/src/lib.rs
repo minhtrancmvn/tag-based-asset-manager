@@ -1,6 +1,7 @@
 mod app_updates;
 mod backend;
 mod manifest;
+mod model_mesh;
 mod usage;
 mod watch;
 
@@ -53,6 +54,7 @@ pub fn run() {
             watch::unwatch_library,
             backend::delete_assets,
             backend::preview_asset,
+            backend::preview_model,
             backend::edit_tags,
             backend::edit_notes,
             backend::bulk_edit_tags,

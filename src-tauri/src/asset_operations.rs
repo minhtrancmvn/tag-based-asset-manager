@@ -401,6 +401,85 @@ pub(super) fn preview_asset_domain(
     })
 }
 
+/// Shown when a model file no longer matches the scan. Background refresh updates the row, and the preview reloads.
+const MODEL_CHANGED: &str = "This file changed after the library was last read. The list updates on its own; the preview reloads then.";
+
+/// Reads one scanned 3MF, STL or OBJ asset and returns its mesh (`model_mesh::encode`). The row is resolved under
+/// the backend lock; the lock is released before any file is touched, so a large model never stalls other work.
+/// The file must still be the regular file the scan saw (same size and modification time), opened once.
+pub(super) fn preview_model_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> CommandResult<Vec<u8>> {
+    use crate::model_mesh::{self, ModelError, ModelFormat};
+    let (root, path, format, expected_size, expected_modified) = {
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        let root = approved_edit_root(&inner, library_id)?;
+        let snapshot = inner
+            .scan_snapshots
+            .get(library_id)
+            .filter(|snapshot| snapshot.root == root)
+            .ok_or_else(|| AppError::from("Scan library before previewing assets"))?;
+        let asset = snapshot.assets.get(asset_id).ok_or_else(|| {
+            AppError::from("Asset was absent during scan; rescan before previewing")
+        })?;
+        if asset.metadata_state == "blocked" {
+            return Err(AppError::from(
+                "Asset metadata is blocked; rescan before previewing",
+            ));
+        }
+        if asset.kind != "file" || asset.status == "missing" {
+            return Err(AppError::from(
+                "Folders and missing assets cannot be previewed",
+            ));
+        }
+        let relative = Path::new(&asset.relative_path);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(AppError::from("Invalid asset ID path"));
+        }
+        let format = relative
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .and_then(ModelFormat::from_extension)
+            .ok_or_else(|| AppError::from("Preview unavailable for this file type"))?;
+        (
+            root.clone(),
+            root.join(relative),
+            format,
+            asset.size_bytes,
+            asset.modified_at.clone(),
+        )
+    };
+    let unsafe_target = |_| {
+        AppError::from("This file can't be previewed: it was moved or replaced, or it is a link.")
+    };
+    validate_fresh_target(&root, &path).map_err(unsafe_target)?;
+    let metadata = fs::symlink_metadata(&path).map_err(|_| AppError::from(MODEL_CHANGED))?;
+    if !metadata.is_file() {
+        return Err(AppError::from(MODEL_CHANGED));
+    }
+    let modified = metadata.modified().ok().and_then(super::system_time_string);
+    if expected_size != Some(metadata.len()) || expected_modified != modified {
+        return Err(AppError::from(MODEL_CHANGED));
+    }
+    if metadata.len() > model_mesh::MAX_FILE_BYTES {
+        return Err(AppError::from(ModelError::FileTooLarge.message()));
+    }
+    let file = open_checked_file(&root, &path, metadata.len()).map_err(unsafe_target)?;
+    let mesh = model_mesh::parse(format, file, &model_mesh::Limits::default(), cancelled)
+        .map_err(|error| AppError::from(error.message()))?;
+    Ok(model_mesh::encode(&mesh))
+}
+
 fn open_checked_file(root: &Path, path: &Path, expected_size: u64) -> CommandResult<fs::File> {
     validate_fresh_target(root, path)?;
     let file = fs::File::open(path).map_err(|error| {
@@ -444,7 +523,6 @@ fn is_text_candidate(path: &Path) -> bool {
                 | "toml"
                 | "ini"
                 | "cfg"
-                | "obj"
                 | "mtl"
                 | "gcode"
         )
@@ -988,6 +1066,168 @@ mod tests {
             "text"
         );
         assert_eq!(fs::read(root.join("Folder/readme.md")).unwrap(), bytes);
+    }
+
+    /// The webview picks a preview by extension from fixtures/preview-kinds.json; each list must be exactly what
+    /// the matching native reader accepts, and no reader may accept another kind's extensions.
+    #[test]
+    fn preview_kinds_fixture_matches_the_native_readers() {
+        use crate::model_mesh::ModelFormat;
+        let kinds: std::collections::BTreeMap<String, Vec<String>> =
+            serde_json::from_str(include_str!("../../fixtures/preview-kinds.json")).unwrap();
+        let accepts = |kind: &str, extension: &str| {
+            let path = PathBuf::from(format!("file.{extension}"));
+            match kind {
+                "image" => image_mime(&path).is_some(),
+                "text" => is_text_candidate(&path),
+                "model" => ModelFormat::from_extension(extension).is_some(),
+                other => panic!("unknown preview kind {other}"),
+            }
+        };
+        assert_eq!(
+            kinds.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["image", "model", "text"]
+        );
+        let mut every: Vec<&str> = kinds.values().flatten().map(String::as_str).collect();
+        every.extend(["svg", "pdf", "step", "stp", "zip", "html", "doc", "xls"]);
+        for kind in kinds.keys() {
+            for extension in &every {
+                let listed = kinds[kind].iter().any(|listed| listed == extension);
+                assert_eq!(
+                    accepts(kind, extension),
+                    listed,
+                    "{kind} reader and fixture disagree on .{extension}"
+                );
+                assert_eq!(
+                    accepts(kind, &extension.to_ascii_uppercase()),
+                    listed,
+                    "{kind} is case-sensitive for .{extension}"
+                );
+            }
+        }
+    }
+
+    fn binary_stl(triangles: usize) -> Vec<u8> {
+        let mut bytes = vec![0u8; 80];
+        bytes.extend_from_slice(&(triangles as u32).to_le_bytes());
+        for index in 0..triangles {
+            let x = index as f32;
+            bytes.extend_from_slice(&[0u8; 12]);
+            for corner in [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]] {
+                for value in corner {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            bytes.extend_from_slice(&[0u8; 2]);
+        }
+        bytes
+    }
+
+    fn never() -> bool {
+        false
+    }
+
+    #[test]
+    fn model_preview_returns_the_encoded_mesh_of_a_scanned_model() {
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("part.stl"), binary_stl(2)).unwrap();
+        fs::write(
+            root.join("cube.OBJ"),
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+        )
+        .unwrap();
+        let _ = targets_for(&state, &root, &["part.stl", "cube.OBJ"]);
+        let bytes = preview_model_domain(&state, "library", "path:part.stl", &never).unwrap();
+        assert_eq!(&bytes[..4], b"TAMM");
+        assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 2);
+        let obj = preview_model_domain(&state, "library", "path:cube.OBJ", &never).unwrap();
+        assert_eq!(u32::from_le_bytes(obj[12..16].try_into().unwrap()), 1);
+        assert_eq!(fs::read(root.join("part.stl")).unwrap(), binary_stl(2));
+    }
+
+    #[test]
+    fn model_preview_refuses_other_types_folders_and_files_changed_since_scan() {
+        let (_dir, root, state) = tag_test_library();
+        fs::create_dir(root.join("Folder")).unwrap();
+        fs::write(root.join("notes.txt"), "text").unwrap();
+        fs::write(root.join("part.stl"), binary_stl(1)).unwrap();
+        fs::write(root.join("broken.stl"), b"garbage").unwrap();
+        let _ = targets_for(
+            &state,
+            &root,
+            &["Folder", "notes.txt", "part.stl", "broken.stl"],
+        );
+        let message = |id: &str| {
+            preview_model_domain(&state, "library", id, &never)
+                .unwrap_err()
+                .message
+        };
+        assert_eq!(
+            message("path:Folder"),
+            "Folders and missing assets cannot be previewed"
+        );
+        assert_eq!(
+            message("path:notes.txt"),
+            "Preview unavailable for this file type"
+        );
+        assert_eq!(
+            message("path:absent.stl"),
+            "Asset was absent during scan; rescan before previewing"
+        );
+        assert_eq!(
+            message("path:broken.stl"),
+            crate::model_mesh::ModelError::Damaged.message()
+        );
+        fs::write(root.join("part.stl"), binary_stl(3)).unwrap();
+        assert_eq!(message("path:part.stl"), MODEL_CHANGED);
+    }
+
+    #[test]
+    fn model_preview_releases_the_backend_lock_while_parsing() {
+        let (_dir, root, state) = tag_test_library();
+        // Enough triangles that the parser polls for cancellation at least once.
+        fs::write(root.join("big.stl"), binary_stl(70_000)).unwrap();
+        let _ = targets_for(&state, &root, &["big.stl"]);
+        let polled = std::cell::Cell::new(0);
+        let lock_free = || {
+            polled.set(polled.get() + 1);
+            assert!(
+                state.inner.try_lock().is_ok(),
+                "backend lock held during model parse"
+            );
+            false
+        };
+        preview_model_domain(&state, "library", "path:big.stl", &lock_free).unwrap();
+        assert!(polled.get() > 0);
+        let superseded = || true;
+        assert_eq!(
+            preview_model_domain(&state, "library", "path:big.stl", &superseded)
+                .unwrap_err()
+                .message,
+            crate::model_mesh::ModelError::Cancelled.message()
+        );
+    }
+
+    #[test]
+    fn model_preview_symlink_replacement_never_reads_target() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let (_dir, root, state) = tag_test_library();
+            fs::write(root.join("part.stl"), binary_stl(1)).unwrap();
+            let outside = tempdir().unwrap();
+            fs::write(outside.path().join("other.stl"), binary_stl(1)).unwrap();
+            let _ = targets_for(&state, &root, &["part.stl"]);
+            fs::remove_file(root.join("part.stl")).unwrap();
+            symlink(outside.path().join("other.stl"), root.join("part.stl")).unwrap();
+            let error =
+                preview_model_domain(&state, "library", "path:part.stl", &never).unwrap_err();
+            assert!(
+                error.message.contains("can't be previewed"),
+                "{}",
+                error.message
+            );
+        }
     }
 
     #[test]

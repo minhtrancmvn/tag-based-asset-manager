@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { FOCUS_THROTTLE_MS, MIN_GAP_MS } from "./backgroundRefresh";
 import { useLibrary } from "./useLibrary";
+import { encodeModelMesh } from "./modelMesh";
 import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
 import type { AppTheme, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
@@ -39,6 +40,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     removeMissingEntry: vi.fn().mockResolvedValue({ ...scanResult, scanId: "removal", assets: [] }),
     deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: null }),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
+    previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewTagRename: vi.fn().mockResolvedValue({ status: "cancelled" } satisfies RenamePreviewOutcome),
     applyTagRename: vi.fn().mockResolvedValue({
       previewId: "preview-1", libraryId: "root1", mapping: { mode: "exact", source: "old", destination: "new" },
@@ -2499,5 +2501,70 @@ describe("background refresh watch arming", () => {
     await act(async () => { await result.current.activateLibrary("root2"); });
     await waitFor(() => expect(watchLibrary).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.liveStatus).toBe("live"));
+  });
+});
+
+describe("model preview", () => {
+  const triangleBytes = () => encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2]);
+
+  it("shares one request and keeps the last mesh, so the panel and the window parse a model once", async () => {
+    const reply = deferred<ArrayBuffer>();
+    const api = client({ previewModel: vi.fn().mockReturnValue(reply.promise) });
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    const first = result.current.previewModel(row);
+    const second = result.current.previewModel(row);
+    expect(api.previewModel).toHaveBeenCalledExactlyOnceWith("root1", row.id);
+    await act(async () => reply.resolve(triangleBytes()));
+    const [a, b] = await Promise.all([first, second]);
+    expect(a?.triangleCount).toBe(1);
+    expect(b).toBe(a);
+    expect(await result.current.previewModel({ ...row })).toBe(a);
+    expect(api.previewModel).toHaveBeenCalledOnce();
+    vi.mocked(api.previewModel).mockResolvedValue(triangleBytes());
+    await result.current.previewModel({ ...row, modifiedAt: "2026-12-02T00:00:00.000Z" });
+    expect(api.previewModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again after a failed request and passes the native message on", async () => {
+    const api = client({ previewModel: vi.fn().mockRejectedValueOnce({ message: "Model is larger than the 128 MiB preview limit.", path: null, details: null }) });
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    await expect(result.current.previewModel(row)).rejects.toMatchObject({ message: "Model is larger than the 128 MiB preview limit." });
+    vi.mocked(api.previewModel).mockResolvedValue(triangleBytes());
+    expect((await result.current.previewModel(row))?.triangleCount).toBe(1);
+    expect(api.previewModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives undecodable bytes a plain message", async () => {
+    const api = client({ previewModel: vi.fn().mockResolvedValue(new ArrayBuffer(4)) });
+    const { result } = await loadedHook(api);
+    await expect(result.current.previewModel(result.current.assets[0]!)).rejects.toEqual({ message: "This model could not be shown.", path: null, details: null });
+  });
+
+  it("reads nothing during a scan or for a missing file", async () => {
+    const scan = deferred<ScanResult | null>();
+    const api = client();
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    expect(await result.current.previewModel({ ...row, status: "missing" })).toBeNull();
+    vi.mocked(api.scan).mockReturnValueOnce(scan.promise);
+    act(() => { void result.current.rescan(); });
+    expect(await result.current.previewModel(row)).toBeNull();
+    expect(api.previewModel).not.toHaveBeenCalled();
+    await act(async () => scan.resolve(null));
+  });
+
+  it("drops a mesh that arrives after a scan started", async () => {
+    const reply = deferred<ArrayBuffer>();
+    const scan = deferred<ScanResult | null>();
+    const api = client({ previewModel: vi.fn().mockReturnValue(reply.promise) });
+    const { result } = await loadedHook(api);
+    const pending = result.current.previewModel(result.current.assets[0]!);
+    vi.mocked(api.scan).mockReturnValueOnce(scan.promise);
+    act(() => { void result.current.rescan(); });
+    await act(async () => reply.resolve(triangleBytes()));
+    expect(await pending).toBeNull();
+    await act(async () => scan.resolve(null));
   });
 });
