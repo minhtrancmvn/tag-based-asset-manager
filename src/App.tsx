@@ -4,7 +4,7 @@ import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3, FileArchive, FileBox, FileImage, FileText, Folder,
   FolderOpen, LayoutList, PanelRightClose, PanelRightOpen,
-  Pencil, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Undo2,
+  Pencil, Pin, PinOff, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Undo2,
 } from "lucide-react";
 import { addExcludedTag, addRequiredTag, formatDate, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
@@ -189,7 +189,7 @@ function App() {
   const {
     state, library, assets, issues, loading, scanning, scanStopped, progress, error, cancelScan,
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, editingNotesAssetId,
-    bulkEditTags, bulkEditing, savedSearches, savingSearch, saveSearch, deleteSearch,
+    bulkEditTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
     getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, previewAsset, previewModel,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
@@ -228,6 +228,8 @@ function App() {
   const [tagMenu, setTagMenu] = useState<TagMenuState | null>(null);
   const tagMenuRef = useRef<HTMLDivElement>(null);
   const [tagRenameRequest, setTagRenameRequest] = useState<TagRenameRequest | null>(null);
+  /** Spoken confirmation of the last pin change; a pinned group also moves, which a screen reader would not otherwise say. */
+  const [pinStatus, setPinStatus] = useState("");
   const [renameNotices, setRenameNotices] = useState<RenameNotice[]>([]);
   const tagsHeaderRef = useRef<HTMLDivElement>(null);
   // Some platforms also fire a `contextmenu` event after a handled ContextMenu key or Shift+F10.
@@ -524,7 +526,13 @@ function App() {
   }, [directChildren]);
   // A group that holds only its own plain tag would repeat the name as heading and row, so those tags list flat.
   const plainTags = useMemo(() => tagGroups.filter(([group, tags]) => tags.length === 1 && tags[0][0] === group).map(([, tags]) => tags[0]), [tagGroups]);
-  const prefixGroups = useMemo(() => tagGroups.filter(([group, tags]) => !(tags.length === 1 && tags[0][0] === group)), [tagGroups]);
+  // Pinned categories lead the list; each half keeps the alphabetical order. A pin whose category has no rows here stays
+  // saved but has no group to show, and the group returns with the first row that carries the category.
+  const pinnedSet = useMemo(() => new Set(pinnedCategories), [pinnedCategories]);
+  const prefixGroups = useMemo(() => {
+    const groups = tagGroups.filter(([group, tags]) => !(tags.length === 1 && tags[0][0] === group));
+    return [...groups.filter(([group]) => pinnedSet.has(group)), ...groups.filter(([group]) => !pinnedSet.has(group))];
+  }, [tagGroups, pinnedSet]);
   const { untaggedCount, metadataIssueCount, blockedPaths, attentionRows } = useMemo(() => {
     let untaggedCount = 0;
     let metadataIssueCount = 0;
@@ -886,6 +894,14 @@ function App() {
     }
   }
 
+  async function toggleCategoryPin(category: string): Promise<void> {
+    const pin = !pinnedSet.has(category);
+    // The group moves; focus returns to the same header or tag once the list has been redrawn.
+    if (tagMenu) pendingTagFocus.current = tagMenu.originKey;
+    setTagMenu(null);
+    if (await setCategoryPinned(category, pin)) setPinStatus(pin ? `Pinned category ${category}. It is now at the top of the tag list.` : `Unpinned category ${category}.`);
+  }
+
   function toggleGroup(group: string) {
     setCollapsedGroups((current) => {
       const next = new Set(current);
@@ -1222,7 +1238,7 @@ function App() {
             {showPathMigration && <div className="saved-search-migration" role="status" aria-label="Saved searches with folder paths"><p>{pathSearches.length === 1 ? "1 saved search looks" : `${pathSearches.length} saved searches look`} for folder paths. Search now matches names only.</p><div><button className="quiet-button" type="button" disabled={busy} onClick={() => void migratePathSearches(pathSearches)}>Update to names</button><button className="quiet-button" type="button" onClick={() => setDeclinedPathMigration((current) => new Set(current).add(library.id))}>Not now</button></div></div>}
             {librarySavedSearches.length ? <nav className="saved-search-list" aria-label="Saved searches">{librarySavedSearches.map((search) => <button key={search.id} className="saved-search-item" type="button" onClick={() => loadSavedSearch(search)} disabled={busy} title={`Load ${search.name}`}><Search size={13} /><span>{search.name}</span></button>)}</nav> : <p className="nav-hint">No saved searches for this library.</p>}
             <div ref={tagsHeaderRef} tabIndex={-1} className="nav-section-label section-between tags-panel-header">Tags <span className="section-note">{tagCounts.length}</span></div>
-            {tagCounts.length > 0 && <p className="nav-hint">Check to filter, right-click to exclude or rename.</p>}
+            {tagCounts.length > 0 && <p className="nav-hint">Check to filter, right-click to exclude, rename or pin.</p>}<div className="sr-only" aria-live="polite" aria-atomic="true">{pinStatus}</div>
             {plainTags.length > 0 && <div className="tag-group tag-group-plain">{plainTags.map(([tag, count]) => sidebarTagButton(tag, count, tag, tag))}</div>}
             {prefixGroups.map(([group, tags], index) => {
               // Only a group holding a colon-bearing tag is a prefix group; a lone plain tag stays exact-only.
@@ -1231,10 +1247,11 @@ function App() {
               const collapsed = collapsedGroups.has(group);
               const listId = `sidebar-tag-group-${index}`;
               const itemCount = groupItemCounts.get(group) ?? 0;
+              const pinned = pinnedSet.has(group);
               // A collapsed group still shows the tags the search uses, so no filter is ever out of sight.
               const shown = collapsed ? tags.filter(([tag]) => queryTags.required.has(tag.trim().toLowerCase()) || queryTags.excluded.has(tag.trim().toLowerCase())) : tags;
               return <div className="tag-group" key={group}>
-                <div className="group-label"><button className="group-toggle" type="button" aria-label={`${group} group, ${itemCount} ${itemCount === 1 ? "item" : "items"}`} aria-expanded={!collapsed} aria-controls={listId} title={`${collapsed ? "Expand" : "Collapse"} ${group}`} onClick={() => toggleGroup(group)} {...(groupSource === null ? {} : tagMenuProps(groupKey, null, group))}><ChevronRight className="group-chevron" size={14} aria-hidden="true" /><span>{group}</span><em>{itemCount}</em></button></div>
+                <div className="group-label"><button className="group-toggle" type="button" aria-label={`${group} group, ${itemCount} ${itemCount === 1 ? "item" : "items"}${pinned ? ", pinned" : ""}`} aria-expanded={!collapsed} aria-controls={listId} title={`${collapsed ? "Expand" : "Collapse"} ${group}`} onClick={() => toggleGroup(group)} {...(groupSource === null ? {} : tagMenuProps(groupKey, null, group))}><ChevronRight className="group-chevron" size={14} aria-hidden="true" /><span>{group}</span>{pinned && <Pin className="group-pin" size={12} aria-hidden="true" />}<em>{itemCount}</em></button></div>
                 <div id={listId} role="group" aria-label={group}>{shown.map(([tag, count]) => sidebarTagButton(tag, count, tag.includes(":") ? tag.slice(tag.indexOf(":") + 1) : tag, group))}</div>
               </div>;
             })}
@@ -1292,6 +1309,9 @@ function App() {
                 : <button role="menuitem" type="button" onClick={() => toggleExclusion(tagMenuFilter)}><CircleMinus size={14} /><span>Exclude tag {tagMenuFilter}</span></button>)}
               {tagMenuExact !== null && <button role="menuitem" type="button" onClick={() => beginTagRename("exact", tagMenuExact)}><Pencil size={14} /><span>Rename tag {tagMenu.exactSource}</span></button>}
               {tagMenuPrefix !== null && <button role="menuitem" type="button" onClick={() => beginTagRename("prefix", tagMenuPrefix)}><Pencil size={14} /><span>Rename prefix group {tagMenu.prefixSource}:</span></button>}
+              {tagMenuPrefix !== null && (pinnedSet.has(tagMenuPrefix)
+                ? <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><PinOff size={14} /><span>Unpin category {tagMenuPrefix}</span></button>
+                : <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><Pin size={14} /><span>Pin category {tagMenuPrefix}</span></button>)}
             </div>, document.body)}
             {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {navigator.platform.toLowerCase().includes("mac") ? "Finder" : "File Explorer"}</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
             {exportResult && <div className="operation-notice" role="status"><strong>JSON backup exported</strong><code title={exportResult.path}>{exportResult.path}</code><span>{exportResult.assetCount} metadata item{exportResult.assetCount === 1 ? "" : "s"} included.</span></div>}

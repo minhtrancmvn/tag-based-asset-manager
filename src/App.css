@@ -196,6 +196,7 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .group-toggle span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-toggle em { color: var(--muted); font-style: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
 .group-toggle:hover { background: var(--active); }
+.group-pin { flex: 0 0 12px; color: var(--muted); }
 .group-chevron { flex: 0 0 14px; color: var(--muted); transition: transform 120ms var(--ease); }
 .group-toggle[aria-expanded="true"] .group-chevron { transform: rotate(90deg); }
 .tag-nav {

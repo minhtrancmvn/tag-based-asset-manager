@@ -132,9 +132,20 @@ pub struct LibraryState {
     #[serde(default)]
     pub saved_searches: Vec<SavedSearch>,
     #[serde(default)]
+    pub pinned_categories: Vec<PinnedCategory>,
+    #[serde(default)]
     pub theme: AppTheme,
     #[serde(default)]
     pub usage: UsageSummary,
+}
+
+/// A sidebar category (the part of a tag before its first colon) the user pinned in one library. The name is
+/// stored trimmed and lowercase. Pins live in app-data settings next to saved searches, never in library sidecars.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedCategory {
+    pub library_id: String,
+    pub name: String,
 }
 
 /// Usage sharing as the UI should show it. `consent` is the effective choice:
@@ -276,6 +287,8 @@ struct PersistedSettings {
     #[serde(default)]
     saved_searches: Vec<SavedSearch>,
     #[serde(default)]
+    pinned_categories: Vec<PinnedCategory>,
+    #[serde(default)]
     theme: AppTheme,
     #[serde(default, deserialize_with = "lenient_usage_consent")]
     usage_consent: UsageConsent,
@@ -339,6 +352,7 @@ struct Inner {
     libraries: Vec<LibrarySummary>,
     active_library_id: Option<String>,
     saved_searches: Vec<SavedSearch>,
+    pinned_categories: Vec<PinnedCategory>,
     theme: AppTheme,
     usage_consent: UsageConsent,
     usage_client_id: Option<String>,
@@ -454,6 +468,7 @@ impl BackendState {
         let mut libraries = Vec::new();
         let mut active_library_id = None;
         let mut saved_searches = Vec::new();
+        let mut pinned_categories = Vec::new();
         let mut theme = AppTheme::default();
         let mut usage_consent = UsageConsent::default();
         let mut usage_client_id = None;
@@ -488,6 +503,7 @@ impl BackendState {
                     libraries = settings.libraries;
                     active_library_id = settings.active_library_id;
                     saved_searches = settings.saved_searches;
+                    pinned_categories = settings.pinned_categories;
                     theme = settings.theme;
                     (usage_consent, usage_client_id) =
                         normalize_usage(settings.usage_consent, settings.usage_client_id);
@@ -523,6 +539,7 @@ impl BackendState {
                 libraries,
                 active_library_id,
                 saved_searches,
+                pinned_categories,
                 theme,
                 usage_consent,
                 usage_client_id,
@@ -544,13 +561,7 @@ impl BackendState {
         if let Some(issue) = &inner.startup_issue {
             return Err(issue.clone());
         }
-        Ok(LibraryState {
-            libraries: inner.libraries.clone(),
-            active_library_id: inner.active_library_id.clone(),
-            saved_searches: inner.saved_searches.clone(),
-            theme: inner.theme,
-            usage: usage_summary(&inner),
-        })
+        Ok(search_state(&inner))
     }
 
     /// The active library ID, for the watch disarm comparison.
@@ -674,6 +685,7 @@ struct PersistedFields {
     libraries: Vec<LibrarySummary>,
     active_library_id: Option<String>,
     saved_searches: Vec<SavedSearch>,
+    pinned_categories: Vec<PinnedCategory>,
     theme: AppTheme,
     usage_consent: UsageConsent,
     usage_client_id: Option<String>,
@@ -686,6 +698,7 @@ impl PersistedFields {
             libraries: inner.libraries.clone(),
             active_library_id: inner.active_library_id.clone(),
             saved_searches: inner.saved_searches.clone(),
+            pinned_categories: inner.pinned_categories.clone(),
             theme: inner.theme,
             usage_consent: inner.usage_consent,
             usage_client_id: inner.usage_client_id.clone(),
@@ -697,6 +710,7 @@ impl PersistedFields {
         inner.libraries = self.libraries;
         inner.active_library_id = self.active_library_id;
         inner.saved_searches = self.saved_searches;
+        inner.pinned_categories = self.pinned_categories;
         inner.theme = self.theme;
         inner.usage_consent = self.usage_consent;
         inner.usage_client_id = self.usage_client_id;
@@ -744,6 +758,7 @@ fn persist(inner: &Inner) -> Result<(), String> {
         libraries: inner.libraries.clone(),
         active_library_id: inner.active_library_id.clone(),
         saved_searches: inner.saved_searches.clone(),
+        pinned_categories: inner.pinned_categories.clone(),
         theme: inner.theme,
         usage_consent: inner.usage_consent,
         usage_client_id: inner.usage_client_id.clone(),
@@ -882,13 +897,7 @@ pub async fn choose_library(
                 inner.active_library_id = Some(summary.id.clone());
                 inner.libraries.push(summary);
             }
-            Ok(LibraryState {
-                libraries: inner.libraries.clone(),
-                active_library_id: inner.active_library_id.clone(),
-                saved_searches: inner.saved_searches.clone(),
-                theme: inner.theme,
-                usage: usage_summary(inner),
-            })
+            Ok(search_state(inner))
         })
         .map(|chosen| {
             disarm_if_switched(
@@ -948,13 +957,7 @@ fn activate_library_domain(
             return Err("Unknown library ID".into());
         }
         inner.active_library_id = Some(library_id);
-        Ok(LibraryState {
-            libraries: inner.libraries.clone(),
-            active_library_id: inner.active_library_id.clone(),
-            saved_searches: inner.saved_searches.clone(),
-            theme: inner.theme,
-            usage: usage_summary(inner),
-        })
+        Ok(search_state(inner))
     })
 }
 
@@ -989,16 +992,13 @@ fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResul
         inner
             .saved_searches
             .retain(|search| search.library_id != library_id);
+        inner
+            .pinned_categories
+            .retain(|pin| pin.library_id != library_id);
         if inner.active_library_id.as_deref() == Some(library_id) {
             inner.active_library_id = None;
         }
-        Ok(LibraryState {
-            libraries: inner.libraries.clone(),
-            active_library_id: inner.active_library_id.clone(),
-            saved_searches: inner.saved_searches.clone(),
-            theme: inner.theme,
-            usage: usage_summary(inner),
-        })
+        Ok(search_state(inner))
     })
 }
 
@@ -1007,6 +1007,7 @@ fn search_state(inner: &Inner) -> LibraryState {
         libraries: inner.libraries.clone(),
         active_library_id: inner.active_library_id.clone(),
         saved_searches: inner.saved_searches.clone(),
+        pinned_categories: inner.pinned_categories.clone(),
         theme: inner.theme,
         usage: usage_summary(inner),
     }
@@ -1175,6 +1176,119 @@ pub fn delete_saved_search(
     state: State<'_, BackendState>,
 ) -> CommandResult<LibraryState> {
     delete_saved_search_domain(&state, &library_id, &search_id)
+}
+
+/// Longest category name a pin may carry, in bytes.
+const MAX_CATEGORY_BYTES: usize = 256;
+
+/// A category as stored: trimmed and lowercase, the same normalization tags get, and never a whole tag (no colon).
+fn normalize_category(name: &str) -> Result<String, String> {
+    let name = name.trim().to_lowercase();
+    if name.is_empty() {
+        return Err("Category name cannot be empty".into());
+    }
+    if name.contains(':') {
+        return Err("A category name cannot contain a colon".into());
+    }
+    if name.len() > MAX_CATEGORY_BYTES {
+        return Err("Category name is too long".into());
+    }
+    Ok(name)
+}
+
+fn require_library(inner: &Inner, library_id: &str) -> Result<(), String> {
+    if inner
+        .libraries
+        .iter()
+        .any(|library| library.id == library_id)
+    {
+        Ok(())
+    } else {
+        Err("Unknown library ID".into())
+    }
+}
+
+/// Pins or unpins one category in one library. Asking for the state a category already has changes nothing.
+fn set_category_pinned_domain(
+    state: &BackendState,
+    library_id: &str,
+    category: &str,
+    pinned: bool,
+) -> CommandResult<LibraryState> {
+    state.mutate(|inner| {
+        require_library(inner, library_id)?;
+        let name = normalize_category(category)?;
+        let existing = inner
+            .pinned_categories
+            .iter()
+            .position(|pin| pin.library_id == library_id && pin.name == name);
+        match (pinned, existing) {
+            (true, None) => inner.pinned_categories.push(PinnedCategory {
+                library_id: library_id.into(),
+                name,
+            }),
+            (false, Some(index)) => {
+                inner.pinned_categories.remove(index);
+            }
+            _ => {}
+        }
+        Ok(search_state(inner))
+    })
+}
+
+/// Moves a pin to a renamed category in one settings write. A category that wasn't pinned changes nothing; a
+/// destination that is already pinned just loses the old pin.
+fn rename_pinned_category_domain(
+    state: &BackendState,
+    library_id: &str,
+    from: &str,
+    to: &str,
+) -> CommandResult<LibraryState> {
+    state.mutate(|inner| {
+        require_library(inner, library_id)?;
+        let from = normalize_category(from)?;
+        let to = normalize_category(to)?;
+        let Some(index) = inner
+            .pinned_categories
+            .iter()
+            .position(|pin| pin.library_id == library_id && pin.name == from)
+        else {
+            return Ok(search_state(inner));
+        };
+        if from == to {
+            return Ok(search_state(inner));
+        }
+        let already = inner
+            .pinned_categories
+            .iter()
+            .any(|pin| pin.library_id == library_id && pin.name == to);
+        if already {
+            inner.pinned_categories.remove(index);
+        } else {
+            inner.pinned_categories[index].name = to;
+        }
+        Ok(search_state(inner))
+    })
+}
+
+#[tauri::command]
+pub fn set_category_pinned(
+    library_id: String,
+    category: String,
+    pinned: bool,
+    state: State<'_, BackendState>,
+) -> CommandResult<LibraryState> {
+    set_category_pinned_domain(&state, &library_id, &category, pinned)
+}
+
+#[tauri::command]
+pub fn rename_pinned_category(
+    library_id: String,
+    from: String,
+    to: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<LibraryState> {
+    rename_pinned_category_domain(&state, &library_id, &from, &to)
 }
 
 #[tauri::command]
@@ -2825,6 +2939,10 @@ fn system_time_string(time: SystemTime) -> Option<String> {
 #[cfg(test)]
 #[path = "theme_tests.rs"]
 mod theme_tests;
+
+#[cfg(test)]
+#[path = "pinned_category_tests.rs"]
+mod pinned_category_tests;
 
 #[cfg(test)]
 #[path = "milestone4_tests.rs"]

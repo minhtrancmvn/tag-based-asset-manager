@@ -202,7 +202,7 @@ Automatically keep the catalog up to date when files or folders are added, chang
 
 ## PIN-CATEGORY — Pin and unpin a category tag
 
-**Status:** Proposed; user-requested on 2026-12-12. Not implemented. This entry does not authorize implementation.
+**Status:** Implemented on 2026-12-12 with the assumptions below (prefix groups only, alphabetical order inside the pinned and unpinned parts, no reordering). Automated tests only; native acceptance is PIN-01 to PIN-08 in the [manual test plan](manual-test-plan.md#pinned-category-acceptance), not yet run on macOS or Windows.
 
 ### User request
 
@@ -213,15 +213,17 @@ Add the ability to pin and unpin a category tag.
 - Right-clicking a category in the sidebar tag panel (and the ContextMenu key and Shift+F10, as for rename) offers **Pin** or **Unpin**. Pinned categories stay at the top of the tag list in a fixed order, above the unpinned ones.
 - The pin survives restart and applies per library. It is stored in app-data settings next to saved searches, never in library sidecars, and never changes tags, assets or manifests.
 - Pinning does not change filters, counts, selection or the catalog, and needs no rescan.
-- A tag rename that renames a pinned category moves the pin to the new name in the same step as saved searches, and fails visibly if the pin can't be saved. A category that no longer exists (no row carries it) keeps its pin but is hidden; it reappears if the tag returns.
+- A prefix rename of a pinned category moves the pin to the new name (a destination that is already pinned just absorbs it). The move is a second settings write made right after the rename's own result, not part of the saved-search update, so if it fails the rename stays done, the error says the pin could not be moved, and the category can be pinned again under its new name. A category that no longer exists (no row carries it) keeps its pin but is hidden; it reappears if the tag returns.
 - Pin state is reachable by keyboard and announced to screen readers; a pinned category is marked visibly and by text, not by colour alone.
 - Verify pin, unpin, restart, library switch, rename of a pinned category, a missing category and a failed settings write using disposable libraries, on macOS and Windows.
 
 ### Open design decisions
 
-- What "category tag" means: the prefix group (such as `category:`, which holds `category:animal`), a single exact tag, or both. This entry assumes the prefix group first.
-- Where pinned items sit relative to the plain-tag list and the Tags header count, and whether the user can reorder them.
-- Whether the settings write rolls back like the theme setting, or follows the saved-search migration notice.
+Decided in the implementation, open to change:
+
+- "Category tag" means the prefix group (`category` for `category:animal`). Plain tags and single exact tags have no pin.
+- Pinned groups come first in the prefix-group list, above the unpinned ones; the plain-tag list and the Tags header count are unchanged. The order inside each part is alphabetical; the user cannot reorder pins.
+- The settings write rolls back like the theme setting: a failed write leaves the pins as they were and shows the error.
 
 ## Broader deferred capabilities
 

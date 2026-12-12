@@ -790,6 +790,9 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setSavingSearch(false);
     }
   }, [client]);
+  const setCategoryPinned = useCallback((category: string, pinned: boolean): Promise<boolean> => (
+    mutateSearch((libraryId) => client.setCategoryPinned(libraryId, category, pinned))
+  ), [client, mutateSearch]);
   const setTheme = useCallback(async (theme: AppTheme): Promise<boolean> => {
     if (!client.isDesktop || loading || operation.current || scanBusy.current) return false;
     beginOperation();
@@ -1107,10 +1110,29 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         activeQuery.write(after);
         queryUpdated = true;
       }
+      // A prefix rename that wrote every sidecar renames the category, so its pin follows. Partial results keep the pin on
+      // the old name, which still has rows; the retry that finishes the rename moves it.
+      let pinFailure: AppError | null = null;
+      const { mapping } = result;
+      if (mapping.mode === "prefix" && result.failed.length === 0 && result.unattempted.length === 0
+        && (stateRef.current.pinnedCategories ?? []).some((pin) => pin.libraryId === libraryId && pin.name === mapping.source)) {
+        try {
+          const next = await client.renamePinnedCategory(libraryId, mapping.source, mapping.destination);
+          if (live() && next.activeLibraryId === libraryId) {
+            const updated = { ...stateRef.current, pinnedCategories: next.pinnedCategories ?? [] };
+            stateRef.current = updated;
+            setState(updated);
+          }
+        } catch (failure) {
+          pinFailure = toAppError(failure);
+        }
+      }
       if (result.error) {
         // Partial or settings-failed: the rows shown no longer match a scan, so the next refresh sends no token.
         appliedToken.current = null;
         setError(result.error);
+      } else if (pinFailure && live()) {
+        setError({ ...pinFailure, message: `The category was renamed, but its pin could not be moved. Pin the new name again. ${pinFailure.message}` });
       }
       return { status: "applied", result, queryUpdated };
     } catch (failure) {
@@ -1147,6 +1169,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     assets, issues, loading, scanning, scanStopped, progress, error, cancelScan,
     chooseLibrary, activateLibrary, removeLibrary, rescan, editTags, editingAssetId, editNotes, editingNotesAssetId,
     bulkEditTags, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
+    pinnedCategories: (state.pinnedCategories ?? []).filter((pin) => pin.libraryId === state.activeLibraryId).map((pin) => pin.name),
+    setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
     deleteAssets, deleting, previewAsset, previewModel,

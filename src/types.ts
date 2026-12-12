@@ -74,10 +74,17 @@ export interface UsageConsentResult {
   reason?: "busy" | "failed";
 }
 
+/** A sidebar category (the part of a tag before its first colon) pinned in one library; name is trimmed and lowercase. */
+export interface PinnedCategory {
+  libraryId: string;
+  name: string;
+}
+
 export interface LibraryState {
   libraries: LibrarySummary[];
   activeLibraryId: string | null;
   savedSearches?: SavedSearch[];
+  pinnedCategories?: PinnedCategory[];
   theme?: AppTheme;
   usage?: UsageSummary;
 }

@@ -32,6 +32,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     editNotes: vi.fn(async (_libraryId, _assetId, _revision, notes) => ({ ...scanResult.assets[0], notes: notes || undefined, metadataId: "new-uuid", metadataRevision: "rev-notes", metadataState: "valid" as const, status: "ready" as const })),
     bulkEditTags: vi.fn().mockResolvedValue({ assets: [], error: null }),
     saveSearch: vi.fn().mockResolvedValue(registered), deleteSearch: vi.fn().mockResolvedValue(registered),
+    setCategoryPinned: vi.fn().mockResolvedValue(registered), renamePinnedCategory: vi.fn().mockResolvedValue(registered),
     performAction: vi.fn().mockResolvedValue(undefined),
     validateMetadata: vi.fn().mockResolvedValue({ libraryId: "root1", assetsChecked: 1, issues: [], validatedAt: "2026-10-06T00:00:00Z" }),
     exportMetadata: vi.fn().mockResolvedValue(null),
@@ -795,7 +796,7 @@ async function setupRename(overrides: Partial<LibraryClient> = {}) {
   await waitFor(() => expect(hook.result.current.assets).toHaveLength(1));
   return { api, ...hook };
 }
-async function previewNow(result: RenameHook, input = renameInput()) {
+async function previewNow(result: RenameHook, input: Parameters<RenameHook["current"]["previewTagRename"]>[0] = renameInput()) {
   let outcome!: Awaited<ReturnType<RenameHook["current"]["previewTagRename"]>>;
   await act(async () => { outcome = await result.current.previewTagRename(input); });
   return outcome;
@@ -2566,5 +2567,106 @@ describe("model preview", () => {
     await act(async () => reply.resolve(triangleBytes()));
     expect(await pending).toBeNull();
     await act(async () => scan.resolve(null));
+  });
+});
+
+describe("pinned categories", () => {
+  const pins = [{ libraryId: "root1", name: "old" }, { libraryId: "other", name: "old" }];
+  const pinnedState = { ...renameState, pinnedCategories: pins };
+  const prefixMapping = { mode: "prefix" as const, source: "old", destination: "new" };
+  const prefixInput = { mode: "prefix" as const, source: " Old ", destination: "NEW", activeFilters: searchFilters("plain") };
+  const prefixPreview = () => readyPreview((preview) => ({ ...preview, mapping: prefixMapping }));
+  const prefixApply = (overrides: Partial<RenameApplyResult> = {}) => applyResult({ mapping: prefixMapping, savedSearches: [], ...overrides });
+
+  async function setupPins(overrides: Partial<LibraryClient> = {}) {
+    const api = client({
+      load: vi.fn().mockResolvedValue(pinnedState),
+      previewTagRename: prefixPreview(),
+      applyTagRename: vi.fn(async () => prefixApply()),
+      renamePinnedCategory: vi.fn().mockResolvedValue({ ...pinnedState, pinnedCategories: [{ libraryId: "root1", name: "new" }, pins[1]] }),
+      ...overrides,
+    });
+    const hook = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(hook.result.current.assets).toHaveLength(1));
+    return { api, ...hook };
+  }
+  async function renameNow(result: RenameHook, input = prefixInput) {
+    await previewNow(result, input);
+    return applyNow(result, queryBinding("plain"));
+  }
+
+  it("lists only the active library's pinned names", async () => {
+    const { result } = await setupPins();
+    expect(result.current.pinnedCategories).toEqual(["old"]);
+    expect(result.current.state.pinnedCategories).toEqual(pins);
+  });
+
+  it("pins and unpins through native for the active library and adopts the returned pins", async () => {
+    const after = { ...pinnedState, pinnedCategories: [...pins, { libraryId: "root1", name: "style" }] };
+    const { api, result } = await setupPins({ setCategoryPinned: vi.fn().mockResolvedValue(after) });
+    await act(async () => { expect(await result.current.setCategoryPinned("style", true)).toBe(true); });
+    expect(api.setCategoryPinned).toHaveBeenCalledExactlyOnceWith("root1", "style", true);
+    expect(result.current.pinnedCategories).toEqual(["old", "style"]);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("keeps the pins and shows the error when native could not save", async () => {
+    const failure = { message: "Could not save library settings", path: null, details: null };
+    const { result } = await setupPins({ setCategoryPinned: vi.fn().mockRejectedValue(failure) });
+    await act(async () => { expect(await result.current.setCategoryPinned("style", true)).toBe(false); });
+    expect(result.current.pinnedCategories).toEqual(["old"]);
+    expect(result.current.error).toMatchObject({ message: "Could not save library settings" });
+  });
+
+  it("moves the pin of a renamed category once every sidecar was written", async () => {
+    const { api, result } = await setupPins();
+    expect(await renameNow(result)).toMatchObject({ status: "applied", result: { outcome: "complete" } });
+    expect(api.renamePinnedCategory).toHaveBeenCalledExactlyOnceWith("root1", "old", "new");
+    expect(result.current.pinnedCategories).toEqual(["new"]);
+    // The other library's pin is untouched.
+    expect(result.current.state.pinnedCategories).toEqual([{ libraryId: "root1", name: "new" }, pins[1]]);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("also moves the pin when only the saved-search update failed after every sidecar was written", async () => {
+    const failed = prefixApply({ outcome: "settings-failed", queryMigrated: false, error: { message: "settings write failed", path: null, details: null } });
+    const { api, result } = await setupPins({ applyTagRename: vi.fn(async () => failed) });
+    await renameNow(result);
+    expect(api.renamePinnedCategory).toHaveBeenCalledOnce();
+    expect(result.current.pinnedCategories).toEqual(["new"]);
+    // The result's own error stays the one shown.
+    expect(result.current.error).toMatchObject({ message: "settings write failed" });
+  });
+
+  it("leaves the pin on the old name after a partial rename, an exact rename or when nothing was pinned", async () => {
+    const partial = prefixApply({
+      committed: [renamedRows[0]!], failed: [previewTargets[1]!], unattempted: [previewTargets[2]!], failingSidecar: ".",
+      error: { message: "disk full", path: "b.stl", details: null }, outcome: "partial", queryMigrated: false,
+    });
+    const first = await setupPins({ applyTagRename: vi.fn(async () => partial) });
+    await renameNow(first.result);
+    expect(first.api.renamePinnedCategory).not.toHaveBeenCalled();
+    expect(first.result.current.pinnedCategories).toEqual(["old"]);
+    cleanup();
+
+    const exact = await setupPins({ previewTagRename: readyPreview(), applyTagRename: vi.fn(async () => applyResult()) });
+    await previewNow(exact.result, renameInput("plain"));
+    await applyNow(exact.result, queryBinding("plain"));
+    expect(exact.api.renamePinnedCategory).not.toHaveBeenCalled();
+    cleanup();
+
+    const unpinned = await setupPins({ load: vi.fn().mockResolvedValue({ ...pinnedState, pinnedCategories: [pins[1]] }) });
+    await renameNow(unpinned.result);
+    expect(unpinned.api.renamePinnedCategory).not.toHaveBeenCalled();
+  });
+
+  it("reports a pin that could not be moved without undoing the rename", async () => {
+    const failure = { message: "Could not save library settings", path: null, details: null };
+    const { result } = await setupPins({ renamePinnedCategory: vi.fn().mockRejectedValue(failure) });
+    expect(await renameNow(result)).toMatchObject({ status: "applied", result: { outcome: "complete" } });
+    expect(result.current.pinnedCategories).toEqual(["old"]);
+    expect(result.current.error?.message).toContain("its pin could not be moved");
+    expect(result.current.error?.message).toContain("Could not save library settings");
+    expect(result.current.assets.map((row) => row.tags)).toContainEqual(["new"]);
   });
 });

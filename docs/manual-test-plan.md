@@ -155,6 +155,21 @@ Status: **Apple Silicon macOS only** (2026-11-06, see [progress log](progress-lo
 
 Rename cases for release acceptance must be run on Windows 11, Apple Silicon macOS and Intel macOS separately; one platform's pass does not cover another.
 
+## Pinned category acceptance
+
+Status: **not run natively.** Vitest (jsdom) and the Rust settings tests cover the logic; jsdom has no real layout, focus handling or screen reader. Use a disposable library with tags such as `category:animal`, `style:flexi` and `status:printed`, and copy it before the rename rows.
+
+| ID | Action | Expected result |
+|----|--------|-----------------|
+| PIN-01 | Right-click the `style` group header, choose **Pin category style** | The menu closes, `style` moves above the other groups and shows a pin icon, the status text is read out, and focus stays on the header |
+| PIN-02 | Repeat from a tag inside the group (`style:flexi`), with the mouse and with the ContextMenu key or Shift+F10 | Same result; the menu offers **Unpin category style** while pinned |
+| PIN-03 | Pin a second group, quit the app and start it again | Both stay pinned, first alphabetically, then the unpinned groups alphabetically |
+| PIN-04 | Pin `style` in library A, switch to library B that has a `style` group | B's `style` is not pinned; switching back shows A's pin |
+| PIN-05 | **Unpin category style** | The group returns to its alphabetical place and loses the pin icon |
+| PIN-06 | Rename the pinned prefix group `style` to `look` (Rename prefix group), confirm | The pin is on `look` and `look` leads the list; `style` is gone. Rename `look` into an already pinned group: one pin remains |
+| PIN-07 | Make settings unwritable (macOS: `chflags uchg settings.json` in the app-data folder; Windows: `attrib +R settings.json`) and try Pin, then Unpin, then a pinned prefix rename | Each pin change shows the save error and leaves the list as it was; the rename finishes and says its pin could not be moved. Restore access afterwards |
+| PIN-08 | Pin `status`, then filter a folder where no row has a `status:` tag | No `status` group is shown and nothing breaks; it comes back, still pinned, in a folder or after a change that has such rows. VoiceOver or Narrator reads the group as pinned and the status text after Pin |
+
 ## Theme settings acceptance
 
 | ID | Action | Expected result |
