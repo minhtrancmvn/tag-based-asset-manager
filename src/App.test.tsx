@@ -4750,7 +4750,7 @@ describe("background refresh", () => {
 describe("preview window", () => {
   const textFile: Asset = { ...assets[0], id: "notes", name: "Notes.txt", relativePath: "Notes.txt", extension: "txt" };
   const model: Asset = { ...assets[0], id: "dragon", name: "Dragon.3mf", relativePath: "Dragon.3mf", extension: "3mf", modifiedAt: "2026-12-01T00:00:00.000Z" };
-  const drawing: Asset = { ...assets[0], id: "drawing", name: "Bracket.step", relativePath: "Bracket.step", extension: "step" };
+  const drawing: Asset = { ...assets[0], id: "drawing", name: "Bracket.pdf", relativePath: "Bracket.pdf", extension: "pdf" };
   const folder = assets[1];
   const mesh = () => decodeModelMesh(encodeModelMesh([0, 0, 0, 40, 0, 0, 0, 20, 10], [0, 1, 2]));
   const row = (title: string) => assetRows().find((item) => item.getAttribute("title") === title)!;
@@ -4784,8 +4784,8 @@ describe("preview window", () => {
 
   it("only selects files it can't preview, and folders", () => {
     render(<App />);
-    fireEvent.keyDown(row("Bracket.step"), { key: " " });
-    expect(row("Bracket.step").getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(row("Bracket.pdf"), { key: " " });
+    expect(row("Bracket.pdf").getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(row("Models"), { key: " " });
     expect(row("Models").getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -4815,7 +4815,7 @@ describe("preview window", () => {
 
   it("opens from the details panel button, which unsupported files and folders don't get", async () => {
     render(<App />);
-    fireEvent.click(row("Bracket.step"));
+    fireEvent.click(row("Bracket.pdf"));
     expect(screen.queryByRole("button", { name: "Open larger preview" })).toBeNull();
     fireEvent.click(row("Models"));
     expect(screen.queryByRole("button", { name: "Open larger preview" })).toBeNull();

@@ -404,14 +404,21 @@ pub(super) fn preview_asset_domain(
 /// Shown when a model file no longer matches the scan. Background refresh updates the row, and the preview reloads.
 const MODEL_CHANGED: &str = "This file changed after the library was last read. The list updates on its own; the preview reloads then.";
 
-/// Reads one scanned 3MF, STL or OBJ asset and returns its mesh (`model_mesh::encode`). The row is resolved under
-/// the backend lock; the lock is released before any file is touched, so a large model never stalls other work.
-/// The file must still be the regular file the scan saw (same size and modification time), opened once.
+/// Meshes STEP bytes somewhere the app can stop: the helper process in the app, in-process in tests. Returns the
+/// encoded mesh.
+pub(super) type StepMesher<'a> =
+    &'a dyn Fn(&[u8], &dyn Fn() -> bool) -> Result<Vec<u8>, crate::model_mesh::ModelError>;
+
+/// Reads one scanned 3MF, STL, OBJ or STEP asset and returns its mesh (`model_mesh::encode`). The row is resolved
+/// under the backend lock; the lock is released before any file is touched, so a large model never stalls other
+/// work. The file must still be the regular file the scan saw (same size and modification time), opened once. STEP
+/// bytes are meshed by `step`, never in this process.
 pub(super) fn preview_model_domain(
     state: &BackendState,
     library_id: &str,
     asset_id: &str,
     cancelled: &dyn Fn() -> bool,
+    step: StepMesher<'_>,
 ) -> CommandResult<Vec<u8>> {
     use crate::model_mesh::{self, ModelError, ModelFormat};
     let (root, path, format, expected_size, expected_modified) = {
@@ -475,6 +482,16 @@ pub(super) fn preview_model_domain(
         return Err(AppError::from(ModelError::FileTooLarge.message()));
     }
     let file = open_checked_file(&root, &path, metadata.len()).map_err(unsafe_target)?;
+    if format == ModelFormat::Step {
+        let mut source = Vec::with_capacity(metadata.len() as usize);
+        file.take(model_mesh::MAX_FILE_BYTES + 1)
+            .read_to_end(&mut source)
+            .map_err(|_| AppError::from(MODEL_CHANGED))?;
+        if source.len() as u64 != metadata.len() {
+            return Err(AppError::from(MODEL_CHANGED));
+        }
+        return step(&source, cancelled).map_err(|error| AppError::from(error.message()));
+    }
     let mesh = model_mesh::parse(format, file, &model_mesh::Limits::default(), cancelled)
         .map_err(|error| AppError::from(error.message()))?;
     Ok(model_mesh::encode(&mesh))
@@ -1089,7 +1106,7 @@ mod tests {
             ["image", "model", "text"]
         );
         let mut every: Vec<&str> = kinds.values().flatten().map(String::as_str).collect();
-        every.extend(["svg", "pdf", "step", "stp", "zip", "html", "doc", "xls"]);
+        every.extend(["svg", "pdf", "iges", "igs", "zip", "html", "doc", "xls"]);
         for kind in kinds.keys() {
             for extension in &every {
                 let listed = kinds[kind].iter().any(|listed| listed == extension);
@@ -1127,6 +1144,19 @@ mod tests {
         false
     }
 
+    /// Tests mesh STEP in this process; the app uses the helper process (`step_helper::mesh_in_helper`).
+    fn in_process_step(
+        source: &[u8],
+        _cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, crate::model_mesh::ModelError> {
+        let (code, reply) = crate::step_helper::helper_reply(source);
+        if code == 0 {
+            Ok(reply)
+        } else {
+            Err(crate::model_mesh::ModelError::Damaged)
+        }
+    }
+
     #[test]
     fn model_preview_returns_the_encoded_mesh_of_a_scanned_model() {
         let (_dir, root, state) = tag_test_library();
@@ -1137,10 +1167,14 @@ mod tests {
         )
         .unwrap();
         let _ = targets_for(&state, &root, &["part.stl", "cube.OBJ"]);
-        let bytes = preview_model_domain(&state, "library", "path:part.stl", &never).unwrap();
+        let bytes =
+            preview_model_domain(&state, "library", "path:part.stl", &never, &in_process_step)
+                .unwrap();
         assert_eq!(&bytes[..4], b"TAMM");
         assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 2);
-        let obj = preview_model_domain(&state, "library", "path:cube.OBJ", &never).unwrap();
+        let obj =
+            preview_model_domain(&state, "library", "path:cube.OBJ", &never, &in_process_step)
+                .unwrap();
         assert_eq!(u32::from_le_bytes(obj[12..16].try_into().unwrap()), 1);
         assert_eq!(fs::read(root.join("part.stl")).unwrap(), binary_stl(2));
     }
@@ -1158,7 +1192,7 @@ mod tests {
             &["Folder", "notes.txt", "part.stl", "broken.stl"],
         );
         let message = |id: &str| {
-            preview_model_domain(&state, "library", id, &never)
+            preview_model_domain(&state, "library", id, &never, &in_process_step)
                 .unwrap_err()
                 .message
         };
@@ -1183,6 +1217,38 @@ mod tests {
     }
 
     #[test]
+    fn model_preview_sends_step_files_to_the_helper_and_nothing_else() {
+        let (_dir, root, state) = tag_test_library();
+        fs::write(
+            root.join("bracket.STEP"),
+            crate::step_mesh::tests::box_step([30.0, 20.0, 5.0]),
+        )
+        .unwrap();
+        fs::write(root.join("part.stl"), binary_stl(1)).unwrap();
+        let _ = targets_for(&state, &root, &["bracket.STEP", "part.stl"]);
+        let calls = std::cell::Cell::new(0);
+        let counting = |source: &[u8], cancelled: &dyn Fn() -> bool| {
+            calls.set(calls.get() + 1);
+            assert!(source.starts_with(b"ISO-10303-21;"));
+            in_process_step(source, cancelled)
+        };
+        let bytes = preview_model_domain(&state, "library", "path:bracket.STEP", &never, &counting)
+            .unwrap();
+        assert_eq!(&bytes[..4], b"TAMM");
+        assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 12);
+        assert_eq!(calls.get(), 1);
+        preview_model_domain(&state, "library", "path:part.stl", &never, &counting).unwrap();
+        assert_eq!(calls.get(), 1);
+        let refused = |_: &[u8], _: &dyn Fn() -> bool| Err(crate::model_mesh::ModelError::TimedOut);
+        assert_eq!(
+            preview_model_domain(&state, "library", "path:bracket.STEP", &never, &refused)
+                .unwrap_err()
+                .message,
+            crate::model_mesh::ModelError::TimedOut.message()
+        );
+    }
+
+    #[test]
     fn model_preview_releases_the_backend_lock_while_parsing() {
         let (_dir, root, state) = tag_test_library();
         // Enough triangles that the parser polls for cancellation at least once.
@@ -1197,13 +1263,26 @@ mod tests {
             );
             false
         };
-        preview_model_domain(&state, "library", "path:big.stl", &lock_free).unwrap();
+        preview_model_domain(
+            &state,
+            "library",
+            "path:big.stl",
+            &lock_free,
+            &in_process_step,
+        )
+        .unwrap();
         assert!(polled.get() > 0);
         let superseded = || true;
         assert_eq!(
-            preview_model_domain(&state, "library", "path:big.stl", &superseded)
-                .unwrap_err()
-                .message,
+            preview_model_domain(
+                &state,
+                "library",
+                "path:big.stl",
+                &superseded,
+                &in_process_step
+            )
+            .unwrap_err()
+            .message,
             crate::model_mesh::ModelError::Cancelled.message()
         );
     }
@@ -1221,7 +1300,8 @@ mod tests {
             fs::remove_file(root.join("part.stl")).unwrap();
             symlink(outside.path().join("other.stl"), root.join("part.stl")).unwrap();
             let error =
-                preview_model_domain(&state, "library", "path:part.stl", &never).unwrap_err();
+                preview_model_domain(&state, "library", "path:part.stl", &never, &in_process_step)
+                    .unwrap_err();
             assert!(
                 error.message.contains("can't be previewed"),
                 "{}",
