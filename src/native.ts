@@ -20,6 +20,8 @@ export interface LibraryClient {
   unwatchLibrary: (token: number) => Promise<void>;
   deleteAssets: (libraryId: string, targets: BulkTagTarget[]) => Promise<TrashResult>;
   previewAsset: (libraryId: string, assetId: string) => Promise<PreviewResult>;
+  /** 3MF, STL or OBJ mesh as raw bytes in the native `model_mesh::encode` layout. */
+  previewModel: (libraryId: string, assetId: string) => Promise<ArrayBuffer>;
   editTags: (libraryId: string, assetId: string, expectedRevision: string, addTags: string[], removeTags: string[]) => Promise<Asset>;
   editNotes: (libraryId: string, assetId: string, expectedRevision: string, notes: string) => Promise<Asset>;
   bulkEditTags: (libraryId: string, targets: BulkTagTarget[], addTags: string[], removeTags: string[]) => Promise<BulkTagResult>;
@@ -81,6 +83,7 @@ export const nativeClient: LibraryClient = {
   unwatchLibrary: (token) => invoke<void>("unwatch_library", { token }),
   deleteAssets: (libraryId, targets) => invoke<TrashResult>("delete_assets", { libraryId, targets }),
   previewAsset: (libraryId, assetId) => invoke<PreviewResult>("preview_asset", { libraryId, assetId }),
+  previewModel: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model", { libraryId, assetId }),
   previewTagRename: (request, onProgress) => {
     const channel = new Channel<ScanProgress>();
     channel.onmessage = onProgress;

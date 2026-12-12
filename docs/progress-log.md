@@ -794,3 +794,16 @@ Measured on macOS 27.2.1 with disposable `TAM-trash-check` folders, files made o
 | OneDrive downloaded file | Not measured | Moves to the Mac's Trash with a Put Back location recorded |
 
 The app's own `move_to_trash` was run against the same kinds of items: iCloud online-only file and folder succeeded directly; OneDrive online-only items fell back to Finder with the results above. Deleting online-only OneDrive items therefore behaves as before this change, including Finder's inconsistency; the Finder Automation permission prompt now appears only when the fallback is needed. Not checked in the packaged app by hand.
+
+## 3D model preview and Space preview window (2026-12-12)
+
+The October 2026 model-preview design (Expat through C FFI, a custom parser arena and a 512 MiB tracked native budget, eight ADR revisions) never reached a working preview and is archived outside the repository. The owner restarted it on current main with these choices: 3MF, STL and OBJ as interactive 3D; the details panel shows a model on selection like an image; Space opens a larger preview window for every file the details panel previews; no risk warning or Disable switch; limits of 128 MiB per file and 3,000,000 triangles.
+
+- **Native.** `src-tauri/src/model_mesh.rs` parses in Rust with `zip` (stored and deflate entries, pure-Rust inflate) and `quick-xml`, both already in the lock file. It refuses any DOCTYPE, reads core-namespace elements only, follows Production `p:path` parts, caps unpacked bytes, ZIP entries, XML depth, component depth and instances, and returns an indexed mesh in millimetres. `preview_model` resolves the row under the backend lock and releases it before reading; a file that changed since the scan is refused; a newer request stops an older parse.
+- **Webview.** three.js 0.187.0 (MIT) in a lazily loaded chunk of about 560 kB (138 kB gzipped); the start-up bundle grew by about 8 kB. No CSP or capability change.
+- **Sample files**, copies in temporary folders, release build:
+  - 3MF Consortium `3mf-samples` (80 files): every core, production, slice and material example parses; the two beam-lattice examples made only of beams have no triangles and show "no shapes to show"; all 13 MUSTPASS files parse. 32 of 38 MUSTFAIL files are accepted: they break rules about metadata, materials and relationships that don't change the geometry, and the preview is not a validator.
+  - OrcaSlicer's `OrcaBadge.3mf` (objects in separate Production parts) and `OrcaSliced.3mf`: 72,586 and 256,568 triangles, 85 ms and 284 ms.
+  - A generated 2,495,378-triangle binary STL of 125 MB: 0.4 s.
+- **Tests.** 33 new Rust tests (parsers, limits, the command path, the lock released during a parse, the preview-kinds fixture); frontend tests for decoding, preview kinds, the details panel, the preview window, Space and Enter, and the shared model request. Rendering was checked in Chromium (SwiftShader) and Playwright WebKit with the visual harness, including the Midnight theme.
+- **Not verified:** native WKWebView and WebView2 (PREVIEW-04 to 08), real Bambu Studio and PrusaSlicer exports, and screen readers. STEP is not previewed yet.

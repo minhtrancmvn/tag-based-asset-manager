@@ -10,12 +10,15 @@ import { useLibrary } from "./useLibrary";
 import { watchWindowVisibility } from "./windowVisibility";
 import { deriveRenameMigration } from "./tagRename";
 import { themePalettes } from "./themes";
+import { decodeModelMesh, encodeModelMesh } from "./modelMesh";
 import { usageMessageText } from "./components/UsageConsentDialog";
 import type { UsageMessageId } from "./components/UsageConsentDialog";
 import type { RenameMigration } from "./tagRename";
 import type { Asset, LibraryState, LibrarySummary, RenameApplyResult, RenameMapping, RenamePreview, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue } from "./types";
 
 vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
+// jsdom has no WebGL; the viewer draws through this stand-in.
+vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
 vi.mock("./windowVisibility", async (importActual) => {
   const actual = await importActual<typeof import("./windowVisibility")>();
   return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
@@ -62,6 +65,7 @@ const actions = {
   removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean>>(),
   deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
+  previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
   previewTagRename: vi.fn<(_: import("./useLibrary").RenamePreviewInput) => Promise<import("./useLibrary").RenamePreviewResult>>(),
   cancelTagRenamePreview: vi.fn<() => Promise<boolean>>(),
   applyTagRename: vi.fn<(_: string, __: import("./useLibrary").ActiveQueryBinding) => Promise<import("./useLibrary").RenameApplyHookResult>>(),
@@ -136,6 +140,7 @@ function setLibraryResult(overrides: Partial<{
     removeMissingEntry: actions.removeMissingEntry,
     deleteAssets: actions.deleteAssets,
     previewAsset: actions.previewAsset,
+    previewModel: actions.previewModel,
     theme: "workshop",
     savingTheme: false,
     setTheme: actions.setTheme,
@@ -182,6 +187,7 @@ beforeEach(() => {
   vi.mocked(appUpdatesModule.installUpdate).mockResolvedValue();
   actions.setTheme.mockResolvedValue(true);
   actions.previewAsset.mockResolvedValue({ kind: "unsupported", content: null, mimeType: null, truncated: false, message: "No preview available." });
+  actions.previewModel.mockResolvedValue(null);
   setLibraryResult();
 });
 
@@ -3961,13 +3967,16 @@ describe("usage events from the app", () => {
 
   describe("asset_preview", () => {
     const textPreview = { kind: "text" as const, content: "hello preview", mimeType: "text/plain", truncated: false, message: null };
+    // A text file: model files go through the model preview instead.
+    const notes: Asset = { ...assets[0]!, id: "notes", name: "Notes.txt", relativePath: "Notes.txt", extension: "txt" };
+    const notesRow = () => assetRows().find((row) => row.getAttribute("title") === "Notes.txt")!;
 
     it("is sent once when a text preview shows", async () => {
       actions.previewAsset.mockResolvedValue(textPreview);
       const mocks = usageMocks();
-      setUsage({ mocks });
+      setUsage({ assets: [notes, assets[1]!], mocks });
       render(<App />);
-      fireEvent.click(gearRow());
+      fireEvent.click(notesRow());
       expect(await screen.findByText("hello preview")).toBeTruthy();
       // Reported from the preview's shown callback, which can run a tick after the text renders.
       await waitFor(() => expect(tracked(mocks)).toEqual([{ name: "asset_preview" }]));
@@ -3975,9 +3984,9 @@ describe("usage events from the app", () => {
 
     it("is not sent for an unsupported preview", async () => {
       const mocks = usageMocks();
-      setUsage({ mocks });
+      setUsage({ assets: [notes, assets[1]!], mocks });
       render(<App />);
-      fireEvent.click(gearRow());
+      fireEvent.click(notesRow());
       expect(await screen.findByText("No preview available.")).toBeTruthy();
       expect(actions.previewAsset).toHaveBeenCalledTimes(1);
       expect(tracked(mocks)).toEqual([]);
@@ -3986,10 +3995,10 @@ describe("usage events from the app", () => {
     it("is not sent, and nothing loads, while the details panel is hidden", async () => {
       actions.previewAsset.mockResolvedValue(textPreview);
       const mocks = usageMocks();
-      setUsage({ mocks });
+      setUsage({ assets: [notes, assets[1]!], mocks });
       render(<App />);
       fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
-      fireEvent.click(gearRow());
+      fireEvent.click(notesRow());
       await act(async () => { await Promise.resolve(); });
       expect(screen.queryByText("hello preview")).toBeNull();
       expect(actions.previewAsset).not.toHaveBeenCalled();
@@ -4002,9 +4011,9 @@ describe("usage events from the app", () => {
       it("shows the preview but sends no event", async () => {
         actions.previewAsset.mockResolvedValue(textPreview);
         const mocks = usageMocks();
-        setUsage({ mocks });
+        setUsage({ assets: [notes, assets[1]!], mocks });
         render(<App />);
-        fireEvent.click(gearRow());
+        fireEvent.click(notesRow());
         expect(await screen.findByText("hello preview")).toBeTruthy();
         expect(window.matchMedia).toHaveBeenCalledWith(narrowQuery);
         expect(tracked(mocks)).toEqual([]);
@@ -4014,20 +4023,34 @@ describe("usage events from the app", () => {
     it("is not repeated for the same item, and re-rendering or scrolling does not reload the preview", async () => {
       actions.previewAsset.mockResolvedValue(textPreview);
       const mocks = usageMocks();
-      setUsage({ mocks });
+      setUsage({ assets: [notes, assets[1]!], mocks });
       const { rerender } = render(<App />);
-      fireEvent.click(gearRow());
+      fireEvent.click(notesRow());
       expect(await screen.findByText("hello preview")).toBeTruthy();
       expect(tracked(mocks)).toEqual([{ name: "asset_preview" }]);
 
-      fireEvent.click(gearRow());
-      setUsage({ mocks });
+      fireEvent.click(notesRow());
+      setUsage({ assets: [notes, assets[1]!], mocks });
       rerender(<App />);
       fireEvent.scroll(screen.getByRole("table").parentElement!);
       await act(async () => { await Promise.resolve(); });
       expect(screen.getByText("hello preview")).toBeTruthy();
       expect(actions.previewAsset).toHaveBeenCalledTimes(1);
       expect(tracked(mocks)).toEqual([{ name: "asset_preview" }]);
+    });
+
+    it("is sent once when a 3D model is drawn, and not again from the preview window", async () => {
+      actions.previewModel.mockResolvedValue(decodeModelMesh(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])));
+      const mocks = usageMocks();
+      setUsage({ assets: [tagged, assets[1]!], mocks });
+      render(<App />);
+      fireEvent.click(gearRow());
+      await waitFor(() => expect(tracked(mocks)).toEqual([{ name: "asset_preview" }]));
+      fireEvent.keyDown(gearRow(), { key: " " });
+      expect(await screen.findByRole("dialog", { name: "Gear.stl" })).toBeTruthy();
+      await act(async () => { await Promise.resolve(); });
+      expect(tracked(mocks)).toEqual([{ name: "asset_preview" }]);
+      expect(actions.previewAsset).not.toHaveBeenCalled();
     });
   });
 });
@@ -4721,5 +4744,116 @@ describe("background refresh", () => {
       await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /download and install/i })); });
       await waitFor(() => expect(installSpy).toHaveBeenCalledTimes(1));
     });
+  });
+});
+
+describe("preview window", () => {
+  const textFile: Asset = { ...assets[0], id: "notes", name: "Notes.txt", relativePath: "Notes.txt", extension: "txt" };
+  const model: Asset = { ...assets[0], id: "dragon", name: "Dragon.3mf", relativePath: "Dragon.3mf", extension: "3mf", modifiedAt: "2026-12-01T00:00:00.000Z" };
+  const drawing: Asset = { ...assets[0], id: "drawing", name: "Bracket.step", relativePath: "Bracket.step", extension: "step" };
+  const folder = assets[1];
+  const mesh = () => decodeModelMesh(encodeModelMesh([0, 0, 0, 40, 0, 0, 0, 20, 10], [0, 1, 2]));
+  const row = (title: string) => assetRows().find((item) => item.getAttribute("title") === title)!;
+  const previewWindow = () => screen.queryByRole("dialog", { name: /^(Notes\.txt|Dragon\.3mf)$/ });
+
+  beforeEach(() => {
+    setLibraryResult({ assets: [textFile, model, drawing, folder] });
+    actions.previewAsset.mockResolvedValue({ kind: "text", content: "print at 0.2 mm", mimeType: "text/plain", truncated: false, message: null });
+    actions.previewModel.mockResolvedValue(mesh());
+  });
+
+  it("opens with Space on a previewable row, selecting it first; Enter only selects", async () => {
+    render(<App />);
+    fireEvent.keyDown(row("Notes.txt"), { key: "Enter" });
+    expect(row("Notes.txt").getAttribute("aria-selected")).toBe("true");
+    expect(previewWindow()).toBeNull();
+    fireEvent.keyDown(row("Dragon.3mf"), { key: " " });
+    expect(row("Dragon.3mf").getAttribute("aria-selected")).toBe("true");
+    const dialog = await screen.findByRole("dialog", { name: "Dragon.3mf" });
+    expect(await within(dialog).findByText("40 × 20 × 10 mm")).toBeTruthy();
+    expect(within(dialog).getByText("1 triangle")).toBeTruthy();
+    expect(actions.previewModel).toHaveBeenCalledWith(model);
+  });
+
+  it("shows the larger text preview for a text file", async () => {
+    render(<App />);
+    fireEvent.keyDown(row("Notes.txt"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Notes.txt" });
+    expect(await within(dialog).findByText("print at 0.2 mm")).toBeTruthy();
+  });
+
+  it("only selects files it can't preview, and folders", () => {
+    render(<App />);
+    fireEvent.keyDown(row("Bracket.step"), { key: " " });
+    expect(row("Bracket.step").getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(row("Models"), { key: " " });
+    expect(row("Models").getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([["Space", " "], ["Escape", "Escape"]])("closes with %s and gives focus back to the row", async (_name, key) => {
+    render(<App />);
+    row("Notes.txt").focus();
+    fireEvent.keyDown(row("Notes.txt"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Notes.txt" });
+    expect(document.activeElement).toBe(dialog);
+    fireEvent.keyDown(dialog, { key });
+    expect(previewWindow()).toBeNull();
+    expect(document.activeElement).toBe(row("Notes.txt"));
+  });
+
+  it("keeps Space for the button that has focus inside the window", async () => {
+    render(<App />);
+    fireEvent.keyDown(row("Dragon.3mf"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Dragon.3mf" });
+    const reset = await within(dialog).findByRole("button", { name: "Reset view" });
+    fireEvent.keyDown(reset, { key: " " });
+    expect(previewWindow()).not.toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close preview" }));
+    expect(previewWindow()).toBeNull();
+  });
+
+  it("opens from the details panel button, which unsupported files and folders don't get", async () => {
+    render(<App />);
+    fireEvent.click(row("Bracket.step"));
+    expect(screen.queryByRole("button", { name: "Open larger preview" })).toBeNull();
+    fireEvent.click(row("Models"));
+    expect(screen.queryByRole("button", { name: "Open larger preview" })).toBeNull();
+    fireEvent.click(row("Dragon.3mf"));
+    fireEvent.click(screen.getByRole("button", { name: "Open larger preview" }));
+    expect(await screen.findByRole("dialog", { name: "Dragon.3mf" })).toBeTruthy();
+  });
+
+  it("shows the model in the details panel on selection", async () => {
+    render(<App />);
+    fireEvent.click(row("Dragon.3mf"));
+    const details = screen.getByRole("complementary", { name: "Asset details" });
+    expect(await within(details).findByText("40 × 20 × 10 mm")).toBeTruthy();
+    expect(actions.previewAsset).not.toHaveBeenCalledWith(model);
+  });
+
+  it("closes when its row leaves the catalog or the library changes", async () => {
+    const { rerender } = render(<App />);
+    fireEvent.keyDown(row("Notes.txt"), { key: " " });
+    expect(await screen.findByRole("dialog", { name: "Notes.txt" })).toBeTruthy();
+    setLibraryResult({ assets: [model, drawing, folder] });
+    rerender(<App />);
+    expect(previewWindow()).toBeNull();
+    setLibraryResult({ assets: [textFile, model, drawing, folder] });
+    rerender(<App />);
+    fireEvent.keyDown(row("Notes.txt"), { key: " " });
+    expect(await screen.findByRole("dialog", { name: "Notes.txt" })).toBeTruthy();
+    setLibraryResult({ assets: [textFile, model], library: secondLibrary, state: { ...libraryState, activeLibraryId: secondLibrary.id } });
+    rerender(<App />);
+    expect(previewWindow()).toBeNull();
+  });
+
+  it("waits while another operation runs", async () => {
+    setLibraryResult({ assets: [textFile, model, drawing, folder], scanning: true });
+    render(<App />);
+    fireEvent.keyDown(row("Dragon.3mf"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Dragon.3mf" });
+    expect(within(dialog).getByText("Preview unavailable while another operation is running.")).toBeTruthy();
+    expect(actions.previewModel).not.toHaveBeenCalled();
   });
 });

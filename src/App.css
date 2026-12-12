@@ -797,3 +797,27 @@ button.tag-chip:hover { filter: brightness(.96); }
 .saved-search-migration p { margin: 0; }
 /* The buttons' own padding would indent their text; pull the row back so it lines up with the message. */
 .saved-search-migration div { display: flex; flex-wrap: wrap; margin-left: -9px; gap: 4px; }
+
+/* Preview heading button and the 3D model viewer (details panel and preview window). */
+.preview-heading .preview-open { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-chip); background: transparent; color: var(--muted); }
+.preview-heading .preview-open:hover { background: var(--row-hover); color: var(--ink); }
+.model-viewer { display: grid; gap: 6px; }
+.model-viewer-frame { position: relative; height: 220px; overflow: hidden; border-radius: var(--radius-control); background: var(--paper); }
+.model-viewer-frame canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.model-viewer-frame canvas:active { cursor: grabbing; }
+.model-viewer-frame canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.asset-preview .model-viewer-status, .model-viewer-status { position: absolute; inset: auto 10px 10px 10px; margin: 0; color: var(--muted); font-size: var(--fs-small); pointer-events: none; }
+.model-viewer-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--muted); font-size: var(--fs-micro); }
+.model-viewer-facts { display: flex; flex-wrap: wrap; min-width: 0; column-gap: 10px; }
+.model-viewer-meta .model-reset { flex: 0 0 auto; height: 24px; padding: 0 7px; font-size: var(--fs-micro); }
+.preview-dialog { width: min(100%, 960px); max-height: min(92vh, 900px); grid-template-rows: auto minmax(0, 1fr); }
+.preview-dialog:focus { outline: none; }
+.preview-dialog .workflow-dialog-heading > div { min-width: 0; }
+.preview-dialog .dialog-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-dialog-body { min-height: 0; overflow: auto; }
+.preview-dialog-body > p { margin: 0; color: var(--muted); font-size: var(--fs-body); }
+.preview-dialog-body img { display: block; max-width: 100%; max-height: min(72vh, 760px); margin: 0 auto; border-radius: var(--radius-control); background: var(--paper); object-fit: contain; }
+.preview-dialog-body pre { margin: 0; padding: 14px; border-radius: var(--radius-control); background: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); font-size: var(--fs-body); line-height: 1.6; }
+.preview-dialog-body pre + p { margin-top: 8px; }
+.model-viewer-large .model-viewer-frame { height: min(68vh, 680px); }
+.model-viewer-large .model-viewer-meta { font-size: var(--fs-small); }

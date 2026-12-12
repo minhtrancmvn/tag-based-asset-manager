@@ -31,7 +31,7 @@ Every event carries `session_id`, `engagement_time_msec`, `app_version`, `editio
 | `saved_search_save` | Feature | Saved search upsert succeeds | | No | `saving, using or deleting a saved search` |
 | `saved_search_apply` | Feature | User applies a saved search | | No | `saving, using or deleting a saved search` |
 | `saved_search_delete` | Feature | Saved search delete succeeds | | No | `saving, using or deleting a saved search` |
-| `asset_preview` | Feature | The preview for the selected item shows an image or text, while the details panel is visible; once per selected item | | Yes | `previewing a file` |
+| `asset_preview` | Feature | The preview for the selected item shows an image, text or 3D model in the details panel, while it is visible; once per selected item. The Space preview window doesn't send it | | Yes | `previewing a file` |
 | `metadata_export` | Feature | Backup export succeeds | | No | `exporting a backup` |
 | `asset_reconnect` | Feature | Reconnect succeeds | | No | `reconnecting a file` |
 | `missing_entry_remove` | Feature | Remove missing entry succeeds | | No | `removing a missing one` |
@@ -59,7 +59,7 @@ Every event carries `session_id`, `engagement_time_msec`, `app_version`, `editio
 - **Throttled events undercount further.** A throttled event is sent at most once every 10 seconds, so a user who sorts 30 times in 10 seconds counts once. The first event always goes through, so for throttled events compare **users per event**, not event counts. Throttle times are cleared each time sharing is turned on.
 - **Only people who opted in are counted.** A decline sends nothing, so GA can't show the opt-in rate, and the numbers say nothing about people who said no or never answered.
 - **GA users are not people.** Each opt-in, each machine and each reset of the app's data creates a new random ID, so one person can appear as several users. The two editions on one machine are two users.
-- **`asset_preview` fires on selection.** It fires when an item is selected and its image or text preview shows, once per selected item, and only while the details panel is visible. It is not an explicit "preview" action.
+- **`asset_preview` fires on selection.** It fires when an item is selected and its image, text or 3D model preview shows in the details panel, once per selected item, and only while the details panel is visible. Opening the Space preview window doesn't send it. It is not an explicit "preview" action.
 - **`search_used` counts typing only.** Tag clicks, saved searches and tag-rename rewrites change the query too, but don't count as search.
 - **`details_panel_close` can't happen at 1024 px or narrower**, and the panel starts open. Zero closes in a narrow-window audience doesn't mean the panel is unused.
 - **`library_scanned` is sent once per library per launch**, on the first completed scan after sharing is on. Someone who opts in mid-session reports library size at the next launch.
