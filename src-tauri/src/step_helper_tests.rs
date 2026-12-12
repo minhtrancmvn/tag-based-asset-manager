@@ -1,6 +1,8 @@
 use super::*;
+#[cfg(unix)]
 use crate::model_mesh::Mesh;
 
+#[cfg(unix)]
 fn triangle_reply() -> Vec<u8> {
     model_mesh::encode(&Mesh {
         positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
@@ -19,6 +21,7 @@ fn script(body: &str) -> HelperCommand {
     }
 }
 
+#[cfg(unix)]
 fn never() -> bool {
     false
 }
