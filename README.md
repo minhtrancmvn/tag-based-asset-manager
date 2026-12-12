@@ -201,4 +201,4 @@ Privacy policy: updater-enabled desktop builds check the public GitHub-hosted pr
 
 ## License
 
-[MIT](LICENSE) © 2026 Minh Tran
+[MIT](LICENSE) © 2026 Minh Tran. Third-party components: [notices](THIRD-PARTY-NOTICES.md).

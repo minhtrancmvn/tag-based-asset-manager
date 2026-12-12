@@ -86,7 +86,9 @@ The version is declared in `package.json`, `src-tauri/tauri.conf.json`, `src-tau
 
 ## APP-UPDATES — New-release notification and click-to-install updates
 
-**Status:** Source implementation and local automated verification completed on 2026-10-30; changes remain uncommitted on `feat/app-updates`. Frontend: 355 tests across 21 files plus TypeScript/production build passed. Rust: 110 passed / 1 intentionally ignored benchmark, format check and strict locked all-target Clippy passed on macOS. Release/workflow scripts: 72 tests and actionlint across all three workflows passed; independent native/release/signing-check reviews found no confirmed defects. Standalone non-publishing signing check was committed only to `ci/updater-signing-check` and passed GitHub run 41043606325. Owner uploaded signing configuration: all three repository entries exist and the public key matches the local public file. Public-key-enabled locked/offline native checks and macOS Apple Silicon `.app` build passed; bundle version, identifier, architecture and embedded key were inspected without launching it. Owner-signed local macOS archive passed payload, exact-version and tamper-rejection verification against the repository public key. GitHub signing key/passphrase match configured public key verified by non-publishing Linux CI run 41043606325 on 2026-10-30. Canonical preview feed currently returns HTTP 404; latest v0.4.0 release has no signed updater archive or signature, so newer-version macOS/Windows packaged upgrades cannot yet run. Windows OS artifact signing and live release/feed publication remain unverified gates. SignPath application rejected; Windows OS signing remains unavailable.
+**Status:** Shipped in v0.5.0 (PR #13, 2026-11-06) as a signed updater preview on the `update-preview` feed; the Microsoft Store package uses Store-managed updates instead (v0.6.0). Platform acceptance results are in the [progress log](progress-log.md) and [manual test plan](manual-test-plan.md), not repeated here.
+
+Earlier status: Source implementation and local automated verification completed on 2026-10-30; changes remain uncommitted on `feat/app-updates`. Frontend: 355 tests across 21 files plus TypeScript/production build passed. Rust: 110 passed / 1 intentionally ignored benchmark, format check and strict locked all-target Clippy passed on macOS. Release/workflow scripts: 72 tests and actionlint across all three workflows passed; independent native/release/signing-check reviews found no confirmed defects. Standalone non-publishing signing check was committed only to `ci/updater-signing-check` and passed GitHub run 41043606325. Owner uploaded signing configuration: all three repository entries exist and the public key matches the local public file. Public-key-enabled locked/offline native checks and macOS Apple Silicon `.app` build passed; bundle version, identifier, architecture and embedded key were inspected without launching it. Owner-signed local macOS archive passed payload, exact-version and tamper-rejection verification against the repository public key. GitHub signing key/passphrase match configured public key verified by non-publishing Linux CI run 41043606325 on 2026-10-30. Canonical preview feed currently returns HTTP 404; latest v0.4.0 release has no signed updater archive or signature, so newer-version macOS/Windows packaged upgrades cannot yet run. Windows OS artifact signing and live release/feed publication remain unverified gates. SignPath application rejected; Windows OS signing remains unavailable.
 
 ### User request
 
@@ -119,7 +121,9 @@ Notify users in the app when a new build is available, with an action that downl
 
 ## TAG-RENAME — Rename a tag from the tag panel
 
-**Status:** Source implemented with automated tests on 2026-11-04; user-requested on 2026-10-21. Not merged or released, and native UI acceptance on macOS and Windows has not been run. Release and Store acceptance are not claimed. See [Implementation status](#implementation-status-2026-11-04).
+**Status:** Shipped in v0.5.0 (PR #13, 2026-11-06). Native acceptance (RENAME-01 to 15) ran on Apple Silicon macOS on 2026-11-06 with RENAME-01 and RENAME-03 partial; Windows 11 and Intel macOS have not been run. See the [manual test plan](manual-test-plan.md) and [Implementation status](#implementation-status-2026-11-04).
+
+Earlier status: Source implemented with automated tests on 2026-11-04; user-requested on 2026-10-21. Not merged or released, and native UI acceptance on macOS and Windows has not been run. Release and Store acceptance are not claimed. See [Implementation status](#implementation-status-2026-11-04).
 
 ### User request
 
@@ -173,7 +177,9 @@ Still open, none of it verified:
 
 ## AUTO-SCAN — Background scanning for file and folder changes
 
-**Status:** Proposed; user-requested on 2026-11-03. Not implemented. This entry does not authorize implementation or replace the current tag-rename task.
+**Status:** Shipped as background refresh in v0.9.0 (PR #23, 2026-12-10); design in [background-refresh.md](design/background-refresh.md). A file watcher (macOS FSEvents, with Windows and network-volume fallbacks) plus safety rescans keep the catalog current without Rescan. Native cloud-folder acceptance is in the [manual test plan](manual-test-plan.md#background-refresh-acceptance).
+
+Earlier status: Proposed; user-requested on 2026-11-03. Not implemented. This entry does not authorize implementation or replace the current tag-rename task.
 
 ### User request
 
@@ -193,6 +199,29 @@ Automatically keep the catalog up to date when files or folders are added, chang
 
 - Native filesystem watcher, periodic polling, or a combination; refresh interval and idle/background behavior.
 - Enablement controls and default behavior, including safeguards for large libraries, network mounts and cloud-synced folders.
+
+## PIN-CATEGORY — Pin and unpin a category tag
+
+**Status:** Proposed; user-requested on 2026-12-12. Not implemented. This entry does not authorize implementation.
+
+### User request
+
+Add the ability to pin and unpin a category tag.
+
+### Proposed acceptance criteria
+
+- Right-clicking a category in the sidebar tag panel (and the ContextMenu key and Shift+F10, as for rename) offers **Pin** or **Unpin**. Pinned categories stay at the top of the tag list in a fixed order, above the unpinned ones.
+- The pin survives restart and applies per library. It is stored in app-data settings next to saved searches, never in library sidecars, and never changes tags, assets or manifests.
+- Pinning does not change filters, counts, selection or the catalog, and needs no rescan.
+- A tag rename that renames a pinned category moves the pin to the new name in the same step as saved searches, and fails visibly if the pin can't be saved. A category that no longer exists (no row carries it) keeps its pin but is hidden; it reappears if the tag returns.
+- Pin state is reachable by keyboard and announced to screen readers; a pinned category is marked visibly and by text, not by colour alone.
+- Verify pin, unpin, restart, library switch, rename of a pinned category, a missing category and a failed settings write using disposable libraries, on macOS and Windows.
+
+### Open design decisions
+
+- What "category tag" means: the prefix group (such as `category:`, which holds `category:animal`), a single exact tag, or both. This entry assumes the prefix group first.
+- Where pinned items sit relative to the plain-tag list and the Tags header count, and whether the user can reorder them.
+- Whether the settings write rolls back like the theme setting, or follows the saved-search migration notice.
 
 ## Broader deferred capabilities
 
