@@ -57,11 +57,16 @@ pub(super) fn delete_assets_domain(
 /// iCloud's own trash without downloading. OneDrive online-only items are the reverse: the
 /// direct call fails ("the volume doesn't have a trash") while Finder hands them to OneDrive's
 /// online recycle bin. Measured on macOS 27 (2026-12-10).
+///
+/// An online-only item that is not under `~/Library/CloudStorage` (iCloud Drive, or Desktop and
+/// Documents with iCloud on) never goes to Finder: if the direct call fails there, Finder would
+/// show the same blocking download alert, so the direct error is reported instead.
 #[cfg(target_os = "macos")]
 fn move_to_trash(path: &Path) -> Result<(), String> {
     use trash::macos::{DeleteMethod, TrashContextExtMacos};
     trash_with_fallback(
         path,
+        |item| finder_fallback_allowed(item, is_online_only(item)),
         |item| {
             let mut direct = trash::TrashContext::default();
             direct.set_delete_method(DeleteMethod::NsFileManager);
@@ -76,20 +81,52 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
     trash::delete(path).map_err(|error| error.to_string())
 }
 
-/// Tries `direct`, then `fallback` only while the item is still in place, so a direct call that
-/// moved the item but reported an error never sends a second request for a path that is gone.
+/// `SF_DATALESS`: macOS sets it on an item whose data is only in the cloud.
+#[cfg(any(target_os = "macos", test))]
+const SF_DATALESS: u32 = 0x4000_0000;
+
+#[cfg(any(target_os = "macos", test))]
+fn flags_mark_online_only(flags: u32) -> bool {
+    flags & SF_DATALESS != 0
+}
+
+#[cfg(target_os = "macos")]
+fn is_online_only(path: &Path) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    fs::symlink_metadata(path).is_ok_and(|metadata| flags_mark_online_only(metadata.st_flags()))
+}
+
+/// Whether Finder may be asked after the direct call fails. Online-only OneDrive, Dropbox and
+/// Google Drive items live under `~/Library/CloudStorage`, where Finder reaches the provider's
+/// own recycle bin and the direct call fails. Anywhere else an online-only item is iCloud's:
+/// Finder can only fail on it, with a modal alert that blocks the Delete dialog.
+#[cfg(any(target_os = "macos", test))]
+fn finder_fallback_allowed(path: &Path, online_only: bool) -> bool {
+    !online_only || path.to_string_lossy().contains("/Library/CloudStorage/")
+}
+
+/// Tries `direct`, then `fallback` only while the item is still in place and `ask_finder` (read
+/// before the direct call, so a failed attempt can't change the answer) allows it. A direct call
+/// that moved the item but reported an error never sends a second request for a path that is gone.
 #[cfg(any(target_os = "macos", test))]
 fn trash_with_fallback(
     path: &Path,
+    ask_finder: impl FnOnce(&Path) -> bool,
     direct: impl FnOnce(&Path) -> Result<(), String>,
     fallback: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
+    let ask_finder = ask_finder(path);
     let direct_error = match direct(path) {
         Ok(()) => return Ok(()),
         Err(error) => error,
     };
     if fs::symlink_metadata(path).is_err() {
         return Err(direct_error);
+    }
+    if !ask_finder {
+        return Err(format!(
+            "{direct_error}; Finder was not asked because it can't move an online-only iCloud item without a download dialog"
+        ));
     }
     fallback(path).map_err(|fallback_error| {
         format!("{direct_error}; Finder could not move it either: {fallback_error}")
@@ -609,6 +646,7 @@ mod tests {
         let finder_calls = RefCell::new(0);
         let result = trash_with_fallback(
             &path,
+            |_| true,
             |_| Ok(()),
             |_| {
                 *finder_calls.borrow_mut() += 1;
@@ -629,6 +667,7 @@ mod tests {
         let finder_calls = RefCell::new(Vec::new());
         let result = trash_with_fallback(
             &path,
+            |_| true,
             |_| Err("no trash on this volume".into()),
             |item| {
                 finder_calls.borrow_mut().push(item.to_path_buf());
@@ -646,6 +685,7 @@ mod tests {
         fs::write(&path, "x").unwrap();
         let error = trash_with_fallback(
             &path,
+            |_| true,
             |_| Err("no trash on this volume".into()),
             |_| Err("Finder refused".into()),
         )
@@ -662,6 +702,7 @@ mod tests {
         let finder_calls = RefCell::new(0);
         let error = trash_with_fallback(
             &path,
+            |_| true,
             |item| {
                 fs::remove_file(item).unwrap();
                 Err("moved but reported an error".into())
@@ -674,6 +715,107 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("moved but reported an error"), "{error}");
         assert_eq!(*finder_calls.borrow(), 0);
+    }
+
+    #[test]
+    fn trash_fallback_keeps_finder_out_of_it_when_not_allowed_and_says_why() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("item.txt");
+        fs::write(&path, "x").unwrap();
+        let finder_calls = RefCell::new(0);
+        let error = trash_with_fallback(
+            &path,
+            |_| false,
+            |_| Err("trashItemAtURL failed".into()),
+            |_| {
+                *finder_calls.borrow_mut() += 1;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(*finder_calls.borrow(), 0);
+        assert!(
+            error.starts_with("trashItemAtURL failed; Finder was not asked"),
+            "{error}"
+        );
+        assert!(error.contains("online-only iCloud item"), "{error}");
+        // A direct success never needs the decision at all.
+        assert_eq!(
+            trash_with_fallback(&path, |_| false, |_| Ok(()), |_| Err("unused".into())),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_finder_decision_is_made_before_the_direct_call_touches_the_item() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("item.txt");
+        fs::write(&path, "x").unwrap();
+        let order = RefCell::new(Vec::new());
+        let result = trash_with_fallback(
+            &path,
+            |_| {
+                order.borrow_mut().push("decide");
+                true
+            },
+            |_| {
+                order.borrow_mut().push("direct");
+                Err("failed".into())
+            },
+            |_| {
+                order.borrow_mut().push("finder");
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(*order.borrow(), vec!["decide", "direct", "finder"]);
+    }
+
+    #[test]
+    fn only_the_dataless_flag_marks_an_item_online_only() {
+        assert!(flags_mark_online_only(0x4000_0000));
+        assert!(flags_mark_online_only(0x4000_0000 | 0x20));
+        assert!(!flags_mark_online_only(0));
+        // Other flags, such as compressed (0x20) and hidden (0x8000), are not "online-only".
+        assert!(!flags_mark_online_only(0x20 | 0x8000));
+    }
+
+    #[test]
+    fn finder_is_only_for_online_only_items_that_a_cloud_provider_owns() {
+        let home = "/Users/someone";
+        let icloud_drive = format!("{home}/Library/Mobile Documents/com~apple~CloudDocs/a.mtl");
+        let documents = format!("{home}/Documents/Downloads/a.mtl");
+        let onedrive = format!("{home}/Library/CloudStorage/OneDrive-Personal/a.mtl");
+        let dropbox = format!("{home}/Library/CloudStorage/Dropbox/a.mtl");
+        // Downloaded items never need Finder's cloud route, wherever they are.
+        for path in [&icloud_drive, &documents, &onedrive] {
+            assert!(finder_fallback_allowed(Path::new(path), false), "{path}");
+        }
+        // Online-only iCloud items must not reach Finder.
+        assert!(!finder_fallback_allowed(Path::new(&icloud_drive), true));
+        assert!(!finder_fallback_allowed(Path::new(&documents), true));
+        assert!(!finder_fallback_allowed(
+            Path::new("/Volumes/Disk/a.mtl"),
+            true
+        ));
+        // Online-only items under CloudStorage keep the old route to the provider's recycle bin.
+        assert!(finder_fallback_allowed(Path::new(&onedrive), true));
+        assert!(finder_fallback_allowed(Path::new(&dropbox), true));
+        // The folder name alone is not enough.
+        assert!(!finder_fallback_allowed(
+            Path::new(&format!("{home}/CloudStorage/a.mtl")),
+            true
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_downloaded_file_is_not_online_only() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("item.txt");
+        fs::write(&path, "x").unwrap();
+        assert!(!is_online_only(&path));
+        assert!(!is_online_only(&dir.path().join("missing.txt")));
     }
 
     #[test]
