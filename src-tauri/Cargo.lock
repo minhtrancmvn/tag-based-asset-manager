@@ -4370,7 +4370,7 @@ dependencies = [
 
 [[package]]
 name = "tag-based-asset-manager"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
