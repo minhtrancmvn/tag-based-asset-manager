@@ -370,8 +370,6 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .filter-menu { flex: 0 0 auto; }
 .filter-menu .select-menu-trigger { height: var(--control-height); padding: 0 8px 0 10px; font-size: var(--fs-body); }
 .filter-menu .select-menu-popup { min-width: max-content; }
-.save-current-button { height: var(--control-height); border-color: var(--control); }
-.save-current-button:hover:not(:disabled) { background: var(--row-hover); }
 
 
 .bulk-action-bar { display: flex; align-items: center; flex: 0 0 auto; min-height: 42px; padding: 0 calc(var(--gutter) - 8px) 0 var(--gutter); gap: 6px; border-bottom: 1px solid var(--line); background: var(--selection); color: var(--selection-ink); font-size: var(--fs-body); }
@@ -868,7 +866,7 @@ h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
 
 /* ---------- Card view ---------- */
 .view-toggle { display: inline-flex; gap: 2px; margin-right: 8px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius-control); }
-.view-toggle-button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: var(--radius-chip); background: transparent; color: var(--muted); font-size: var(--fs-small); font-weight: 500; }
+.view-toggle-button { display: inline-grid; place-items: center; width: 30px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-chip); background: transparent; color: var(--muted); font-size: var(--fs-small); font-weight: 500; }
 .view-toggle-button:hover { color: var(--ink); }
 .view-toggle-button[aria-pressed="true"] { background: var(--active); color: var(--ink); }
 .view-toggle-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
