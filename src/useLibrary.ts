@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRefreshScheduler } from "./backgroundRefresh";
 import type { RefreshFinish, RefreshScheduler, RefreshStatus } from "./backgroundRefresh";
 import type { LibraryClient } from "./native";
@@ -6,6 +6,8 @@ import { nativeClient, toAppError } from "./native";
 import { FOLDER_UNAVAILABLE_NATIVE } from "./refreshMessages";
 import { isStaleMessage } from "./staleMessages";
 import { decodeModelMesh } from "./modelMesh";
+import { createThumbnailApi } from "./thumbnailApi";
+import { ThumbnailStore } from "./thumbnails";
 import type { ModelMesh } from "./modelMesh";
 import type { DocumentPreview } from "./documentPreview";
 import type { VideoSource } from "./videoSource";
@@ -224,6 +226,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const operation = useRef(false);
   /** Last decoded model mesh, and the model request in flight; one each, keyed by library, row, mtime and size. */
   const modelCache = useRef<{ key: string; mesh: ModelMesh } | null>(null);
+  const thumbnailStore = useRef<ThumbnailStore | null>(null);
+  if (thumbnailStore.current === null) thumbnailStore.current = new ThumbnailStore();
   const modelRequest = useRef<{ key: string; promise: Promise<ModelMesh | null> } | null>(null);
   /** The same for a PDF's bytes and an Office file's text preview. */
   const pdfCache = useRef<{ key: string; value: ArrayBuffer } | null>(null);
@@ -1042,6 +1046,13 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const previewVideo = useCallback((asset: Asset): Promise<VideoSource | null> => (
     sharedPreview(videoCache, videoRequest, asset, (libraryId) => client.prepareVideo(libraryId, asset.id))
   ), [client, sharedPreview]);
+  /** Card thumbnails. Reads only, so they are not serialized with mutations; a library change forgets them all. */
+  const thumbnails = useMemo(() => createThumbnailApi({
+    store: thumbnailStore.current as ThumbnailStore,
+    client,
+    activeLibraryId: () => stateRef.current.activeLibraryId,
+  }), [client]);
+  useEffect(() => { thumbnailStore.current?.clear(); }, [state.activeLibraryId]);
   useEffect(() => () => {
     // Unmount has no error surface. Cancellation is best effort; the stale-result guards drop whatever still arrives.
     const running = activeRename.current;
@@ -1219,7 +1230,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, previewAsset, previewModel, previewPdf, previewDocument, previewVideo,
+    deleteAssets, deleting, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     dismissError, isDesktop: client.isDesktop,
     setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,

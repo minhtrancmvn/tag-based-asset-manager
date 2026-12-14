@@ -112,3 +112,64 @@ function niceGridSize(value: number): number {
   const step = [1, 2, 5, 10].find((factor) => factor * power >= safe) ?? 10;
   return step * power;
 }
+
+let thumbnailRenderer: WebGLRenderer | null = null;
+let thumbnailIdle: ReturnType<typeof setTimeout> | null = null;
+
+/** The one WebGL context thumbnails share, given back a few seconds after the last one so the viewers keep theirs. */
+function sharedThumbnailRenderer(width: number, height: number): WebGLRenderer {
+  if (thumbnailIdle !== null) clearTimeout(thumbnailIdle);
+  thumbnailIdle = setTimeout(() => {
+    thumbnailRenderer?.dispose();
+    thumbnailRenderer?.forceContextLoss();
+    thumbnailRenderer = null;
+    thumbnailIdle = null;
+  }, 4000);
+  if (!thumbnailRenderer) {
+    const canvas = document.createElement("canvas");
+    thumbnailRenderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    thumbnailRenderer.setPixelRatio(1);
+  }
+  thumbnailRenderer.setSize(width, height, false);
+  return thumbnailRenderer;
+}
+
+/**
+ * Draws `mesh` once, from the same three-quarter view the 3D viewer opens with, on a transparent ground with no bed
+ * grid, and returns it as a PNG data URL. Throws when WebGL is unavailable.
+ */
+export function renderModelThumbnail(mesh: ModelMesh, width: number, height: number, color: string): string {
+  const renderer = sharedThumbnailRenderer(width, height);
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+  geometry.setIndex(new BufferAttribute(mesh.indices, 1));
+  const material = new MeshStandardMaterial({ color: new Color(color), flatShading: true, roughness: 0.7, metalness: 0.05, side: DoubleSide });
+  try {
+    const model = new Mesh(geometry, material);
+    const [sizeX, sizeY, sizeZ] = [0, 1, 2].map((axis) => mesh.max[axis] - mesh.min[axis]);
+    model.position.set(-(mesh.min[0] + sizeX / 2), -(mesh.min[1] + sizeY / 2), -mesh.min[2]);
+    const upright = new Group();
+    upright.rotation.x = -Math.PI / 2;
+    upright.add(model);
+    const scene = new Scene();
+    scene.add(upright);
+    scene.add(new HemisphereLight(0xffffff, 0x8a8f86, 1.6));
+    const span = Math.max(sizeX, sizeY, sizeZ, 1e-3);
+    const camera = new PerspectiveCamera(35, width / height, span / 1000, span * 100);
+    const headlight = new DirectionalLight(0xffffff, 1.8);
+    headlight.position.set(0.4, 0.6, 1);
+    camera.add(headlight);
+    scene.add(camera);
+    const target = new Vector3(0, sizeZ / 2, 0);
+    const radius = Math.hypot(sizeX, sizeY, sizeZ) / 2 || span;
+    // A little outside the viewer's start so the model stays whole when a folder collage crops the frame.
+    const distance = radius / Math.sin((camera.fov * Math.PI) / 360) * 1.05;
+    camera.position.set(0.75, 0.55, 1).normalize().multiplyScalar(distance).add(target);
+    camera.lookAt(target);
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL("image/png");
+  } finally {
+    geometry.dispose();
+    material.dispose();
+  }
+}

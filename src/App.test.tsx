@@ -49,6 +49,14 @@ const assets: Asset[] = [
 const issue: ScanIssue = { message: "Could not read directory", path: "Private", details: "Permission denied" };
 
 const libraryState: LibraryState = { libraries: [library, secondLibrary], activeLibraryId: library.id };
+/** Thumbnails the card view asks for. Nothing has a thumbnail unless a test sets `keyFor` and `get`. */
+const idleThumbnail: import("./thumbnails").ThumbnailState = { status: "idle" };
+const thumbnailApi = {
+  keyFor: vi.fn<(asset: Asset) => string | null>(() => null),
+  get: vi.fn<(key: string) => import("./thumbnails").ThumbnailState>(() => idleThumbnail),
+  subscribe: vi.fn<(key: string, listener: () => void) => () => void>(() => () => {}),
+  request: vi.fn<(asset: Asset) => () => void>(() => () => {}),
+};
 const actions = {
   setTheme: vi.fn<(_: import("./themes").AppTheme) => Promise<boolean>>(),
   editTags: vi.fn<(_: Asset, __: string[], ___: string[]) => Promise<boolean>>(),
@@ -156,6 +164,7 @@ function setLibraryResult(overrides: Partial<{
     previewPdf: actions.previewPdf,
     previewDocument: actions.previewDocument,
     previewVideo: actions.previewVideo,
+    thumbnails: thumbnailApi,
     theme: "workshop",
     savingTheme: false,
     setTheme: actions.setTheme,
@@ -5007,5 +5016,153 @@ describe("preview window", () => {
     const dialog = await screen.findByRole("dialog", { name: "Dragon.3mf" });
     expect(within(dialog).getByText("Preview unavailable while another operation is running.")).toBeTruthy();
     expect(actions.previewModel).not.toHaveBeenCalled();
+  });
+});
+
+describe("card view", () => {
+  const file = (name: string, extra: Partial<Asset> = {}): Asset => ({
+    ...assets[0], id: `id-${name}`, name, relativePath: name, extension: name.includes(".") ? name.split(".").pop()!.toLowerCase() : null,
+    sizeBytes: 100, tags: [], metadataRevision: `rev-${name}`, ...extra,
+  });
+  const alpha = file("Alpha.stl", { sizeBytes: 300 });
+  const beta = file("Beta.txt", { sizeBytes: 100 });
+  const gamma = file("Gamma.png", { sizeBytes: 200 });
+  const models = { ...assets[1], id: "models", name: "Models", relativePath: "Models" };
+  const cards = () => screen.getAllByRole("option");
+  const useCards = () => fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+
+  beforeEach(() => {
+    setLibraryResult({ assets: [alpha, beta, gamma, models] });
+    thumbnailApi.keyFor.mockImplementation((asset) => (asset.name.endsWith(".png") || asset.name.endsWith(".stl") ? `key:${asset.id}` : null));
+  });
+
+  it("starts as the list, switches to cards and back, and says which one is showing", () => {
+    render(<App />);
+    const list = screen.getByRole("button", { name: "List" });
+    const cardsButton = screen.getByRole("button", { name: "Cards" });
+    expect(list.getAttribute("aria-pressed")).toBe("true");
+    expect(cardsButton.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.queryByRole("listbox", { name: "Assets" })).toBeNull();
+    fireEvent.click(cardsButton);
+    expect(cardsButton.getAttribute("aria-pressed")).toBe("true");
+    expect(list.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByRole("listbox", { name: "Assets" })).toBeTruthy();
+    // Folders come first, like the list.
+    expect(cards().map((card) => card.getAttribute("data-asset-id"))).toEqual(["models", alpha.id, beta.id, gamma.id]);
+    fireEvent.click(list);
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("offers a sort menu and no column chooser in the card view, and the other way round in the list", () => {
+    render(<App />);
+    expect(screen.getByRole("button", { name: "Choose visible columns" })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Sort by" })).toBeNull();
+    useCards();
+    expect(screen.queryByRole("button", { name: "Choose visible columns" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Sort by" })).toBeTruthy();
+  });
+
+  it("sorts cards by the chosen field and flips the direction", () => {
+    render(<App />);
+    useCards();
+    fireEvent.click(screen.getByRole("button", { name: /Sorted ascending/ }));
+    expect(cards().map((card) => card.getAttribute("data-asset-id"))).toEqual(["models", gamma.id, beta.id, alpha.id]);
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort by" }));
+    fireEvent.click(screen.getByRole("option", { name: "Size" }));
+    // Descending by size: folder first, then 300, 200, 100.
+    expect(cards().map((card) => card.getAttribute("data-asset-id"))).toEqual(["models", alpha.id, gamma.id, beta.id]);
+    expect(screen.getByRole("button", { name: /Sorted descending/ })).toBeTruthy();
+  });
+
+  it("selects with click, adds with Ctrl and ranges with Shift, as the list does", () => {
+    render(<App />);
+    useCards();
+    const card = (item: Asset) => cards().find((node) => node.getAttribute("data-asset-id") === item.id)!;
+    fireEvent.click(card(alpha));
+    expect(card(alpha).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(card(gamma), { ctrlKey: true });
+    expect(card(alpha).getAttribute("aria-selected")).toBe("true");
+    expect(card(gamma).getAttribute("aria-selected")).toBe("true");
+    expect(card(beta).getAttribute("aria-selected")).toBe("false");
+    fireEvent.click(card(alpha));
+    fireEvent.click(card(gamma), { shiftKey: true });
+    expect(cards().filter((node) => node.getAttribute("aria-selected") === "true")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Edit tags in bulk" })).toBeTruthy();
+  });
+
+  it("keeps the selection when switching layout", () => {
+    render(<App />);
+    useCards();
+    fireEvent.click(cards()[1]);
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(assetRows().filter((row) => row.getAttribute("aria-selected") === "true")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Alpha.stl" })).toBeTruthy();
+  });
+
+  it("opens a folder in the app on double click, and a file with the system's app", () => {
+    render(<App />);
+    useCards();
+    fireEvent.doubleClick(cards()[0]);
+    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("Models");
+    cleanup();
+    setLibraryResult({ assets: [alpha, models] });
+    render(<App />);
+    useCards();
+    const fileCard = cards().find((node) => node.getAttribute("data-asset-id") === alpha.id)!;
+    fireEvent.doubleClick(fileCard);
+    expect(actions.performAction).toHaveBeenCalledWith(alpha, "open");
+  });
+
+  it("opens the same context menu from a card", () => {
+    render(<App />);
+    useCards();
+    fireEvent.contextMenu(cards()[1]);
+    const menu = screen.getByRole("menu", { name: "Actions for Alpha.stl" });
+    expect(within(menu).getByRole("menuitem", { name: /Reveal/ })).toBeTruthy();
+    expect(cards()[1].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("selects with Enter and opens the preview window with Space, only for previewable files", async () => {
+    actions.previewAsset.mockResolvedValue({ kind: "text", content: "hello", mimeType: "text/plain", truncated: false, message: null });
+    render(<App />);
+    useCards();
+    const card = (item: Asset) => cards().find((node) => node.getAttribute("data-asset-id") === item.id)!;
+    fireEvent.keyDown(card(beta), { key: "Enter" });
+    expect(card(beta).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("dialog", { name: "Beta.txt" })).toBeNull();
+    fireEvent.keyDown(card(beta), { key: " " });
+    expect(await screen.findByRole("dialog", { name: "Beta.txt" })).toBeTruthy();
+  });
+
+  it("asks for thumbnails only while in the card view, for files that can have one", () => {
+    render(<App />);
+    expect(thumbnailApi.request).not.toHaveBeenCalled();
+    useCards();
+    const asked = thumbnailApi.request.mock.calls.map(([asset]) => asset.name).sort();
+    expect(asked).toEqual(["Alpha.stl", "Gamma.png"]);
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(thumbnailApi.request.mock.results.length).toBe(2);
+  });
+
+  it("shows the thumbnail once it is drawn, and the icon for a file without one", () => {
+    const ready = { status: "ready", url: "data:image/png;base64,iVBOR" } as const;
+    thumbnailApi.get.mockImplementation((key) => (key === `key:${gamma.id}` ? ready : idleThumbnail));
+    render(<App />);
+    useCards();
+    const card = (item: Asset) => cards().find((node) => node.getAttribute("data-asset-id") === item.id)!;
+    expect(card(gamma).querySelector("img")?.getAttribute("src")).toBe(ready.url);
+    expect(card(beta).querySelector("img")).toBeNull();
+    expect(card(beta).querySelector(".card-icon svg")).not.toBeNull();
+  });
+
+  it("shows the empty state in the card view when the folder has nothing", () => {
+    setLibraryResult({ assets: [] });
+    render(<App />);
+    useCards();
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getAllByText(/No files or folders at this level/).length).toBeGreaterThan(0);
   });
 });

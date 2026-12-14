@@ -589,6 +589,27 @@ pub(super) fn prepare_video_domain(
     library_id: &str,
     asset_id: &str,
 ) -> CommandResult<crate::media_stream::VideoSource> {
+    prepare_video_in(state, registry, library_id, asset_id, false)
+}
+
+/// Like `prepare_video_domain`, for a card thumbnail: the token goes in the registry's thumbnail list, so it can't push
+/// out the video being played.
+pub(super) fn prepare_video_thumbnail_domain(
+    state: &BackendState,
+    registry: &crate::media_stream::MediaRegistry,
+    library_id: &str,
+    asset_id: &str,
+) -> CommandResult<crate::media_stream::VideoSource> {
+    prepare_video_in(state, registry, library_id, asset_id, true)
+}
+
+fn prepare_video_in(
+    state: &BackendState,
+    registry: &crate::media_stream::MediaRegistry,
+    library_id: &str,
+    asset_id: &str,
+    thumbnail: bool,
+) -> CommandResult<crate::media_stream::VideoSource> {
     use crate::media_stream::{is_video_extension, playable_mime, MediaEntry, VideoSource};
     let scanned = open_scanned_preview_file(
         state,
@@ -611,14 +632,19 @@ pub(super) fn prepare_video_domain(
             message: "This video file is empty.".into(),
         });
     }
-    let token = registry.register(MediaEntry {
+    let entry = MediaEntry {
         library_id: library_id.to_string(),
         root: scanned.root,
         path: scanned.path,
         length: scanned.length,
         modified: scanned.modified,
         mime,
-    });
+    };
+    let token = if thumbnail {
+        registry.register_thumbnail(entry)
+    } else {
+        registry.register(entry)
+    };
     Ok(VideoSource::Playable {
         token,
         mime_type: mime.to_string(),
@@ -1914,6 +1940,40 @@ mod tests {
             crate::media_stream::VideoSource::Playable { token, .. } => token,
             other => panic!("not playable: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_video_thumbnail_is_served_but_does_not_replace_the_video_being_played() {
+        use crate::media_stream::MediaRegistry;
+        let (_dir, root, state) = tag_test_library();
+        let registry = MediaRegistry::default();
+        fs::write(root.join("playing.mp4"), vec![5u8; 64]).unwrap();
+        let names: Vec<String> = (0..10).map(|n| format!("thumb{n}.mp4")).collect();
+        for name in &names {
+            fs::write(root.join(name), vec![5u8; 64]).unwrap();
+        }
+        let mut all: Vec<&str> = names.iter().map(String::as_str).collect();
+        all.push("playing.mp4");
+        let _ = targets_for(&state, &root, &all);
+        let played = token_of(
+            prepare_video_domain(&state, &registry, "library", "path:playing.mp4").unwrap(),
+        );
+        let thumbs: Vec<String> = names
+            .iter()
+            .map(|name| {
+                token_of(
+                    prepare_video_thumbnail_domain(
+                        &state,
+                        &registry,
+                        "library",
+                        &format!("path:{name}"),
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect();
+        assert!(registry.lookup(&played).is_some());
+        assert!(thumbs.iter().all(|token| registry.lookup(token).is_some()));
     }
 
     #[test]

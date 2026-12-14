@@ -42,9 +42,11 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: null }),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
+    previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewPdf: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
     previewDocument: vi.fn().mockResolvedValue({ kind: "text", blocks: [], truncated: false }),
     prepareVideo: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/abc", mimeType: "video/mp4" }),
+    prepareVideoThumbnail: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/thumb", mimeType: "video/mp4" }),
     previewTagRename: vi.fn().mockResolvedValue({ status: "cancelled" } satisfies RenamePreviewOutcome),
     applyTagRename: vi.fn().mockResolvedValue({
       previewId: "preview-1", libraryId: "root1", mapping: { mode: "exact", source: "old", destination: "new" },

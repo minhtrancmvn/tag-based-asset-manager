@@ -1,0 +1,143 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
+import { gridMetrics, gridWindow, GRID_GAP, nextCardIndex, scrollTopToReveal } from "../cardGrid";
+import type { ThumbnailApi } from "../thumbnailApi";
+import type { Asset } from "../types";
+import { AssetCard } from "./AssetCard";
+
+export interface CardGridProps {
+  /** The rows to show, already filtered and sorted. */
+  assets: Asset[];
+  selectedIds: string[];
+  /** The scan index: what is directly inside each folder, for folder collages. */
+  folderTree: Map<string, Asset[]>;
+  thumbnails: ThumbnailApi;
+  /** The scrolling element that holds the grid. Its scroll position is `scrollTop`. */
+  scrollRef: RefObject<HTMLDivElement | null>;
+  scrollTop: number;
+  viewportHeight: number;
+  onSelect: (event: MouseEvent<HTMLElement>, asset: Asset) => void;
+  onOpen: (event: MouseEvent<HTMLElement>, asset: Asset) => void;
+  onContextMenu: (event: MouseEvent<HTMLElement>, asset: Asset) => void;
+  /** Enter or Space on a card: select it alone, and with Space open its preview window. */
+  onChoose: (asset: Asset, openPreview: boolean) => void;
+}
+
+/** Width assumed before the first measurement, and in tests where nothing has a size. */
+const FALLBACK_WIDTH = 960;
+
+/** The catalog as cards: a windowed grid, so only the cards near the viewport exist. */
+export function CardGrid({
+  assets, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
+  onSelect, onOpen, onContextMenu, onChoose,
+}: CardGridProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(FALLBACK_WIDTH);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const pendingFocus = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return undefined;
+    const measure = () => { if (root.clientWidth) setWidth(root.clientWidth); };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
+  const metrics = useMemo(() => gridMetrics(width), [width]);
+  const visible = useMemo(
+    () => gridWindow(scrollTop, viewportHeight, assets.length, metrics),
+    [scrollTop, viewportHeight, assets.length, metrics],
+  );
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const mounted = useMemo(() => assets.slice(visible.firstIndex, visible.endIndex), [assets, visible.firstIndex, visible.endIndex]);
+
+  // Switching from the list: bring the selected item into view once.
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    const last = selectedIds[selectedIds.length - 1];
+    if (!scroll || last === undefined) return;
+    const index = assets.findIndex((asset) => asset.id === last);
+    if (index < 0) return;
+    const target = scrollTopToReveal(index, gridMetrics(rootRef.current?.clientWidth || FALLBACK_WIDTH), scroll.scrollTop, scroll.clientHeight || viewportHeight);
+    if (target !== scroll.scrollTop) scroll.scrollTop = target;
+    // Once, on entering the card view.
+  }, []);
+
+  // One card is in the tab order: the one last focused, else the selected one, else the first drawn.
+  const tabbableId = useMemo(() => {
+    if (focusedId && mounted.some((asset) => asset.id === focusedId)) return focusedId;
+    const selectedHere = mounted.find((asset) => selectedSet.has(asset.id));
+    return (selectedHere ?? mounted[0])?.id ?? null;
+  }, [focusedId, mounted, selectedSet]);
+
+  // Arrow keys can move focus to a card that isn't drawn yet; focus it once it is.
+  useLayoutEffect(() => {
+    const id = pendingFocus.current;
+    if (!id) return;
+    const card = [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === id);
+    if (card) {
+      pendingFocus.current = null;
+      card.focus({ preventScroll: true });
+    }
+  });
+
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLElement>, asset: Asset) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onChoose(asset, event.key === " ");
+      return;
+    }
+    const index = assets.findIndex((item) => item.id === asset.id);
+    const next = index < 0 ? null : nextCardIndex(index, event.key, metrics.columns, assets.length);
+    if (next === null) return;
+    event.preventDefault();
+    const scroll = scrollRef.current;
+    if (scroll) {
+      const target = scrollTopToReveal(next, metrics, scroll.scrollTop, scroll.clientHeight || viewportHeight);
+      if (target !== scroll.scrollTop) scroll.scrollTop = target;
+    }
+    pendingFocus.current = assets[next].id;
+    setFocusedId(assets[next].id);
+  }, [assets, metrics, onChoose, scrollRef, viewportHeight]);
+
+  const handleFocus = useCallback((asset: Asset) => setFocusedId(asset.id), []);
+
+  return (
+    <div ref={rootRef} className="card-grid" role="listbox" aria-multiselectable="true" aria-label="Assets" style={{ height: visible.totalHeight }}>
+      <div
+        className="card-grid-window"
+        role="presentation"
+        style={{
+          transform: `translateY(${visible.offsetTop}px)`,
+          gridTemplateColumns: `repeat(${metrics.columns}, ${metrics.cardWidth}px)`,
+          gridAutoRows: metrics.cardHeight,
+          gap: GRID_GAP,
+        }}
+      >
+        {mounted.map((asset, offset) => (
+          <AssetCard
+            key={asset.id}
+            asset={asset}
+            folderChildren={asset.kind === "folder" ? folderTree.get(asset.relativePath) : undefined}
+            selected={selectedSet.has(asset.id)}
+            tabbable={asset.id === tabbableId}
+            position={visible.firstIndex + offset + 1}
+            total={assets.length}
+            width={metrics.cardWidth}
+            thumbnailHeight={metrics.thumbnailHeight}
+            thumbnails={thumbnails}
+            onClick={onSelect}
+            onDoubleClick={onOpen}
+            onContextMenu={onContextMenu}
+            onKeyDown={handleKeyDown}
+            onFocus={handleFocus}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
