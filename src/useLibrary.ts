@@ -7,6 +7,8 @@ import { FOLDER_UNAVAILABLE_NATIVE } from "./refreshMessages";
 import { isStaleMessage } from "./staleMessages";
 import { decodeModelMesh } from "./modelMesh";
 import type { ModelMesh } from "./modelMesh";
+import type { DocumentPreview } from "./documentPreview";
+import type { VideoSource } from "./videoSource";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
 import type { UsageEvent } from "./usage";
@@ -223,6 +225,13 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   /** Last decoded model mesh, and the model request in flight; one each, keyed by library, row, mtime and size. */
   const modelCache = useRef<{ key: string; mesh: ModelMesh } | null>(null);
   const modelRequest = useRef<{ key: string; promise: Promise<ModelMesh | null> } | null>(null);
+  /** The same for a PDF's bytes and an Office file's text preview. */
+  const pdfCache = useRef<{ key: string; value: ArrayBuffer } | null>(null);
+  const pdfRequest = useRef<{ key: string; promise: Promise<ArrayBuffer | null> } | null>(null);
+  const documentCache = useRef<{ key: string; value: DocumentPreview } | null>(null);
+  const documentRequest = useRef<{ key: string; promise: Promise<DocumentPreview | null> } | null>(null);
+  const videoCache = useRef<{ key: string; value: VideoSource } | null>(null);
+  const videoRequest = useRef<{ key: string; promise: Promise<VideoSource | null> } | null>(null);
   const activeRename = useRef<ActiveRename | null>(null);
   const pendingRename = useRef<PendingRename | null>(null);
   /** Guards only `setUsageConsent`; deliberately independent of `operation`, `scanBusy` and `loading`. */
@@ -996,6 +1005,43 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     void promise.catch(() => {}).finally(() => { if (modelRequest.current === request) modelRequest.current = null; });
     return promise;
   }, [client]);
+  /**
+   * Reads one file's PDF bytes or Office text preview. The details panel and the preview window share one request and the
+   * last result, like `previewModel`. Reads only, so it is not serialized with mutations, and a result that arrives
+   * after the library or the scan changed is dropped.
+   */
+  const sharedPreview = useCallback(<T,>(
+    cache: { current: { key: string; value: T } | null },
+    request: { current: { key: string; promise: Promise<T | null> } | null },
+    asset: Asset,
+    read: (libraryId: string) => Promise<T>,
+  ): Promise<T | null> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current || operation.current) return Promise.resolve(null);
+    const key = [libraryId, asset.id, asset.modifiedAt ?? "", String(asset.sizeBytes ?? "")].join("\u0000");
+    if (cache.current?.key === key) return Promise.resolve(cache.current.value);
+    if (request.current?.key === key) return request.current.promise;
+    const generation = scanGeneration.current;
+    const promise = (async () => {
+      const value = await read(libraryId);
+      if (!mounted.current || generation !== scanGeneration.current || stateRef.current.activeLibraryId !== libraryId) return null;
+      cache.current = { key, value };
+      return value;
+    })();
+    const pending = { key, promise };
+    request.current = pending;
+    void promise.catch(() => {}).finally(() => { if (request.current === pending) request.current = null; });
+    return promise;
+  }, [client]);
+  const previewPdf = useCallback((asset: Asset): Promise<ArrayBuffer | null> => (
+    sharedPreview(pdfCache, pdfRequest, asset, (libraryId) => client.previewPdf(libraryId, asset.id))
+  ), [client, sharedPreview]);
+  const previewDocument = useCallback((asset: Asset): Promise<DocumentPreview | null> => (
+    sharedPreview(documentCache, documentRequest, asset, (libraryId) => client.previewDocument(libraryId, asset.id))
+  ), [client, sharedPreview]);
+  const previewVideo = useCallback((asset: Asset): Promise<VideoSource | null> => (
+    sharedPreview(videoCache, videoRequest, asset, (libraryId) => client.prepareVideo(libraryId, asset.id))
+  ), [client, sharedPreview]);
   useEffect(() => () => {
     // Unmount has no error surface. Cancellation is best effort; the stale-result guards drop whatever still arrives.
     const running = activeRename.current;
@@ -1173,7 +1219,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, previewAsset, previewModel,
+    deleteAssets, deleting, previewAsset, previewModel, previewPdf, previewDocument, previewVideo,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     dismissError, isDesktop: client.isDesktop,
     setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,

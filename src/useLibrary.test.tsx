@@ -42,6 +42,9 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: null }),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
+    previewPdf: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
+    previewDocument: vi.fn().mockResolvedValue({ kind: "text", blocks: [], truncated: false }),
+    prepareVideo: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/abc", mimeType: "video/mp4" }),
     previewTagRename: vi.fn().mockResolvedValue({ status: "cancelled" } satisfies RenamePreviewOutcome),
     applyTagRename: vi.fn().mockResolvedValue({
       previewId: "preview-1", libraryId: "root1", mapping: { mode: "exact", source: "old", destination: "new" },
@@ -2668,5 +2671,100 @@ describe("pinned categories", () => {
     expect(result.current.error?.message).toContain("its pin could not be moved");
     expect(result.current.error?.message).toContain("Could not save library settings");
     expect(result.current.assets.map((row) => row.tags)).toContainEqual(["new"]);
+  });
+});
+
+describe.each([
+  ["PDF", "previewPdf" as const, () => new ArrayBuffer(16), (value: unknown) => (value as ArrayBuffer).byteLength === 16],
+  ["document", "previewDocument" as const, () => ({ kind: "text" as const, blocks: [], truncated: false }), (value: unknown) => (value as { kind: string }).kind === "text"],
+])("%s preview", (_name, method, reply, isReply) => {
+  it("shares one request and keeps the last result, so the panel and the window read a file once", async () => {
+    const pending = deferred<unknown>();
+    const api = client({ [method]: vi.fn().mockReturnValue(pending.promise) });
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    const first = result.current[method](row);
+    const second = result.current[method](row);
+    expect(api[method]).toHaveBeenCalledExactlyOnceWith("root1", row.id);
+    const value = reply();
+    await act(async () => pending.resolve(value));
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toBe(value);
+    expect(b).toBe(value);
+    expect(await result.current[method]({ ...row })).toBe(value);
+    expect(api[method]).toHaveBeenCalledOnce();
+    // A changed size or modification time is a new file.
+    vi.mocked(api[method] as (...args: unknown[]) => Promise<unknown>).mockResolvedValue(reply());
+    expect(isReply(await result.current[method]({ ...row, modifiedAt: "2026-12-02T00:00:00.000Z" }))).toBe(true);
+    expect(api[method]).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again after a failed request and passes the native message on", async () => {
+    const api = client({ [method]: vi.fn().mockRejectedValueOnce({ message: "File is larger than the 32 MiB preview limit.", path: null, details: null }) });
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    await expect(result.current[method](row)).rejects.toMatchObject({ message: "File is larger than the 32 MiB preview limit." });
+    vi.mocked(api[method] as (...args: unknown[]) => Promise<unknown>).mockResolvedValue(reply());
+    expect(isReply(await result.current[method](row))).toBe(true);
+    expect(api[method]).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads nothing during a scan or for a missing file, and drops a result that arrives after a scan started", async () => {
+    const scan = deferred<ScanResult | null>();
+    const late = deferred<unknown>();
+    const api = client({ [method]: vi.fn().mockReturnValue(late.promise) });
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    expect(await result.current[method]({ ...row, status: "missing" })).toBeNull();
+    expect(api[method]).not.toHaveBeenCalled();
+    const pending = result.current[method](row);
+    vi.mocked(api.scan).mockReturnValueOnce(scan.promise);
+    act(() => { void result.current.rescan(); });
+    await act(async () => late.resolve(reply()));
+    expect(await pending).toBeNull();
+    expect(await result.current[method](row)).toBeNull();
+    expect(api[method]).toHaveBeenCalledOnce();
+    await act(async () => scan.resolve(null));
+  });
+});
+
+describe("video preparation", () => {
+  const playable = { kind: "playable" as const, url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4" };
+
+  it("shares one request and keeps the last result, so the panel and the window prepare a video once", async () => {
+    const pending = deferred<unknown>();
+    const api = client({ prepareVideo: vi.fn().mockReturnValue(pending.promise) });
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    const first = result.current.previewVideo(row);
+    const second = result.current.previewVideo(row);
+    expect(api.prepareVideo).toHaveBeenCalledExactlyOnceWith("root1", row.id);
+    await act(async () => pending.resolve(playable));
+    expect(await first).toBe(playable);
+    expect(await second).toBe(playable);
+    expect(await result.current.previewVideo({ ...row })).toBe(playable);
+    expect(api.prepareVideo).toHaveBeenCalledOnce();
+    // A changed file is a new video, with its own token.
+    vi.mocked(api.prepareVideo).mockResolvedValue({ ...playable, url: `${playable.url}x` });
+    expect(((await result.current.previewVideo({ ...row, sizeBytes: (row.sizeBytes ?? 0) + 1 })) as typeof playable).url).toBe(`${playable.url}x`);
+    expect(api.prepareVideo).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes the native message on, reads nothing for a missing file or during a scan, and drops a late result", async () => {
+    const late = deferred<unknown>();
+    const scan = deferred<ScanResult | null>();
+    const api = client({ prepareVideo: vi.fn().mockRejectedValueOnce({ message: "This file changed after the library was last read.", path: null, details: null }).mockReturnValueOnce(late.promise) });
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    expect(await result.current.previewVideo({ ...row, status: "missing" })).toBeNull();
+    expect(api.prepareVideo).not.toHaveBeenCalled();
+    await expect(result.current.previewVideo(row)).rejects.toMatchObject({ message: "This file changed after the library was last read." });
+    const pending = result.current.previewVideo(row);
+    vi.mocked(api.scan).mockReturnValueOnce(scan.promise);
+    act(() => { void result.current.rescan(); });
+    await act(async () => late.resolve(playable));
+    expect(await pending).toBeNull();
+    expect(await result.current.previewVideo(row)).toBeNull();
+    await act(async () => scan.resolve(null));
   });
 });

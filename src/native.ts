@@ -1,10 +1,12 @@
-import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AppError, AppTheme, Asset, AssetAction, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
   PreviewResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, ScanProgress, ScanResult,
   SearchFilters, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
 import type { UsageEvent } from "./usage";
+import type { DocumentPreview } from "./documentPreview";
+import type { VideoSource } from "./videoSource";
 
 export interface LibraryClient {
   isDesktop: boolean;
@@ -22,6 +24,12 @@ export interface LibraryClient {
   previewAsset: (libraryId: string, assetId: string) => Promise<PreviewResult>;
   /** 3MF, STL or OBJ mesh as raw bytes in the native `model_mesh::encode` layout. */
   previewModel: (libraryId: string, assetId: string) => Promise<ArrayBuffer>;
+  /** A PDF's bytes, for the PDF viewer. */
+  previewPdf: (libraryId: string, assetId: string) => Promise<ArrayBuffer>;
+  /** Text preview of a Word, Excel or PowerPoint file. */
+  previewDocument: (libraryId: string, assetId: string) => Promise<DocumentPreview>;
+  /** Prepares a video for playback from the app's private streaming address, or says why it can't play. */
+  prepareVideo: (libraryId: string, assetId: string) => Promise<VideoSource>;
   editTags: (libraryId: string, assetId: string, expectedRevision: string, addTags: string[], removeTags: string[]) => Promise<Asset>;
   editNotes: (libraryId: string, assetId: string, expectedRevision: string, notes: string) => Promise<Asset>;
   bulkEditTags: (libraryId: string, targets: BulkTagTarget[], addTags: string[], removeTags: string[]) => Promise<BulkTagResult>;
@@ -89,6 +97,13 @@ export const nativeClient: LibraryClient = {
   deleteAssets: (libraryId, targets) => invoke<TrashResult>("delete_assets", { libraryId, targets }),
   previewAsset: (libraryId, assetId) => invoke<PreviewResult>("preview_asset", { libraryId, assetId }),
   previewModel: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model", { libraryId, assetId }),
+  previewPdf: (libraryId, assetId) => invoke<ArrayBuffer>("preview_pdf", { libraryId, assetId }),
+  previewDocument: (libraryId, assetId) => invoke<DocumentPreview>("preview_document", { libraryId, assetId }),
+  prepareVideo: async (libraryId, assetId) => {
+    const source = await invoke<{ kind: "playable"; token: string; mimeType: string } | { kind: "unsupported"; message: string }>("prepare_video", { libraryId, assetId });
+    // The token is the whole path of the address; `convertFileSrc` makes the platform's form of it.
+    return source.kind === "playable" ? { kind: "playable", url: convertFileSrc(source.token, "tam-media"), mimeType: source.mimeType } : source;
+  },
   previewTagRename: (request, onProgress) => {
     const channel = new Channel<ScanProgress>();
     channel.onmessage = onProgress;

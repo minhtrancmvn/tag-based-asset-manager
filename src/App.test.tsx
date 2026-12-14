@@ -12,6 +12,7 @@ import { deriveRenameMigration } from "./tagRename";
 import { themePalettes } from "./themes";
 import { decodeModelMesh, encodeModelMesh } from "./modelMesh";
 import { usageMessageText } from "./components/UsageConsentDialog";
+import { openPdf } from "./pdfPages";
 import type { UsageMessageId } from "./components/UsageConsentDialog";
 import type { RenameMigration } from "./tagRename";
 import type { Asset, LibraryState, LibrarySummary, RenameApplyResult, RenameMapping, RenamePreview, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue } from "./types";
@@ -19,6 +20,10 @@ import type { Asset, LibraryState, LibrarySummary, RenameApplyResult, RenameMapp
 vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
 // jsdom has no WebGL; the viewer draws through this stand-in.
 vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
+vi.mock("./pdfPages", () => {
+  class PdfPasswordError extends Error {}
+  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
+});
 vi.mock("./windowVisibility", async (importActual) => {
   const actual = await importActual<typeof import("./windowVisibility")>();
   return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
@@ -67,6 +72,9 @@ const actions = {
   deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
+  previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
+  previewDocument: vi.fn<(_: Asset) => Promise<import("./documentPreview").DocumentPreview | null>>(),
+  previewVideo: vi.fn<(_: Asset) => Promise<import("./videoSource").VideoSource | null>>(),
   previewTagRename: vi.fn<(_: import("./useLibrary").RenamePreviewInput) => Promise<import("./useLibrary").RenamePreviewResult>>(),
   cancelTagRenamePreview: vi.fn<() => Promise<boolean>>(),
   applyTagRename: vi.fn<(_: string, __: import("./useLibrary").ActiveQueryBinding) => Promise<import("./useLibrary").RenameApplyHookResult>>(),
@@ -145,6 +153,9 @@ function setLibraryResult(overrides: Partial<{
     deleteAssets: actions.deleteAssets,
     previewAsset: actions.previewAsset,
     previewModel: actions.previewModel,
+    previewPdf: actions.previewPdf,
+    previewDocument: actions.previewDocument,
+    previewVideo: actions.previewVideo,
     theme: "workshop",
     savingTheme: false,
     setTheme: actions.setTheme,
@@ -4816,16 +4827,23 @@ describe("background refresh", () => {
 describe("preview window", () => {
   const textFile: Asset = { ...assets[0], id: "notes", name: "Notes.txt", relativePath: "Notes.txt", extension: "txt" };
   const model: Asset = { ...assets[0], id: "dragon", name: "Dragon.3mf", relativePath: "Dragon.3mf", extension: "3mf", modifiedAt: "2026-12-01T00:00:00.000Z" };
-  const drawing: Asset = { ...assets[0], id: "drawing", name: "Bracket.pdf", relativePath: "Bracket.pdf", extension: "pdf" };
+  const drawing: Asset = { ...assets[0], id: "drawing", name: "Bracket.iges", relativePath: "Bracket.iges", extension: "iges" };
+  const spec: Asset = { ...assets[0], id: "spec", name: "Spec.pdf", relativePath: "Spec.pdf", extension: "pdf", modifiedAt: "2026-12-02T00:00:00.000Z" };
+  const clip: Asset = { ...assets[0], id: "clip", name: "Clip.mp4", relativePath: "Clip.mp4", extension: "mp4", modifiedAt: "2026-12-02T00:00:00.000Z" };
+  const oldVideo: Asset = { ...assets[0], id: "oldvideo", name: "Old.mkv", relativePath: "Old.mkv", extension: "mkv", modifiedAt: "2026-12-02T00:00:00.000Z" };
+  const logo: Asset = { ...assets[0], id: "logo", name: "Logo.svg", relativePath: "Logo.svg", extension: "svg", modifiedAt: "2026-12-02T00:00:00.000Z" };
+  const brief: Asset = { ...assets[0], id: "brief", name: "Brief.docx", relativePath: "Brief.docx", extension: "docx", modifiedAt: "2026-12-02T00:00:00.000Z" };
   const folder = assets[1];
   const mesh = () => decodeModelMesh(encodeModelMesh([0, 0, 0, 40, 0, 0, 0, 20, 10], [0, 1, 2]));
   const row = (title: string) => assetRows().find((item) => item.getAttribute("title") === title)!;
-  const previewWindow = () => screen.queryByRole("dialog", { name: /^(Notes\.txt|Dragon\.3mf)$/ });
+  const previewWindow = () => screen.queryByRole("dialog", { name: /^(Notes\.txt|Dragon\.3mf|Spec\.pdf|Brief\.docx|Clip\.mp4|Old\.mkv)$/ });
 
   beforeEach(() => {
-    setLibraryResult({ assets: [textFile, model, drawing, folder] });
+    setLibraryResult({ assets: [textFile, model, drawing, spec, brief, clip, oldVideo, logo, folder] });
     actions.previewAsset.mockResolvedValue({ kind: "text", content: "print at 0.2 mm", mimeType: "text/plain", truncated: false, message: null });
     actions.previewModel.mockResolvedValue(mesh());
+    // Reset by the global `vi.clearAllMocks()`, so it is set here for every test of this block.
+    vi.mocked(openPdf).mockImplementation(async () => ({ pageCount: 3, render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() }));
   });
 
   it("opens with Space on a previewable row, selecting it first; Enter only selects", async () => {
@@ -4850,11 +4868,79 @@ describe("preview window", () => {
 
   it("only selects files it can't preview, and folders", () => {
     render(<App />);
-    fireEvent.keyDown(row("Bracket.pdf"), { key: " " });
-    expect(row("Bracket.pdf").getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(row("Bracket.iges"), { key: " " });
+    expect(row("Bracket.iges").getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(row("Models"), { key: " " });
     expect(row("Models").getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a Word file's text with Space and shows it in the details panel on selection", async () => {
+    actions.previewDocument.mockResolvedValue({ kind: "text", truncated: false, blocks: [{ style: "heading", level: 1, text: "Quarterly report" }] });
+    render(<App />);
+    fireEvent.click(row("Brief.docx"));
+    const details = screen.getByRole("complementary", { name: "Asset details" });
+    expect(await within(details).findByRole("heading", { name: "Quarterly report" })).toBeTruthy();
+    expect(actions.previewAsset).not.toHaveBeenCalledWith(brief);
+    fireEvent.keyDown(row("Brief.docx"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Brief.docx" });
+    expect(await within(dialog).findByRole("heading", { name: "Quarterly report" })).toBeTruthy();
+    expect(actions.previewDocument).toHaveBeenCalledWith(brief);
+  });
+
+  it("opens a PDF with Space and gives the viewer the file's bytes", async () => {
+    actions.previewPdf.mockResolvedValue(new ArrayBuffer(8));
+    render(<App />);
+    fireEvent.keyDown(row("Spec.pdf"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Spec.pdf" });
+    expect(await within(dialog).findByText("Page 1 of 3")).toBeTruthy();
+    expect(actions.previewPdf).toHaveBeenCalledWith(spec);
+    expect(actions.previewAsset).not.toHaveBeenCalledWith(spec);
+  });
+
+  it("opens a video with Space, plays nothing by itself, and keeps Space for the player", async () => {
+    actions.previewVideo.mockResolvedValue({ kind: "playable", url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4" });
+    render(<App />);
+    fireEvent.click(row("Clip.mp4"));
+    const details = screen.getByRole("complementary", { name: "Asset details" });
+    expect(await within(details).findByLabelText("Video Clip.mp4")).toBeTruthy();
+    fireEvent.keyDown(row("Clip.mp4"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Clip.mp4" });
+    const video = await within(dialog).findByLabelText("Video Clip.mp4");
+    expect((video as HTMLVideoElement).autoplay).toBe(false);
+    // Space on the focused player toggles playback instead of closing the window; Escape closes it.
+    fireEvent.keyDown(video, { key: " " });
+    expect(previewWindow()).not.toBeNull();
+    fireEvent.keyDown(video, { key: "Escape" });
+    expect(previewWindow()).toBeNull();
+    expect(actions.previewAsset).not.toHaveBeenCalledWith(clip);
+  });
+
+  it("says why a video that can't play can't, in the window and the panel", async () => {
+    actions.previewVideo.mockResolvedValue({ kind: "unsupported", message: "This video format (.mkv) can't be played here." });
+    render(<App />);
+    fireEvent.keyDown(row("Old.mkv"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Old.mkv" });
+    expect(await within(dialog).findByText("This video format (.mkv) can't be played here.")).toBeTruthy();
+  });
+
+  it("shows the new image formats through the generic image reader", async () => {
+    actions.previewAsset.mockResolvedValue({ kind: "image", content: "data:image/svg+xml;base64,PHN2Zy8+", mimeType: "image/svg+xml", truncated: false, message: null });
+    render(<App />);
+    fireEvent.click(row("Logo.svg"));
+    const details = screen.getByRole("complementary", { name: "Asset details" });
+    expect(((await within(details).findByRole("img", { name: "Preview of Logo.svg" })) as HTMLImageElement).src).toContain("data:image/svg+xml");
+    expect(actions.previewAsset).toHaveBeenCalledWith(logo);
+  });
+
+  it("keeps Space for the page buttons that have focus inside a PDF window", async () => {
+    actions.previewPdf.mockResolvedValue(new ArrayBuffer(8));
+    render(<App />);
+    fireEvent.keyDown(row("Spec.pdf"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Spec.pdf" });
+    const next = await within(dialog).findByRole("button", { name: "Next page" });
+    fireEvent.keyDown(next, { key: " " });
+    expect(previewWindow()).not.toBeNull();
   });
 
   it.each([["Space", " "], ["Escape", "Escape"]])("closes with %s and gives focus back to the row", async (_name, key) => {
@@ -4881,7 +4967,7 @@ describe("preview window", () => {
 
   it("opens from the details panel button, which unsupported files and folders don't get", async () => {
     render(<App />);
-    fireEvent.click(row("Bracket.pdf"));
+    fireEvent.click(row("Bracket.iges"));
     expect(screen.queryByRole("button", { name: "Open larger preview" })).toBeNull();
     fireEvent.click(row("Models"));
     expect(screen.queryByRole("button", { name: "Open larger preview" })).toBeNull();

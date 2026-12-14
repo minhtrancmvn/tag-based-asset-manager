@@ -1,6 +1,8 @@
 mod app_updates;
 mod backend;
+mod document_preview;
 mod manifest;
+mod media_stream;
 mod model_mesh;
 mod step_helper;
 mod step_mesh;
@@ -37,6 +39,19 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_updates::UpdateState::default())
         .manage(watch::WatchState::default())
+        .manage(media_stream::MediaRegistry::default())
+        // Plays a video the webview was given a token for, in byte ranges; see `media_stream`.
+        .register_asynchronous_uri_scheme_protocol(
+            media_stream::SCHEME,
+            |context, request, responder| {
+                let app = context.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let state = app.state::<backend::BackendState>();
+                    let registry = app.state::<media_stream::MediaRegistry>();
+                    responder.respond(backend::serve_media_request(&state, &registry, &request));
+                });
+            },
+        )
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let backend = backend::BackendState::load(data_dir.join("settings.json"))?;
@@ -64,6 +79,9 @@ pub fn run() {
             backend::delete_assets,
             backend::preview_asset,
             backend::preview_model,
+            backend::preview_document,
+            backend::preview_pdf,
+            backend::prepare_video,
             backend::edit_tags,
             backend::edit_notes,
             backend::bulk_edit_tags,

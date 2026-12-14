@@ -48,6 +48,7 @@ monstertruck-io = { version = "=0.4.3", default-features = false, features = ["s
 monstertruck-meshing = "=0.4.3"
 monstertruck-assembly = "=0.4.3"
 monstertruck-core = "=0.4.3"
+calamine = { version = "=0.40.0", default-features = false, features = ["dates"] }
 
 [features]
 refresh-debug-counter = []

@@ -1,6 +1,6 @@
 # Third-party notices
 
-This file covers the components added for the 3D model preview. It is not a full inventory: every other dependency keeps its own licence, listed in `pnpm-lock.yaml`, `src-tauri/Cargo.lock` and the package metadata.
+This file covers the components added for the 3D model, PDF and Office previews. It is not a full inventory: every other dependency keeps its own licence, listed in `pnpm-lock.yaml`, `src-tauri/Cargo.lock` and the package metadata.
 
 ## three.js 0.187.0 (MIT)
 
@@ -239,4 +239,38 @@ The crates are used unmodified. The Apache License, Version 2.0 follows.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+```
+
+## pdf.js (`pdfjs-dist` 6.5.438, Apache-2.0)
+
+Draws PDF pages in the webview (the legacy build and its worker, bundled with the app and used unmodified). <https://github.com/mozilla/pdf.js>. Copyright Mozilla Foundation and the pdf.js contributors. Licensed under the Apache License, Version 2.0, the text of which is given above under monstertruck.
+
+## calamine 0.40.0 (MIT)
+
+Reads `.xlsx` and `.xls` workbooks for the spreadsheet preview. <https://github.com/tafia/calamine>
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2016 Johann Tuffe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```

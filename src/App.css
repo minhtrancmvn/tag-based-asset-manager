@@ -822,3 +822,45 @@ button.tag-chip:hover { filter: brightness(.96); }
 .preview-dialog-body pre + p { margin-top: 8px; }
 .model-viewer-large .model-viewer-frame { height: min(68vh, 680px); }
 .model-viewer-large .model-viewer-meta { font-size: var(--fs-small); }
+
+.pdf-viewer { display: grid; gap: 6px; }
+.pdf-viewer-frame { position: relative; display: flex; align-items: center; justify-content: center; height: 320px; overflow: hidden; border-radius: var(--radius-control); background: var(--paper); }
+.pdf-viewer-frame canvas { display: block; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.18); }
+.pdf-viewer-frame canvas[hidden] { display: none; }
+.asset-preview .pdf-viewer-status, .pdf-viewer-status { position: absolute; inset: 0 auto auto 0; margin: 0; padding: 10px; color: var(--muted); font-size: var(--fs-small); }
+.pdf-viewer-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--muted); font-size: var(--fs-micro); }
+.pdf-viewer-facts { display: flex; flex-wrap: wrap; min-width: 0; column-gap: 10px; }
+.pdf-viewer-buttons { display: flex; flex: 0 0 auto; gap: 4px; }
+.pdf-viewer-buttons .quiet-button { height: 24px; padding: 0 6px; }
+.pdf-viewer-large .pdf-viewer-frame { height: min(68vh, 680px); }
+.pdf-viewer-large .pdf-viewer-meta { font-size: var(--fs-small); }
+
+.video-player { display: grid; gap: 6px; min-width: 0; }
+.video-player video { display: block; width: 100%; max-height: 260px; border-radius: var(--radius-control); background: #000; }
+.video-player video:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.video-player-large video { max-height: min(68vh, 680px); }
+.video-player-meta { display: flex; flex-wrap: wrap; min-width: 0; column-gap: 10px; color: var(--muted); font-size: var(--fs-micro); }
+.video-player-large .video-player-meta { font-size: var(--fs-small); }
+.asset-preview .video-player-status, .video-player-status { margin: 0; color: var(--muted); font-size: var(--fs-small); }
+
+.document-viewer { display: grid; gap: 6px; min-width: 0; }
+.document-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.document-tab { max-width: 160px; height: 24px; padding: 0 8px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-control); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-micro); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.document-tab-on { background: var(--active); color: var(--ink); }
+.document-tab:focus-visible, .document-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.document-scroll { max-height: 280px; overflow: auto; padding: 10px; border-radius: var(--radius-control); background: var(--paper); color: var(--ink); font-size: var(--fs-micro); line-height: 1.55; overflow-wrap: anywhere; }
+.asset-preview .document-scroll p, .document-scroll p { margin: 0 0 8px; color: var(--ink); font-size: var(--fs-micro); line-height: 1.55; }
+.document-scroll .document-row { padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); }
+.document-heading { margin: 10px 0 4px; color: var(--ink); font-size: var(--fs-small); font-weight: 600; line-height: 1.35; }
+.document-heading:first-child { margin-top: 0; }
+h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
+.document-slide { margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.document-slide:last-child { border-bottom: 0; }
+.document-slide-number { margin: 0 0 4px; color: var(--muted); font-size: var(--fs-micro); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.document-table { border-collapse: collapse; font-size: var(--fs-micro); }
+.document-table td { max-width: 220px; padding: 3px 8px; overflow: hidden; border: 1px solid var(--line); color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.asset-preview .document-note, .document-note { margin: 0; color: var(--muted); font-size: var(--fs-micro); }
+.document-viewer-large .document-scroll { max-height: min(68vh, 680px); padding: 14px 18px; font-size: var(--fs-small); }
+.document-viewer-large .document-scroll p { font-size: var(--fs-small); }
+.document-viewer-large .document-table td { max-width: 360px; font-size: var(--fs-small); }
+.document-viewer-large .document-note { font-size: var(--fs-small); }

@@ -9,6 +9,8 @@ import type {
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), channels: [] as { onmessage: ((value: ScanProgress) => void) | null }[] }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: mocks.invoke, isTauri: () => true,
+  // The platform form of an address; macOS and Linux put the scheme first, Windows puts it in the host name.
+  convertFileSrc: (path: string, scheme: string) => `${scheme}://localhost/${encodeURIComponent(path)}`,
   Channel: class {
     onmessage: ((value: ScanProgress) => void) | null = null;
     constructor() { mocks.channels.push(this); }
@@ -31,6 +33,21 @@ describe("native DTO bridge", () => {
     expect(directives.get("script-src") ?? directives.get("default-src")).not.toContain("'unsafe-inline'");
     expect(directives.get("frame-src") ?? directives.get("default-src")).not.toContain("data:");
     expect(directives.get("connect-src")).not.toContain("*");
+  });
+  it("lets the webview play media only from the app itself and its own private streaming address", () => {
+    const config = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
+    const directives = new Map<string, string[]>(config.app.security.csp.split(";").map((directive: string) => {
+      const [name, ...sources] = directive.trim().split(/\s+/);
+      return [name, sources];
+    }));
+    // The scheme macOS and Linux use, and the host name Windows uses; nothing broader, no blob or data media.
+    expect(directives.get("media-src")).toEqual(["'self'", "tam-media:", "http://tam-media.localhost"]);
+    for (const wide of ["*", "blob:", "data:", "http:", "https:", "asset:"]) expect(directives.get("media-src")).not.toContain(wide);
+    // Everything else stays as it was: no new way to load scripts, frames, objects or connections.
+    expect(directives.get("default-src")).toEqual(["'self'"]);
+    for (const name of ["script-src", "frame-src", "object-src", "worker-src"]) expect(directives.get(name)).toBeUndefined();
+    expect(directives.get("img-src")).toEqual(["'self'", "data:", "asset:", "http://asset.localhost"]);
+    expect(directives.get("connect-src")).toEqual(["ipc:", "http://ipc.localhost", "http://localhost:1420", "ws://localhost:1420"]);
   });
   it("uses only library IDs for native operations", async () => {
     await nativeClient.load();
@@ -102,6 +119,26 @@ describe("native DTO bridge", () => {
     expect(mocks.invoke.mock.calls).toEqual([
       ["set_category_pinned", { libraryId: "root1", category: "category", pinned: true }],
       ["rename_pinned_category", { libraryId: "root1", from: "category", to: "kind" }],
+    ]);
+  });
+  it("reads PDFs and Office files by library and asset ID only", async () => {
+    await nativeClient.previewPdf("root1", "path:Spec.pdf");
+    await nativeClient.previewDocument("root1", "path:Brief.docx");
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["preview_pdf", { libraryId: "root1", assetId: "path:Spec.pdf" }],
+      ["preview_document", { libraryId: "root1", assetId: "path:Brief.docx" }],
+    ]);
+  });
+  it("prepares a video by library and asset ID and turns its token into the platform's streaming address", async () => {
+    mocks.invoke.mockResolvedValueOnce({ kind: "playable", token: "0123456789abcdef0123456789abcdef", mimeType: "video/mp4" });
+    expect(await nativeClient.prepareVideo("root1", "path:Clip.mp4")).toEqual({
+      kind: "playable", url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4",
+    });
+    mocks.invoke.mockResolvedValueOnce({ kind: "unsupported", message: "This video format (.mkv) can't be played here." });
+    expect(await nativeClient.prepareVideo("root1", "path:Old.mkv")).toEqual({ kind: "unsupported", message: "This video format (.mkv) can't be played here." });
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["prepare_video", { libraryId: "root1", assetId: "path:Clip.mp4" }],
+      ["prepare_video", { libraryId: "root1", assetId: "path:Old.mkv" }],
     ]);
   });
   it("uses ID-only native file actions and picker-only export destination", async () => {
