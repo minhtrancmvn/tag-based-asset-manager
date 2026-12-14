@@ -281,10 +281,13 @@ describe("scanned library UI", () => {
   });
 
   it("keeps smart-quoted text required in Any mode", () => {
-    setLibraryResult({ assets: [{ ...assets[0], tags: ["category:gear"] }, assets[1]] });
+    setLibraryResult({ assets: [{ ...assets[0], tags: ["category:gear", "favorite"] }, assets[1]] });
     render(<App />);
+    const sidebar = within(screen.getByRole("complementary", { name: "Library navigation" }));
+    fireEvent.click(sidebar.getByRole("button", { name: "gear1" }));
+    fireEvent.click(sidebar.getByRole("button", { name: "favorite1" }));
     chooseFilter("Required tag match", "Any tag");
-    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: 'category:gear “Missing Phrase"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '“Missing Phrase"' } });
     expect(assetRows()).toEqual([]);
   });
 
@@ -474,10 +477,11 @@ describe("scanned library UI", () => {
       fireEvent.click(screen.getByRole("button", { name: /Kit folders/ }));
       open("Models");
       expect(clearFilters()).toBeNull();
-      expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toContain("All tags");
       fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
       expect(checked("kit1")).toBe(true);
-      expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toContain("Any tag");
+      // One required tag: the match menu is hidden, and the restored Any mode still counts as a filter.
+      expect(screen.queryByRole("combobox", { name: "Required tag match" })).toBeNull();
+      expect(clearFilters()).not.toBeNull();
       expect(screen.getByRole("combobox", { name: "Asset kind" }).textContent).toContain("Folders");
       expect(rowNames()).toEqual(["Models"]);
     });
@@ -525,7 +529,7 @@ describe("scanned library UI", () => {
   });
 
   describe("name search", () => {
-    const flexi: Asset = { ...assets[0], id: "flexi", name: "Flexi Dragon.stl", relativePath: "Flexi Dragon.stl", tags: ["favorite"], status: "ready" };
+    const flexi: Asset = { ...assets[0], id: "flexi", name: "Flexi Dragon.stl", relativePath: "Flexi Dragon.stl", tags: ["favorite", "printed"], status: "ready" };
     const cat: Asset = { ...assets[0], id: "cat", name: "Flexi Cat.stl", relativePath: "Flexi Cat.stl", tags: [], status: "untagged" };
     const sidebar = () => screen.getByRole("complementary", { name: "Library navigation" });
     const box = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
@@ -556,14 +560,37 @@ describe("scanned library UI", () => {
       expect(box().value).toBe("");
       expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
       fireEvent.change(box(), { target: { value: "dragon" } });
+      fireEvent.click(tag("printed1"));
       chooseFilter("Required tag match", "Any tag");
       chooseFilter("Asset kind", "Files");
       fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
       expect(box().value).toBe("");
       expect(tag("favorite1").getAttribute("aria-pressed")).toBe("false");
-      expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toBe("All tags");
+      expect(screen.queryByRole("combobox", { name: "Required tag match" })).toBeNull();
       expect(screen.getByRole("combobox", { name: "Asset kind" }).textContent).toBe("Files & folders");
       expect(rowIds().sort()).toEqual(["cat", "flexi"]);
+      // Requiring two tags again shows the menu, reset to All tags.
+      fireEvent.click(tag("favorite1"));
+      fireEvent.click(tag("printed1"));
+      expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toBe("All tags");
+    });
+
+    it("shows the match menu only while two or more tags are required, and keeps its choice while hidden", () => {
+      render(<App />);
+      const match = () => screen.queryByRole("combobox", { name: "Required tag match" });
+      expect(match()).toBeNull();
+      fireEvent.click(tag("favorite1"));
+      expect(match()).toBeNull();
+      fireEvent.click(tag("printed1"));
+      expect(match()).not.toBeNull();
+      chooseFilter("Required tag match", "Any tag");
+      fireEvent.click(tag("printed1"));
+      expect(match()).toBeNull();
+      // Excluded tags and name text never count.
+      fireEvent.change(box(), { target: { value: "dragon" } });
+      expect(match()).toBeNull();
+      fireEvent.click(tag("printed1"));
+      expect(match()?.textContent).toBe("Any tag");
     });
 
     it("shows no filter line under the search; the sidebar and the box show the filters", () => {
@@ -1514,7 +1541,7 @@ describe("scanned library UI", () => {
     setLibraryResult({ state: { ...libraryState, activeLibraryId: secondLibrary.id }, library: secondLibrary, assets: [], savedSearches: [storedSearch] });
     rerender(<App />);
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
-    expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toBe("All tags");
+    expect(screen.queryByRole("combobox", { name: "Required tag match" })).toBeNull();
     expect(screen.getByRole("combobox", { name: "Asset kind" }).textContent).toBe("Files & folders");
     fireEvent.click(screen.getByRole("button", { name: /Gear OR flexi folders/ }));
     // The stored query holds only tags: the box stays empty and the sidebar shows both as checked.
@@ -1553,16 +1580,18 @@ describe("scanned library UI", () => {
     cleanup();
     setLibraryResult({ savingSearch: true });
     render(<App />);
-    expect((screen.getByRole("button", { name: "Save search" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Save current filters" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: /^Rescan$/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("manages saved searches through create and explicit update controls", () => {
     const saved: import("./types").SavedSearch = { id: "saved-1", libraryId: library.id, name: "Gear", filters: { query: "category:gear", view: "all", matchMode: "all", kind: "all" } };
-    setLibraryResult({ assets: [{ ...assets[0], tags: ["category:gear"] }, assets[1]], savedSearches: [saved] });
+    setLibraryResult({ assets: [{ ...assets[0], tags: ["category:gear", "favorite"] }, assets[1]], savedSearches: [saved] });
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "Save search" }));
-    fireEvent.click(within(screen.getByRole("complementary", { name: "Library navigation" })).getByRole("button", { name: "gear1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save current filters" }));
+    const sidebar = within(screen.getByRole("complementary", { name: "Library navigation" }));
+    fireEvent.click(sidebar.getByRole("button", { name: "gear1" }));
+    fireEvent.click(sidebar.getByRole("button", { name: "favorite1" }));
     chooseFilter("Required tag match", "Any tag");
     fireEvent.click(screen.getByRole("button", { name: "Manage saved searches" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Existing saved search" }), { target: { value: saved.id } });
@@ -1570,7 +1599,7 @@ describe("scanned library UI", () => {
     expect(screen.getByText("Tag matching: Any required tag")).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Search name" }), { target: { value: "Gear OR" } });
     fireEvent.click(screen.getByRole("button", { name: "Update search" }));
-    expect(actions.saveSearch).toHaveBeenCalledWith("Gear OR", { query: "category:gear", view: "all", matchMode: "any", kind: "all" }, saved.id);
+    expect(actions.saveSearch).toHaveBeenCalledWith("Gear OR", { query: "category:gear favorite", view: "all", matchMode: "any", kind: "all" }, saved.id);
   });
 
   it("opens existing row on double-click through native action API", () => {
@@ -1835,7 +1864,7 @@ describe("scanned library UI", () => {
   it("runs validation and export from UI actions", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Validate metadata" }));
-    fireEvent.click(screen.getByRole("button", { name: "Export JSON" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export JSON backup" }));
     expect(actions.validateMetadata).toHaveBeenCalledOnce();
     expect(actions.exportMetadata).toHaveBeenCalledOnce();
   });
@@ -4044,8 +4073,11 @@ describe("usage events from the app", () => {
 
     it("is sent once when the match mode changes", () => {
       const mocks = usageMocks();
-      setUsage({ mocks });
-      render(<App />);
+      setUsage({ assets: [{ ...assets[0]!, tags: ["favorite", "printed"] }, assets[1]!], mocks });
+      const { container } = render(<App />);
+      fireEvent.click(container.querySelector<HTMLElement>('.tag-nav[title="Filter by favorite"]')!);
+      fireEvent.click(container.querySelector<HTMLElement>('.tag-nav[title="Filter by printed"]')!);
+      mocks.trackUsage.mockClear();
       chooseFilter("Required tag match", "Any tag");
       expect(tracked(mocks)).toEqual([{ name: "filter_change" }]);
     });
@@ -4283,7 +4315,7 @@ describe("background refresh", () => {
       expect(refreshGetter()()).toBe(true);
       fireEvent.keyDown(document.querySelector(".app-shell")!, { key: "Escape" });
       expect(refreshGetter()()).toBe(false);
-      fireEvent.click(screen.getByRole("button", { name: "Save search" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save current filters" }));
       expect(refreshGetter()()).toBe(true);
     });
 
