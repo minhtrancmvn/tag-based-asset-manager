@@ -18,6 +18,7 @@
     "dompurify": "3.5.1",
     "lucide-react": "^1.51.0",
     "marked": "18.4.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "three": "0.187.0"

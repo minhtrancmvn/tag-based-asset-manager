@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Maximize2 } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
+import type { DocumentPreview } from "../documentPreview";
+import type { VideoSource } from "../videoSource";
 import { previewKind } from "../previewKinds";
 import { toAppError } from "../native";
 import { ModelViewer } from "./ModelViewer";
+import { PdfViewer } from "./PdfViewer";
+import { DocumentViewer } from "./DocumentViewer";
+import { VideoPlayer } from "./VideoPlayer";
 
-export type ShownPreview = "image" | "text" | "model";
+export type ShownPreview = "image" | "text" | "model" | "pdf" | "document" | "video";
 
 interface PreviewBodyProps {
   asset: Asset;
@@ -15,7 +20,13 @@ interface PreviewBodyProps {
   load: (asset: Asset) => Promise<PreviewResult | null>;
   /** Reads a 3MF, STL or OBJ mesh. Without it, model files fall back to `load` like any other file. */
   loadModel?: (asset: Asset) => Promise<ModelMesh | null>;
-  /** Called when an image has loaded, text has rendered or a model was drawn; never on error or for unsupported previews. */
+  /** Reads a PDF's bytes. Without it, PDFs fall back to `load` like any other file. */
+  loadPdf?: (asset: Asset) => Promise<ArrayBuffer | null>;
+  /** Reads the text of a Word, Excel or PowerPoint file. Without it, those files fall back to `load`. */
+  loadDocument?: (asset: Asset) => Promise<DocumentPreview | null>;
+  /** Prepares a video for playback. Without it, videos fall back to `load` like any other file. */
+  loadVideo?: (asset: Asset) => Promise<VideoSource | null>;
+  /** Called when an image has loaded, text has rendered, a model, PDF page or document was drawn; never on error or for unsupported previews. */
   onShown?: (kind: ShownPreview) => void;
   /** The larger layout of the preview window. */
   large?: boolean;
@@ -38,38 +49,63 @@ export function AssetPreview({ onOpen, ...body }: AssetPreviewProps) {
 
 /** The preview itself, shared by the details panel and the preview window. */
 export function PreviewBody(props: PreviewBodyProps) {
-  if (props.loadModel && previewKind(props.asset) === "model") return <ModelPreviewBody {...props} loadModel={props.loadModel} />;
+  const { asset, libraryId, disabled, onShown, large } = props;
+  const kind = previewKind(asset);
+  if (props.loadModel && kind === "model") {
+    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadModel} loading="Loading model…"
+      render={(mesh) => <ModelViewer mesh={mesh} label={asset.name} large={large} onShown={() => onShown?.("model")} />} />;
+  }
+  if (props.loadPdf && kind === "pdf") {
+    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadPdf} loading="Loading PDF…"
+      render={(data) => <PdfViewer data={data} label={asset.name} large={large} onShown={() => onShown?.("pdf")} />} />;
+  }
+  if (props.loadDocument && kind === "document") {
+    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadDocument} loading="Loading document…"
+      render={(preview) => <DocumentViewer preview={preview} large={large} onShown={() => onShown?.("document")} />} />;
+  }
+  if (props.loadVideo && kind === "video") {
+    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo} loading="Preparing video…"
+      render={(source) => source.kind === "playable"
+        ? <VideoPlayer url={source.url} label={asset.name} large={large} onShown={() => onShown?.("video")} />
+        : <p>{source.message}</p>} />;
+  }
   return <FilePreviewBody {...props} />;
 }
 
 /**
- * Model preview. A model shown before an operation started stays on screen while it runs (re-reading it would rebuild
- * the 3D view); a new file waits until the operation ends.
+ * Preview of a file that is read once into a value (a model's mesh, a PDF's bytes, a document's text). A value shown
+ * before an operation started stays on screen while it runs (re-reading it would rebuild the view); a new file waits
+ * until the operation ends.
  */
-function ModelPreviewBody({ asset, libraryId, disabled, loadModel, onShown, large }: PreviewBodyProps & { loadModel: NonNullable<PreviewBodyProps["loadModel"]> }) {
+function LoadedPreviewBody<T>({ asset, libraryId, disabled, load, loading, render }: {
+  asset: Asset;
+  libraryId: string;
+  disabled: boolean;
+  load: (asset: Asset) => Promise<T | null>;
+  loading: string;
+  render: (value: T) => ReactNode;
+}) {
   const key = `${libraryId}\u0000${asset.id}\u0000${asset.modifiedAt ?? ""}\u0000${asset.sizeBytes ?? ""}`;
-  const [result, setResult] = useState<{ key: string; mesh: ModelMesh | null; error: string | null } | null>(null);
+  const [result, setResult] = useState<{ key: string; value: T | null; error: string | null } | null>(null);
   const current = result?.key === key ? result : null;
   const settled = current !== null;
-  const onShownRef = useRef(onShown);
-  onShownRef.current = onShown;
 
   useEffect(() => {
     if (disabled || settled) return;
     let cancelled = false;
-    void loadModel(asset).then((mesh) => {
-      if (!cancelled && mesh) setResult({ key, mesh, error: null });
+    void load(asset).then((value) => {
+      if (!cancelled && value !== null) setResult({ key, value, error: null });
     }).catch((error: unknown) => {
-      if (!cancelled) setResult({ key, mesh: null, error: toAppError(error).message });
+      if (!cancelled) setResult({ key, value: null, error: toAppError(error).message });
     });
     return () => { cancelled = true; };
     // `asset` is captured for this key only: a new id, size or modification time is a new key.
-  }, [key, disabled, settled, loadModel]);
+  }, [key, disabled, settled, load]);
 
-  if (current?.mesh) return <ModelViewer mesh={current.mesh} label={asset.name} large={large} onShown={() => onShownRef.current?.("model")} />;
+  if (current?.value != null) return <>{render(current.value)}</>;
   if (current?.error) return <p role="alert">{current.error}</p>;
   if (disabled) return <p>Preview unavailable while another operation is running.</p>;
-  return <p role="status">Loading model…</p>;
+  return <p role="status">{loading}</p>;
 }
 
 function FilePreviewBody({ asset, libraryId, disabled, load, onShown }: PreviewBodyProps) {

@@ -1,0 +1,245 @@
+//! Streams one video file to the webview's `<video>` element in byte ranges, from a private address of the app.
+//!
+//! A video can be gigabytes, so it is never loaded whole. The details panel asks for a video with `prepare_video`; native
+//! checks the file like any other preview, remembers it under a random token, and the webview plays
+//! `tam-media://localhost/<token>` (`http://tam-media.localhost/<token>` on Windows). Every request is checked again:
+//! the library must still be approved, and the file must still be the regular file the preview was prepared for. The
+//! address names no path, accepts nothing but a token this process issued, and serves only the video it was issued for.
+//! The content security policy allows this address for media only.
+
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
+
+/// The URI scheme the webview plays videos from.
+pub const SCHEME: &str = "tam-media";
+/// Most bytes sent in one response; the player asks again for the next part.
+pub const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
+/// Videos remembered at once; the oldest is forgotten first.
+const MAX_ENTRIES: usize = 8;
+
+/// Video file types the preview offers. Only some of them play in the webview.
+const VIDEO_EXTENSIONS: [&str; 11] = [
+    "3gp", "avi", "flv", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "webm", "wmv",
+];
+
+pub fn is_video_extension(extension: &str) -> bool {
+    VIDEO_EXTENSIONS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(extension))
+}
+
+/// The content type of a video the webviews can play: H.264 or AAC in MP4, M4V or MOV, and WebM. `None` for the rest.
+pub fn playable_mime(extension: &str) -> Option<&'static str> {
+    match extension.to_ascii_lowercase().as_str() {
+        "mp4" | "m4v" => Some("video/mp4"),
+        "mov" => Some("video/quicktime"),
+        "webm" => Some("video/webm"),
+        _ => None,
+    }
+}
+
+/// What `prepare_video` tells the webview.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum VideoSource {
+    /// Play `tam-media://localhost/<token>`.
+    Playable {
+        token: String,
+        mime_type: String,
+    },
+    Unsupported {
+        message: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct MediaEntry {
+    pub library_id: String,
+    pub root: PathBuf,
+    pub path: PathBuf,
+    pub length: u64,
+    /// Modification time as the scan recorded it (`system_time_string`).
+    pub modified: Option<String>,
+    pub mime: &'static str,
+}
+
+#[derive(Clone, Default)]
+pub struct MediaRegistry {
+    entries: Arc<Mutex<VecDeque<(String, MediaEntry)>>>,
+}
+
+impl MediaRegistry {
+    /// Remembers a video and returns its token. The same file registered again replaces its earlier token.
+    pub fn register(&self, entry: MediaEntry) -> String {
+        // 122 random bits from the operating system's generator: not guessable, and carries nothing about the file.
+        let token = Uuid::new_v4().simple().to_string();
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.retain(|(_, known)| {
+            !(known.library_id == entry.library_id && known.path == entry.path)
+        });
+        entries.push_back((token.clone(), entry));
+        while entries.len() > MAX_ENTRIES {
+            entries.pop_front();
+        }
+        token
+    }
+
+    pub fn lookup(&self, token: &str) -> Option<MediaEntry> {
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries
+            .iter()
+            .find(|(known, _)| known == token)
+            .map(|(_, entry)| entry.clone())
+    }
+}
+
+/// A token as issued: 32 lowercase hexadecimal characters.
+pub fn is_token(candidate: &str) -> bool {
+    candidate.len() == 32
+        && candidate
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ByteRange {
+    /// Bytes `start..=end`, already limited to the file and to `CHUNK_BYTES`.
+    Satisfiable {
+        start: u64,
+        end: u64,
+    },
+    NotSatisfiable,
+}
+
+/// Which part of a `length`-byte file a `Range` header asks for. A missing or unreadable header counts as "from the
+/// start"; only the first range of a list is served; a request past the end can't be satisfied.
+pub fn parse_range(header: Option<&str>, length: u64) -> ByteRange {
+    if length == 0 {
+        return ByteRange::NotSatisfiable;
+    }
+    let last = length - 1;
+    let limit = |start: u64, end: u64| ByteRange::Satisfiable {
+        start,
+        end: end.min(last).min(start.saturating_add(CHUNK_BYTES - 1)),
+    };
+    let from_start = limit(0, last);
+    let Some(header) = header else {
+        return from_start;
+    };
+    let Some(spec) = header.trim().strip_prefix("bytes=") else {
+        return from_start;
+    };
+    let first = spec.split(',').next().unwrap_or("").trim();
+    let Some((from, to)) = first.split_once('-') else {
+        return from_start;
+    };
+    let (from, to) = (from.trim(), to.trim());
+    if from.is_empty() {
+        // "-n": the last n bytes.
+        return match to.parse::<u64>() {
+            Ok(0) => ByteRange::NotSatisfiable,
+            Ok(n) => limit(length.saturating_sub(n), last),
+            Err(_) => from_start,
+        };
+    }
+    let Ok(start) = from.parse::<u64>() else {
+        return from_start;
+    };
+    if start >= length {
+        return ByteRange::NotSatisfiable;
+    }
+    if to.is_empty() {
+        return limit(start, last);
+    }
+    match to.parse::<u64>() {
+        Ok(end) if end >= start => limit(start, end),
+        Ok(_) => ByteRange::NotSatisfiable,
+        Err(_) => from_start,
+    }
+}
+
+pub struct MediaResponse {
+    pub status: u16,
+    pub headers: Vec<(&'static str, String)>,
+    pub body: Vec<u8>,
+}
+
+impl MediaResponse {
+    pub fn plain(status: u16, message: &str) -> Self {
+        Self {
+            status,
+            headers: common_headers("text/plain; charset=utf-8", message.len() as u64),
+            body: message.as_bytes().to_vec(),
+        }
+    }
+}
+
+fn common_headers(content_type: &str, length: u64) -> Vec<(&'static str, String)> {
+    vec![
+        ("Content-Type", content_type.to_string()),
+        ("Content-Length", length.to_string()),
+        ("Accept-Ranges", "bytes".to_string()),
+        ("Cache-Control", "no-store".to_string()),
+        ("X-Content-Type-Options", "nosniff".to_string()),
+        ("Access-Control-Allow-Origin", "*".to_string()),
+    ]
+}
+
+/// The response to one request for `entry`. `read(start, end)` returns bytes `start..=end` of the file. `head` sends
+/// the headers only.
+pub fn respond(
+    entry: &MediaEntry,
+    range_header: Option<&str>,
+    head: bool,
+    read: impl FnOnce(u64, u64) -> std::io::Result<Vec<u8>>,
+) -> MediaResponse {
+    match parse_range(range_header, entry.length) {
+        ByteRange::NotSatisfiable if entry.length == 0 && range_header.is_none() => {
+            let mut response = MediaResponse::plain(200, "");
+            response.headers = common_headers(entry.mime, 0);
+            response
+        }
+        ByteRange::NotSatisfiable => {
+            let mut response = MediaResponse::plain(416, "Range not satisfiable");
+            response
+                .headers
+                .push(("Content-Range", format!("bytes */{}", entry.length)));
+            response
+        }
+        ByteRange::Satisfiable { start, end } => {
+            let count = end - start + 1;
+            let mut headers = common_headers(entry.mime, count);
+            headers.push((
+                "Content-Range",
+                format!("bytes {start}-{end}/{}", entry.length),
+            ));
+            if head {
+                return MediaResponse {
+                    status: 206,
+                    headers,
+                    body: Vec::new(),
+                };
+            }
+            match read(start, end) {
+                Ok(body) if body.len() as u64 == count => MediaResponse {
+                    status: 206,
+                    headers,
+                    body,
+                },
+                // The file got shorter or couldn't be read: say so rather than send part of it.
+                _ => MediaResponse::plain(410, "The file changed or can't be read"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "media_stream_tests.rs"]
+mod tests;

@@ -2223,6 +2223,93 @@ pub async fn preview_model(
     .map_err(|error| AppError::from(format!("Model preview task failed: {error}")))?
 }
 
+/// Latest document preview request; a running read stops once a newer request takes this number.
+static LATEST_DOCUMENT_PREVIEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Reads one Word, Excel or PowerPoint asset and returns its text preview as JSON (`document_preview`). Only the
+/// newest request runs to the end.
+#[tauri::command]
+pub async fn preview_document(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<crate::document_preview::DocumentPreview> {
+    use std::sync::atomic::Ordering;
+    let state = state.inner().clone();
+    let request = LATEST_DOCUMENT_PREVIEW.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        let superseded = || LATEST_DOCUMENT_PREVIEW.load(Ordering::SeqCst) != request;
+        asset_operations::preview_document_domain(&state, &library_id, &asset_id, &superseded)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Document preview task failed: {error}")))?
+}
+
+/// Reads one PDF asset and returns its bytes as raw bytes (an `ArrayBuffer` in the webview) for the PDF viewer.
+#[tauri::command]
+pub async fn preview_pdf(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<tauri::ipc::Response> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        asset_operations::preview_pdf_domain(&state, &library_id, &asset_id)
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("PDF preview task failed: {error}")))?
+}
+
+/// Prepares one video for playback and returns the token the webview plays it from (`media_stream`), or why it can't
+/// be played here.
+#[tauri::command]
+pub async fn prepare_video(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+    registry: State<'_, crate::media_stream::MediaRegistry>,
+) -> CommandResult<crate::media_stream::VideoSource> {
+    let state = state.inner().clone();
+    let registry = registry.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        asset_operations::prepare_video_domain(&state, &registry, &library_id, &asset_id)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Video preview task failed: {error}")))?
+}
+
+/// Answers one request to `tam-media://`: a token, an optional `Range` header, and nothing else is read from it.
+pub(crate) fn serve_media_request(
+    state: &BackendState,
+    registry: &crate::media_stream::MediaRegistry,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let head = request.method() == tauri::http::Method::HEAD;
+    let answered = if head || request.method() == tauri::http::Method::GET {
+        let range = request
+            .headers()
+            .get(tauri::http::header::RANGE)
+            .and_then(|value| value.to_str().ok());
+        asset_operations::serve_media_domain(
+            state,
+            registry,
+            request.uri().path().trim_start_matches('/'),
+            range,
+            head,
+        )
+    } else {
+        crate::media_stream::MediaResponse::plain(405, "Method not allowed")
+    };
+    let mut response = tauri::http::Response::builder().status(answered.status);
+    for (name, value) in answered.headers {
+        response = response.header(name, value);
+    }
+    response
+        .body(answered.body)
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
 #[path = "asset_operations.rs"]
 mod asset_operations;
 

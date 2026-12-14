@@ -546,7 +546,7 @@ fn parse_obj<R: Read>(
 
 /// Reads the ZIP end-of-central-directory record and returns the entry count, so a package with a huge
 /// directory is refused before the ZIP reader loads that directory.
-fn zip_entry_count<R: Read + Seek>(reader: &mut R) -> Result<u64, ModelError> {
+pub(crate) fn zip_entry_count<R: Read + Seek>(reader: &mut R) -> Result<u64, ModelError> {
     let len = reader
         .seek(SeekFrom::End(0))
         .map_err(|_| ModelError::Damaged)?;
@@ -589,10 +589,10 @@ fn zip_entry_count<R: Read + Seek>(reader: &mut R) -> Result<u64, ModelError> {
 }
 
 /// Counts unpacked bytes against the budget shared by every part of one package.
-struct Budgeted<'a, R> {
-    inner: R,
-    remaining: &'a Cell<u64>,
-    exceeded: &'a Cell<bool>,
+pub(crate) struct Budgeted<'a, R> {
+    pub(crate) inner: R,
+    pub(crate) remaining: &'a Cell<u64>,
+    pub(crate) exceeded: &'a Cell<bool>,
 }
 
 impl<R: Read> Read for Budgeted<'_, R> {

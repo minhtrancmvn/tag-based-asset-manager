@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AssetPreview } from "./AssetPreview";
 import { decodeModelMesh, encodeModelMesh } from "../modelMesh";
@@ -8,6 +8,11 @@ import type { Asset, PreviewResult } from "../types";
 
 // jsdom has no WebGL; the viewer draws through this stand-in.
 vi.mock("../modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
+// jsdom has no canvas; PDF pages are drawn by this stand-in.
+vi.mock("../pdfPages", () => {
+  class PdfPasswordError extends Error {}
+  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
+});
 
 afterEach(cleanup);
 const asset: Asset = { id: "path:readme.txt", name: "readme.txt", relativePath: "readme.txt", kind: "file", extension: "txt", modifiedAt: null, sizeBytes: 10, tags: [], status: "untagged" };
@@ -122,5 +127,123 @@ describe("AssetPreview for models", () => {
     expect(scene.resetView).toHaveBeenCalledOnce();
     unmount();
     expect(scene.dispose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("PDF and document previews", () => {
+  // jsdom has no layout; the viewer draws a page once its frame has a width.
+  beforeEach(() => { Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 300 }); });
+  afterEach(() => { delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth; });
+
+  const pdf: Asset = { ...asset, id: "path:Spec.pdf", name: "Spec.pdf", relativePath: "Spec.pdf", extension: "pdf", modifiedAt: "2026-12-01T00:00:00Z", sizeBytes: 900 };
+  const docx: Asset = { ...asset, id: "path:Brief.docx", name: "Brief.docx", relativePath: "Brief.docx", extension: "docx", modifiedAt: "2026-12-01T00:00:00Z", sizeBytes: 900 };
+  const text = { kind: "text" as const, truncated: false, blocks: [{ style: "heading" as const, level: 1, text: "Quarterly report" }, { style: "paragraph" as const, level: 0, text: "Sales rose." }] };
+
+  it("shows a PDF page with page controls and reports it shown", async () => {
+    const onShown = vi.fn();
+    const loadPdf = vi.fn().mockResolvedValue(new ArrayBuffer(8));
+    render(<AssetPreview asset={pdf} libraryId="lib" disabled={false} load={vi.fn()} loadPdf={loadPdf} onShown={onShown} />);
+    expect(screen.getByRole("status").textContent).toBe("Loading PDF…");
+    expect(await screen.findByText("Page 1 of 3")).toBeTruthy();
+    await waitFor(() => expect(onShown).toHaveBeenCalledWith("pdf"));
+    expect(loadPdf).toHaveBeenCalledWith(pdf);
+  });
+
+  it("shows a document's text and reports it shown", async () => {
+    const onShown = vi.fn();
+    const loadDocument = vi.fn().mockResolvedValue(text);
+    render(<AssetPreview asset={docx} libraryId="lib" disabled={false} load={vi.fn()} loadDocument={loadDocument} onShown={onShown} />);
+    expect(screen.getByRole("status").textContent).toBe("Loading document…");
+    expect(await screen.findByRole("heading", { name: "Quarterly report" })).toBeTruthy();
+    expect(screen.getByText("Sales rose.")).toBeTruthy();
+    expect(onShown).toHaveBeenCalledWith("document");
+    expect(loadDocument).toHaveBeenCalledWith(docx);
+  });
+
+  it("shows the older-format message without reporting a preview", async () => {
+    const onShown = vi.fn();
+    const old = { ...docx, name: "Old.doc", relativePath: "Old.doc", extension: "doc" };
+    render(<AssetPreview asset={old} libraryId="lib" disabled={false} load={vi.fn()} onShown={onShown} loadDocument={vi.fn().mockResolvedValue({ kind: "unsupported", message: "Older Word files (.doc) can't be previewed." })} />);
+    expect(await screen.findByText("Older Word files (.doc) can't be previewed.")).toBeTruthy();
+    expect(onShown).not.toHaveBeenCalled();
+  });
+
+  it("shows the native reason a file can't be previewed", async () => {
+    render(<AssetPreview asset={docx} libraryId="lib" disabled={false} load={vi.fn()} loadDocument={vi.fn().mockRejectedValue({ message: "This file is password-protected, so it can't be previewed.", path: null, details: null })} />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("This file is password-protected, so it can't be previewed."));
+  });
+
+  it("waits for an operation to end and reads a changed file again", async () => {
+    const loadDocument = vi.fn().mockResolvedValue(text);
+    const props = { libraryId: "lib", load: vi.fn(), loadDocument };
+    const { rerender } = render(<AssetPreview asset={docx} disabled={true} {...props} />);
+    expect(screen.getByText("Preview unavailable while another operation is running.")).toBeTruthy();
+    expect(loadDocument).not.toHaveBeenCalled();
+    rerender(<AssetPreview asset={docx} disabled={false} {...props} />);
+    await screen.findByText("Quarterly report");
+    // A shown document stays while an operation runs.
+    rerender(<AssetPreview asset={docx} disabled={true} {...props} />);
+    expect(screen.getByText("Quarterly report")).toBeTruthy();
+    rerender(<AssetPreview asset={{ ...docx, sizeBytes: 901 }} disabled={false} {...props} />);
+    await waitFor(() => expect(loadDocument).toHaveBeenCalledTimes(2));
+  });
+
+  it("uses the generic reader for these files when no loader is given", async () => {
+    const load = vi.fn().mockResolvedValue({ kind: "unsupported", content: null, mimeType: null, truncated: false, message: "Preview unavailable for this file type" });
+    render(<AssetPreview asset={pdf} libraryId="lib" disabled={false} load={load} />);
+    expect(await screen.findByText("Preview unavailable for this file type")).toBeTruthy();
+    expect(load).toHaveBeenCalledWith(pdf);
+  });
+});
+
+describe("video previews", () => {
+  const clip: Asset = { ...asset, id: "path:Clip.mp4", name: "Clip.mp4", relativePath: "Clip.mp4", extension: "mp4", modifiedAt: "2026-12-01T00:00:00Z", sizeBytes: 900 };
+  const playable = { kind: "playable" as const, url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4" };
+
+  beforeEach(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, "pause", { configurable: true, value: vi.fn() });
+    Object.defineProperty(HTMLMediaElement.prototype, "load", { configurable: true, value: vi.fn() });
+  });
+
+  it("shows a player for a playable video and reports it shown once it has its length", async () => {
+    const onShown = vi.fn();
+    const loadVideo = vi.fn().mockResolvedValue(playable);
+    render(<AssetPreview asset={clip} libraryId="lib" disabled={false} load={vi.fn()} loadVideo={loadVideo} onShown={onShown} />);
+    expect(screen.getByRole("status").textContent).toBe("Preparing video…");
+    const video = (await screen.findByLabelText("Video Clip.mp4")) as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBe(playable.url);
+    expect(onShown).not.toHaveBeenCalled();
+    Object.defineProperty(video, "duration", { configurable: true, value: 12 });
+    fireEvent.loadedMetadata(video);
+    expect(onShown).toHaveBeenCalledWith("video");
+    expect(loadVideo).toHaveBeenCalledWith(clip);
+  });
+
+  it("gives a format that can't play its message and no player", async () => {
+    const onShown = vi.fn();
+    const old = { ...clip, name: "Old.mkv", relativePath: "Old.mkv", extension: "mkv" };
+    render(<AssetPreview asset={old} libraryId="lib" disabled={false} load={vi.fn()} onShown={onShown} loadVideo={vi.fn().mockResolvedValue({ kind: "unsupported", message: "This video format (.mkv) can't be played here." })} />);
+    expect(await screen.findByText("This video format (.mkv) can't be played here.")).toBeTruthy();
+    expect(screen.queryByLabelText("Video Old.mkv")).toBeNull();
+    expect(onShown).not.toHaveBeenCalled();
+  });
+
+  it("shows the native reason a video can't be prepared, waits for an operation, and reads a changed file again", async () => {
+    const loadVideo = vi.fn().mockRejectedValueOnce({ message: "This file changed after the library was last read.", path: null, details: null }).mockResolvedValue(playable);
+    const props = { libraryId: "lib", load: vi.fn(), loadVideo };
+    const { rerender } = render(<AssetPreview asset={clip} disabled={true} {...props} />);
+    expect(screen.getByText("Preview unavailable while another operation is running.")).toBeTruthy();
+    expect(loadVideo).not.toHaveBeenCalled();
+    rerender(<AssetPreview asset={clip} disabled={false} {...props} />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("This file changed after the library was last read."));
+    rerender(<AssetPreview asset={{ ...clip, sizeBytes: 901 }} disabled={false} {...props} />);
+    expect(await screen.findByLabelText("Video Clip.mp4")).toBeTruthy();
+    expect(loadVideo).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the generic reader for a video when no loader is given", async () => {
+    const load = vi.fn().mockResolvedValue({ kind: "unsupported", content: null, mimeType: null, truncated: false, message: "Preview unavailable for this file type" });
+    render(<AssetPreview asset={clip} libraryId="lib" disabled={false} load={load} />);
+    expect(await screen.findByText("Preview unavailable for this file type")).toBeTruthy();
   });
 });

@@ -12,7 +12,7 @@ use std::{
 };
 
 const TEXT_PREVIEW_LIMIT: usize = 64 * 1024;
-const IMAGE_PREVIEW_LIMIT: u64 = 8 * 1024 * 1024;
+const IMAGE_PREVIEW_LIMIT: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -384,7 +384,7 @@ pub(super) fn preview_asset_domain(
     let mime = image_mime(&path);
     if let Some(mime_type) = mime {
         if metadata.len() > IMAGE_PREVIEW_LIMIT {
-            return Ok(unsupported("Image exceeds 8 MiB preview limit"));
+            return Ok(unsupported("Image exceeds 32 MiB preview limit"));
         }
         let file = open_checked_file(&root, &path, metadata.len())?;
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
@@ -392,7 +392,7 @@ pub(super) fn preview_asset_domain(
             .read_to_end(&mut bytes)
             .map_err(|error| AppError::at_path(format!("Could not read image: {error}"), &path))?;
         if bytes.len() as u64 > IMAGE_PREVIEW_LIMIT {
-            return Ok(unsupported("Image exceeds 8 MiB preview limit"));
+            return Ok(unsupported("Image exceeds 32 MiB preview limit"));
         }
         return Ok(PreviewResult {
             kind: "image".into(),
@@ -438,27 +438,33 @@ pub(super) fn preview_asset_domain(
     })
 }
 
-/// Shown when a model file no longer matches the scan. Background refresh updates the row, and the preview reloads.
+/// Shown when a previewed file no longer matches the scan. Background refresh updates the row, and the preview reloads.
 const MODEL_CHANGED: &str = "This file changed after the library was last read. The list updates on its own; the preview reloads then.";
 
-/// Meshes STEP bytes somewhere the app can stop: the helper process in the app, in-process in tests. Returns the
-/// encoded mesh.
-pub(super) type StepMesher<'a> =
-    &'a dyn Fn(&[u8], &dyn Fn() -> bool) -> Result<Vec<u8>, crate::model_mesh::ModelError>;
+/// A scanned file opened for a preview.
+struct ScannedFile {
+    file: fs::File,
+    length: u64,
+    /// Lowercase, as `extension_ok` accepted it.
+    extension: String,
+    root: PathBuf,
+    path: PathBuf,
+    /// Modification time as the scan recorded it, which the file still has.
+    modified: Option<String>,
+}
 
-/// Reads one scanned 3MF, STL, OBJ or STEP asset and returns its mesh (`model_mesh::encode`). The row is resolved
-/// under the backend lock; the lock is released before any file is touched, so a large model never stalls other
-/// work. The file must still be the regular file the scan saw (same size and modification time), opened once. STEP
-/// bytes are meshed by `step`, never in this process.
-pub(super) fn preview_model_domain(
+/// Resolves one scanned file for a model, PDF, document or video preview and opens it once. The row is resolved under
+/// the backend lock; the lock is released before any file is touched, so a large file never stalls other work. The
+/// file must still be the regular file the scan saw (same size and modification time) and at most `max_bytes`.
+fn open_scanned_preview_file(
     state: &BackendState,
     library_id: &str,
     asset_id: &str,
-    cancelled: &dyn Fn() -> bool,
-    step: StepMesher<'_>,
-) -> CommandResult<Vec<u8>> {
-    use crate::model_mesh::{self, ModelError, ModelFormat};
-    let (root, path, format, expected_size, expected_modified) = {
+    extension_ok: impl Fn(&str) -> bool,
+    max_bytes: u64,
+    too_large: &str,
+) -> CommandResult<ScannedFile> {
+    let (root, path, extension, expected_size, expected_modified) = {
         let inner = state
             .inner
             .lock()
@@ -490,15 +496,16 @@ pub(super) fn preview_model_domain(
         {
             return Err(AppError::from("Invalid asset ID path"));
         }
-        let format = relative
+        let extension = relative
             .extension()
             .and_then(|extension| extension.to_str())
-            .and_then(ModelFormat::from_extension)
+            .map(str::to_ascii_lowercase)
+            .filter(|extension| extension_ok(extension))
             .ok_or_else(|| AppError::from("Preview unavailable for this file type"))?;
         (
             root.clone(),
             root.join(relative),
-            format,
+            extension,
             asset.size_bytes,
             asset.modified_at.clone(),
         )
@@ -515,16 +522,56 @@ pub(super) fn preview_model_domain(
     if expected_size != Some(metadata.len()) || expected_modified != modified {
         return Err(AppError::from(MODEL_CHANGED));
     }
-    if metadata.len() > model_mesh::MAX_FILE_BYTES {
-        return Err(AppError::from(ModelError::FileTooLarge.message()));
+    if metadata.len() > max_bytes {
+        return Err(AppError::from(too_large));
     }
     let file = open_checked_file(&root, &path, metadata.len()).map_err(unsafe_target)?;
+    Ok(ScannedFile {
+        file,
+        length: metadata.len(),
+        extension,
+        root,
+        path,
+        modified,
+    })
+}
+
+/// Meshes STEP bytes somewhere the app can stop: the helper process in the app, in-process in tests. Returns the
+/// encoded mesh.
+pub(super) type StepMesher<'a> =
+    &'a dyn Fn(&[u8], &dyn Fn() -> bool) -> Result<Vec<u8>, crate::model_mesh::ModelError>;
+
+/// Reads one scanned 3MF, STL, OBJ or STEP asset and returns its mesh (`model_mesh::encode`). STEP bytes are meshed
+/// by `step`, never in this process.
+pub(super) fn preview_model_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    cancelled: &dyn Fn() -> bool,
+    step: StepMesher<'_>,
+) -> CommandResult<Vec<u8>> {
+    use crate::model_mesh::{self, ModelError, ModelFormat};
+    let ScannedFile {
+        file,
+        length,
+        extension,
+        ..
+    } = open_scanned_preview_file(
+        state,
+        library_id,
+        asset_id,
+        |extension| ModelFormat::from_extension(extension).is_some(),
+        model_mesh::MAX_FILE_BYTES,
+        &ModelError::FileTooLarge.message(),
+    )?;
+    let format = ModelFormat::from_extension(&extension)
+        .expect("the extension was accepted by `ModelFormat::from_extension`");
     if format == ModelFormat::Step {
-        let mut source = Vec::with_capacity(metadata.len() as usize);
+        let mut source = Vec::with_capacity(length as usize);
         file.take(model_mesh::MAX_FILE_BYTES + 1)
             .read_to_end(&mut source)
             .map_err(|_| AppError::from(MODEL_CHANGED))?;
-        if source.len() as u64 != metadata.len() {
+        if source.len() as u64 != length {
             return Err(AppError::from(MODEL_CHANGED));
         }
         return step(&source, cancelled).map_err(|error| AppError::from(error.message()));
@@ -532,6 +579,161 @@ pub(super) fn preview_model_domain(
     let mesh = model_mesh::parse(format, file, &model_mesh::Limits::default(), cancelled)
         .map_err(|error| AppError::from(error.message()))?;
     Ok(model_mesh::encode(&mesh))
+}
+
+/// Prepares one scanned video for playback: checks the file like any other preview and remembers it under a token the
+/// webview plays from `media_stream::SCHEME`. Formats the webviews can't play return a message.
+pub(super) fn prepare_video_domain(
+    state: &BackendState,
+    registry: &crate::media_stream::MediaRegistry,
+    library_id: &str,
+    asset_id: &str,
+) -> CommandResult<crate::media_stream::VideoSource> {
+    use crate::media_stream::{is_video_extension, playable_mime, MediaEntry, VideoSource};
+    let scanned = open_scanned_preview_file(
+        state,
+        library_id,
+        asset_id,
+        is_video_extension,
+        u64::MAX,
+        "",
+    )?;
+    let Some(mime) = playable_mime(&scanned.extension) else {
+        return Ok(VideoSource::Unsupported {
+            message: format!(
+                "This video format (.{}) can't be played here. MP4, M4V, MOV and WebM files play; convert other videos to one of those to preview them.",
+                scanned.extension
+            ),
+        });
+    };
+    if scanned.length == 0 {
+        return Ok(VideoSource::Unsupported {
+            message: "This video file is empty.".into(),
+        });
+    }
+    let token = registry.register(MediaEntry {
+        library_id: library_id.to_string(),
+        root: scanned.root,
+        path: scanned.path,
+        length: scanned.length,
+        modified: scanned.modified,
+        mime,
+    });
+    Ok(VideoSource::Playable {
+        token,
+        mime_type: mime.to_string(),
+    })
+}
+
+/// Answers one request from the webview's video player. `token` names a video `prepare_video_domain` registered; the
+/// library must still be approved and the file must still be the regular file it was prepared for, or the answer is
+/// "gone". The backend lock is held only to read the approved root, never during file access.
+pub(super) fn serve_media_domain(
+    state: &BackendState,
+    registry: &crate::media_stream::MediaRegistry,
+    token: &str,
+    range_header: Option<&str>,
+    head: bool,
+) -> crate::media_stream::MediaResponse {
+    use crate::media_stream::{is_token, respond, MediaResponse};
+    use std::io::{Read, Seek, SeekFrom};
+    let gone = || MediaResponse::plain(410, "The file changed or is no longer available");
+    if !is_token(token) {
+        return MediaResponse::plain(404, "Not found");
+    }
+    let Some(entry) = registry.lookup(token) else {
+        return MediaResponse::plain(404, "Not found");
+    };
+    let approved = state
+        .inner
+        .lock()
+        .ok()
+        .and_then(|inner| approved_edit_root(&inner, &entry.library_id).ok());
+    if approved.as_deref() != Some(entry.root.as_path()) {
+        return gone();
+    }
+    if validate_fresh_target(&entry.root, &entry.path).is_err() {
+        return gone();
+    }
+    let Ok(metadata) = fs::symlink_metadata(&entry.path) else {
+        return gone();
+    };
+    let modified = metadata.modified().ok().and_then(super::system_time_string);
+    if !metadata.is_file() || metadata.len() != entry.length || modified != entry.modified {
+        return gone();
+    }
+    let Ok(mut file) = open_checked_file(&entry.root, &entry.path, entry.length) else {
+        return gone();
+    };
+    respond(&entry, range_header, head, |start, end| {
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::with_capacity((end - start + 1) as usize);
+        (&mut file).take(end - start + 1).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    })
+}
+
+/// The one extension the PDF viewer reads.
+fn is_pdf_extension(extension: &str) -> bool {
+    extension.eq_ignore_ascii_case("pdf")
+}
+
+/// Reads one scanned PDF and returns its bytes for the webview's PDF viewer. The file must be the one the scan saw
+/// and at most 32 MiB; the viewer, not this process, parses it.
+pub(super) fn preview_pdf_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+) -> CommandResult<Vec<u8>> {
+    use crate::document_preview::{DocumentError, MAX_FILE_BYTES};
+    let ScannedFile { file, length, .. } = open_scanned_preview_file(
+        state,
+        library_id,
+        asset_id,
+        is_pdf_extension,
+        MAX_FILE_BYTES,
+        &DocumentError::FileTooLarge.message(),
+    )?;
+    let mut bytes = Vec::with_capacity(length as usize);
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| AppError::from(MODEL_CHANGED))?;
+    if bytes.len() as u64 != length {
+        return Err(AppError::from(MODEL_CHANGED));
+    }
+    Ok(bytes)
+}
+
+/// Reads one scanned Word, Excel or PowerPoint file into its text preview (`document_preview`), in this process under
+/// that module's limits. Older `.doc` and `.ppt` files return a message value, not an error.
+pub(super) fn preview_document_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> CommandResult<crate::document_preview::DocumentPreview> {
+    use crate::document_preview::{
+        read_document, DocumentError, DocumentFormat, Limits, MAX_FILE_BYTES,
+    };
+    let ScannedFile {
+        file, extension, ..
+    } = open_scanned_preview_file(
+        state,
+        library_id,
+        asset_id,
+        |extension| DocumentFormat::from_extension(extension).is_some(),
+        MAX_FILE_BYTES,
+        &DocumentError::FileTooLarge.message(),
+    )?;
+    let format = DocumentFormat::from_extension(&extension)
+        .expect("the extension was accepted by `DocumentFormat::from_extension`");
+    read_document(
+        format,
+        std::io::BufReader::new(file),
+        &Limits::default(),
+        cancelled,
+    )
+    .map_err(|error| AppError::from(error.message()))
 }
 
 fn open_checked_file(root: &Path, path: &Path, expected_size: u64) -> CommandResult<fs::File> {
@@ -555,6 +757,11 @@ fn image_mime(path: &Path) -> Option<&'static str> {
         "jpg" | "jpeg" => Some("image/jpeg"),
         "gif" => Some("image/gif"),
         "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        // Shown only as a picture (an `<img>` runs no script in an SVG), never as a document.
+        "svg" => Some("image/svg+xml"),
         _ => None,
     }
 }
@@ -1240,15 +1447,23 @@ mod tests {
                 "image" => image_mime(&path).is_some(),
                 "text" => is_text_candidate(&path),
                 "model" => ModelFormat::from_extension(extension).is_some(),
+                "pdf" => is_pdf_extension(extension),
+                "video" => crate::media_stream::is_video_extension(extension),
+                "document" => {
+                    crate::document_preview::DocumentFormat::from_extension(extension).is_some()
+                }
                 other => panic!("unknown preview kind {other}"),
             }
         };
         assert_eq!(
             kinds.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["image", "model", "text"]
+            ["document", "image", "model", "pdf", "text", "video"]
         );
         let mut every: Vec<&str> = kinds.values().flatten().map(String::as_str).collect();
-        every.extend(["svg", "pdf", "iges", "igs", "zip", "html", "doc", "xls"]);
+        every.extend([
+            "iges", "igs", "zip", "html", "odt", "rtf", "xlsm", "docm", "heic", "tiff", "psd",
+            "mp3", "ogv", "svgz",
+        ]);
         for kind in kinds.keys() {
             for extension in &every {
                 let listed = kinds[kind].iter().any(|listed| listed == extension);
@@ -1450,6 +1665,473 @@ mod tests {
                 error.message
             );
         }
+    }
+
+    fn small_docx(text: &str) -> Vec<u8> {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        writer
+            .start_file(
+                "word/document.xml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        write!(
+            writer,
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
+        )
+        .unwrap();
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn pdf_preview_returns_the_scanned_files_bytes_and_nothing_else() {
+        let (_dir, root, state) = tag_test_library();
+        let pdf = b"%PDF-1.4\n% not a real document, the viewer parses it\n";
+        fs::write(root.join("Spec.PDF"), pdf).unwrap();
+        fs::write(root.join("notes.txt"), "text").unwrap();
+        fs::write(root.join("part.docx"), small_docx("x")).unwrap();
+        fs::create_dir(root.join("Folder")).unwrap();
+        let _ = targets_for(
+            &state,
+            &root,
+            &["Spec.PDF", "notes.txt", "part.docx", "Folder"],
+        );
+        assert_eq!(
+            preview_pdf_domain(&state, "library", "path:Spec.PDF").unwrap(),
+            pdf
+        );
+        let message = |id: &str| {
+            preview_pdf_domain(&state, "library", id)
+                .unwrap_err()
+                .message
+        };
+        assert_eq!(
+            message("path:notes.txt"),
+            "Preview unavailable for this file type"
+        );
+        assert_eq!(
+            message("path:part.docx"),
+            "Preview unavailable for this file type"
+        );
+        assert_eq!(
+            message("path:Folder"),
+            "Folders and missing assets cannot be previewed"
+        );
+        assert_eq!(
+            message("path:absent.pdf"),
+            "Asset was absent during scan; rescan before previewing"
+        );
+        // The file changed after the scan: the list refreshes on its own, so the preview asks to reload.
+        fs::write(root.join("Spec.PDF"), b"%PDF-1.4 changed and longer").unwrap();
+        assert_eq!(message("path:Spec.PDF"), MODEL_CHANGED);
+    }
+
+    #[test]
+    fn pdf_and_document_previews_refuse_files_over_32_mib_without_reading_them() {
+        let (_dir, root, state) = tag_test_library();
+        for name in ["big.pdf", "big.docx"] {
+            let file = fs::File::create(root.join(name)).unwrap();
+            file.set_len(33 * 1024 * 1024).unwrap();
+        }
+        let _ = targets_for(&state, &root, &["big.pdf", "big.docx"]);
+        let too_large = "File is larger than the 32 MiB preview limit.";
+        assert_eq!(
+            preview_pdf_domain(&state, "library", "path:big.pdf")
+                .unwrap_err()
+                .message,
+            too_large
+        );
+        assert_eq!(
+            preview_document_domain(&state, "library", "path:big.docx", &never)
+                .unwrap_err()
+                .message,
+            too_large
+        );
+    }
+
+    #[test]
+    fn document_preview_reads_office_files_and_names_what_it_cannot() {
+        use crate::document_preview::DocumentPreview;
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("Brief.DOCX"), small_docx("Hello &amp; goodbye")).unwrap();
+        fs::write(root.join("old.doc"), b"\xD0\xCF\x11\xE0 binary word").unwrap();
+        fs::write(root.join("broken.docx"), b"not a zip").unwrap();
+        fs::write(root.join("notes.txt"), "text").unwrap();
+        fs::write(root.join("Spec.pdf"), b"%PDF-1.4").unwrap();
+        let _ = targets_for(
+            &state,
+            &root,
+            &[
+                "Brief.DOCX",
+                "old.doc",
+                "broken.docx",
+                "notes.txt",
+                "Spec.pdf",
+            ],
+        );
+        let DocumentPreview::Text { blocks, truncated } =
+            preview_document_domain(&state, "library", "path:Brief.DOCX", &never).unwrap()
+        else {
+            panic!("expected a text preview");
+        };
+        assert_eq!(
+            blocks
+                .iter()
+                .map(|block| block.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Hello & goodbye"]
+        );
+        assert!(!truncated);
+        let DocumentPreview::Unsupported { message } =
+            preview_document_domain(&state, "library", "path:old.doc", &never).unwrap()
+        else {
+            panic!("expected the legacy message");
+        };
+        assert!(message.contains(".doc"), "{message}");
+        let error = |id: &str| {
+            preview_document_domain(&state, "library", id, &never)
+                .unwrap_err()
+                .message
+        };
+        assert_eq!(
+            error("path:broken.docx"),
+            crate::document_preview::DocumentError::Damaged.message()
+        );
+        for other in ["path:notes.txt", "path:Spec.pdf"] {
+            assert_eq!(error(other), "Preview unavailable for this file type");
+        }
+        // A newer request replaces a running read.
+        let replaced = || true;
+        let large: String = (0..2_000)
+            .map(|n| format!("<w:p><w:r><w:t>{n}</w:t></w:r></w:p>"))
+            .collect();
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        writer
+            .start_file(
+                "word/document.xml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        std::io::Write::write_all(
+            &mut writer,
+            format!("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{large}</w:body></w:document>").as_bytes(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("long.docx"),
+            writer.finish().unwrap().into_inner(),
+        )
+        .unwrap();
+        let _ = targets_for(&state, &root, &["long.docx"]);
+        assert_eq!(
+            preview_document_domain(&state, "library", "path:long.docx", &replaced)
+                .unwrap_err()
+                .message,
+            crate::document_preview::DocumentError::Cancelled.message()
+        );
+    }
+
+    #[test]
+    fn pdf_and_document_previews_never_read_through_a_replaced_link() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let (_dir, root, state) = tag_test_library();
+            fs::write(root.join("a.pdf"), b"%PDF-1.4").unwrap();
+            fs::write(root.join("b.docx"), small_docx("x")).unwrap();
+            let outside = tempdir().unwrap();
+            fs::write(outside.path().join("other.pdf"), b"%PDF-1.4").unwrap();
+            fs::write(outside.path().join("other.docx"), small_docx("secret")).unwrap();
+            let _ = targets_for(&state, &root, &["a.pdf", "b.docx"]);
+            for (name, target) in [("a.pdf", "other.pdf"), ("b.docx", "other.docx")] {
+                fs::remove_file(root.join(name)).unwrap();
+                symlink(outside.path().join(target), root.join(name)).unwrap();
+            }
+            for message in [
+                preview_pdf_domain(&state, "library", "path:a.pdf")
+                    .unwrap_err()
+                    .message,
+                preview_document_domain(&state, "library", "path:b.docx", &never)
+                    .unwrap_err()
+                    .message,
+            ] {
+                assert!(message.contains("can't be previewed"), "{message}");
+            }
+        }
+    }
+
+    #[test]
+    fn image_preview_reads_the_new_formats_and_the_raised_limit() {
+        let (_dir, root, state) = tag_test_library();
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+        for (name, bytes) in [
+            ("a.BMP", &b"BM"[..]),
+            ("b.ico", b"\0\0\x01\0"),
+            ("c.avif", b"ftypavif"),
+            ("d.svg", svg),
+        ] {
+            fs::write(root.join(name), bytes).unwrap();
+        }
+        let big = fs::File::create(root.join("big.png")).unwrap();
+        big.set_len(IMAGE_PREVIEW_LIMIT + 1).unwrap();
+        let fits = fs::File::create(root.join("fits.png")).unwrap();
+        fits.set_len(20 * 1024 * 1024).unwrap();
+        let _ = targets_for(
+            &state,
+            &root,
+            &["a.BMP", "b.ico", "c.avif", "d.svg", "big.png", "fits.png"],
+        );
+        for (id, mime) in [
+            ("path:a.BMP", "image/bmp"),
+            ("path:b.ico", "image/x-icon"),
+            ("path:c.avif", "image/avif"),
+            ("path:d.svg", "image/svg+xml"),
+            ("path:fits.png", "image/png"),
+        ] {
+            let result = preview_asset_domain(&state, "library", id).unwrap();
+            assert_eq!(result.kind, "image", "{id}");
+            assert_eq!(result.mime_type.as_deref(), Some(mime), "{id}");
+            assert!(
+                result
+                    .content
+                    .as_deref()
+                    .unwrap()
+                    .starts_with(&format!("data:{mime};base64,")),
+                "{id}"
+            );
+        }
+        let too_large = preview_asset_domain(&state, "library", "path:big.png").unwrap();
+        assert_eq!(too_large.kind, "unsupported");
+        assert_eq!(
+            too_large.message.as_deref(),
+            Some("Image exceeds 32 MiB preview limit")
+        );
+    }
+
+    fn token_of(source: crate::media_stream::VideoSource) -> String {
+        match source {
+            crate::media_stream::VideoSource::Playable { token, .. } => token,
+            other => panic!("not playable: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn video_preparation_registers_playable_files_and_explains_the_rest() {
+        use crate::media_stream::{MediaRegistry, VideoSource};
+        let (_dir, root, state) = tag_test_library();
+        let registry = MediaRegistry::default();
+        for name in ["clip.MP4", "talk.webm", "home.mov", "old.mkv", "tiny.avi"] {
+            fs::write(root.join(name), vec![5u8; 64]).unwrap();
+        }
+        fs::write(root.join("empty.mp4"), b"").unwrap();
+        fs::write(root.join("notes.txt"), "text").unwrap();
+        fs::create_dir(root.join("Folder")).unwrap();
+        let _ = targets_for(
+            &state,
+            &root,
+            &[
+                "clip.MP4",
+                "talk.webm",
+                "home.mov",
+                "old.mkv",
+                "tiny.avi",
+                "empty.mp4",
+                "notes.txt",
+                "Folder",
+            ],
+        );
+        let prepare = |id: &str| prepare_video_domain(&state, &registry, "library", id);
+        for (id, mime) in [
+            ("path:clip.MP4", "video/mp4"),
+            ("path:talk.webm", "video/webm"),
+            ("path:home.mov", "video/quicktime"),
+        ] {
+            let VideoSource::Playable { token, mime_type } = prepare(id).unwrap() else {
+                panic!("{id} should play");
+            };
+            assert_eq!(mime_type, mime);
+            assert!(crate::media_stream::is_token(&token), "{token}");
+            assert!(!token.contains("clip"));
+        }
+        for (id, ext) in [("path:old.mkv", ".mkv"), ("path:tiny.avi", ".avi")] {
+            let VideoSource::Unsupported { message } = prepare(id).unwrap() else {
+                panic!("{id} should not play");
+            };
+            assert!(
+                message.contains(ext) && message.contains("MP4, M4V, MOV and WebM"),
+                "{message}"
+            );
+        }
+        assert_eq!(
+            prepare("path:empty.mp4").unwrap(),
+            VideoSource::Unsupported {
+                message: "This video file is empty.".into()
+            }
+        );
+        assert_eq!(
+            prepare("path:notes.txt").unwrap_err().message,
+            "Preview unavailable for this file type"
+        );
+        assert_eq!(
+            prepare("path:Folder").unwrap_err().message,
+            "Folders and missing assets cannot be previewed"
+        );
+        assert_eq!(
+            prepare("path:absent.mp4").unwrap_err().message,
+            "Asset was absent during scan; rescan before previewing"
+        );
+        // A video changed since the scan is refused until the list refreshes.
+        fs::write(root.join("clip.MP4"), vec![5u8; 99]).unwrap();
+        assert_eq!(prepare("path:clip.MP4").unwrap_err().message, MODEL_CHANGED);
+    }
+
+    #[test]
+    fn a_video_larger_than_any_preview_limit_is_still_prepared_because_it_is_streamed() {
+        let (_dir, root, state) = tag_test_library();
+        let big = fs::File::create(root.join("long.mp4")).unwrap();
+        big.set_len(5 * 1024 * 1024 * 1024).unwrap();
+        let _ = targets_for(&state, &root, &["long.mp4"]);
+        let registry = crate::media_stream::MediaRegistry::default();
+        let token =
+            token_of(prepare_video_domain(&state, &registry, "library", "path:long.mp4").unwrap());
+        let response = serve_media_domain(
+            &state,
+            &registry,
+            &token,
+            Some("bytes=4294967296-4294967299"),
+            false,
+        );
+        assert_eq!(response.status, 206);
+        assert_eq!(response.body, vec![0u8; 4]);
+        assert!(response
+            .headers
+            .iter()
+            .any(|(name, value)| *name == "Content-Range"
+                && value == "bytes 4294967296-4294967299/5368709120"));
+    }
+
+    #[test]
+    fn served_ranges_are_the_files_bytes_and_every_request_is_checked_again() {
+        let (_dir, root, state) = tag_test_library();
+        let registry = crate::media_stream::MediaRegistry::default();
+        let content: Vec<u8> = (0..200u8).collect();
+        fs::write(root.join("clip.mp4"), &content).unwrap();
+        let _ = targets_for(&state, &root, &["clip.mp4"]);
+        let token =
+            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        let get = |range: Option<&str>| serve_media_domain(&state, &registry, &token, range, false);
+        let part = get(Some("bytes=10-19"));
+        assert_eq!((part.status, part.body.as_slice()), (206, &content[10..20]));
+        let tail = get(Some("bytes=-5"));
+        assert_eq!((tail.status, tail.body.as_slice()), (206, &content[195..]));
+        assert_eq!(get(Some("bytes=500-")).status, 416);
+        let head = serve_media_domain(&state, &registry, &token, Some("bytes=0-9"), true);
+        assert_eq!((head.status, head.body.len()), (206, 0));
+        // Not a token this process issued, or not shaped like one.
+        for bad in [
+            "",
+            "../clip.mp4",
+            "clip.mp4",
+            &"0".repeat(32),
+            &token.to_uppercase(),
+        ] {
+            assert_eq!(
+                serve_media_domain(&state, &registry, bad, None, false).status,
+                404,
+                "{bad:?}"
+            );
+        }
+        // The file changed in size, then was put back but with another modification time.
+        fs::write(root.join("clip.mp4"), vec![1u8; 300]).unwrap();
+        assert_eq!(get(None).status, 410);
+        fs::write(root.join("clip.mp4"), &content).unwrap();
+        let set_back = fs::File::options()
+            .write(true)
+            .open(root.join("clip.mp4"))
+            .unwrap();
+        set_back
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+            .unwrap();
+        assert_eq!(
+            get(None).status,
+            410,
+            "a different modification time is a different file"
+        );
+    }
+
+    #[test]
+    fn a_file_with_another_length_is_gone_even_when_its_modification_time_was_put_back() {
+        let (_dir, root, state) = tag_test_library();
+        let registry = crate::media_stream::MediaRegistry::default();
+        fs::write(root.join("clip.mp4"), vec![3u8; 200]).unwrap();
+        let _ = targets_for(&state, &root, &["clip.mp4"]);
+        let token =
+            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        let original = fs::metadata(root.join("clip.mp4"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        fs::write(root.join("clip.mp4"), vec![3u8; 300]).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(root.join("clip.mp4"))
+            .unwrap()
+            .set_modified(original)
+            .unwrap();
+        assert_eq!(
+            serve_media_domain(&state, &registry, &token, None, false).status,
+            410
+        );
+    }
+
+    #[test]
+    fn a_served_video_stops_with_the_library_the_file_or_a_replaced_link() {
+        let (_dir, root, state) = tag_test_library();
+        let registry = crate::media_stream::MediaRegistry::default();
+        fs::write(root.join("clip.mp4"), vec![9u8; 64]).unwrap();
+        fs::write(root.join("other.mp4"), vec![9u8; 64]).unwrap();
+        let _ = targets_for(&state, &root, &["clip.mp4", "other.mp4"]);
+        let token =
+            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        let other =
+            token_of(prepare_video_domain(&state, &registry, "library", "path:other.mp4").unwrap());
+        assert_eq!(
+            serve_media_domain(&state, &registry, &token, None, false).status,
+            206
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = tempdir().unwrap();
+            fs::write(outside.path().join("secret.mp4"), vec![1u8; 64]).unwrap();
+            fs::remove_file(root.join("other.mp4")).unwrap();
+            symlink(outside.path().join("secret.mp4"), root.join("other.mp4")).unwrap();
+            assert_eq!(
+                serve_media_domain(&state, &registry, &other, None, false).status,
+                410
+            );
+        }
+        let _ = other;
+        fs::remove_file(root.join("clip.mp4")).unwrap();
+        assert_eq!(
+            serve_media_domain(&state, &registry, &token, None, false).status,
+            410
+        );
+        // Removing the library stops whatever it had prepared.
+        fs::write(root.join("clip.mp4"), vec![9u8; 64]).unwrap();
+        let _ = targets_for(&state, &root, &["clip.mp4"]);
+        let token =
+            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        assert_eq!(
+            serve_media_domain(&state, &registry, &token, None, false).status,
+            206
+        );
+        super::super::remove_library_domain(&state, "library").unwrap();
+        assert_eq!(
+            serve_media_domain(&state, &registry, &token, None, false).status,
+            410
+        );
     }
 
     #[test]

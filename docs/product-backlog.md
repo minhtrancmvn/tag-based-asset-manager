@@ -59,6 +59,28 @@ Allow previews of `.3mf` files. Press Space on a selected catalog file to previe
 - Preview stays read-only, resolves approved library/asset IDs in Rust and preserves asset/sidecar bytes. Any 3MF archive parsing needs explicit compressed/uncompressed size and model-complexity limits, traversal checks and no embedded script execution or network fetches.
 - Verify built-in 3MF preview separately on macOS and Windows, including rejection states, dismissal, keyboard/focus restoration and renderer failures. Native Quick Look/Peek provider integration remains deferred; neither installation nor OS-provider compatibility is required or claimed for this increment.
 
+## DOC-PREVIEW — PDF, Office, image and video previews
+
+**Status:** Implemented on 2026-12-14; automated tests, a browser check of the real PDF engine under the app's CSP, and a real-browser check of the video range server only. Native acceptance is PREVIEW-11 to 16 in the [manual test plan](manual-test-plan.md), not yet run on macOS or Windows.
+
+### User request
+
+Add preview support for pdf, doc, docx, xls, xlsx, ppt and pptx files. Then: add support for images and videos preview as well.
+
+### Decisions (owner, 2026-12-14)
+
+- The same on every platform and no Office installation needed: PDF pages are drawn with pdf.js (first 50 pages, Previous and Next); Word, Excel and PowerPoint files are shown as text, not as laid-out pages. Fonts, images, colours and formatting are not shown; a PDF page has no selectable text.
+- `.doc` and `.ppt` (the old binary formats) show a message to save as `.docx` or `.pptx`. `.xls` works because `calamine` reads it.
+- Limits: files up to 32 MiB; text up to 100,000 characters; up to 5 sheets of 200 rows and 50 columns; up to 200 slides.
+- Shown in the details panel on selection and larger in the Space window, with no warning screen, like models.
+- Images (owner, 2026-12-14): BMP, ICO, AVIF and SVG added to PNG, JPEG, GIF and WebP; limit raised from 8 MiB to 32 MiB; SVG only as a picture. HEIC and TIFF were left out because they would behave differently per platform.
+- Video (owner, 2026-12-14): streamed in byte ranges from the app's own `tam-media` address, so size doesn't matter; MP4, M4V, MOV and WebM are offered to the web view's own player and every other video type says it can't be played here. This needed one security-policy line, `media-src 'self' tam-media: http://tam-media.localhost`, and nothing else in the policy changed.
+
+### Not done
+
+- Real page rendering of Office files (macOS Quick Look would give it there; Windows has no equivalent without Office).
+- Transcoding or playing MKV, AVI and the like; HEIC and TIFF images; subtitles, thumbnails or a poster frame for videos; text selection, search and links in PDFs; embedded images in Office files; `.doc` and `.ppt` parsing; password entry.
+
 ## APP-VERSION — Display app build version number
 
 **Status:** Implemented on 2026-10-29; UI/helper tests, full frontend suite and build passed. User manually verified packaged v0.4.0 topbar version on 2026-10-30.
