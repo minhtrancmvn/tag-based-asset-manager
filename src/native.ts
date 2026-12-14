@@ -24,12 +24,16 @@ export interface LibraryClient {
   previewAsset: (libraryId: string, assetId: string) => Promise<PreviewResult>;
   /** 3MF, STL or OBJ mesh as raw bytes in the native `model_mesh::encode` layout. */
   previewModel: (libraryId: string, assetId: string) => Promise<ArrayBuffer>;
+  /** Like `previewModel` for a card thumbnail: never stops or is stopped by another request, and refuses STEP. */
+  previewModelThumbnail: (libraryId: string, assetId: string) => Promise<ArrayBuffer>;
   /** A PDF's bytes, for the PDF viewer. */
   previewPdf: (libraryId: string, assetId: string) => Promise<ArrayBuffer>;
   /** Text preview of a Word, Excel or PowerPoint file. */
   previewDocument: (libraryId: string, assetId: string) => Promise<DocumentPreview>;
   /** Prepares a video for playback from the app's private streaming address, or says why it can't play. */
   prepareVideo: (libraryId: string, assetId: string) => Promise<VideoSource>;
+  /** Like `prepareVideo` for a card thumbnail: kept apart from the video being played. */
+  prepareVideoThumbnail: (libraryId: string, assetId: string) => Promise<VideoSource>;
   editTags: (libraryId: string, assetId: string, expectedRevision: string, addTags: string[], removeTags: string[]) => Promise<Asset>;
   editNotes: (libraryId: string, assetId: string, expectedRevision: string, notes: string) => Promise<Asset>;
   bulkEditTags: (libraryId: string, targets: BulkTagTarget[], addTags: string[], removeTags: string[]) => Promise<BulkTagResult>;
@@ -59,6 +63,12 @@ export function toAppError(value: unknown): AppError {
     };
   }
   return { message: "Operation could not finish. Try again or choose another library.", path: null, details: typeof value === "string" ? value : String(value) };
+}
+
+async function prepareVideoWith(command: string, libraryId: string, assetId: string): Promise<VideoSource> {
+  const source = await invoke<{ kind: "playable"; token: string; mimeType: string } | { kind: "unsupported"; message: string }>(command, { libraryId, assetId });
+  // The token is the whole path of the address; `convertFileSrc` makes the platform's form of it.
+  return source.kind === "playable" ? { kind: "playable", url: convertFileSrc(source.token, "tam-media"), mimeType: source.mimeType } : source;
 }
 
 export const nativeClient: LibraryClient = {
@@ -97,13 +107,11 @@ export const nativeClient: LibraryClient = {
   deleteAssets: (libraryId, targets) => invoke<TrashResult>("delete_assets", { libraryId, targets }),
   previewAsset: (libraryId, assetId) => invoke<PreviewResult>("preview_asset", { libraryId, assetId }),
   previewModel: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model", { libraryId, assetId }),
+  previewModelThumbnail: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model_thumbnail", { libraryId, assetId }),
   previewPdf: (libraryId, assetId) => invoke<ArrayBuffer>("preview_pdf", { libraryId, assetId }),
   previewDocument: (libraryId, assetId) => invoke<DocumentPreview>("preview_document", { libraryId, assetId }),
-  prepareVideo: async (libraryId, assetId) => {
-    const source = await invoke<{ kind: "playable"; token: string; mimeType: string } | { kind: "unsupported"; message: string }>("prepare_video", { libraryId, assetId });
-    // The token is the whole path of the address; `convertFileSrc` makes the platform's form of it.
-    return source.kind === "playable" ? { kind: "playable", url: convertFileSrc(source.token, "tam-media"), mimeType: source.mimeType } : source;
-  },
+  prepareVideo: (libraryId, assetId) => prepareVideoWith("prepare_video", libraryId, assetId),
+  prepareVideoThumbnail: (libraryId, assetId) => prepareVideoWith("prepare_video_thumbnail", libraryId, assetId),
   previewTagRename: (request, onProgress) => {
     const channel = new Channel<ScanProgress>();
     channel.onmessage = onProgress;

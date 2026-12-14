@@ -243,6 +243,34 @@ fn the_registry_forgets_the_oldest_video_and_replaces_a_file_registered_again() 
 }
 
 #[test]
+fn thumbnail_tokens_live_in_their_own_list_and_never_push_out_the_playing_video() {
+    let registry = MediaRegistry::default();
+    let mut playing = entry(10);
+    playing.path = PathBuf::from("/library/playing.mp4");
+    let playing_token = registry.register(playing);
+    let thumbnails: Vec<String> = (0..30)
+        .map(|number| {
+            let mut item = entry(10);
+            item.path = PathBuf::from(format!("/library/thumb{number}.mp4"));
+            registry.register_thumbnail(item)
+        })
+        .collect();
+    // 30 thumbnails later the played video is still served, and the thumbnail list forgot its oldest six.
+    assert!(registry.lookup(&playing_token).is_some());
+    assert!(registry.lookup(&thumbnails[5]).is_none());
+    assert!(registry.lookup(&thumbnails[6]).is_some());
+    assert!(registry.lookup(&thumbnails[29]).is_some());
+    // And the other way round: ten more played videos don't touch the thumbnails that remain.
+    for number in 0..10 {
+        let mut item = entry(10);
+        item.path = PathBuf::from(format!("/library/other{number}.mp4"));
+        registry.register(item);
+    }
+    assert!(registry.lookup(&thumbnails[29]).is_some());
+    assert!(registry.lookup(&playing_token).is_none());
+}
+
+#[test]
 fn sources_serialize_with_a_kind_tag_and_camel_case_fields() {
     let playable = VideoSource::Playable {
         token: "t".into(),

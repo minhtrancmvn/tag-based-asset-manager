@@ -19,6 +19,9 @@ pub const SCHEME: &str = "tam-media";
 pub const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 /// Videos remembered at once; the oldest is forgotten first.
 const MAX_ENTRIES: usize = 8;
+/// Videos remembered for card thumbnails. They have their own list, so a grid of videos never makes the registry
+/// forget the video the details panel is playing.
+const MAX_THUMBNAIL_ENTRIES: usize = 24;
 
 /// Video file types the preview offers. Only some of them play in the webview.
 const VIDEO_EXTENSIONS: [&str; 11] = [
@@ -73,30 +76,48 @@ pub struct MediaEntry {
 #[derive(Clone, Default)]
 pub struct MediaRegistry {
     entries: Arc<Mutex<VecDeque<(String, MediaEntry)>>>,
+    thumbnails: Arc<Mutex<VecDeque<(String, MediaEntry)>>>,
 }
 
 impl MediaRegistry {
     /// Remembers a video and returns its token. The same file registered again replaces its earlier token.
     pub fn register(&self, entry: MediaEntry) -> String {
+        Self::remember(&self.entries, entry, MAX_ENTRIES)
+    }
+
+    /// Remembers a video for a card thumbnail, in the list kept apart from `register`'s.
+    pub fn register_thumbnail(&self, entry: MediaEntry) -> String {
+        Self::remember(&self.thumbnails, entry, MAX_THUMBNAIL_ENTRIES)
+    }
+
+    fn remember(
+        list: &Mutex<VecDeque<(String, MediaEntry)>>,
+        entry: MediaEntry,
+        limit: usize,
+    ) -> String {
         // 122 random bits from the operating system's generator: not guessable, and carries nothing about the file.
         let token = Uuid::new_v4().simple().to_string();
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries = list.lock().unwrap_or_else(|e| e.into_inner());
         entries.retain(|(_, known)| {
             !(known.library_id == entry.library_id && known.path == entry.path)
         });
         entries.push_back((token.clone(), entry));
-        while entries.len() > MAX_ENTRIES {
+        while entries.len() > limit {
             entries.pop_front();
         }
         token
     }
 
     pub fn lookup(&self, token: &str) -> Option<MediaEntry> {
-        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries
-            .iter()
-            .find(|(known, _)| known == token)
-            .map(|(_, entry)| entry.clone())
+        [&self.entries, &self.thumbnails]
+            .into_iter()
+            .find_map(|list| {
+                let entries = list.lock().unwrap_or_else(|e| e.into_inner());
+                entries
+                    .iter()
+                    .find(|(known, _)| known == token)
+                    .map(|(_, entry)| entry.clone())
+            })
     }
 }
 

@@ -1,0 +1,83 @@
+/** Layout of the card view. Cards have one fixed height per width, so the grid can be windowed like the list. */
+
+/** Space around the grid and between cards, in CSS pixels. */
+export const GRID_PADDING = 20;
+export const GRID_GAP = 16;
+/** Narrowest and widest a card gets. Columns are added as soon as one more card of the narrowest width fits. */
+export const CARD_MIN_WIDTH = 196;
+/** The thumbnail frame is 4:3. */
+export const THUMBNAIL_RATIO = 3 / 4;
+/** Height of the name, type line and tag row under the thumbnail. */
+export const CARD_TEXT_HEIGHT = 92;
+/** Rows drawn above and below the visible ones. */
+export const GRID_OVERSCAN_ROWS = 2;
+
+export interface GridMetrics {
+  columns: number;
+  cardWidth: number;
+  thumbnailHeight: number;
+  cardHeight: number;
+  /** Distance from one row's top to the next. */
+  rowStride: number;
+}
+
+export function gridMetrics(width: number): GridMetrics {
+  const usable = Math.max(0, width - GRID_PADDING * 2);
+  const columns = Math.max(1, Math.floor((usable + GRID_GAP) / (CARD_MIN_WIDTH + GRID_GAP)));
+  const cardWidth = Math.max(120, Math.floor((usable - GRID_GAP * (columns - 1)) / columns));
+  const thumbnailHeight = Math.round(cardWidth * THUMBNAIL_RATIO);
+  const cardHeight = thumbnailHeight + CARD_TEXT_HEIGHT;
+  return { columns, cardWidth, thumbnailHeight, cardHeight, rowStride: cardHeight + GRID_GAP };
+}
+
+export interface GridWindow {
+  firstIndex: number;
+  /** One past the last card to draw. */
+  endIndex: number;
+  /** Distance of the first drawn row from the top of the scroll area. */
+  offsetTop: number;
+  /** Height of all rows, so the scroll bar is true. */
+  totalHeight: number;
+}
+
+export function gridWindow(scrollTop: number, viewportHeight: number, count: number, metrics: GridMetrics, overscanRows = GRID_OVERSCAN_ROWS): GridWindow {
+  const rows = Math.ceil(count / metrics.columns);
+  const totalHeight = rows === 0 ? 0 : GRID_PADDING * 2 + rows * metrics.rowStride - GRID_GAP;
+  const firstVisibleRow = Math.floor(Math.max(0, scrollTop - GRID_PADDING) / metrics.rowStride);
+  const lastVisibleRow = Math.ceil(Math.max(0, scrollTop + viewportHeight - GRID_PADDING) / metrics.rowStride);
+  const firstRow = Math.min(Math.max(0, rows - 1), Math.max(0, firstVisibleRow - overscanRows));
+  const endRow = Math.min(rows, lastVisibleRow + overscanRows);
+  return {
+    firstIndex: firstRow * metrics.columns,
+    endIndex: Math.min(count, Math.max(endRow, firstRow + 1) * metrics.columns),
+    offsetTop: GRID_PADDING + firstRow * metrics.rowStride,
+    totalHeight,
+  };
+}
+
+/** Scroll position that brings card `index` fully into view, or the current one when it already is. */
+export function scrollTopToReveal(index: number, metrics: GridMetrics, scrollTop: number, viewportHeight: number): number {
+  const row = Math.floor(index / metrics.columns);
+  const top = GRID_PADDING + row * metrics.rowStride;
+  const bottom = top + metrics.cardHeight;
+  if (top - GRID_PADDING < scrollTop) return Math.max(0, top - GRID_PADDING);
+  if (bottom + GRID_PADDING > scrollTop + viewportHeight) return Math.max(0, bottom + GRID_PADDING - viewportHeight);
+  return scrollTop;
+}
+
+/** Where an arrow, Home or End key moves focus from `index`, or null for any other key. A key that would leave the grid stays. */
+export function nextCardIndex(index: number, key: string, columns: number, count: number): number | null {
+  if (count <= 0) return null;
+  switch (key) {
+    case "ArrowRight": return Math.min(index + 1, count - 1);
+    case "ArrowLeft": return Math.max(index - 1, 0);
+    case "ArrowDown":
+      if (index + columns < count) return index + columns;
+      // From the row above a shorter last row, the last card.
+      return Math.floor(index / columns) < Math.floor((count - 1) / columns) ? count - 1 : index;
+    case "ArrowUp": return index - columns >= 0 ? index - columns : index;
+    case "Home": return 0;
+    case "End": return count - 1;
+    default: return null;
+  }
+}

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
-  Columns3, FileArchive, FileBox, FileImage, FileText, Folder,
-  FolderOpen, LayoutList, PanelRightClose, PanelRightOpen,
+  Columns3,
+  FolderOpen, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
   Pencil, Pin, PinOff, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Undo2,
 } from "lucide-react";
 import { addExcludedTag, addRequiredTag, formatDate, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
@@ -22,6 +22,8 @@ import { BulkTagDialog } from "./components/BulkTagDialog";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
 import { DeleteAssetsDialog } from "./components/DeleteAssetsDialog";
 import { AssetPreview } from "./components/AssetPreview";
+import { AssetIcon } from "./components/AssetIcon";
+import { CardGrid } from "./components/CardGrid";
 import { PreviewDialog } from "./components/PreviewDialog";
 import { previewKind } from "./previewKinds";
 import { ThemeSettings } from "./components/ThemeSettings";
@@ -39,6 +41,16 @@ import { getAppVersion } from "./appVersion";
 import { watchWindowVisibility } from "./windowVisibility";
 import appIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
+
+const SORT_OPTIONS = [
+  { value: "name", label: "Name" },
+  { value: "tags", label: "Tags" },
+  { value: "type", label: "Type" },
+  { value: "path", label: "Path" },
+  { value: "modified", label: "Modified" },
+  { value: "size", label: "Size" },
+  { value: "status", label: "Status" },
+];
 
 const CLEARED_FILTERS: SearchFilters = { query: "", view: "all", matchMode: "all", kind: "all" };
 
@@ -166,16 +178,6 @@ const REFRESH_TEXT_DISABLED = "Live updates are off in this version; checking ev
 const REFRESH_TEXT_TAG_DRAFT = "Live updates paused until the typed tag is added or cleared";
 const REFRESH_TEXT_NOTES_DRAFT = "Live updates paused until the notes edit is saved or cancelled";
 
-function AssetIcon({ asset, size = 17 }: { asset: Asset; size?: number }) {
-  const props = { size, strokeWidth: 1.7, "aria-hidden": true as const };
-  if (asset.kind === "folder") return <Folder {...props} className="icon-folder" />;
-  const extension = (asset.extension ?? "").toLowerCase();
-  if (["png", "jpg", "jpeg", "svg", "webp"].includes(extension)) return <FileImage {...props} className="icon-image" />;
-  if (["3mf", "stl", "obj", "step", "stp"].includes(extension)) return <FileBox {...props} className="icon-model" />;
-  if (extension === "zip") return <FileArchive {...props} className="icon-archive" />;
-  return <FileText {...props} className="icon-document" />;
-}
-
 function Status({ asset }: { asset: Asset }) {
   if (asset.metadataState === "blocked") return <span className="status status-missing"><CircleAlert size={13} /> Metadata issue</span>;
   if (asset.status === "missing") return <span className="status status-missing"><CircleAlert size={13} /> Missing</span>;
@@ -191,7 +193,7 @@ function App() {
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, editingNotesAssetId,
     bulkEditTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
-    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, previewAsset, previewModel, previewPdf, previewDocument, previewVideo,
+    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,
@@ -205,6 +207,8 @@ function App() {
   const [savedSearchDialogOpen, setSavedSearchDialogOpen] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
+  /** How the catalog is drawn: rows in a table, or cards with thumbnails. Session-only, like the other layout state. */
+  const [layout, setLayout] = useState<"list" | "cards">("list");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -574,7 +578,7 @@ function App() {
     pendingRowFocus.current = null;
     // Sort, filter, folder and library changes start at the top; they never anchor.
     prevRender.current = null;
-  }, [library?.id, currentFolder, query, view, matchMode, kindFilter, sortKey, sortDirection]);
+  }, [library?.id, currentFolder, query, view, matchMode, kindFilter, sortKey, sortDirection, layout]);
 
   useEffect(() => {
     if (!scanning && !loading && !error && currentFolder && !foldersByPath.has(currentFolder)) {
@@ -613,7 +617,8 @@ function App() {
   useLayoutEffect(() => {
     const prev = prevRender.current;
     const scroll = tableScrollRef.current;
-    if (!prev || !scroll) return;
+    // Anchoring is in row heights; the card view keeps its cards by key and has no row anchor.
+    if (!prev || !scroll || layout !== "list") return;
     const ids = filtered.map((asset) => asset.id);
     const viewport = Math.max(rowHeight, (scroll.clientHeight || tableHeight) - headerHeight);
     const record = focusRecord.current;
@@ -826,7 +831,7 @@ function App() {
     if (currentFolder) navigateFolder(parentFolder(currentFolder));
   }
 
-  function selectRow(event: MouseEvent<HTMLTableRowElement>, id: string) {
+  function selectRow(event: MouseEvent<HTMLElement>, id: string) {
     if (event.shiftKey && anchorId) {
       const start = filtered.findIndex((asset) => asset.id === anchorId);
       const end = filtered.findIndex((asset) => asset.id === id);
@@ -838,6 +843,21 @@ function App() {
     if (event.metaKey || event.ctrlKey) setSelectedIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
     else setSelectedIds([id]);
     setAnchorId(id);
+  }
+
+  function openAsset(event: MouseEvent<HTMLElement>, asset: Asset) {
+    if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return;
+    if (asset.status !== "missing" && !busy) {
+      if (asset.kind === "folder") navigateFolder(asset.relativePath);
+      else void runAction(asset, "open");
+    }
+  }
+
+  function chooseCard(asset: Asset, openPreview: boolean) {
+    setSelectedIds([asset.id]);
+    setAnchorId(asset.id);
+    // Space also opens the preview window, like a list row.
+    if (openPreview && previewKind(asset) !== null) setPreviewTargetId(asset.id);
   }
 
   function changeSort(key: SortKey) {
@@ -1027,7 +1047,7 @@ function App() {
 
   function beginRemoveMissing(asset: Asset): void {
     if (contextTarget) {
-      const row = [...(tableScrollRef.current?.querySelectorAll<HTMLTableRowElement>("tr[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === asset.id);
+      const row = [...(tableScrollRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === asset.id);
       row?.focus({ preventScroll: true });
     }
     setContextTarget(null);
@@ -1049,7 +1069,7 @@ function App() {
     await performAction(asset, "copyRelativePath");
   }
 
-  function openContextMenu(event: MouseEvent<HTMLTableRowElement>, asset: Asset): void {
+  function openContextMenu(event: MouseEvent<HTMLElement>, asset: Asset): void {
     event.preventDefault();
     if (busy) return;
     setTagMenu(null);
@@ -1276,6 +1296,7 @@ function App() {
               <div><strong>{directChildren.length} <span>{directChildren.length === 1 ? "item" : "items"} in this folder</span></strong></div>
               <div><small>Last scan</small><strong>{library.lastScanAt ? formatDate(library.lastScanAt) : "Not yet scanned"}</strong></div>
               <span className="refresh-status" role="status">{refreshStatusText}</span>
+              <button className="quiet-button rescan-button" type="button" disabled={busy} onClick={() => void rescan()} title="Rescan this approved library"><RotateCw size={15} /> Rescan</button>
             </div> : null}</div>
             {!state.libraries.length && <button type="button" className="primary-button" disabled={!isDesktop || busy} onClick={() => void chooseLibrary()} title={isDesktop ? "Choose a library folder" : "Open the desktop app to select a library"}><Plus size={17} /> Choose library folder</button>}
           </div>
@@ -1290,7 +1311,7 @@ function App() {
           <section className="catalog-panel" aria-label="Assets catalog">
             <div className="catalog-toolbar">
               <div className="toolbar-title">{library && <button type="button" className="folder-up icon-button" onClick={navigateUp} disabled={!currentFolder || busy} aria-label="Go up one folder" title="Go up one folder"><ArrowUp size={16} /></button>}{library && <nav className="folder-breadcrumbs" aria-label="Folder path"><button type="button" onClick={() => navigateFolder("")} aria-current={!currentFolder ? "location" : undefined}>Library</button>{breadcrumbs.map((crumb) => <span key={crumb.path} className="breadcrumb-segment"><span aria-hidden="true">/</span><button type="button" onClick={() => navigateFolder(crumb.path)} aria-current={crumb.path === currentFolder ? "location" : undefined}>{crumb.name}</button></span>)}</nav>}</div>
-              <div className="toolbar-actions">{library && <><button className="quiet-button" type="button" disabled={busy} onClick={() => void exportMetadata()} title="Export selected library metadata as JSON backup"><Download size={15} /> Export JSON</button></>}{library && <button className="quiet-button" type="button" disabled={busy} onClick={() => void rescan()} title="Rescan this approved library"><RotateCw size={15} /> Rescan</button>}<div className="column-menu-wrap"><button className="quiet-button" type="button" onClick={() => setColumnMenuOpen(!columnMenuOpen)} aria-expanded={columnMenuOpen} aria-label="Choose visible columns"><Columns3 size={16} /> Columns</button>{columnMenuOpen && <div className="column-menu"><strong>Visible columns</strong><p>Name and Tags stay visible.</p>{(["path", "modified", "size", "status"] as const).map((key) => <label key={key}><input type="checkbox" checked={visibleColumns[key]} onChange={() => setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))} /> {key[0].toUpperCase() + key.slice(1)}</label>)}</div>}</div></div>
+              <div className="toolbar-actions">{library && <div className="view-toggle" role="group" aria-label="Catalog layout"><button type="button" className="view-toggle-button" aria-pressed={layout === "list"} onClick={() => setLayout("list")} title="Show as a list"><List size={14} aria-hidden="true" /> List</button><button type="button" className="view-toggle-button" aria-pressed={layout === "cards"} onClick={() => setLayout("cards")} title="Show as cards with thumbnails"><LayoutGrid size={14} aria-hidden="true" /> Cards</button></div>}{library && layout === "cards" && <div className="card-sort"><SelectMenu className="filter-menu" label="Sort by" listLabel="Sort order" options={SORT_OPTIONS} value={sortKey} onChange={(value) => { setSortKey(value as SortKey); trackUsage({ name: "sort_change" }); }} disabled={busy} /><button type="button" className="quiet-button icon-button" onClick={() => { setSortDirection((current) => current === "asc" ? "desc" : "asc"); trackUsage({ name: "sort_change" }); }} aria-label={sortDirection === "asc" ? "Sorted ascending, switch to descending" : "Sorted descending, switch to ascending"} title={sortDirection === "asc" ? "Ascending" : "Descending"}>{sortDirection === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}</button></div>}{library && <><button className="quiet-button" type="button" disabled={busy} onClick={() => void exportMetadata()} title="Export selected library metadata as JSON backup"><Download size={15} /> Export JSON</button></>}{layout === "list" && <div className="column-menu-wrap"><button className="quiet-button" type="button" onClick={() => setColumnMenuOpen(!columnMenuOpen)} aria-expanded={columnMenuOpen} aria-label="Choose visible columns"><Columns3 size={16} /> Columns</button>{columnMenuOpen && <div className="column-menu"><strong>Visible columns</strong><p>Name and Tags stay visible.</p>{(["path", "modified", "size", "status"] as const).map((key) => <label key={key}><input type="checkbox" checked={visibleColumns[key]} onChange={() => setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))} /> {key[0].toUpperCase() + key.slice(1)}</label>)}</div>}</div>}</div>
             </div>
             <div className="filter-bar"><label className="search-field"><Search size={18} aria-hidden="true" /><span className="sr-only">Search names</span><input value={nameText} onChange={(event) => changeSearchText(event.target.value)} placeholder="Search names" disabled={!library} />{nameText && <button className="clear-search" type="button" onClick={() => changeSearchText("")} aria-label="Clear search"><X size={15} /></button>}</label><div className="filter-selector"><span>Match</span><SelectMenu className="filter-menu" label="Required tag match" listLabel="Required tag matching" options={[{ value: "all", label: "All tags" }, { value: "any", label: "Any tag" }]} value={matchMode} onChange={(value) => { setMatchMode(value as TagMatchMode); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div><div className="filter-selector"><span>Kind</span><SelectMenu className="filter-menu" label="Asset kind" listLabel="Asset kinds" options={[{ value: "all", label: "Files & folders" }, { value: "file", label: "Files" }, { value: "folder", label: "Folders" }]} value={kindFilter} onChange={(value) => { setKindFilter(value as KindFilter); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>{(query || matchMode !== "all" || kindFilter !== "all") && <button className="quiet-button clear-filters-button" type="button" onClick={clearFilters}>Clear filters</button>}<button className="quiet-button save-current-button" type="button" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}>Save search</button></div>
             {renameNotices.length > 0 && !tagRenameRequest && <section className="rename-pending" aria-label="Unfinished tag renames">{renameNotices.map((notice) => {
@@ -1316,8 +1337,8 @@ function App() {
             {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {navigator.platform.toLowerCase().includes("mac") ? "Finder" : "File Explorer"}</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
             {exportResult && <div className="operation-notice" role="status"><strong>JSON backup exported</strong><code title={exportResult.path}>{exportResult.path}</code><span>{exportResult.assetCount} metadata item{exportResult.assetCount === 1 ? "" : "s"} included.</span></div>}
             {scanning && <div className="scan-progress" role="status"><span className="progress-spinner" /><span>Scanning library…</span><strong>{progress.toLocaleString()} entries visited</strong><button type="button" className="scan-cancel-button" onClick={() => void cancelScan()} aria-label="Stop scanning" title="Stop scanning"><X size={14} /> Stop</button></div>}
-            <div className="table-scroll" ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}><table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
-                <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => { if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return; if (asset.status !== "missing" && !busy) { if (asset.kind === "folder") navigateFolder(asset.relativePath); else void runAction(asset, "open"); } }} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span></div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => editTags(asset, [tag], [])} onRemove={(tag) => editTags(asset, [], [tag])} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td><td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another name, tag, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
+            <div className="table-scroll" ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}>{layout === "cards" ? <CardGrid assets={filtered} selectedIds={selectedIds} folderTree={folderTree} thumbnails={thumbnails} scrollRef={tableScrollRef} scrollTop={scrollTop} viewportHeight={tableHeight} onSelect={(event, asset) => { setContextTarget(null); selectRow(event, asset.id); }} onOpen={openAsset} onContextMenu={openContextMenu} onChoose={chooseCard} /> : <table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
+                <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => { if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return; if (asset.status !== "missing" && !busy) { if (asset.kind === "folder") navigateFolder(asset.relativePath); else void runAction(asset, "open"); } }} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span></div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => editTags(asset, [tag], [])} onRemove={(tag) => editTags(asset, [], [tag])} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td><td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>}{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another name, tag, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
             <footer className="table-footer"><span>Showing <strong>{filtered.length}</strong> of {directChildren.length} items in this folder</span><span><span className="keyboard-hint">⌘ / Ctrl</span> or <span className="keyboard-hint">Shift</span> to select multiple</span></footer>
           </section>
         </div>

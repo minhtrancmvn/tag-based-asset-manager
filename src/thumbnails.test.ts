@@ -1,0 +1,181 @@
+import { describe, expect, it, vi } from "vitest";
+import { ThumbnailStore, thumbnailKind, type ThumbnailJob } from "./thumbnails";
+
+function file(name: string, extra: Partial<Parameters<typeof thumbnailKind>[0]> = {}) {
+  return { kind: "file" as const, status: "ready" as const, name, extension: name.split(".").pop() ?? null, ...extra };
+}
+
+describe("thumbnailKind", () => {
+  it("draws images, PDFs, playable videos and non-STEP models", () => {
+    expect(thumbnailKind(file("a.PNG"))).toBe("image");
+    expect(thumbnailKind(file("a.svg"))).toBe("image");
+    expect(thumbnailKind(file("a.pdf"))).toBe("pdf");
+    for (const name of ["a.mp4", "a.m4v", "a.MOV", "a.webm"]) expect(thumbnailKind(file(name))).toBe("video");
+    for (const name of ["a.stl", "a.3mf", "a.obj"]) expect(thumbnailKind(file(name))).toBe("model");
+  });
+
+  it("leaves STEP, unplayable video, documents, text, folders and missing files with the icon", () => {
+    for (const name of ["a.step", "a.stp", "a.mkv", "a.avi", "a.docx", "a.xlsx", "a.txt", "a.zip", "a.gcode"]) {
+      expect(thumbnailKind(file(name)), name).toBeNull();
+    }
+    expect(thumbnailKind({ ...file("Folder"), kind: "folder", extension: null })).toBeNull();
+    expect(thumbnailKind(file("gone.png", { status: "missing" }))).toBeNull();
+  });
+});
+
+/** A job whose result the test settles by hand. */
+function manualJob(key: string, lane: ThumbnailJob["lane"] = "light") {
+  let resolve!: (value: string | null) => void;
+  let reject!: (reason: unknown) => void;
+  const load = vi.fn(() => new Promise<string | null>((done, fail) => { resolve = done; reject = fail; }));
+  return { job: { key, lane, load } satisfies ThumbnailJob, load, resolve: (value: string | null) => resolve(value), reject: (reason: unknown) => reject(reason) };
+}
+
+const flush = () => new Promise((done) => setTimeout(done, 0));
+
+describe("ThumbnailStore", () => {
+  it("starts a request, reports loading, then the picture", async () => {
+    const store = new ThumbnailStore();
+    const a = manualJob("a");
+    store.request(a.job);
+    expect(store.get("a")).toEqual({ status: "loading" });
+    a.resolve("data:image/png;base64,AA");
+    await flush();
+    expect(store.get("a")).toEqual({ status: "ready", url: "data:image/png;base64,AA" });
+  });
+
+  it("tells a subscriber when the state changes", async () => {
+    const store = new ThumbnailStore();
+    const listener = vi.fn();
+    store.subscribe("a", listener);
+    const a = manualJob("a");
+    store.request(a.job);
+    expect(listener).toHaveBeenCalledTimes(1);
+    a.resolve("data:x");
+    await flush();
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads a file once however many cards ask for it", async () => {
+    const store = new ThumbnailStore();
+    const a = manualJob("a");
+    store.request(a.job);
+    store.request(a.job);
+    a.resolve("data:x");
+    await flush();
+    store.request(a.job);
+    expect(a.load).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs three light jobs at a time and one model job at a time, in order", async () => {
+    const store = new ThumbnailStore();
+    const lights = [0, 1, 2, 3, 4].map((n) => manualJob(`l${n}`));
+    const models = [0, 1].map((n) => manualJob(`m${n}`, "model"));
+    for (const item of [...lights, ...models]) store.request(item.job);
+    expect(lights.map((item) => item.load.mock.calls.length)).toEqual([1, 1, 1, 0, 0]);
+    expect(models.map((item) => item.load.mock.calls.length)).toEqual([1, 0]);
+    lights[0].resolve("data:0");
+    models[0].resolve("data:m");
+    await flush();
+    expect(lights[3].load).toHaveBeenCalledTimes(1);
+    expect(lights[4].load).not.toHaveBeenCalled();
+    expect(models[1].load).toHaveBeenCalledTimes(1);
+  });
+
+  it("never starts a request every card has let go of", async () => {
+    const store = new ThumbnailStore({ lanes: { light: 1, model: 1 } });
+    const first = manualJob("first");
+    const second = manualJob("second");
+    store.request(first.job);
+    const release = store.request(second.job);
+    release();
+    expect(store.get("second")).toEqual({ status: "idle" });
+    first.resolve("data:1");
+    await flush();
+    expect(second.load).not.toHaveBeenCalled();
+    // And it can be asked for again later.
+    store.request(second.job);
+    expect(second.load).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a running read finish and keeps its picture after the card is gone", async () => {
+    const store = new ThumbnailStore();
+    const a = manualJob("a");
+    const release = store.request(a.job);
+    release();
+    a.resolve("data:kept");
+    await flush();
+    expect(store.get("a")).toEqual({ status: "ready", url: "data:kept" });
+  });
+
+  it("keeps a request another card still wants when one card lets go", () => {
+    const store = new ThumbnailStore({ lanes: { light: 0, model: 0 } });
+    const a = manualJob("a");
+    const releaseOne = store.request(a.job);
+    store.request(a.job);
+    releaseOne();
+    releaseOne();
+    expect(store.get("a")).toEqual({ status: "loading" });
+  });
+
+  it("gives a file with no thumbnail, or a failed read, the icon and does not try again", async () => {
+    const store = new ThumbnailStore();
+    const empty = manualJob("empty");
+    const broken = manualJob("broken");
+    store.request(empty.job);
+    store.request(broken.job);
+    empty.resolve(null);
+    broken.reject(new Error("damaged"));
+    await flush();
+    expect(store.get("empty")).toEqual({ status: "none" });
+    expect(store.get("broken")).toEqual({ status: "none" });
+    store.request(empty.job);
+    store.request(broken.job);
+    expect(empty.load).toHaveBeenCalledTimes(1);
+    expect(broken.load).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the least recently shown pictures past its limit, but not one a card still wants", async () => {
+    const store = new ThumbnailStore({ limit: 2, lanes: { light: 5, model: 1 } });
+    const jobs = ["a", "b", "c", "d"].map((key) => manualJob(key));
+    const release = jobs.map((item) => store.request(item.job));
+    jobs.forEach((item, index) => item.resolve(`data:${index}`));
+    await flush();
+    // a and b were let go and are the oldest; c and d are still wanted, so they stay whatever the limit.
+    release[0]();
+    release[1]();
+    const extra = manualJob("e");
+    store.request(extra.job);
+    extra.resolve("data:e");
+    await flush();
+    expect(store.get("a").status).toBe("idle");
+    expect(store.get("b").status).toBe("idle");
+    expect(store.get("c").status).toBe("ready");
+    expect(store.get("d").status).toBe("ready");
+    expect(store.get("e").status).toBe("ready");
+  });
+
+  it("clear forgets everything and ignores a read that finishes afterwards", async () => {
+    const store = new ThumbnailStore();
+    const a = manualJob("a");
+    const listener = vi.fn();
+    store.subscribe("a", listener);
+    store.request(a.job);
+    store.clear();
+    expect(store.get("a")).toEqual({ status: "idle" });
+    a.resolve("data:late");
+    await flush();
+    expect(store.get("a")).toEqual({ status: "idle" });
+  });
+
+  it("frees the lane for the next job even when a read fails", async () => {
+    const store = new ThumbnailStore({ lanes: { light: 1, model: 1 } });
+    const a = manualJob("a");
+    const b = manualJob("b");
+    store.request(a.job);
+    store.request(b.job);
+    a.reject(new Error("x"));
+    await flush();
+    expect(b.load).toHaveBeenCalledTimes(1);
+  });
+});

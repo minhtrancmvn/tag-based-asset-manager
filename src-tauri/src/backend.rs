@@ -2223,6 +2223,30 @@ pub async fn preview_model(
     .map_err(|error| AppError::from(format!("Model preview task failed: {error}")))?
 }
 
+/// Reads one 3MF, STL or OBJ asset for a card thumbnail. Unlike `preview_model` it never stops, or is stopped by, another
+/// request, so drawing a grid can't cancel the model the details panel is loading (the webview asks for one thumbnail
+/// at a time). STEP files are refused: the helper process can run for 30 seconds, too long for a grid.
+#[tauri::command]
+pub async fn preview_model_thumbnail(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<tauri::ipc::Response> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let never = || false;
+        let refuse_step = |_: &[u8], _: &dyn Fn() -> bool| {
+            Err(crate::model_mesh::ModelError::Unsupported(
+                "a STEP thumbnail",
+            ))
+        };
+        asset_operations::preview_model_domain(&state, &library_id, &asset_id, &never, &refuse_step)
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Model thumbnail task failed: {error}")))?
+}
+
 /// Latest document preview request; a running read stops once a newer request takes this number.
 static LATEST_DOCUMENT_PREVIEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -2277,6 +2301,23 @@ pub async fn prepare_video(
     })
     .await
     .map_err(|error| AppError::from(format!("Video preview task failed: {error}")))?
+}
+
+/// Like `prepare_video`, for a card thumbnail: remembered apart from the video the details panel plays.
+#[tauri::command]
+pub async fn prepare_video_thumbnail(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+    registry: State<'_, crate::media_stream::MediaRegistry>,
+) -> CommandResult<crate::media_stream::VideoSource> {
+    let state = state.inner().clone();
+    let registry = registry.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        asset_operations::prepare_video_thumbnail_domain(&state, &registry, &library_id, &asset_id)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Video thumbnail task failed: {error}")))?
 }
 
 /// Answers one request to `tam-media://`: a token, an optional `Range` header, and nothing else is read from it.
