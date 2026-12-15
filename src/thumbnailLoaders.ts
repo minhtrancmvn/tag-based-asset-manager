@@ -80,8 +80,22 @@ async function imageThumbnail(client: ThumbnailClient, libraryId: string, asset:
   // An SVG with no size of its own reports 0 by 0; give it the frame's size so it still draws.
   const width = image.naturalWidth || THUMBNAIL_WIDTH;
   const height = image.naturalHeight || THUMBNAIL_HEIGHT;
-  if (result.mimeType === "image/svg+xml") return drawContained(image, width, height);
+  // JPEG has no transparency, so a picture with see-through pixels (a logo, a QR code on a clear ground) would turn
+  // black there. Those, and SVGs, are fitted whole as PNG; the card's own background shows through.
+  if (result.mimeType === "image/svg+xml" || hasTransparency(image, width, height)) return drawContained(image, width, height);
   return drawCover(image, width, height);
+}
+
+/** Whether any pixel of the picture, drawn at thumbnail size, is not fully opaque. */
+export function hasTransparency(source: CanvasImageSource, width: number, height: number): boolean {
+  const canvas = newCanvas();
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) return false;
+  const { dx, dy, dw, dh } = containRect(width, height);
+  context.drawImage(source, dx, dy, dw, dh);
+  const { data } = context.getImageData(dx, dy, dw, dh);
+  for (let index = 3; index < data.length; index += 4) if (data[index] < 255) return true;
+  return false;
 }
 
 /** Fits the picture inside the frame. Transparent pixels stay transparent, so the card's own background shows. */

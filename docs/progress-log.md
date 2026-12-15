@@ -873,3 +873,5 @@ The catalog can be shown as cards with thumbnails. A List / Cards switch sits in
 - **Not tracked** as a usage event.
 - **Checks.** Rust 531 + 2 tests (registry lists, thumbnail token lifetime), frontend 1464 tests, tsc, build, fmt and clippy clean. In Chromium with the app's CSP and a mocked native side: 33 items showed every thumbnail kind and collage; a 3,000-item folder kept 20 to 32 cards mounted and the JS heap near 54 MB while scrolling; End/ArrowUp moved focus across the virtual range.
 - **Not verified:** native WKWebView and WebView2 (video frame capture through `tam-media` with `crossOrigin="anonymous"`, WebGL thumbnails, large photos decoded at 32 MiB), real library folders with thousands of PDFs, and screen readers. CARDS-01 to 06 in the manual test plan cover these.
+
+- **Transparent images (fix).** Thumbnails were JPEG, which has no transparency, so a PNG with a clear background (a QR code, a logo) came out solid black. `hasTransparency` now checks the drawn pixels; such images, like SVGs, are fitted whole as PNG and the card background shows through. Opaque images stay JPEG and fill the frame.
