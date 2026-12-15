@@ -8,17 +8,20 @@ export interface ThumbnailApi {
   keyFor: (asset: Asset) => string | null;
   get: (key: string) => ThumbnailState;
   subscribe: (key: string, listener: () => void) => () => void;
-  /** Wants the thumbnail of `asset` until the returned function is called. */
+  /** Wants the thumbnail of `asset` until the returned function is called. Does nothing while not `live`. */
   request: (asset: Asset) => () => void;
+  /** False while a scan runs: native refuses rows it hasn't scanned, and a refusal would be remembered as "none". */
+  live: () => boolean;
 }
 
 export interface ThumbnailApiOptions {
   store: ThumbnailStore;
   client: ThumbnailClient & { isDesktop: boolean };
   activeLibraryId: () => string | null;
+  live?: () => boolean;
 }
 
-export function createThumbnailApi({ store, client, activeLibraryId }: ThumbnailApiOptions): ThumbnailApi {
+export function createThumbnailApi({ store, client, activeLibraryId, live = () => true }: ThumbnailApiOptions): ThumbnailApi {
   const keyFor = (asset: Asset): string | null => {
     const libraryId = activeLibraryId();
     if (!client.isDesktop || !libraryId || thumbnailKind(asset) === null) return null;
@@ -28,7 +31,9 @@ export function createThumbnailApi({ store, client, activeLibraryId }: Thumbnail
     keyFor,
     get: (key) => store.get(key),
     subscribe: (key, listener) => store.subscribe(key, listener),
+    live,
     request: (asset) => {
+      if (!live()) return () => {};
       const key = keyFor(asset);
       const libraryId = activeLibraryId();
       const kind = thumbnailKind(asset);

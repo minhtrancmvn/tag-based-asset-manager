@@ -346,6 +346,8 @@ fn is_canonical_uuid(id: &str) -> bool {
 #[derive(Clone)]
 pub struct BackendState {
     inner: Arc<Mutex<Inner>>,
+    /// Saved catalogs for the next start. Its own lock; never taken with `inner` held.
+    catalogs: crate::catalog_cache::CatalogCache,
 }
 struct Inner {
     settings_path: PathBuf,
@@ -363,6 +365,8 @@ struct Inner {
     scan_snapshots: HashMap<String, EditSnapshot>,
     scan_cancellations: HashMap<(String, String), Arc<AtomicBool>>,
     rename: tag_rename::RenameState,
+    /// Counts committed scans, so their saved catalogs are written in commit order.
+    catalog_sequence: u64,
 }
 
 struct EditSnapshot {
@@ -425,6 +429,7 @@ fn commit_scan(
     }
     record_edit_snapshot(inner, root, result);
     inner.rename.note_mutation();
+    inner.catalog_sequence += 1;
     Ok(true)
 }
 
@@ -533,7 +538,11 @@ impl BackendState {
                 })
             }
         }
+        let catalogs = crate::catalog_cache::CatalogCache::new(
+            settings_path.parent().unwrap_or_else(|| Path::new(".")),
+        );
         Ok(Self {
+            catalogs,
             inner: Arc::new(Mutex::new(Inner {
                 settings_path,
                 libraries,
@@ -549,6 +558,7 @@ impl BackendState {
                 scan_snapshots: HashMap::new(),
                 scan_cancellations: HashMap::new(),
                 rename: tag_rename::RenameState::default(),
+                catalog_sequence: 0,
             })),
         })
     }
@@ -986,7 +996,7 @@ pub(crate) fn remove_library_watched(
 }
 
 fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResult<LibraryState> {
-    state.mutate(|inner| {
+    let removed = state.mutate(|inner| {
         inner.rename.note_library_removed(library_id);
         inner.libraries.retain(|library| library.id != library_id);
         inner
@@ -999,7 +1009,10 @@ fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResul
             inner.active_library_id = None;
         }
         Ok(search_state(inner))
-    })
+    })?;
+    // After the backend lock is released: the saved catalog lives in app data, and goes with the registration.
+    state.catalogs.remove(library_id);
+    Ok(removed)
 }
 
 fn search_state(inner: &Inner) -> LibraryState {
@@ -1865,6 +1878,43 @@ fn bulk_edit_tags_with_writer(
     })
 }
 
+/// The rows saved by this library's last committed scan, to show while a new scan runs, or none. Display only:
+/// it records no edit snapshot, so no command can act on these rows. Reads only the app's data folder.
+#[tauri::command]
+pub async fn load_saved_catalog(
+    library_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<Option<crate::catalog_cache::SavedCatalog>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || load_saved_catalog_domain(&state, &library_id))
+        .await
+        .map_err(|e| AppError::from(format!("Saved catalog task failed: {e}")))?
+}
+
+pub(crate) fn load_saved_catalog_domain(
+    state: &BackendState,
+    library_id: &str,
+) -> CommandResult<Option<crate::catalog_cache::SavedCatalog>> {
+    let root_text = {
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        if let Some(issue) = &inner.startup_issue {
+            return Err(issue.clone());
+        }
+        let Some(library) = inner
+            .libraries
+            .iter()
+            .find(|library| library.id == library_id)
+        else {
+            return Ok(None);
+        };
+        library.root_path.clone()
+    };
+    Ok(state.catalogs.load(library_id, &root_text))
+}
+
 #[tauri::command]
 pub async fn scan_library(
     library_id: String,
@@ -1892,6 +1942,7 @@ pub async fn scan_library(
             .insert((library_id.clone(), scan_id.clone()), cancellation.clone());
         (root, cancellation)
     };
+    let catalogs = state.catalogs.clone();
     let state = state.inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let root = PathBuf::from(root_text);
@@ -1921,7 +1972,11 @@ pub async fn scan_library(
             if cancellation.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            commit_scan(&mut inner, &library_id, &root, &result)?;
+            if commit_scan(&mut inner, &library_id, &root, &result)? {
+                let sequence = inner.catalog_sequence;
+                drop(inner);
+                catalogs.save_in_background(sequence, &root.to_string_lossy(), &result);
+            }
             Ok(Some(result))
         })();
         if let Ok(mut inner) = state.lock() {
@@ -2122,8 +2177,15 @@ pub(crate) fn refresh_blocking(
                     .all(|asset| snapshot.assets.get(&asset.id) == Some(asset))
         });
     let committed = !snapshot_current;
-    if committed && !commit_scan(&mut inner, library_id, &root, &result)? {
-        return Ok(RefreshOutcome::bare("stale"));
+    if committed {
+        if !commit_scan(&mut inner, library_id, &root, &result)? {
+            return Ok(RefreshOutcome::bare("stale"));
+        }
+        let sequence = inner.catalog_sequence;
+        drop(inner);
+        state
+            .catalogs
+            .save_in_background(sequence, &root_text, &result);
     }
     if known_token == Some(result.catalog_token.as_str()) {
         return Ok(RefreshOutcome {
@@ -2426,6 +2488,209 @@ fn reject_reparse_or_symlink(meta: &fs::Metadata) -> Result<(), ()> {
     }
 }
 
+/// Folders listed at once during a scan. Local disks gain a little; cloud and network volumes, where each listing
+/// can wait on the network, gain the most.
+const SCAN_THREADS: usize = 8;
+
+/// One folder's entries, listed by a scan worker.
+struct DirListing {
+    issues: Vec<ScanIssue>,
+    /// In the order the folder listed them.
+    entries: Vec<ListedEntry>,
+    /// The library root itself could not be read, which fails the whole scan.
+    root_error: Option<String>,
+    cancelled: bool,
+}
+
+impl DirListing {
+    fn empty() -> Self {
+        Self {
+            issues: Vec::new(),
+            entries: Vec::new(),
+            root_error: None,
+            cancelled: false,
+        }
+    }
+
+    fn cancelled() -> Self {
+        Self {
+            cancelled: true,
+            ..Self::empty()
+        }
+    }
+
+    fn with_issue(issue: ScanIssue) -> Self {
+        Self {
+            issues: vec![issue],
+            ..Self::empty()
+        }
+    }
+}
+
+enum ListedEntry {
+    Issue(ScanIssue),
+    Row {
+        asset: Box<Asset>,
+        relative: PathBuf,
+        /// Set for a folder: what to list next.
+        folder: Option<(PathBuf, PathBuf)>,
+    },
+}
+
+/// Lists one folder the way a scan does. `dir` is checked again here, right before it is read. Each entry is
+/// inspected without following links: symlinks, reparse points and other special entries are reported and skipped.
+/// An entry's own path needs no further check, because its folder was just verified and a listed name never holds
+/// a separator or `..`.
+fn list_directory(
+    root: &Path,
+    dir: &Path,
+    relative_dir: &Path,
+    stopped: &dyn Fn() -> bool,
+) -> DirListing {
+    let metadata = match fs::symlink_metadata(dir) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            return DirListing::with_issue(issue(
+                "Could not inspect directory",
+                relative_dir,
+                Some(error),
+            ))
+        }
+    };
+    if reject_reparse_or_symlink(&metadata).is_err() || !metadata.is_dir() {
+        return DirListing::with_issue(issue_text(
+            "Directory changed to symlink or non-directory; not scanned",
+            relative_dir,
+        ));
+    }
+    if fs::canonicalize(dir).ok().as_deref() != Some(dir) {
+        return DirListing::with_issue(issue_text(
+            "Directory path changed; not scanned",
+            relative_dir,
+        ));
+    }
+    let read = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(error) if dir == root => {
+            return DirListing {
+                root_error: Some(format!("Could not read library root: {error}")),
+                ..DirListing::empty()
+            }
+        }
+        Err(error) => {
+            return DirListing::with_issue(issue(
+                "Could not read directory",
+                relative_dir,
+                Some(error),
+            ))
+        }
+    };
+    let mut listing = DirListing::empty();
+    for entry in read {
+        if stopped() {
+            return DirListing::cancelled();
+        }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                listing.entries.push(ListedEntry::Issue(issue(
+                    "Could not read directory entry",
+                    relative_dir,
+                    Some(error),
+                )));
+                continue;
+            }
+        };
+        let name_os = entry.file_name();
+        let Some(name) = name_os.to_str() else {
+            listing.entries.push(ListedEntry::Issue(issue_text(
+                "Skipped entry with non-Unicode name",
+                relative_dir,
+            )));
+            continue;
+        };
+        let child_relative = if relative_dir == Path::new(".") {
+            PathBuf::from(name)
+        } else {
+            relative_dir.join(name)
+        };
+        if metadata_conflict_copy(name) {
+            listing.entries.push(ListedEntry::Issue(ScanIssue {
+                message: "Possible metadata conflict copy".into(),
+                path: path_string(&child_relative).unwrap_or_default(),
+                details: "Noncanonical .asset-tags JSON preserved; no automatic merge or deletion"
+                    .into(),
+            }));
+            continue;
+        }
+        if ignored(name) {
+            continue;
+        }
+        let path = entry.path();
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                listing.entries.push(ListedEntry::Issue(issue(
+                    "Could not inspect entry",
+                    &child_relative,
+                    Some(error),
+                )));
+                continue;
+            }
+        };
+        if reject_reparse_or_symlink(&metadata).is_err() {
+            listing.entries.push(ListedEntry::Issue(issue_text(
+                "Skipped symlink or reparse point",
+                &child_relative,
+            )));
+            continue;
+        }
+        let ty = metadata.file_type();
+        if !ty.is_dir() && !ty.is_file() {
+            listing.entries.push(ListedEntry::Issue(issue_text(
+                "Skipped non-regular filesystem entry",
+                &child_relative,
+            )));
+            continue;
+        }
+        let modified_at = metadata.modified().ok().and_then(system_time_string);
+        let relative_text = path_string(&child_relative).unwrap_or_else(|| name.to_string());
+        let asset = Asset {
+            id: format!("path:{relative_text}"),
+            name: name.to_string(),
+            relative_path: relative_text.clone(),
+            kind: if ty.is_dir() { "folder" } else { "file" }.into(),
+            extension: if ty.is_file() {
+                Path::new(name)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase)
+            } else {
+                None
+            },
+            modified_at,
+            size_bytes: ty.is_file().then_some(metadata.len()),
+            tags: Vec::new(),
+            status: "untagged".into(),
+            notes: None,
+            metadata_id: None,
+            metadata_state: "none".into(),
+            metadata_revision: manifest::revision(&(
+                None::<String>,
+                relative_text.as_str(),
+                "none",
+            )),
+        };
+        let folder = ty.is_dir().then(|| (path, child_relative.clone()));
+        listing.entries.push(ListedEntry::Row {
+            asset: Box::new(asset),
+            relative: child_relative,
+            folder,
+        });
+    }
+    listing
+}
+
 fn scan_tree(
     root: &Path,
     library_id: &str,
@@ -2440,7 +2705,7 @@ fn scan_tree_cancellable(
     library_id: &str,
     scan_id: &str,
     mut progress: impl FnMut(ScanProgress),
-    mut is_cancelled: impl FnMut() -> bool,
+    is_cancelled: impl Fn() -> bool + Sync,
 ) -> Result<ScanResult, String> {
     let root_meta =
         fs::symlink_metadata(root).map_err(|e| format!("Library root unavailable: {e}"))?;
@@ -2452,175 +2717,93 @@ fn scan_tree_cancellable(
     let mut assets = Vec::new();
     let mut issues = Vec::new();
     let mut visited = 0usize;
-    let mut stack = vec![(root.to_path_buf(), PathBuf::from("."))];
     let mut seen = HashSet::new();
-    while let Some((dir, relative_dir)) = stack.pop() {
-        if is_cancelled() {
-            return Err("SCAN_CANCELLED".into());
-        }
-        let metadata = match fs::symlink_metadata(&dir) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                issues.push(issue(
-                    "Could not inspect directory",
-                    &relative_dir,
-                    Some(error),
-                ));
-                continue;
-            }
-        };
-        if reject_reparse_or_symlink(&metadata).is_err() || !metadata.is_dir() {
-            issues.push(issue_text(
-                "Directory changed to symlink or non-directory; not scanned",
-                &relative_dir,
-            ));
-            continue;
-        }
-        if fs::canonicalize(&dir).ok().as_deref() != Some(dir.as_path()) {
-            issues.push(issue_text(
-                "Directory path changed; not scanned",
-                &relative_dir,
-            ));
-            continue;
-        }
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if dir == root => {
-                return Err(format!("Could not read library root: {error}"))
-            }
-            Err(error) => {
-                issues.push(issue(
-                    "Could not read directory",
-                    &relative_dir,
-                    Some(error),
-                ));
-                continue;
-            }
-        };
-        let mut children = Vec::new();
-        for entry in entries {
-            if is_cancelled() {
-                return Err("SCAN_CANCELLED".into());
-            }
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    issues.push(issue(
-                        "Could not read directory entry",
-                        &relative_dir,
-                        Some(error),
-                    ));
-                    continue;
-                }
-            };
-            let name_os = entry.file_name();
-            let Some(name) = name_os.to_str() else {
-                issues.push(issue_text(
-                    "Skipped entry with non-Unicode name",
-                    &relative_dir,
-                ));
-                continue;
-            };
-            if metadata_conflict_copy(name) {
-                let relative = if relative_dir == Path::new(".") {
-                    PathBuf::from(name)
+    // Folders are listed on worker threads, because on a cloud or network volume each listing can wait on the
+    // network. This thread alone counts entries, reports progress and decides what to list next, so progress and
+    // cancellation behave as in a one-thread walk. The order folders finish in doesn't matter: rows are sorted
+    // below, and issues before the token.
+    let stop = AtomicBool::new(false);
+    let stopped = || stop.load(Ordering::Relaxed) || is_cancelled();
+    let (job_sender, job_receiver) = std::sync::mpsc::channel::<(PathBuf, PathBuf)>();
+    let job_receiver = Mutex::new(job_receiver);
+    let (listing_sender, listings) = std::sync::mpsc::channel::<DirListing>();
+    let outcome = std::thread::scope(|scope| -> Result<(), String> {
+        for _ in 0..SCAN_THREADS {
+            let job_receiver = &job_receiver;
+            let listing_sender = listing_sender.clone();
+            let stopped = &stopped;
+            scope.spawn(move || loop {
+                let job = job_receiver
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .recv();
+                let Ok((dir, relative_dir)) = job else { break };
+                let listing = if stopped() {
+                    DirListing::cancelled()
                 } else {
-                    relative_dir.join(name)
+                    list_directory(root, &dir, &relative_dir, stopped)
                 };
-                issues.push(ScanIssue {
-                    message: "Possible metadata conflict copy".into(),
-                    path: path_string(&relative).unwrap_or_default(),
-                    details:
-                        "Noncanonical .asset-tags JSON preserved; no automatic merge or deletion"
-                            .into(),
-                });
-                continue;
-            }
-            if ignored(name) {
-                continue;
-            }
-            let path = entry.path();
-            let child_relative = if relative_dir == Path::new(".") {
-                PathBuf::from(name)
-            } else {
-                relative_dir.join(name)
-            };
-            let metadata = match fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(error) => {
-                    issues.push(issue(
-                        "Could not inspect entry",
-                        &child_relative,
-                        Some(error),
-                    ));
-                    continue;
+                if listing_sender.send(listing).is_err() {
+                    break;
                 }
-            };
-            if reject_reparse_or_symlink(&metadata).is_err() {
-                issues.push(issue_text(
-                    "Skipped symlink or reparse point",
-                    &child_relative,
-                ));
-                continue;
-            }
-            if fs::canonicalize(&path).ok().as_deref() != Some(path.as_path()) {
-                issues.push(issue_text("Entry path changed; skipped", &child_relative));
-                continue;
-            }
-            let ty = metadata.file_type();
-            if !ty.is_dir() && !ty.is_file() {
-                issues.push(issue_text(
-                    "Skipped non-regular filesystem entry",
-                    &child_relative,
-                ));
-                continue;
-            }
-            if !seen.insert(child_relative.clone()) {
-                continue;
-            }
-            let modified_at = metadata.modified().ok().and_then(system_time_string);
-            let relative_text = path_string(&child_relative).unwrap_or_else(|| name.to_string());
-            assets.push(Asset {
-                id: format!("path:{relative_text}"),
-                name: name.to_string(),
-                relative_path: relative_text.clone(),
-                kind: if ty.is_dir() { "folder" } else { "file" }.into(),
-                extension: if ty.is_file() {
-                    Path::new(name)
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(str::to_ascii_lowercase)
-                } else {
-                    None
-                },
-                modified_at,
-                size_bytes: ty.is_file().then_some(metadata.len()),
-                tags: Vec::new(),
-                status: "untagged".into(),
-                notes: None,
-                metadata_id: None,
-                metadata_state: "none".into(),
-                metadata_revision: manifest::revision(&(
-                    None::<String>,
-                    relative_text.as_str(),
-                    "none",
-                )),
             });
-            if ty.is_dir() {
-                children.push((path, child_relative));
-            }
-            visited += 1;
-            if visited.is_multiple_of(PROGRESS_INTERVAL) {
-                progress(ScanProgress {
-                    library_id: library_id.into(),
-                    scan_id: scan_id.into(),
-                    visited,
-                });
-            }
         }
-        children.reverse();
-        stack.extend(children);
-    }
+        drop(listing_sender);
+        let unexpected = || "Scanner stopped unexpectedly".to_string();
+        let result = (|| {
+            job_sender
+                .send((root.to_path_buf(), PathBuf::from(".")))
+                .map_err(|_| unexpected())?;
+            let mut outstanding = 1usize;
+            while outstanding > 0 {
+                let listing = listings.recv().map_err(|_| unexpected())?;
+                outstanding -= 1;
+                if listing.cancelled || is_cancelled() {
+                    return Err("SCAN_CANCELLED".to_string());
+                }
+                if let Some(error) = listing.root_error {
+                    return Err(error);
+                }
+                issues.extend(listing.issues);
+                for entry in listing.entries {
+                    if is_cancelled() {
+                        return Err("SCAN_CANCELLED".to_string());
+                    }
+                    match entry {
+                        ListedEntry::Issue(issue) => issues.push(issue),
+                        ListedEntry::Row {
+                            asset,
+                            relative,
+                            folder,
+                        } => {
+                            if !seen.insert(relative) {
+                                continue;
+                            }
+                            assets.push(*asset);
+                            if let Some(job) = folder {
+                                job_sender.send(job).map_err(|_| unexpected())?;
+                                outstanding += 1;
+                            }
+                            visited += 1;
+                            if visited.is_multiple_of(PROGRESS_INTERVAL) {
+                                progress(ScanProgress {
+                                    library_id: library_id.into(),
+                                    scan_id: scan_id.into(),
+                                    visited,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        // Workers skip whatever is still queued and end once the job channel closes.
+        stop.store(true, Ordering::Relaxed);
+        drop(job_sender);
+        result
+    });
+    outcome?;
     if is_cancelled() {
         return Err("SCAN_CANCELLED".into());
     }
@@ -2646,7 +2829,7 @@ fn scan_tree_cancellable(
         metadata_state: "none".into(),
         metadata_revision: manifest::revision(&(None::<String>, ".", "none")),
     });
-    merge_manifest_metadata_cancellable(root, &mut assets, &mut issues, &mut is_cancelled)?;
+    merge_manifest_metadata_cancellable(root, &mut assets, &mut issues, &is_cancelled)?;
     if is_cancelled() {
         return Err("SCAN_CANCELLED".into());
     }
@@ -2660,6 +2843,9 @@ fn scan_tree_cancellable(
         scan_id: scan_id.into(),
         visited,
     });
+    // Folders finish in any order, so issues get a fixed one (the token sorts them the same way).
+    issues
+        .sort_by(|a, b| (&a.path, &a.message, &a.details).cmp(&(&b.path, &b.message, &b.details)));
     let catalog_token = catalog_token(&assets, &issues);
     Ok(ScanResult {
         library_id: library_id.into(),
@@ -2671,9 +2857,46 @@ fn scan_tree_cancellable(
     })
 }
 
+/// `f` applied to every item on up to `threads` threads, with the results in item order.
+fn parallel_map<T: Sync, R: Send>(
+    items: &[T],
+    threads: usize,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    if items.len() < 2 || threads < 2 {
+        return items.iter().map(f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut results: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(items.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(index) else { break };
+                        done.push((index, f(item)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
 #[cfg(test)]
 fn merge_manifest_metadata(root: &Path, assets: &mut Vec<Asset>, issues: &mut Vec<ScanIssue>) {
-    merge_manifest_metadata_cancellable(root, assets, issues, &mut || false)
+    merge_manifest_metadata_cancellable(root, assets, issues, &|| false)
         .expect("uncancelled metadata merge");
 }
 
@@ -2681,38 +2904,43 @@ fn merge_manifest_metadata_cancellable(
     root: &Path,
     assets: &mut Vec<Asset>,
     issues: &mut Vec<ScanIssue>,
-    is_cancelled: &mut impl FnMut() -> bool,
+    is_cancelled: &(impl Fn() -> bool + Sync),
 ) -> Result<(), String> {
     use manifest::ReadManifest;
-    let mut manifests: HashMap<String, ReadManifest> = HashMap::new();
-    let dirs: HashSet<String> = assets
+    let mut dirs: Vec<String> = assets
         .iter()
         .filter(|asset| asset.kind == "folder")
         .map(|asset| asset.relative_path.clone())
         .collect();
-    for relative in dirs {
+    dirs.sort();
+    dirs.dedup();
+    // Each folder's manifest is read on a worker thread: on a cloud or network volume even a folder without one
+    // costs a round trip. The scan just listed these folders, so each is only checked again right before its read.
+    let read = parallel_map(&dirs, SCAN_THREADS, |relative| {
         if is_cancelled() {
-            return Err("SCAN_CANCELLED".into());
+            return None;
         }
         let absolute = if relative == "." {
             root.to_path_buf()
         } else {
-            root.join(&relative)
+            root.join(relative)
         };
-        if validate_inside_root(root, &absolute).is_err() {
-            continue;
+        match fs::symlink_metadata(&absolute) {
+            Ok(meta) if reject_reparse_or_symlink(&meta).is_ok() && meta.is_dir() => {}
+            _ => return None,
         }
-        let meta = match fs::symlink_metadata(&absolute) {
-            Ok(meta) if reject_reparse_or_symlink(&meta).is_ok() && meta.is_dir() => meta,
-            _ => continue,
-        };
-        let _ = meta;
         let canonical = match fs::canonicalize(&absolute) {
             Ok(path) if path == absolute && path.starts_with(root) => path,
-            _ => continue,
+            _ => return None,
         };
-        let key = relative.clone();
-        let state = manifest::read(&canonical);
+        Some(manifest::read(&canonical))
+    });
+    if is_cancelled() {
+        return Err("SCAN_CANCELLED".into());
+    }
+    let mut manifests: HashMap<String, ReadManifest> = HashMap::new();
+    for (relative, state) in dirs.into_iter().zip(read) {
+        let Some(state) = state else { continue };
         if let ReadManifest::Blocked { error, .. } = &state {
             issues.push(ScanIssue {
                 message: "Metadata manifest is blocked".into(),
@@ -2724,7 +2952,7 @@ fn merge_manifest_metadata_cancellable(
                 details: error.clone(),
             });
         }
-        manifests.insert(key, state);
+        manifests.insert(relative, state);
     }
 
     let mut by_uuid: HashMap<String, Vec<(String, String)>> = HashMap::new();
@@ -3083,6 +3311,10 @@ mod milestone5_tests;
 #[cfg(test)]
 #[path = "refresh_tests.rs"]
 mod refresh_tests;
+
+#[cfg(test)]
+#[path = "saved_catalog_tests.rs"]
+mod saved_catalog_tests;
 
 #[cfg(test)]
 #[path = "tag_rename_tests.rs"]
@@ -4103,7 +4335,7 @@ mod tests {
         let mut assets = result.assets.clone();
         let mut issues = Vec::new();
         let stopped =
-            merge_manifest_metadata_cancellable(&root, &mut assets, &mut issues, &mut || true);
+            merge_manifest_metadata_cancellable(&root, &mut assets, &mut issues, &|| true);
         assert_eq!(stopped.unwrap_err(), "SCAN_CANCELLED");
         assert!(issues.is_empty());
         assert_eq!(

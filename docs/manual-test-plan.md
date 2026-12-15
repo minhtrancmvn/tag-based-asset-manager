@@ -110,6 +110,9 @@ Native debug reconnect UI was exercised on synthetic assets on 2026-10-07: eligi
 |---|---|---|
 | UI-01 | Enter nested folder; collapse sidebar; click Up in catalog toolbar | Up remains available beside table actions, navigates parent; disabled at root and while busy |
 | UI-02 | Sort all columns ascending/descending | Every folder precedes files; chosen order applies within each group |
+| SCAN-02 | On a OneDrive (or other cloud or network) library of a few thousand files: quit and start the app again; then Rescan; then switch to another library and back | On start-up the rows appear at once with "Showing the catalog saved …" while the scan runs; folders can be opened but nothing can be edited, opened, previewed or deleted until the scan finishes; the rows then update in place. Rescan keeps the rows on screen with "Showing the earlier results…". Note the time of each scan against v0.18.0 on the same folder |
+| SCAN-03 | Turn the Mac's network off, start the app on a OneDrive library whose files are online-only | The saved rows show, then the scan's error replaces them; nothing is written to the library |
+| SCAN-04 | Remove a library from the app | Its file in the app data folder's `catalogs` folder is gone; adding the same folder again shows no saved rows until its first scan |
 | SCAN-01 | Stop a large scan during traversal or sidecar loading | Partial rows discarded, visible Scan stopped state; Choose library and active selector unlock; late results/progress cannot replace new library |
 | SCAN-02 | Stop then immediately choose another folder; cancel picker; Rescan | Cancel picker preserves registration; new scan resets stopped state; no stale cancellation error from previous library |
 | TRASH-01 | Context Delete, inspector Delete or Delete selected; Cancel/Escape | Exact target list; no native Trash operation before Review and explicit final confirmation |

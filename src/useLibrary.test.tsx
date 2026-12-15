@@ -25,6 +25,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     setTheme: vi.fn(async (theme) => ({ ...registered, theme })),
     activate: vi.fn().mockResolvedValue(registered), remove: vi.fn().mockResolvedValue({ libraries: [], activeLibraryId: null }),
     scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId })), cancelScan: vi.fn().mockResolvedValue(true),
+    loadSavedCatalog: vi.fn().mockResolvedValue(null),
     refresh: vi.fn().mockResolvedValue({ status: "unchanged", committed: false, result: null } satisfies RefreshOutcome),
     watchLibrary: vi.fn().mockResolvedValue({ token: 1, healthy: true, reason: null } satisfies WatchArm),
     unwatchLibrary: vi.fn().mockResolvedValue(undefined),
@@ -2768,5 +2769,131 @@ describe("video preparation", () => {
     expect(await pending).toBeNull();
     expect(await result.current.previewVideo(row)).toBeNull();
     await act(async () => scan.resolve(null));
+  });
+});
+
+describe("saved catalog at start-up", () => {
+  const savedRow: Asset = { ...scanResult.assets[0], id: "path:saved.stl", name: "saved.stl", relativePath: "saved.stl" };
+  const saved = { libraryId: "root1", scannedAt: "2026-12-01T08:00:00Z", assets: [savedRow], issues: [] };
+
+  it("shows the saved rows at once, read-only while the scan runs, then the scan's rows", async () => {
+    const scan = deferred<ScanResult>();
+    const api = client({ scan: vi.fn(() => scan.promise), loadSavedCatalog: vi.fn().mockResolvedValue(saved) });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toEqual([savedRow]));
+    expect(result.current.scanning).toBe(true);
+    expect(result.current.earlierRows).toEqual({ kind: "saved", scannedAt: saved.scannedAt });
+    // Nothing acts on saved rows: edits and previews refuse while the scan runs.
+    await expect(result.current.editTags(savedRow, ["x"], [])).resolves.toBe(false);
+    await expect(result.current.previewAsset(savedRow)).resolves.toBeNull();
+    expect(result.current.thumbnails.live()).toBe(false);
+    const scanId = vi.mocked(api.scan).mock.calls[0][1];
+    await act(async () => { scan.resolve({ ...scanResult, scanId }); });
+    expect(result.current.assets).toEqual(scanResult.assets);
+    expect(result.current.earlierRows).toBeNull();
+    expect(result.current.scanning).toBe(false);
+    expect(result.current.thumbnails.live()).toBe(true);
+    expect(api.editTags).not.toHaveBeenCalled();
+    expect(api.previewAsset).not.toHaveBeenCalled();
+  });
+
+  it("starts the scan without waiting for the saved catalog", async () => {
+    const savedReply = deferred<typeof saved | null>();
+    const api = client({ loadSavedCatalog: vi.fn(() => savedReply.promise) });
+    renderHook(() => useLibrary(api));
+    await waitFor(() => expect(api.scan).toHaveBeenCalledOnce());
+    expect(api.loadSavedCatalog).toHaveBeenCalledWith("root1");
+  });
+
+  it("ignores a saved catalog that arrives after the scan finished", async () => {
+    const savedReply = deferred<typeof saved | null>();
+    const api = client({ loadSavedCatalog: vi.fn(() => savedReply.promise) });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toEqual(scanResult.assets));
+    await act(async () => { savedReply.resolve(saved); });
+    expect(result.current.assets).toEqual(scanResult.assets);
+    expect(result.current.earlierRows).toBeNull();
+  });
+
+  it("ignores a saved catalog of another library", async () => {
+    const scan = deferred<ScanResult>();
+    const api = client({ scan: vi.fn(() => scan.promise), loadSavedCatalog: vi.fn().mockResolvedValue({ ...saved, libraryId: "other" }) });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(api.loadSavedCatalog).toHaveBeenCalled());
+    await act(async () => {});
+    expect(result.current.assets).toEqual([]);
+    expect(result.current.earlierRows).toBeNull();
+  });
+
+  it("clears the saved rows when the scan fails or is stopped", async () => {
+    const failing = deferred<ScanResult>();
+    const api = client({ scan: vi.fn(() => failing.promise), loadSavedCatalog: vi.fn().mockResolvedValue(saved) });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toEqual([savedRow]));
+    await act(async () => { failing.reject({ message: "Library root unavailable: offline", path: null, details: null }); });
+    expect(result.current.assets).toEqual([]);
+    expect(result.current.earlierRows).toBeNull();
+    expect(result.current.error?.message).toContain("offline");
+
+    cleanup();
+    const pending = deferred<ScanResult>();
+    const second = client({ scan: vi.fn(() => pending.promise), loadSavedCatalog: vi.fn().mockResolvedValue(saved) });
+    const stopped = renderHook(() => useLibrary(second)).result;
+    await waitFor(() => expect(stopped.current.assets).toEqual([savedRow]));
+    await act(async () => { await stopped.current.cancelScan(); });
+    expect(stopped.current.assets).toEqual([]);
+    expect(stopped.current.earlierRows).toBeNull();
+    expect(stopped.current.scanStopped).toBe(true);
+  });
+
+  it("clears the saved rows when native reports the scan stopped", async () => {
+    const scan = deferred<ScanResult | null>();
+    const api = client({ scan: vi.fn(() => scan.promise), loadSavedCatalog: vi.fn().mockResolvedValue(saved) });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toEqual([savedRow]));
+    await act(async () => { scan.resolve(null); });
+    expect(result.current.assets).toEqual([]);
+    expect(result.current.earlierRows).toBeNull();
+  });
+
+  it("keeps the rows on screen during a Rescan and does not read the saved catalog again", async () => {
+    const api = client();
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toEqual(scanResult.assets));
+    const next = deferred<ScanResult>();
+    vi.mocked(api.scan).mockImplementation(() => next.promise);
+    vi.mocked(api.loadSavedCatalog).mockClear();
+    let rescanning!: Promise<void>;
+    act(() => { rescanning = result.current.rescan(); });
+    expect(result.current.scanning).toBe(true);
+    expect(result.current.assets).toEqual(scanResult.assets);
+    expect(result.current.earlierRows).toEqual({ kind: "previous", scannedAt: scanResult.scannedAt });
+    const fresh = { ...scanResult.assets[0], id: "path:b.stl", name: "b.stl", relativePath: "b.stl" };
+    const calls = vi.mocked(api.scan).mock.calls;
+    const scanId = calls[calls.length - 1][1];
+    await act(async () => { next.resolve({ ...scanResult, scanId, assets: [fresh] }); await rescanning; });
+    expect(result.current.assets).toEqual([fresh]);
+    expect(result.current.earlierRows).toBeNull();
+    expect(api.loadSavedCatalog).not.toHaveBeenCalled();
+  });
+
+  it("shows the next library's saved rows on a switch, never the previous library's", async () => {
+    const two: LibraryState = {
+      libraries: [...registered.libraries, { id: "root2", name: "Second", rootPath: "/second", assetCount: 0, lastScanAt: null }],
+      activeLibraryId: "root1",
+    };
+    const secondSaved = { ...saved, libraryId: "root2", assets: [{ ...savedRow, id: "path:second.stl", name: "second.stl", relativePath: "second.stl" }] };
+    const pending = deferred<ScanResult>();
+    const api = client({
+      load: vi.fn().mockResolvedValue(two),
+      activate: vi.fn().mockResolvedValue({ ...two, activeLibraryId: "root2" }),
+      loadSavedCatalog: vi.fn(async (id: string) => (id === "root2" ? secondSaved : null)),
+    });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toEqual(scanResult.assets));
+    vi.mocked(api.scan).mockImplementation(() => pending.promise);
+    await act(async () => { await result.current.activateLibrary("root2"); });
+    await waitFor(() => expect(result.current.assets).toEqual(secondSaved.assets));
+    expect(result.current.earlierRows?.kind).toBe("saved");
   });
 });

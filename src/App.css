@@ -338,6 +338,7 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .operation-notice span { margin-left: auto; font-size: var(--fs-small); }
 .scan-progress { background: var(--panel); color: var(--ink); }
 .scan-progress strong { margin-left: auto; color: var(--muted); font-size: var(--fs-small); font-weight: 500; font-variant-numeric: tabular-nums; }
+.scan-earlier-rows { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .scan-cancel-button { display: inline-flex; align-items: center; height: 28px; margin-left: 8px; padding: 0 10px; gap: 5px; border: 1px solid var(--control); border-radius: var(--radius-control); background: var(--paper); color: var(--ink); font-size: var(--fs-small); }
 .scan-cancel-button:hover { background: var(--row-hover); }
 .progress-spinner { flex: 0 0 auto; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: scan-spin .8s linear infinite; }

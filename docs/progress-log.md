@@ -875,3 +875,15 @@ The catalog can be shown as cards with thumbnails. A List / Cards switch sits in
 - **Not verified:** native WKWebView and WebView2 (video frame capture through `tam-media` with `crossOrigin="anonymous"`, WebGL thumbnails, large photos decoded at 32 MiB), real library folders with thousands of PDFs, and screen readers. CARDS-01 to 06 in the manual test plan cover these.
 
 - **Transparent images (fix).** Thumbnails were JPEG, which has no transparency, so a PNG with a clear background (a QR code, a logo) came out solid black. `hasTransparency` now checks the drawn pixels; such images, like SVGs, are fitted whole as PNG and the card background shows through. Opaque images stay JPEG and fill the frame.
+
+## Faster scans and the saved catalog (2026-12-15)
+
+A OneDrive library of a few thousand files was slow to scan on Rescan and at start-up.
+
+- **Fewer lookups.** Each entry was resolved again with `canonicalize` after its folder had just been verified, and the manifest pass re-checked every folder component by component. Both were redundant; the per-folder check right before each read stays.
+- **Folders in parallel.** Up to 8 folders are listed at once, and each folder's `.asset-tags.json` is read on the same pool. The calling thread still counts entries, reports progress and checks cancel, and issues are sorted before the catalog token, so results, progress and the token match the one-thread walk (a test scans the same tree six times and compares).
+- **Measured** on a local SSD with 52,111 items: 1.05 s before, 0.35 s after. A cloud volume, where each listing and lookup can wait on the network, should gain more; not measured on OneDrive (SCAN-02).
+- **Saved catalog.** Each committed scan's rows go to the app data `catalogs` folder, written after the backend lock is released and never out of commit order; removing the library deletes the file. At start-up and on a library switch the rows show at once while the scan runs, and Rescan keeps the rows on screen. They are read-only: no edit snapshot comes from the file, the UI is busy while scanning, thumbnails wait, and a failed or stopped scan clears them. Folders can be browsed meanwhile. The privacy policy names the new local file.
+- **Tests.** 7 cache tests (round trip, other library or root, damaged file, write order, removal, file naming, failed write) and 8 backend tests (saved after a committed refresh, not editable after a restart, moved root, removal, unchanged refresh writes nothing, parallel determinism, cancel, unreadable root); 8 hook tests and 5 App tests.
+- **Not verified:** OneDrive on macOS and Windows (SCAN-02 to 04), and how much parallel listing gains there.
+

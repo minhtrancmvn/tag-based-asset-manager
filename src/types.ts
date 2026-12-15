@@ -144,6 +144,14 @@ export interface ScanResult {
   catalogToken: string;
 }
 
+/** The rows a library's last committed scan saved, shown read-only while the next scan runs (`load_saved_catalog`). */
+export interface SavedCatalog {
+  libraryId: string;
+  scannedAt: string;
+  assets: Asset[];
+  issues: ScanIssue[];
+}
+
 /** Why native could not (or can no longer) watch a library; the UI falls back to safety rescans. */
 export type WatchDegradeReason = "watch-unavailable" | "watch-error" | "volume-non-local" | "volume-no-alerts" | "watcher-disabled";
 
