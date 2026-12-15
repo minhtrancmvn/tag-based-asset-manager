@@ -56,6 +56,7 @@ const thumbnailApi = {
   get: vi.fn<(key: string) => import("./thumbnails").ThumbnailState>(() => idleThumbnail),
   subscribe: vi.fn<(key: string, listener: () => void) => () => void>(() => () => {}),
   request: vi.fn<(asset: Asset) => () => void>(() => () => {}),
+  live: vi.fn<() => boolean>(() => true),
 };
 const actions = {
   setTheme: vi.fn<(_: import("./themes").AppTheme) => Promise<boolean>>(),
@@ -96,6 +97,7 @@ function setLibraryResult(overrides: Partial<{
   loading: boolean;
   scanning: boolean;
   scanStopped: boolean;
+  earlierRows: import("./useLibrary").EarlierRows | null;
   progress: number;
   error: { message: string; path: string | null; details: string | null } | null;
   isDesktop: boolean;
@@ -130,6 +132,7 @@ function setLibraryResult(overrides: Partial<{
     loading: false,
     scanning: false,
     scanStopped: false,
+    earlierRows: null,
     progress: 0,
     error: null,
     chooseLibrary: actions.chooseLibrary,
@@ -5196,5 +5199,55 @@ describe("card view", () => {
     useCards();
     expect(screen.queryAllByRole("option")).toHaveLength(0);
     expect(screen.getAllByText(/No files or folders at this level/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("rows shown while scanning", () => {
+  const folder: Asset = { ...assets[1], id: "models", relativePath: "Models" };
+  const inside: Asset = { ...assets[0], id: "inside", name: "Inner.stl", relativePath: "Models/Inner.stl" };
+  const top: Asset = { ...assets[0], id: "top", name: "Top.stl", relativePath: "Top.stl" };
+  const status = () => within(screen.getByRole("region", { name: "Assets catalog" })).getByRole("status");
+
+  it("says the rows are the saved catalog, from when, until the scan finishes", () => {
+    setLibraryResult({ scanning: true, assets: [folder, inside, top], earlierRows: { kind: "saved", scannedAt: "2026-12-01T08:00:00Z" } });
+    render(<App />);
+    expect(status().textContent).toContain("Showing the catalog saved");
+    expect(status().textContent).toContain("changes appear when the scan finishes");
+    expect(assetRows()).toHaveLength(2);
+  });
+
+  it("says the rows are the earlier results during a Rescan", () => {
+    setLibraryResult({ scanning: true, assets: [folder, inside, top], earlierRows: { kind: "previous", scannedAt: null } });
+    render(<App />);
+    expect(status().textContent).toContain("Showing the earlier results until the scan finishes");
+  });
+
+  it("shows no note while scanning with nothing on screen", () => {
+    setLibraryResult({ scanning: true, assets: [], earlierRows: { kind: "saved", scannedAt: null } });
+    render(<App />);
+    expect(status().textContent).not.toContain("Showing");
+  });
+
+  it("lets folders be browsed during the scan, but nothing be opened, edited or changed", () => {
+    setLibraryResult({ scanning: true, assets: [folder, inside, top], earlierRows: { kind: "saved", scannedAt: null } });
+    render(<App />);
+    fireEvent.doubleClick(within(screen.getByRole("table")).getByText("Models", { selector: ".folder-name" }));
+    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("Models");
+    expect(assetRows().map((row) => row.getAttribute("title"))).toEqual(["Models/Inner.stl"]);
+    const up = screen.getByRole<HTMLButtonElement>("button", { name: "Go up one folder" });
+    expect(up.disabled).toBe(false);
+    fireEvent.doubleClick(assetRows()[0]);
+    expect(actions.performAction).not.toHaveBeenCalled();
+    fireEvent.click(up);
+    expect(assetRows()).toHaveLength(2);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Rescan$/ }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Export JSON backup" }).disabled).toBe(true);
+  });
+
+  it("keeps folder browsing closed while the app is still loading", () => {
+    setLibraryResult({ loading: true, scanning: true, assets: [folder, inside] });
+    render(<App />);
+    fireEvent.doubleClick(within(screen.getByRole("table")).getByText("Models", { selector: ".folder-name" }));
+    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).not.toContain("Models");
   });
 });

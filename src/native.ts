@@ -1,7 +1,7 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AppError, AppTheme, Asset, AssetAction, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
-  PreviewResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, ScanProgress, ScanResult,
+  PreviewResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
   SearchFilters, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
 import type { UsageEvent } from "./usage";
@@ -16,6 +16,8 @@ export interface LibraryClient {
   activate: (libraryId: string) => Promise<LibraryState>;
   remove: (libraryId: string) => Promise<LibraryState>;
   scan: (libraryId: string, scanId: string, onProgress: (progress: ScanProgress) => void) => Promise<ScanResult | null>;
+  /** The rows the last committed scan saved for this library and root, or null. Display only: no command acts on them. */
+  loadSavedCatalog: (libraryId: string) => Promise<SavedCatalog | null>;
   cancelScan: (libraryId: string, scanId: string) => Promise<boolean>;
   refresh: (libraryId: string, scanId: string, knownToken: string | null) => Promise<RefreshOutcome>;
   watchLibrary: (libraryId: string, onSignal: (signal: WatchSignal) => void) => Promise<WatchArm>;
@@ -96,6 +98,7 @@ export const nativeClient: LibraryClient = {
     channel.onmessage = onProgress;
     return invoke<ScanResult | null>("scan_library", { libraryId, scanId, onProgress: channel });
   },
+  loadSavedCatalog: (libraryId) => invoke<SavedCatalog | null>("load_saved_catalog", { libraryId }),
   cancelScan: (libraryId, scanId) => invoke<boolean>("cancel_scan", { libraryId, scanId }),
   refresh: (libraryId, scanId, knownToken) => invoke<RefreshOutcome>("refresh_library", { libraryId, scanId, knownToken }),
   watchLibrary: (libraryId, onSignal) => {

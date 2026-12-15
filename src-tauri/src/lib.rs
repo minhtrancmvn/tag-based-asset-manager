@@ -1,5 +1,6 @@
 mod app_updates;
 mod backend;
+mod catalog_cache;
 mod document_preview;
 mod manifest;
 mod media_stream;
@@ -72,6 +73,7 @@ pub fn run() {
             backend::activate_library,
             backend::remove_library,
             backend::scan_library,
+            backend::load_saved_catalog,
             backend::cancel_scan,
             backend::refresh_library,
             watch::watch_library,

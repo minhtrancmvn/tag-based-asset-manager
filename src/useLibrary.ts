@@ -23,6 +23,13 @@ import type {
 
 const emptyState: LibraryState = { libraries: [], activeLibraryId: null };
 
+/** Rows on screen while a scan runs, and when they are from. Read-only until the scan returns. */
+export interface EarlierRows {
+  /** `saved`: the catalog saved by the last committed scan, shown on opening a library. `previous`: the rows before a Rescan. */
+  kind: "saved" | "previous";
+  scannedAt: string | null;
+}
+
 /** Time source for the background refresh scheduler; tests pass a manual clock. */
 export interface RefreshClock {
   now: () => number;
@@ -188,6 +195,8 @@ function validateRenameApply(result: RenameApplyResult, pending: PendingRename, 
 
 export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshClock = browserClock) {
   const [state, setState] = useState<LibraryState>(emptyState);
+  /** Rows shown while a scan runs: the saved catalog of a library just opened, or the rows before a Rescan. */
+  const [earlierRows, setEarlierRows] = useState<EarlierRows | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [issues, setIssues] = useState<ScanIssue[]>([]);
   const [loading, setLoading] = useState(client.isDesktop);
@@ -428,7 +437,12 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     return null;
   }, [client, applyRefreshRows]);
 
-  const scan = useCallback(async (libraryId: string) => {
+  /**
+   * Scans the active library. A library just opened (start-up or a switch) shows its saved catalog, if any, until the
+   * scan returns; a Rescan (`keepRows`) keeps the rows already shown. Either way the rows are read-only meanwhile,
+   * because the UI is busy while `scanning`, and they are replaced by the scan's rows or cleared if it fails or stops.
+   */
+  const scan = useCallback(async (libraryId: string, keepRows = false) => {
     const generation = ++scanGeneration.current;
     const scanId = crypto.randomUUID();
     const request = { libraryId, scanId, cancelled: false };
@@ -439,8 +453,13 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     showRefreshProblem(null);
     scanError.current = null;
     const seqAtStart = scheduler.current?.manualScanStarted() ?? 0;
-    setAssets([]);
-    setIssues([]);
+    const keep = keepRows && rowCount.current > 0;
+    if (!keep) {
+      setAssets([]);
+      setIssues([]);
+    }
+    const shownAt = stateRef.current.libraries.find((library) => library.id === libraryId)?.lastScanAt ?? null;
+    setEarlierRows(keep ? { kind: "previous", scannedAt: shownAt } : null);
     setProgress(0);
     setScanning(true);
     setScanStopped(false);
@@ -449,15 +468,33 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setRefreshPaused(false);
     setError(null);
     setValidation(null);
+    let settled = false;
+    const clearEarlierRows = () => {
+      setAssets([]);
+      setIssues([]);
+      setEarlierRows(null);
+    };
     try {
-      const result = await client.scan(libraryId, scanId, (update) => {
+      const scanned = client.scan(libraryId, scanId, (update) => {
         if (current() && update.libraryId === libraryId && update.scanId === scanId) setProgress(update.visited);
       });
+      if (!keep) {
+        // Read beside the scan, never before it: the scan starts at once, and the saved rows show only until it ends.
+        void client.loadSavedCatalog(libraryId).then((saved) => {
+          if (settled || !current() || request.cancelled || !saved || saved.libraryId !== libraryId) return;
+          setAssets(saved.assets);
+          setIssues(saved.issues);
+          setEarlierRows({ kind: "saved", scannedAt: saved.scannedAt });
+        }).catch(() => {});
+      }
+      const result = await scanned;
+      settled = true;
       if (!current() || request.cancelled) return;
-      if (result === null) { setScanStopped(true); return; }
+      if (result === null) { clearEarlierRows(); setScanStopped(true); return; }
       if (result.libraryId !== libraryId || result.scanId !== scanId) throw new Error("Scan response did not match the requested library.");
       setAssets(result.assets);
       setIssues(result.issues);
+      setEarlierRows(null);
       setProgress(result.assets.length);
       appliedToken.current = result.catalogToken;
       scheduler.current?.manualScanSucceeded(seqAtStart);
@@ -475,14 +512,17 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         trackUsage({ name: "library_scanned", size_range: sizeRange(result.assets.length) });
       }
     } catch (failure) {
+      settled = true;
       if (current()) {
         const failed = toAppError(failure);
+        clearEarlierRows();
         appliedToken.current = null;
         if (failed.message === FOLDER_UNAVAILABLE_NATIVE) folderFailureSeen.current = true;
         scanError.current = { libraryId, error: failed };
         setError(failed);
       }
     } finally {
+      settled = true;
       if (current()) {
         activeScan.current = null;
         setScanning(false);
@@ -502,6 +542,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setRefreshPaused(true);
     setAssets([]);
     setIssues([]);
+    setEarlierRows(null);
     setScanning(false);
     setScanStopped(true);
     scanBusy.current = false;
@@ -537,6 +578,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setExportResult(null);
     setAssets([]);
     setIssues([]);
+    setEarlierRows(null);
     setProgress(0);
     setScanning(false);
     setScanStopped(false);
@@ -672,7 +714,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   }, [client, mutateRegistration, trackUsage]);
   const rescan = useCallback(async () => {
     const id = stateRef.current.activeLibraryId;
-    if (client.isDesktop && id && !operation.current && !scanBusy.current) await scan(id);
+    if (client.isDesktop && id && !operation.current && !scanBusy.current) await scan(id, true);
   }, [client, scan]);
   const editTags = useCallback(async (asset: Asset, addTags: string[], removeTags: string[]): Promise<boolean> => {
     const libraryId = stateRef.current.activeLibraryId;
@@ -1051,6 +1093,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     store: thumbnailStore.current as ThumbnailStore,
     client,
     activeLibraryId: () => stateRef.current.activeLibraryId,
+    // Saved and pre-Rescan rows are not in native's scan yet, so their thumbnails wait for the scan.
+    live: () => !scanBusy.current,
   }), [client]);
   useEffect(() => { thumbnailStore.current?.clear(); }, [state.activeLibraryId]);
   useEffect(() => () => {
@@ -1223,7 +1267,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
 
   return {
     state, theme: state.theme ?? "workshop", library: state.libraries.find((library) => library.id === state.activeLibraryId) ?? null,
-    assets, issues, loading, scanning, scanStopped, progress, error, cancelScan,
+    assets, issues, loading, scanning, scanStopped, progress, error, cancelScan, earlierRows,
     chooseLibrary, activateLibrary, removeLibrary, rescan, editTags, editingAssetId, editNotes, editingNotesAssetId,
     bulkEditTags, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
     pinnedCategories: (state.pinnedCategories ?? []).filter((pin) => pin.libraryId === state.activeLibraryId).map((pin) => pin.name),

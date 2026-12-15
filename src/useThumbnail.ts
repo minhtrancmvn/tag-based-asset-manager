@@ -14,10 +14,12 @@ export function useThumbnail(api: ThumbnailApi, asset: Asset, enabled = true): T
   const subscribe = useCallback((listener: () => void) => (key ? api.subscribe(key, listener) : noUnsubscribe), [api, key]);
   const getSnapshot = useCallback(() => (key ? api.get(key) : IDLE_THUMBNAIL), [api, key]);
   const state = useSyncExternalStore(subscribe, getSnapshot);
+  // Read at render: the card renders again when a scan ends, and then asks.
+  const live = api.live();
   useEffect(() => {
-    if (!key) return undefined;
+    if (!key || !live) return undefined;
     return api.request(asset);
     // The key names the file's scanned size and time; a re-scan that changes neither asks for nothing new.
-  }, [api, key]);
+  }, [api, key, live]);
   return state;
 }
