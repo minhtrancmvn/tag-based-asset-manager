@@ -284,7 +284,8 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 }
 .page-heading { display: flex; align-items: flex-end; justify-content: space-between; flex: 0 0 auto; gap: 16px; }
 .page-heading > div:first-child { min-width: 0; }
-.summary-strip { display: flex; flex-wrap: wrap; align-items: baseline; margin: 6px 0 0; gap: 4px 18px; color: var(--muted); font-size: var(--fs-body); }
+/* Centred, not baseline: a button's baseline is its icon's bottom edge, which would lift the Rescan label. Every item is body size. */
+.summary-strip { display: flex; flex-wrap: wrap; align-items: center; margin: 6px 0 0; gap: 4px 18px; color: var(--muted); font-size: var(--fs-body); }
 .summary-strip > div { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
 .summary-strip small { color: var(--muted); font-size: var(--fs-body); }
 .summary-strip strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -292,7 +293,8 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .refresh-status { color: var(--muted); font-size: var(--fs-body); }
 /* Empty: out of the layout, but kept in the accessibility tree so the first message is announced. */
 .refresh-status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.summary-strip .rescan-button { align-self: center; padding: 2px 8px; font-size: var(--fs-body); }
+/* The negative margin keeps the 24px control from making the line taller. */
+.summary-strip .rescan-button { height: 24px; margin: -2px 0 -2px -6px; padding: 0 8px; gap: 5px; color: var(--ink); font-size: var(--fs-body); }
 
 .preview-banner {
   display: flex; align-items: flex-start; flex: 0 0 auto; margin-top: 16px; padding: 12px 14px; gap: 10px;
@@ -606,7 +608,8 @@ button.tag-chip:hover { filter: brightness(.96); }
 .inspector-actions button:hover:not(:disabled) { border-color: var(--control); }
 .inspector-actions button:disabled { border-color: transparent; background: transparent; color: var(--disabled-ink); }
 .inspector-actions button:disabled svg { color: var(--disabled-ink); }
-.inspector-actions button.inspector-danger { grid-column: 1 / -1; border-color: color-mix(in srgb, var(--error-line) 40%, var(--line)); color: var(--error-ink); }
+.inspector-actions button.inspector-wide, .inspector-actions button.inspector-danger { grid-column: 1 / -1; }
+.inspector-actions button.inspector-danger { border-color: color-mix(in srgb, var(--error-line) 40%, var(--line)); color: var(--error-ink); }
 .inspector-actions button.inspector-danger svg { color: var(--error-ink); }
 .inspector-actions button.inspector-danger:hover:not(:disabled) { border-color: var(--error-line); background: var(--error-bg); }
 .inspector-actions button.inspector-danger:disabled, .inspector-actions button.inspector-danger:disabled svg { color: var(--disabled-ink); }
@@ -876,12 +879,14 @@ h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
 .card-grid { position: relative; width: 100%; }
 .card-grid-window { position: absolute; top: 0; right: 0; left: 0; display: grid; justify-content: center; padding: 0 20px; }
 .asset-card {
-  display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-card);
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-card);
   background: var(--paper); outline: none; transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
 }
 .asset-card:hover { border-color: var(--control); }
 .asset-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.asset-card-selected, .asset-card-selected:hover { border-color: var(--accent); background: var(--selection); box-shadow: inset 0 0 0 1px var(--accent); color: var(--selection-ink); }
+.asset-card-selected, .asset-card-selected:hover { border-color: var(--accent); background: var(--selection); color: var(--selection-ink); }
+/* The second line of the 2px ring is drawn above the card's content; an inset shadow on the card itself is hidden behind the thumbnail. */
+.asset-card-selected::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: calc(var(--radius-card) - 1px); box-shadow: inset 0 0 0 1px var(--accent); pointer-events: none; }
 .card-thumbnail { position: relative; display: grid; flex: 0 0 auto; place-items: center; overflow: hidden; border-bottom: 1px solid var(--line); background: var(--panel); }
 .card-icon { display: grid; place-items: center; color: var(--muted); }
 .card-icon svg { color: var(--control); }
