@@ -26,6 +26,18 @@ use uuid::Uuid;
 mod milestone5;
 pub use milestone5::*;
 
+#[path = "backup_import.rs"]
+mod backup_import;
+pub use backup_import::{
+    __cmd__apply_backup_import, __cmd__preview_backup_import,
+    __tauri_command_name_apply_backup_import, __tauri_command_name_preview_backup_import,
+    apply_backup_import, preview_backup_import, ImportState,
+};
+
+#[cfg(test)]
+#[path = "backup_import_tests.rs"]
+mod backup_import_tests;
+
 #[path = "tag_rename.rs"]
 mod tag_rename;
 pub use tag_rename::{

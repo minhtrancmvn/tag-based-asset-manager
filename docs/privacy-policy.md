@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Tag-based Asset Manager. Effective December 23, 2026.
+Tag-based Asset Manager. Effective December 24, 2026.
 
 Tag-based Asset Manager is a desktop app that catalogs and tags files in folders you choose. It sends no information about how you use it unless you say yes, and even then it never sends your file names, paths, tags, notes or search text. It does not sell personal data.
 
@@ -48,7 +48,7 @@ The data is used only to understand which features are used and decide what to i
 
 ## Access to your files
 
-The app reads only the folders you add. It writes tag files in those folders when you edit, rename or delete, and it also updates them by itself after a scan: it moves tags to a renamed or moved file, removes the entry of a deleted file, and puts removed tags back when the file returns. It writes a backup file where you choose, copies a file path to the clipboard when you ask, opens files and folders in other apps when you ask, and moves items to the Recycle Bin or Trash only after you confirm. It never changes the contents of your files other than these tag files, and it does not read file contents to recognize a renamed file.
+The app reads only the folders you add and a backup file you choose to import. It writes tag files in those folders when you edit, rename, delete or import a backup, and it also updates them by itself after a scan: it moves tags to a renamed or moved file, removes the entry of a deleted file, and puts removed tags back when the file returns. It writes a backup file where you choose, copies a file path to the clipboard when you ask, opens files and folders in other apps when you ask, and moves items to the Recycle Bin or Trash only after you confirm. It never changes the contents of your files other than these tag files, and it does not read file contents to recognize a renamed file.
 
 ## Microsoft and Windows
 

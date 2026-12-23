@@ -87,6 +87,9 @@ const actions = {
   previewVideo: vi.fn<(_: Asset) => Promise<import("./videoSource").VideoSource | null>>(),
   previewTagRename: vi.fn<(_: import("./useLibrary").RenamePreviewInput) => Promise<import("./useLibrary").RenamePreviewResult>>(),
   cancelTagRenamePreview: vi.fn<() => Promise<boolean>>(),
+  previewBackupImport: vi.fn<() => Promise<import("./useLibrary").BackupImportPreviewResult>>(),
+  cancelBackupImportPreview: vi.fn<() => Promise<void>>(),
+  applyBackupImport: vi.fn<(_: string) => Promise<import("./useLibrary").BackupImportApplyResult>>(),
   applyTagRename: vi.fn<(_: string, __: import("./useLibrary").ActiveQueryBinding) => Promise<import("./useLibrary").RenameApplyHookResult>>(),
 };
 
@@ -118,6 +121,9 @@ function setLibraryResult(overrides: Partial<{
   renamePreviewing: boolean;
   renameApplying: boolean;
   renameProgress: number;
+  importPreviewing: boolean;
+  importApplying: boolean;
+  importProgress: number;
   cancelBackgroundRefresh: () => Promise<void>;
   liveStatus: "live" | "polling";
   liveReason: import("./types").WatchDegradeReason | null;
@@ -183,6 +189,12 @@ function setLibraryResult(overrides: Partial<{
     isDesktop: true,
     previewTagRename: actions.previewTagRename,
     cancelTagRenamePreview: actions.cancelTagRenamePreview,
+    previewBackupImport: actions.previewBackupImport,
+    cancelBackupImportPreview: actions.cancelBackupImportPreview,
+    applyBackupImport: actions.applyBackupImport,
+    importPreviewing: false,
+    importApplying: false,
+    importProgress: 0,
     applyTagRename: actions.applyTagRename,
     renamePreviewing: false,
     renameApplying: false,
@@ -5476,5 +5488,85 @@ describe("reconcile dialog texts", () => {
     expect(screen.queryByText(text)).toBeNull();
     fireEvent.click(assetRows()[1]);
     expect(screen.getByText(text)).toBeTruthy();
+  });
+});
+
+describe("backup import", () => {
+  const importButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Import JSON backup" });
+  const importDialog = () => screen.queryByRole("dialog", { name: "Import JSON backup" });
+  const never = () => new Promise<never>(() => {});
+  async function open(): Promise<void> { await act(async () => { fireEvent.click(importButton()!); }); }
+
+  it("is offered under the export, and off while busy, without the desktop app or without a library", () => {
+    const { rerender } = render(<App />);
+    expect(importButton()!.disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Export JSON backup" }).nextElementSibling).toBe(importButton());
+    setLibraryResult({ actionBusy: true });
+    rerender(<App />);
+    expect(importButton()!.disabled).toBe(true);
+    setLibraryResult({ isDesktop: false });
+    rerender(<App />);
+    expect(importButton()!.disabled).toBe(true);
+    setLibraryResult({ library: null, state: { libraries: [], activeLibraryId: null } });
+    rerender(<App />);
+    expect(importButton()).toBeNull();
+  });
+
+  it("asks for the file, closes when none is chosen and gives the button its focus back, with no usage event", async () => {
+    actions.previewBackupImport.mockResolvedValue({ status: "closed" });
+    render(<App />);
+    await open();
+    expect(actions.previewBackupImport).toHaveBeenCalledTimes(1);
+    expect(importDialog()).toBeNull();
+    expect(document.activeElement).toBe(importButton());
+    expect(hookValue().trackUsage).not.toHaveBeenCalled();
+  });
+
+  it("waits with the focus until the button is enabled again", async () => {
+    let settle!: (value: { status: "closed" }) => void;
+    actions.previewBackupImport.mockReturnValue(new Promise((done) => { settle = done; }));
+    const { rerender } = render(<App />);
+    await open();
+    setLibraryResult({ importPreviewing: true });
+    rerender(<App />);
+    await act(async () => { settle({ status: "closed" }); });
+    expect(importDialog()).toBeNull();
+    expect(document.activeElement).not.toBe(importButton());
+    setLibraryResult();
+    rerender(<App />);
+    expect(document.activeElement).toBe(importButton());
+  });
+
+  it("holds background refresh and cleanup while it is open", async () => {
+    actions.previewBackupImport.mockImplementation(never);
+    render(<App />);
+    expect(refreshGetter()()).toBe(false);
+    await open();
+    expect(refreshGetter()()).toBe(true);
+    expect(lastBlockedPush()).toBe(true);
+  });
+
+  it("blocks an update while it is open", async () => {
+    vi.mocked(appUpdatesModule.checkForUpdates).mockResolvedValue({ status: "available", version: "0.5.0", notes: "Release notes" });
+    actions.previewBackupImport.mockImplementation(never);
+    render(<App />);
+    await open();
+    fireEvent.click(await screen.findByRole("button", { name: /update available/i }));
+    const install = screen.getByRole<HTMLButtonElement>("button", { name: /download and install/i });
+    expect(install.disabled).toBe(true);
+    expect(screen.getByText("Backup import open. Finish or close it before updating.")).toBeTruthy();
+  });
+
+  it("shows its errors in the dialog only, and closes on a library switch", async () => {
+    actions.previewBackupImport.mockResolvedValue({ status: "failed" });
+    const { rerender } = render(<App />);
+    await open();
+    setLibraryResult({ error: { message: "This file is not a metadata backup.", path: null, details: null } });
+    rerender(<App />);
+    expect(screen.getAllByText("This file is not a metadata backup.")).toHaveLength(1);
+    expect(within(importDialog()!).getByRole("alert").textContent).toContain("This file is not a metadata backup.");
+    setLibraryResult({ library: secondLibrary, state: { ...libraryState, activeLibraryId: secondLibrary.id } });
+    rerender(<App />);
+    expect(importDialog()).toBeNull();
   });
 });

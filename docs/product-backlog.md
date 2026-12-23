@@ -255,8 +255,13 @@ Requested on 2026-11-18: Delete in the app also removes the tags entry, files de
 
 The effective date in [privacy-policy.md](privacy-policy.md) is the release date of the version that includes this feature (owner decision, 2026-12-23). It is set to December 23, 2026; correct it if the release happens on another day.
 
+## BACKUP-IMPORT — Import a metadata backup
+
+**Status:** Implemented on 2026-12-24. Tested in the app on one Mac (local APFS and exFAT); the app on Windows is untested. See the [design](design/backup-import.md), [plan](design/backup-import-plan.md) and [manual test plan](manual-test-plan.md#backup-import-acceptance).
+
+The owner left the open questions (conflicts, matching, missing files, other libraries, undo) to recommendations and approved the design and plan on 2026-12-23. Not included: restoring selected items only, an undo command, and saved searches, pinned categories or settings, which the backup doesn't hold.
+
 ## Broader deferred capabilities
 
-- Metadata backup import: requires explicit overwrite/conflict/recovery design.
 - Asset rename/arbitrary moves: requires filesystem authorization, sidecar ownership and recovery design.
 - Durable layout preferences: potential later work; priority not established.

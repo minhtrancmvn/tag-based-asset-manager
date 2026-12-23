@@ -18,7 +18,7 @@ import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
 import type { UsageEvent } from "./usage";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
-  AppError, AppTheme, Asset, AssetAction, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
+  AppError, AppTheme, Asset, AssetAction, BackupImportPreview, BackupImportResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
   ReconcileResult, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
@@ -110,6 +110,25 @@ export type RenamePreviewResult =
 export type RenameApplyHookResult =
   /** `pinFailure` explains a rename that saved everything except moving the category's pin to the new name. */
   | { status: "applied"; result: RenameApplyResult; queryUpdated: boolean; pinFailure?: string }
+  | { status: "unavailable" }
+  | { status: "stale" }
+  | { status: "failed" };
+
+export type BackupImportPreviewResult =
+  | { status: "ready"; preview: BackupImportPreview }
+  /** The file picker was closed without a choice. */
+  | { status: "closed" }
+  | { status: "cancelled" }
+  /** The library changed while the preview was made. */
+  | { status: "discarded" }
+  | { status: "unavailable" }
+  | { status: "stale" }
+  /** The reason is in the hook error state. */
+  | { status: "failed" };
+
+export type BackupImportApplyResult =
+  /** Also when only part of it was written: `result.error` then says why. */
+  | { status: "applied"; result: BackupImportResult }
   | { status: "unavailable" }
   | { status: "stale" }
   | { status: "failed" };
@@ -222,6 +241,11 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const [renamePreviewing, setRenamePreviewing] = useState(false);
   const [renameApplying, setRenameApplying] = useState(false);
   const [renameProgress, setRenameProgress] = useState(0);
+  const [importPreviewing, setImportPreviewing] = useState(false);
+  const [importApplying, setImportApplying] = useState(false);
+  const [importProgress, setImportProgress] = useState(0);
+  /** The backup preview native is working on, so it can be stopped. */
+  const activeImport = useRef<{ libraryId: string; scanId: string; cancelled: boolean } | null>(null);
   const [refreshProblem, setRefreshProblem] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<RefreshStatus>("live");
   const [liveReason, setLiveReason] = useState<WatchDegradeReason | null>(null);
@@ -493,24 +517,23 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   refreshQuietlyRef.current = refreshQuietly;
 
   /**
-   * Called inside an operation that failed with a native "rescan before…" error: refreshes once (no token) and, when
-   * rows changed, shows them with `describe`'s message. Returns the refreshed result, or null after nudging the scheduler.
+   * Refreshes once (no token) inside a running operation and shows the rows if they changed, after `onFresh`. Returns
+   * the refreshed result, or null after nudging the scheduler.
    */
-  const recoverStale = useCallback(async (libraryId: string, message: string | null | undefined, describe: (refreshed: ScanResult) => AppError, isStale: (message: string | null | undefined) => boolean = isStaleMessage): Promise<ScanResult | null> => {
-    if (!isStale(message)) return null;
+  const refreshInOperation = useCallback(async (libraryId: string, onFresh?: (refreshed: ScanResult) => void): Promise<ScanResult | null> => {
     const scanId = crypto.randomUUID();
     let reply: RefreshOutcome | null = null;
     try {
       reply = await client.refresh(libraryId, scanId, null);
     } catch {
-      // Keep the native error; the scheduler retries on its own.
+      // Whatever the operation itself reported stays; the scheduler retries on its own.
     }
     if (reply) {
       if (!mounted.current || stateRef.current.activeLibraryId !== libraryId) return null;
       if (reply.status === "changed" || reply.status === "unchanged") noteWaiting(reply.reconcileInMs);
       const fresh = reply.result;
       if (reply.status === "changed" && fresh && fresh.libraryId === libraryId && fresh.scanId === scanId) {
-        setError(describe(fresh));
+        onFresh?.(fresh);
         // Part of the operation: no blocked check, and scanGeneration stays so the operation's guard still holds.
         applyRefreshRows(fresh, libraryId, reply.committed);
         return fresh;
@@ -519,6 +542,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     scheduler.current?.nudge();
     return null;
   }, [client, applyRefreshRows, noteWaiting]);
+  /** For an operation that failed with a native "rescan before…" error: refreshes once and shows `describe`'s message with the new rows. */
+  const recoverStale = useCallback(async (libraryId: string, message: string | null | undefined, describe: (refreshed: ScanResult) => AppError, isStale: (message: string | null | undefined) => boolean = isStaleMessage): Promise<ScanResult | null> => (
+    isStale(message) ? refreshInOperation(libraryId, (fresh) => setError(describe(fresh))) : null
+  ), [refreshInOperation]);
 
   /**
    * Scans the active library. A library just opened (start-up or a switch) shows its saved catalog, if any, until the
@@ -1222,6 +1249,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     // Unmount has no error surface. Cancellation is best effort; the stale-result guards drop whatever still arrives.
     const running = activeRename.current;
     if (running?.kind === "preview" && !running.cancelled) void client.cancelScan(running.libraryId, running.scanId).catch(() => {});
+    const importing = activeImport.current;
+    if (importing && !importing.cancelled) void client.cancelScan(importing.libraryId, importing.scanId).catch(() => {});
   }, [client]);
 
   const previewTagRename = useCallback(async (input: RenamePreviewInput): Promise<RenamePreviewResult> => {
@@ -1368,6 +1397,86 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setRenameApplying(false);
     }
   }, [client, trackUsage, dismissCleanupNotice]);
+
+  /** Native asks for the file, then compares it with a fresh scan. Nothing is written and the rows stay as they are. */
+  const previewBackupImport = useCallback(async (): Promise<BackupImportPreviewResult> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const request = { libraryId, scanId: crypto.randomUUID(), cancelled: false };
+    activeImport.current = request;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    let askedAgain = false;
+    setImportPreviewing(true);
+    setImportProgress(0);
+    setError(null);
+    try {
+      const outcome = await client.previewBackupImport(libraryId, request.scanId, (update) => {
+        if (!live() || activeImport.current !== request || update.libraryId !== libraryId || update.scanId !== request.scanId) return;
+        if (!request.cancelled) { setImportProgress(update.visited); return; }
+        // Native knows the scan ID only once a file is chosen, so a cancel before that has to be sent again.
+        if (askedAgain) return;
+        askedAgain = true;
+        void client.cancelScan(libraryId, request.scanId).catch(() => {});
+      });
+      if (!live()) return { status: "stale" };
+      if (request.cancelled) return { status: "cancelled" };
+      if (outcome === null) return { status: "closed" };
+      if (outcome.status !== "ready") return { status: outcome.status };
+      if (outcome.preview.libraryId !== libraryId || outcome.preview.scanId !== request.scanId) throw new Error("Import preview did not match the active library.");
+      return { status: "ready", preview: outcome.preview };
+    } catch (failure) {
+      if (!live()) return { status: "stale" };
+      if (request.cancelled) return { status: "cancelled" };
+      setError(toAppError(failure));
+      return { status: "failed" };
+    } finally {
+      activeImport.current = null;
+      endOperation();
+      if (mounted.current) setImportPreviewing(false);
+    }
+  }, [client]);
+
+  const cancelBackupImportPreview = useCallback(async (): Promise<void> => {
+    const request = activeImport.current;
+    if (!request || request.cancelled) return;
+    request.cancelled = true;
+    // Best effort: the preview's own answer settles it either way.
+    await client.cancelScan(request.libraryId, request.scanId).catch(() => false);
+  }, [client]);
+
+  const applyBackupImport = useCallback(async (previewId: string): Promise<BackupImportApplyResult> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setImportApplying(true);
+    setError(null);
+    try {
+      const result = await client.applyBackupImport(libraryId, previewId);
+      if (!live()) return { status: "stale" };
+      if (result.libraryId !== libraryId) throw new Error("Import result did not match the active library.");
+      if (result.written.length > 0) {
+        // The rows shown are from before the import, so no later refresh may call them unchanged.
+        appliedToken.current = null;
+        dismissCleanupNotice();
+        await refreshInOperation(libraryId);
+      }
+      return { status: "applied", result };
+    } catch (failure) {
+      if (!live()) return { status: "stale" };
+      // Without a usable answer, what was written is unknown.
+      appliedToken.current = null;
+      scheduler.current?.nudge();
+      setError(toAppError(failure));
+      return { status: "failed" };
+    } finally {
+      endOperation();
+      if (mounted.current) setImportApplying(false);
+    }
+  }, [client, dismissCleanupNotice, refreshInOperation]);
   const dismissError = useCallback(() => setError(null), []);
 
   const setRefreshBlocked = useCallback((blocked: boolean) => {
@@ -1401,6 +1510,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
     deleteAssets, deleting, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
+    previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,
     setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,
     liveStatus, liveReason, paused, refreshProblem, refreshHeld, cleanupNotice,

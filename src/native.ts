@@ -1,6 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
-  AppError, AppTheme, Asset, AssetAction, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
+  AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
   SearchFilters, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
@@ -54,6 +54,10 @@ export interface LibraryClient {
   removeMissingEntry: (libraryId: string, assetId: string, expectedRevision: string) => Promise<ScanResult>;
   previewTagRename: (request: RenamePreviewRequest, onProgress: (progress: ScanProgress) => void) => Promise<RenamePreviewOutcome>;
   applyTagRename: (libraryId: string, previewId: string) => Promise<RenameApplyResult>;
+  /** Native opens the file picker, reads the backup and compares it with a fresh scan. Null when the picker is closed. `cancelScan` with the scan ID stops it. */
+  previewBackupImport: (libraryId: string, scanId: string, onProgress: (progress: ScanProgress) => void) => Promise<BackupImportPreviewOutcome | null>;
+  /** The preview ID also decides the mode; it is used once. */
+  applyBackupImport: (libraryId: string, previewId: string) => Promise<BackupImportResult>;
   setUsageConsent: (consent: "granted" | "declined") => Promise<UsageConsentResult>;
   trackUsage: (event: UsageEvent) => Promise<void>;
 }
@@ -125,6 +129,12 @@ export const nativeClient: LibraryClient = {
   },
   // Native command arrives in T9/T11 backend tasks; exact IPC name and argument shape:
   applyTagRename: (libraryId, previewId) => invoke<RenameApplyResult>("apply_tag_rename", { libraryId, previewId }),
+  previewBackupImport: (libraryId, scanId, onProgress) => {
+    const channel = new Channel<ScanProgress>();
+    channel.onmessage = onProgress;
+    return invoke<BackupImportPreviewOutcome | null>("preview_backup_import", { libraryId, scanId, onProgress: channel });
+  },
+  applyBackupImport: (libraryId, previewId) => invoke<BackupImportResult>("apply_backup_import", { libraryId, previewId }),
   setUsageConsent: (consent) => invoke<UsageConsentResult>("set_usage_consent", { consent }),
   trackUsage: (event) => invoke<void>("track_usage", { event }),
 };

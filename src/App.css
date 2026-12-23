@@ -736,6 +736,17 @@ button.tag-chip:hover { filter: brightness(.96); }
 .rename-path { overflow-wrap: anywhere; color: var(--ink); font-family: var(--mono); font-size: var(--fs-small); }
 .rename-list-scroll em { color: var(--muted); font-size: var(--fs-small); font-style: normal; }
 .rename-outcome .bulk-warning, .rename-confirm .bulk-warning, .rename-review .bulk-warning { display: grid; gap: 4px; }
+/* Backup import: the rename dialog's parts plus the mode choice and lists that open. */
+.import-modes { display: grid; margin: 0; padding: 0; gap: 8px; border: 0; }
+.import-modes legend { margin-bottom: 6px; padding: 0; font-size: var(--fs-body); font-weight: 500; }
+.import-modes label { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-body); line-height: 1.5; cursor: pointer; }
+.import-modes input { flex: 0 0 auto; margin-top: 4px; accent-color: var(--accent); }
+.import-modes label > span { display: grid; }
+.import-modes label > span > span { color: var(--muted); font-size: var(--fs-small); }
+.import-modes strong { font-weight: 600; }
+.import-list > summary { font-size: var(--fs-body); line-height: 1.5; cursor: pointer; overflow-wrap: anywhere; }
+.import-list > .rename-list { margin-top: 6px; }
+.import-values { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 /* Persistent unfinished-rename notice. */
 .rename-pending { display: grid; border-bottom: 1px solid var(--line); background: var(--error-bg); color: var(--error-ink); }
