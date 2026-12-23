@@ -3,6 +3,7 @@ mod backend;
 mod catalog_cache;
 mod document_preview;
 mod file_id;
+mod layout_prefs;
 mod manifest;
 mod media_stream;
 mod model_mesh;
@@ -65,6 +66,7 @@ pub fn run() {
             let (consent, client_id) = backend.usage_settings();
             app.manage(backend);
             app.manage(backend::ImportState::default());
+            app.manage(layout_prefs::LayoutStore::new(&data_dir));
             // A stored opt-in resumes sending and records `app_open`.
             usage.restore(consent, client_id);
             app.manage(usage);
@@ -75,6 +77,8 @@ pub fn run() {
             app_updates::install_update,
             backend::library_state,
             backend::set_app_theme,
+            layout_prefs::load_layout,
+            layout_prefs::save_layout,
             backend::choose_library,
             backend::activate_library,
             backend::remove_library,

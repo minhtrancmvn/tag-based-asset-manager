@@ -454,3 +454,13 @@ Initial automated folder/bulk Trash attempt was blocked at picker authorization.
 ## Automation boundary
 
 Frontend suites cover parser/catalog, UI, fixture consistency, typed invoke bridge and async lifecycle/stale results. Rust tests cover scanner/root/settings plus manifest parsing, mutation/identity preservation and atomic-write failure behavior. Tag rename adds interface tests in jsdom and Rust tests on disposable fixtures; one Rust test reads `src/components/TagRenameDialog.tsx` to pin the native rejection wording the dialog depends on. jsdom keeps the browser's synchronous `window.confirm`, but in the desktop app the dialog plugin replaces it with an async stub that never asks; `src/nativeDialogs.test.ts` therefore fails if app source calls `window.confirm`, `alert` or `prompt`. UI mocks and browser screenshots do not prove native picker or platform permission behavior. Native platform manual matrix still needed before distributing.
+
+## Remembered layout and source commit acceptance
+
+Not run yet.
+
+| ID | Steps | Expected |
+|----|-------|----------|
+| LAYOUT-01 | Switch to Cards, sort by Modified descending, collapse the sidebar, close Details, hide Path and widen Name. Quit and open the app again. | Everything comes back the same. |
+| LAYOUT-02 | Quit, replace `layout.json` in the app's data folder with `{`, and open the app. | The default arrangement shows, with no error, and the next change is remembered. |
+| LAYOUT-03 | Look at the version in a release build and in a local build. | The release build shows the version and a short commit; the local build shows the version alone. |

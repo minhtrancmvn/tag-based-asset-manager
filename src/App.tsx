@@ -39,6 +39,7 @@ import { normalizeRenameMapping } from "./tagRename";
 import type { RenameMapping, RenameMode } from "./tagRename";
 import { themeCssVariables } from "./themes";
 import { getAppVersion } from "./appVersion";
+import { useRememberedLayout } from "./layoutPrefs";
 import { watchWindowVisibility } from "./windowVisibility";
 import appIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
@@ -211,7 +212,7 @@ function App() {
   const [savedSearchDialogOpen, setSavedSearchDialogOpen] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
-  /** How the catalog is drawn: rows in a table, or cards with thumbnails. Session-only, like the other layout state. */
+  /** How the catalog is drawn: rows in a table, or cards with thumbnails. Remembered with the sort order, panels and columns below (`useRememberedLayout`). */
   const [layout, setLayout] = useState<"list" | "cards">("list");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [anchorId, setAnchorId] = useState<string | null>(null);
@@ -220,6 +221,15 @@ function App() {
   const [visibleColumns, setVisibleColumns] = useState({ path: true, modified: true, size: true, status: true });
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [columnWidths, setColumnWidths] = useState(defaultWidths);
+  useRememberedLayout({ layout, sortKey, sortDirection, sidebarOpen, inspectorOpen, visibleColumns, columnWidths }, (saved) => {
+    setLayout(saved.layout);
+    setSortKey(saved.sortKey);
+    setSortDirection(saved.sortDirection);
+    setSidebarOpen(saved.sidebarOpen);
+    setInspectorOpen(saved.inspectorOpen);
+    setVisibleColumns(saved.visibleColumns);
+    setColumnWidths(saved.columnWidths);
+  });
   const tableScrollRef = useRef<HTMLDivElement>(null);
   /** Sidebar tag groups the user collapsed; session-only, and cleared when the library changes. */
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());

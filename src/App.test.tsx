@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import App from "./App";
 import * as appUpdatesModule from "./appUpdates";
 import { DEVELOPMENT_VERSION, getAppVersion } from "./appVersion";
+import { useRememberedLayout } from "./layoutPrefs";
 import { useLibrary } from "./useLibrary";
 import { watchWindowVisibility } from "./windowVisibility";
 import { deriveRenameMigration } from "./tagRename";
@@ -29,6 +30,7 @@ vi.mock("./windowVisibility", async (importActual) => {
   const actual = await importActual<typeof import("./windowVisibility")>();
   return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
 });
+vi.mock("./layoutPrefs", () => ({ useRememberedLayout: vi.fn() }));
 vi.mock("./appVersion", () => ({ DEVELOPMENT_VERSION: "Development build · version unavailable", getAppVersion: vi.fn() }));
 vi.mock("./appUpdates", () => ({
   checkForUpdates: vi.fn(),
@@ -239,6 +241,18 @@ describe("scanned library UI", () => {
     expect(await screen.findByText("Version 0.2.0")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
     expect(screen.getByText("Version 0.2.0")).toBeTruthy();
+  });
+
+  it("restores a remembered arrangement and reports the current one for saving", async () => {
+    render(<App />);
+    const saved = JSON.parse(readFileSync(resolve("fixtures/layout-prefs.json"), "utf8"));
+    await act(async () => { vi.mocked(useRememberedLayout).mock.lastCall![1](saved); });
+    expect(vi.mocked(useRememberedLayout).mock.lastCall![0]).toEqual(saved);
+    expect(screen.getByRole("button", { name: "Cards" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(vi.mocked(useRememberedLayout).mock.lastCall![0]).toEqual({ ...saved, layout: "list" });
+    expect(screen.queryByRole("columnheader", { name: "Path" })).toBeNull();
   });
 
   it("shows the development fallback in browser preview", async () => {

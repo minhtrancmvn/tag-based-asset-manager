@@ -102,9 +102,9 @@ The version is declared in `package.json`, `src-tauri/tauri.conf.json`, `src-tau
 - No settings, library, sidecar or network access is needed to show it.
 - Tests cover the displayed value and the development fallback.
 
-### Deferred
+### Added later
 
-- Source commit (short SHA) alongside the semantic version.
+- Source commit (short SHA) alongside the semantic version, on 2026-12-24 in release and Store builds.
 
 ## APP-UPDATES — New-release notification and click-to-install updates
 
@@ -261,7 +261,10 @@ The effective date in [privacy-policy.md](privacy-policy.md) is the release date
 
 The owner left the open questions (conflicts, matching, missing files, other libraries, undo) to recommendations and approved the design and plan on 2026-12-23. Not included: restoring selected items only, an undo command, and saved searches, pinned categories or settings, which the backup doesn't hold.
 
+## PREVIEW-EXT — More preview formats and remembered layout
+
+**Status:** Remembered layout and the source commit beside the version are implemented (2026-12-24, automated tests only). PDF text, search, links and passwords, TIFF and HEIC, `.doc` and `.ppt`, pictures in Office files, MKV and subtitles are designed and wait for the owner's approval. See the [design](design/preview-extensions.md).
+
 ## Broader deferred capabilities
 
 - Asset rename/arbitrary moves: requires filesystem authorization, sidecar ownership and recovery design.
-- Durable layout preferences: potential later work; priority not established.
