@@ -761,6 +761,9 @@ pub async fn reconnect_asset(
     .map_err(|error| AppError::from(format!("Reconnect task failed: {error}")))?
 }
 
+/// The format `export_metadata` writes and `backup_import` reads.
+pub(super) const BACKUP_VERSION: u32 = 1;
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BackupManifest {
@@ -1015,7 +1018,7 @@ pub(super) fn export_with_picker(
     library.last_scan_at = Some(scan.scanned_at.clone());
     let asset_count = scan.assets.len();
     let backup = MetadataBackup {
-        backup_version: 1,
+        backup_version: BACKUP_VERSION,
         exported_at: scan.scanned_at,
         library,
         assets: scan.assets,

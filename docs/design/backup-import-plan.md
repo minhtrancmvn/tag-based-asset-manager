@@ -49,7 +49,7 @@ T1 and T2 use separate files and don't depend on each other's code, except for t
   1. Turn on `raw_value` for `serde_json`.
   2. Add `read_backup(path) -> CommandResult<BackupFile>`. Refuse a link, a reparse point, anything but a regular file, and a file over 1 GiB. Read `backupVersion` first, so that a newer version gets its own message. Then read `library`, `exportedAt`, `assets` (path, kind and status only) and `manifests`, and skip `rawBytes`.
   3. Pass each `valid` manifest's `metadata` text to `manifest::Manifest::parse`. A blocked or failing manifest becomes a skipped folder with its error.
-  4. Accept a manifest path only if it ends in `.asset-tags.json` and every part before it is a plain name: no empty part, `.`, `..`, `\`, `:` or absolute path. Refuse the whole file if two manifests have the same path.
+  4. Accept a manifest path only if it ends in `.asset-tags.json` and every part before it is a plain name: no empty part, `.`, `..` or absolute path. (macOS folder names may hold `:` or `\`, and the path is only ever compared with scanned rows.) Refuse the whole file if two manifests have the same path.
   5. Give each entry its item path and kind. `.` is the folder itself. Other keys take the kind from `assets`; if the item was already missing at export time, the kind is unknown.
   6. In `milestone5.rs`, share the version number and field names with the reader. The exported bytes stay the same.
 - **Tests**: `backup_read_` for a real export, not JSON, other JSON, version 2, over the limit (with the limit as a parameter), a link, each bad path, a blocked manifest, a duplicate key, and an entry with a bad UUID. A test exports 5,000 tagged items and prints the size per item.
@@ -72,8 +72,8 @@ T1 and T2 use separate files and don't depend on each other's code, except for t
 - **Operations**:
   1. Add `preview_backup_import(library_id, scan_id, on_progress)`. The native picker opens first. Cancelling it returns nothing.
   2. Then read the file, note the current generation, and scan with `scan_tree_cancellable`, registered in `scan_cancellations` so that `cancel_scan` stops it.
-  3. Read each needed sidecar once and keep its exact bytes. Work out the changes for both modes with T2. A folder without an entry gets its own `.` entry; a folder whose entry is in the parent keeps it there, as in `prepare_tag_target`.
-  4. Take the backend lock briefly. Return `cancelled` or `discarded` if the library, its root or the generation changed. Otherwise store one pending import for this library in `Inner`, with its generation and two IDs.
+  3. The scan returns every parsed sidecar (`scan_tree_observed`). Read each sidecar that would change once more and keep the SHA-256 of its bytes. Work out the changes for both modes with T2. A folder without an entry gets its own `.` entry; a folder whose entry is in the parent keeps it there, as in `prepare_tag_target`.
+  4. Take the backend lock briefly. Return `cancelled` or `discarded` if the library, its root or the generation changed. Otherwise store one pending import in its own managed state, `ImportState`, with the generation and two IDs. (`Inner` stays as it is: GitNexus rates it CRITICAL.)
   5. Return the backup's library name, folder and date, whether it is another library, both IDs, and for each mode the counts of new, changed and up-to-date items with tags and notes before and after. Skipped entries come once, with reasons.
   6. The preview changes no setting, no scan snapshot and no generation. Pending rename previews stay valid.
 - **Tests**: picker cancelled, scan stopped, library removed or switched during the scan, an edit during the scan, both modes from one scan, another library's backup, and nothing on disk changed (hash of every file).
@@ -154,6 +154,6 @@ The main session does the tasks in number order, so no two tasks edit a file at 
 
 ## Risks
 
-- **Large libraries.** The preview keeps the bytes of every affected sidecar in memory until it is applied, replaced or invalidated, like the rename preview. Closing the dialog leaves them there until the next edit or preview.
+- **Large libraries.** The preview keeps the backup's matched entries in memory until it is applied or replaced by another.
 - **Writing holds the backend lock**, like the rename command. The app can't start another action until the import ends.
 - **Cloud folders.** Reading a sidecar that is online only downloads it, as a scan does today.

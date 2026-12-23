@@ -64,6 +64,7 @@ pub fn run() {
             let usage = usage::UsageState::for_app(backend.usage_stop_flag());
             let (consent, client_id) = backend.usage_settings();
             app.manage(backend);
+            app.manage(backend::ImportState::default());
             // A stored opt-in resumes sending and records `app_open`.
             usage.restore(consent, client_id);
             app.manage(usage);
@@ -105,6 +106,8 @@ pub fn run() {
             backend::reconnect_asset,
             backend::remove_missing_entry,
             backend::export_metadata,
+            backend::preview_backup_import,
+            backend::apply_backup_import,
             backend::preview_tag_rename,
             backend::apply_tag_rename,
             usage::track_usage,

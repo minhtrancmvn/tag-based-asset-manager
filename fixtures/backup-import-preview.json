@@ -1,0 +1,29 @@
+{
+  "status": "ready",
+  "preview": {
+    "libraryId": "library",
+    "scanId": "import",
+    "backupName": "Models",
+    "backupRoot": "/models",
+    "exportedAt": "2026-12-23T10:00:00.000Z",
+    "otherLibrary": false,
+    "newItems": [
+      { "path": "sub/c.stl", "kind": "file", "after": { "tags": ["green"], "notes": "note c" } }
+    ],
+    "keep": { "previewId": "keep-id", "changed": [], "upToDate": 5, "sidecarCount": 1 },
+    "replace": {
+      "previewId": "replace-id",
+      "changed": [
+        {
+          "path": "a.stl",
+          "kind": "file",
+          "before": { "tags": ["mine", "red"], "notes": "note a" },
+          "after": { "tags": ["red"], "notes": "note a" }
+        }
+      ],
+      "upToDate": 4,
+      "sidecarCount": 2
+    },
+    "skipped": [{ "path": "b.stl", "reason": "missing", "details": null }]
+  }
+}
