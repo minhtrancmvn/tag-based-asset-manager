@@ -53,6 +53,7 @@ fn plain(status: &'static str) -> RefreshOutcome {
         status,
         committed: false,
         result: None,
+        reconcile_in_ms: None,
     }
 }
 

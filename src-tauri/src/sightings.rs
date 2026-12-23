@@ -6,13 +6,13 @@
 //!
 //! The lock here is held for one load, change and save. Never take it with the backend lock held, and never make a
 //! library-volume call inside `update`'s closure.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use crate::file_id::FileId;
 use crate::manifest::Entry;
+use crate::reconcile::{Plan, Unit};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -102,11 +102,12 @@ impl Sightings {
 
 /// A path in `first_seen`, so the file doesn't list the names of untagged files.
 pub(crate) fn path_hash(relative_path: &str) -> u64 {
-    let digest = Sha256::digest(relative_path.as_bytes());
-    digest
-        .iter()
-        .take(8)
-        .fold(0, |hash, byte| (hash << 8) | u64::from(*byte))
+    // FNV-1a. A scan hashes every path, and the number must be the same in every version of the app.
+    relative_path
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -135,7 +136,34 @@ struct LibraryState {
     /// Sidecar writes under way.
     writing: usize,
     deleted: bool,
+    plan: Option<StoredPlan>,
+    failures: Vec<Failure>,
+    /// The file as last read or written, so an unchanged one isn't parsed again.
+    parsed: Option<(Vec<u8>, SavedFile)>,
 }
+
+/// What a scan found ready or due, and which scan that was.
+pub(crate) struct StoredPlan {
+    pub(crate) plan: Plan,
+    pub(crate) root_path: String,
+    pub(crate) volume: Option<String>,
+    pub(crate) sequence: u64,
+    pub(crate) made_at: Millis,
+}
+
+/// A sidecar or copy that couldn't be written. In memory only.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Failure {
+    pub(crate) folder: String,
+    /// The sidecar's content at that time; the write is tried again early if it changes.
+    pub(crate) fingerprint: String,
+    /// The copy could not be saved, so the sidecar was not touched.
+    pub(crate) copy: bool,
+    pub(crate) retry_at: Millis,
+}
+
+/// A plan older than this is not used.
+const PLAN_LIFE: Millis = 60 * 1000;
 
 #[derive(Clone)]
 pub(crate) struct SightingsStore {
@@ -180,6 +208,69 @@ impl SightingsStore {
         })?;
         state.applied = sequence;
         Ok(Update::Applied(result))
+    }
+
+    /// Keeps the plan of the scan that was applied last, and returns when something in it is due: 0 for now. A
+    /// folder whose write failed isn't due before its next try. `fingerprint` gives a sidecar's current content.
+    pub(crate) fn store_plan(
+        &self,
+        library_id: &str,
+        stored: StoredPlan,
+        fingerprint: impl Fn(&str) -> String,
+    ) -> Option<u64> {
+        let (plan, now) = (&stored.plan, stored.made_at);
+        let mut libraries = self.lock();
+        let state = libraries.get_mut(library_id)?;
+        if state.applied != stored.sequence || state.deleted {
+            return None;
+        }
+        let folders: BTreeSet<&str> = plan.units.iter().flat_map(Unit::folders).collect();
+        state.failures.retain(|failure| {
+            folders.contains(failure.folder.as_str())
+                && failure.fingerprint == fingerprint(&failure.folder)
+        });
+        let waiting = plan.units.iter().map(|unit| {
+            let folders = unit.folders();
+            let failures = state.failures.iter();
+            let failures = failures.filter(|failure| folders.contains(failure.folder.as_str()));
+            let retry_at = failures.map(|failure| failure.retry_at).max();
+            retry_at.map_or(0, |at| u64::try_from(at - now).unwrap_or(0))
+        });
+        let due = waiting.chain(plan.later_ms).min();
+        state.plan = Some(stored);
+        due
+    }
+
+    /// Hands out the stored plan once, with the identity of its volume. Only the plan of the newest applied scan
+    /// counts, and only for a minute.
+    pub(crate) fn take_plan(
+        &self,
+        library_id: &str,
+        root_path: &str,
+        now: Millis,
+    ) -> Option<(Plan, Option<String>)> {
+        let mut libraries = self.lock();
+        let state = libraries.get_mut(library_id)?;
+        let stored = state.plan.take()?;
+        (stored.sequence == state.applied
+            && stored.root_path == root_path
+            && !state.deleted
+            && (0..PLAN_LIFE).contains(&(now - stored.made_at)))
+        .then_some((stored.plan, stored.volume))
+    }
+
+    pub(crate) fn failures(&self, library_id: &str) -> Vec<Failure> {
+        let libraries = self.lock();
+        let state = libraries.get(library_id);
+        state.map_or_else(Vec::new, |state| state.failures.clone())
+    }
+
+    /// Replaces what is known about the folder; `None` after a write that worked.
+    pub(crate) fn note_failure(&self, library_id: &str, folder: &str, failure: Option<Failure>) {
+        let mut libraries = self.lock();
+        let state = libraries.entry(library_id.to_string()).or_default();
+        state.failures.retain(|failure| failure.folder != folder);
+        state.failures.extend(failure);
     }
 
     /// Marks a sidecar write as under way until the guard is dropped, so no scan that overlaps it is applied.
@@ -233,7 +324,7 @@ impl SightingsStore {
     /// `state` proves the lock is held.
     fn change<T>(
         &self,
-        state: &LibraryState,
+        state: &mut LibraryState,
         library_id: &str,
         root_path: &str,
         change: impl FnOnce(&mut Sightings) -> T,
@@ -242,21 +333,28 @@ impl SightingsStore {
             return Err("The library was removed from the app".into());
         }
         let before = self.read(library_id)?;
-        let mut sightings = before
-            .as_deref()
-            .and_then(|bytes| parse(bytes, library_id, root_path))
-            .unwrap_or_default();
-        let result = change(&mut sightings);
-        let after = serde_json::to_vec(&SavedFile {
+        let parsed = state.parsed.take();
+        let sightings = match (parsed, before.as_deref()) {
+            (Some((bytes, file)), Some(before))
+                if bytes == before && file.root_path == root_path =>
+            {
+                Some(file.sightings)
+            }
+            (_, Some(before)) => parse(before, library_id, root_path),
+            (_, None) => None,
+        };
+        let mut file = SavedFile {
             version: VERSION,
             library_id: library_id.to_string(),
             root_path: root_path.to_string(),
-            sightings,
-        })
-        .map_err(|error| error.to_string())?;
+            sightings: sightings.unwrap_or_default(),
+        };
+        let result = change(&mut file.sightings);
+        let after = serde_json::to_vec(&file).map_err(|error| error.to_string())?;
         if before.as_ref() != Some(&after) {
             self.write(library_id, &after)?;
         }
+        state.parsed = Some((after, file));
         Ok(result)
     }
 

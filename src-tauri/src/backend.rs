@@ -1,5 +1,6 @@
 use crate::file_id::{self, FileId, RootVolume};
 use crate::manifest;
+use crate::reconcile_apply::record_scan;
 use crate::usage::{self, UsageConsent};
 use crate::watch::WatchState;
 use chrono::{DateTime, Utc};
@@ -35,6 +36,10 @@ pub use tag_rename::{
 #[cfg(test)]
 #[path = "update_install_tests.rs"]
 mod update_install_tests;
+
+#[cfg(test)]
+#[path = "reconcile_apply_tests.rs"]
+mod reconcile_apply_tests;
 
 #[cfg(test)]
 #[path = "sidecar_lock_tests.rs"]
@@ -355,6 +360,8 @@ pub struct BackendState {
     catalogs: crate::catalog_cache::CatalogCache,
     /// Held by every sidecar writer. Always taken before `inner`, never while `inner` is held.
     sidecar_writes: Arc<Mutex<()>>,
+    /// What was last seen of each tagged item. Its own lock; never taken with `inner` held.
+    sightings: crate::sightings::SightingsStore,
 }
 struct Inner {
     settings_path: PathBuf,
@@ -454,7 +461,7 @@ pub(crate) fn approved_root(root_text: &str) -> Result<PathBuf, AppError> {
 impl BackendState {
     /// Waits for other sidecar writers. Take it before the backend lock. The lock protects no
     /// data, so a writer that panicked doesn't block later ones.
-    fn sidecar_write_guard(&self) -> MutexGuard<'_, ()> {
+    pub(crate) fn sidecar_write_guard(&self) -> MutexGuard<'_, ()> {
         self.sidecar_writes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -561,11 +568,12 @@ impl BackendState {
                 })
             }
         }
-        let catalogs = crate::catalog_cache::CatalogCache::new(
-            settings_path.parent().unwrap_or_else(|| Path::new(".")),
-        );
+        let app_data = settings_path.parent().unwrap_or_else(|| Path::new("."));
+        let catalogs = crate::catalog_cache::CatalogCache::new(app_data);
+        let sightings = crate::sightings::SightingsStore::new(app_data);
         Ok(Self {
             catalogs,
+            sightings,
             sidecar_writes: Arc::new(Mutex::new(())),
             inner: Arc::new(Mutex::new(Inner {
                 settings_path,
@@ -1036,6 +1044,7 @@ fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResul
     })?;
     // After the backend lock is released: the saved catalog lives in app data, and goes with the registration.
     state.catalogs.remove(library_id);
+    state.sightings.delete(library_id);
     Ok(removed)
 }
 
@@ -1942,13 +1951,23 @@ pub(crate) fn load_saved_catalog_domain(
     Ok(state.catalogs.load(library_id, &root_text))
 }
 
+/// What `scan_library` returns: the scan, and in how many milliseconds `reconcile_missing` has something to do.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryScan {
+    #[serde(flatten)]
+    result: ScanResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reconcile_in_ms: Option<u64>,
+}
+
 #[tauri::command]
 pub async fn scan_library(
     library_id: String,
     scan_id: String,
     on_progress: Channel<ScanProgress>,
     state: State<'_, BackendState>,
-) -> CommandResult<Option<ScanResult>> {
+) -> CommandResult<Option<LibraryScan>> {
     let (root_text, cancellation) = {
         let mut inner = state
             .inner
@@ -1969,17 +1988,18 @@ pub async fn scan_library(
             .insert((library_id.clone(), scan_id.clone()), cancellation.clone());
         (root, cancellation)
     };
-    let catalogs = state.catalogs.clone();
+    let backend = state.inner().clone();
     let state = state.inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(root_text);
+        let sequence = backend.sightings.next_sequence();
+        let root = PathBuf::from(&root_text);
         let outcome = (|| {
             let canonical = validate_root(&root).map_err(|error| AppError::scan(&root, error))?;
             if canonical != root {
                 return Err(AppError::scan(&root, "Approved library root path changed"));
             }
             let progress_channel = on_progress.clone();
-            let result = scan_tree_cancellable(
+            let result = scan_tree_observed(
                 &canonical,
                 &library_id,
                 &scan_id,
@@ -1988,7 +2008,7 @@ pub async fn scan_library(
                 },
                 || cancellation.load(Ordering::Relaxed),
             );
-            let result = match result {
+            let (result, seen) = match result {
                 Ok(result) => result,
                 Err(error) if error == "SCAN_CANCELLED" => return Ok(None),
                 Err(error) => return Err(AppError::scan(&root, error)),
@@ -1999,12 +2019,21 @@ pub async fn scan_library(
             if cancellation.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            if commit_scan(&mut inner, &library_id, &root, &result)? {
-                let sequence = inner.catalog_sequence;
-                drop(inner);
-                catalogs.save_in_background(sequence, &root.to_string_lossy(), &result);
+            let committed = commit_scan(&mut inner, &library_id, &root, &result)?;
+            let catalog_sequence = inner.catalog_sequence;
+            drop(inner);
+            let mut reconcile_in_ms = None;
+            if committed {
+                backend
+                    .catalogs
+                    .save_in_background(catalog_sequence, &root_text, &result);
+                let now = Utc::now().timestamp_millis();
+                reconcile_in_ms = record_scan(&backend, &root_text, sequence, &result, &seen, now);
             }
-            Ok(Some(result))
+            Ok(Some(LibraryScan {
+                result,
+                reconcile_in_ms,
+            }))
         })();
         if let Ok(mut inner) = state.lock() {
             if inner
@@ -2083,6 +2112,9 @@ pub struct RefreshOutcome {
     pub status: &'static str,
     pub committed: bool,
     pub result: Option<ScanResult>,
+    /// In how many milliseconds `reconcile_missing` has something to do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconcile_in_ms: Option<u64>,
 }
 
 impl RefreshOutcome {
@@ -2091,6 +2123,7 @@ impl RefreshOutcome {
             status,
             committed: false,
             result: None,
+            reconcile_in_ms: None,
         }
     }
 }
@@ -2131,7 +2164,30 @@ pub(crate) fn refresh_blocking(
     before_validate: impl FnOnce(),
     after_scan: impl FnOnce(),
 ) -> Result<RefreshOutcome, AppError> {
+    let clock = || Utc::now().timestamp_millis();
+    refresh_blocking_at(
+        state,
+        library_id,
+        scan_id,
+        known_token,
+        &clock,
+        before_validate,
+        after_scan,
+    )
+}
+
+/// `refresh_blocking` with a clock for tests.
+fn refresh_blocking_at(
+    state: &BackendState,
+    library_id: &str,
+    scan_id: &str,
+    known_token: Option<&str>,
+    clock: &dyn Fn() -> crate::sightings::Millis,
+    before_validate: impl FnOnce(),
+    after_scan: impl FnOnce(),
+) -> Result<RefreshOutcome, AppError> {
     note_refresh_start();
+    let sequence = state.sightings.next_sequence();
     let key = (library_id.to_owned(), scan_id.to_owned());
     let (root_text, generation, flag) = {
         let mut inner = state
@@ -2163,7 +2219,7 @@ pub(crate) fn refresh_blocking(
     if canonical != root {
         return Err(AppError::scan(&root, "Approved library root path changed"));
     }
-    let result = match scan_tree_cancellable(
+    let (result, seen) = match scan_tree_observed(
         &canonical,
         library_id,
         scan_id,
@@ -2208,23 +2264,146 @@ pub(crate) fn refresh_blocking(
         if !commit_scan(&mut inner, library_id, &root, &result)? {
             return Ok(RefreshOutcome::bare("stale"));
         }
-        let sequence = inner.catalog_sequence;
+        let catalog_sequence = inner.catalog_sequence;
         drop(inner);
         state
             .catalogs
-            .save_in_background(sequence, &root_text, &result);
+            .save_in_background(catalog_sequence, &root_text, &result);
+    } else {
+        drop(inner);
     }
+    // Also when nothing changed: a wait may be over by now.
+    let reconcile_in_ms = record_scan(state, &root_text, sequence, &result, &seen, clock());
     if known_token == Some(result.catalog_token.as_str()) {
         return Ok(RefreshOutcome {
             status: "unchanged",
             committed,
             result: None,
+            reconcile_in_ms,
         });
     }
     Ok(RefreshOutcome {
         status: "changed",
         committed,
         result: Some(result),
+        reconcile_in_ms,
+    })
+}
+
+/// A cleanup run that `cancel_scan` can stop. It is unregistered when dropped.
+pub(crate) struct CleanupRun {
+    pub(crate) root: PathBuf,
+    flag: Arc<AtomicBool>,
+    _registration: RefreshRegistration,
+}
+
+impl CleanupRun {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::Relaxed)
+    }
+}
+
+/// For `reconcile_apply`: short looks at the backend state. None makes a library-volume call under the lock.
+impl BackendState {
+    pub(crate) fn sightings(&self) -> &crate::sightings::SightingsStore {
+        &self.sightings
+    }
+
+    pub(crate) fn begin_cleanup(
+        &self,
+        library_id: &str,
+        run_id: &str,
+    ) -> CommandResult<CleanupRun> {
+        let key = (library_id.to_owned(), run_id.to_owned());
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        if let Some(issue) = &inner.startup_issue {
+            return Err(issue.clone());
+        }
+        let root = inner
+            .libraries
+            .iter()
+            .find(|library| library.id == library_id)
+            .map(|library| PathBuf::from(&library.root_path))
+            .ok_or_else(|| AppError::from("Unknown library ID"))?;
+        inner.scan_cancellations.insert(key.clone(), flag.clone());
+        drop(inner);
+        Ok(CleanupRun {
+            root,
+            flag: flag.clone(),
+            _registration: RefreshRegistration {
+                inner: self.inner.clone(),
+                key,
+                flag,
+            },
+        })
+    }
+
+    /// Whether the library is still approved at this root.
+    pub(crate) fn has_library(&self, library_id: &str, root: &Path) -> bool {
+        self.inner.lock().is_ok_and(|inner| {
+            inner
+                .libraries
+                .iter()
+                .any(|library| library.id == library_id && Path::new(&library.root_path) == root)
+        })
+    }
+
+    /// Voids rename previews and scans that started before a sidecar was written.
+    pub(crate) fn note_sidecar_written(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.rename.note_mutation();
+    }
+}
+
+/// One folder as it is on disk now, listed the way a scan does.
+pub(crate) struct FreshFolder {
+    pub(crate) path: PathBuf,
+    /// Exact names, also of entries a scan skips.
+    pub(crate) names: HashSet<String>,
+    /// Files and folders by name.
+    pub(crate) items: HashMap<String, (Asset, Option<FileId>)>,
+}
+
+/// Checks that `folder` (relative, `.` for the root) is still a real folder inside the approved root.
+pub(crate) fn checked_folder(root: &Path, folder: &str) -> Result<PathBuf, String> {
+    if validate_root(root)? != root {
+        return Err("Approved library root path changed".into());
+    }
+    let path = if folder == "." {
+        root.to_path_buf()
+    } else {
+        root.join(folder)
+    };
+    validate_inside_root(root, &path)?;
+    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err("Folder is not a directory".into());
+    }
+    Ok(path)
+}
+
+/// An error if anything in the folder could not be read.
+pub(crate) fn fresh_folder(
+    root: &Path,
+    folder: &str,
+    volume: &RootVolume,
+) -> Result<FreshFolder, String> {
+    let path = checked_folder(root, folder)?;
+    let listing = list_directory(root, &path, Path::new(folder), &|| false, Some(volume));
+    if listing.incomplete || listing.root_error.is_some() {
+        return Err("Folder could not be listed".into());
+    }
+    let items = listing.entries.into_iter().filter_map(|entry| match entry {
+        ListedEntry::Row { asset, file_id, .. } => Some((asset.name.clone(), (*asset, file_id))),
+        ListedEntry::Issue(_) => None,
+    });
+    Ok(FreshFolder {
+        path,
+        names: listing.names,
+        items: items.collect(),
     })
 }
 
@@ -2579,7 +2758,6 @@ enum ListedEntry {
 
 /// What a scan saw besides rows and issues, for telling a renamed file from a deleted one. Never sent to the
 /// frontend and no part of the catalog token.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ScanObservations {
     /// Every folder was listed and every sidecar was read or found absent. System folders directly under the
     /// library root don't count.
@@ -2592,7 +2770,6 @@ pub(crate) struct ScanObservations {
     pub(crate) folders: HashMap<String, FolderObservation>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct FolderObservation {
     /// All its entries were listed and inspected.
     pub(crate) listed: bool,
@@ -2602,7 +2779,6 @@ pub(crate) struct FolderObservation {
     pub(crate) ids_are_lasting: bool,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum SidecarObservation {
     Valid(manifest::Manifest),
     Absent,
@@ -2828,7 +3004,6 @@ fn scan_tree_cancellable(
 }
 
 /// `scan_tree_cancellable` that also returns what it saw. Rows, issues and the token are the same.
-#[cfg_attr(not(test), allow(dead_code))]
 fn scan_tree_observed(
     root: &Path,
     library_id: &str,
@@ -5196,6 +5371,41 @@ mod tests {
                 result.assets.len(),
                 root.display()
             );
+
+            // The same library with 10 of every 100 files tagged, as a scan command handles it.
+            for (index, folder) in (0..size.div_ceil(100))
+                .map(|index| (index, root.join(format!("folder-{index:04}"))))
+            {
+                let items: serde_json::Map<_, _> = (index * 100..(index * 100 + 10).min(size))
+                    .map(|index| {
+                        let entry = serde_json::json!({"id": Uuid::new_v4(), "tags": ["bench"]});
+                        (format!("asset-{index:06}.stl"), entry)
+                    })
+                    .collect();
+                let sidecar = serde_json::json!({
+                    "schemaVersion": 1, "updatedAt": "2026-12-01T00:00:00Z", "items": items,
+                });
+                fs::write(folder.join(manifest::MANIFEST_NAME), sidecar.to_string()).unwrap();
+            }
+            let app = tempdir().unwrap();
+            let state = BackendState::load(app.path().join("settings.json")).unwrap();
+            let root_text = root.to_str().unwrap();
+            for round in 0..10 {
+                let start = std::time::Instant::now();
+                scan_tree(&root, "bench", "bench", |_| {}).unwrap();
+                let plain = start.elapsed();
+                let start = std::time::Instant::now();
+                let sequence = state.sightings().next_sequence();
+                let (result, seen) =
+                    scan_tree_observed(&root, "bench", "bench", |_| {}, || false).unwrap();
+                let scanned = start.elapsed();
+                let due = record_scan(&state, root_text, sequence, &result, &seen, round);
+                assert_eq!(due, None);
+                eprintln!(
+                    "bench tagged files={size} round={round} plain={plain:?} observed={scanned:?} with_cleanup={:?}",
+                    start.elapsed()
+                );
+            }
         }
     }
 

@@ -3,7 +3,6 @@
 //!
 //! `observe` brings the saved sightings up to date with a scan, and `plan` decides what to write. Both are pure
 //! functions: no clock, no disk.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use crate::backend::{Asset, ScanObservations, ScanResult, SidecarObservation};
 use crate::file_id::FileId;
@@ -26,7 +25,7 @@ const REMOVE_AFTER_WITHOUT_ID: Millis = 7 * DAY;
 /// How far apart a loss and an arrival may be to have something to do with each other.
 const RELATED: Millis = 10 * MINUTE;
 /// A wait longer than this is left to the regular checks.
-const SOON: Millis = 5 * MINUTE;
+pub(crate) const SOON: Millis = 5 * MINUTE;
 
 /// An entry in a sidecar that was read.
 #[derive(Clone, Copy)]
@@ -52,20 +51,25 @@ enum FolderState {
     Unknown,
 }
 
-/// One scan, indexed the way the rules ask.
+/// One scan, indexed the way the rules ask. Sorted lists: a library may hold far more items than entries, and these
+/// are built much faster than maps.
 struct View<'a> {
     seen: &'a ScanObservations,
-    items: HashMap<&'a str, &'a Asset>,
-    paths_by_id: HashMap<FileId, Vec<&'a str>>,
+    /// Present items by path.
+    items: Vec<&'a Asset>,
+    paths_by_id: Vec<(FileId, &'a str)>,
+    /// Every place of an entry, by `uuid_key`.
     entries: BTreeMap<String, Vec<Found<'a>>>,
 }
 
 impl<'a> View<'a> {
     fn new(seen: &'a ScanObservations, result: &'a ScanResult) -> Self {
-        let mut paths_by_id: HashMap<FileId, Vec<&str>> = HashMap::new();
-        for (path, id) in &seen.file_ids {
-            paths_by_id.entry(*id).or_default().push(path);
-        }
+        let mut paths_by_id: Vec<_> = seen
+            .file_ids
+            .iter()
+            .map(|(path, id)| (*id, path.as_str()))
+            .collect();
+        paths_by_id.sort_unstable();
         let mut entries: BTreeMap<String, Vec<Found>> = BTreeMap::new();
         for (folder, state) in &seen.folders {
             if let SidecarObservation::Valid(manifest) = &state.sidecar {
@@ -79,17 +83,31 @@ impl<'a> View<'a> {
                 }
             }
         }
+        let assets = result.assets.iter();
+        let mut items: Vec<_> = assets.filter(|asset| asset.status != "missing").collect();
+        // A scan returns its rows in this order already.
+        items.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
         Self {
             seen,
-            items: result
-                .assets
-                .iter()
-                .filter(|asset| asset.status != "missing")
-                .map(|asset| (asset.relative_path.as_str(), asset))
-                .collect(),
+            items,
             paths_by_id,
             entries,
         }
+    }
+
+    fn item(&self, path: &str) -> Option<&'a Asset> {
+        let found = self
+            .items
+            .binary_search_by(|item| item.relative_path.as_str().cmp(path));
+        found.ok().map(|index| self.items[index])
+    }
+
+    fn paths_with_id(&self, id: FileId) -> impl Iterator<Item = &'a str> + '_ {
+        let start = self.paths_by_id.partition_point(|(other, _)| *other < id);
+        self.paths_by_id[start..]
+            .iter()
+            .take_while(move |(other, _)| *other == id)
+            .map(|(_, path)| *path)
     }
 
     fn folder(&self, folder: &str) -> FolderState {
@@ -112,7 +130,7 @@ impl<'a> View<'a> {
 
     fn at(&self, folder: &str, key: &str) -> Presence<'a> {
         let path = item_path(folder, key);
-        if let Some(item) = self.items.get(path.as_str()) {
+        if let Some(item) = self.item(&path) {
             return Presence::Item(item);
         }
         match self.folder(folder) {
@@ -148,10 +166,7 @@ impl<'a> View<'a> {
             return false;
         };
         let old_path = item_path(&record.folder, &record.key);
-        self.paths_by_id
-            .get(&id)
-            .into_iter()
-            .flatten()
+        self.paths_with_id(id)
             .any(|path| !in_dot_folder(path) && same_extension(path, &old_path, &record.kind))
     }
 
@@ -176,7 +191,7 @@ impl<'a> View<'a> {
 }
 
 /// `folder/key`, or the folder itself for `.`.
-fn item_path(folder: &str, key: &str) -> String {
+pub(crate) fn item_path(folder: &str, key: &str) -> String {
     match (folder, key) {
         (folder, ".") => folder.to_string(),
         (".", key) => key.to_string(),
@@ -185,7 +200,7 @@ fn item_path(folder: &str, key: &str) -> String {
 }
 
 /// The folder that holds `path`, `.` for the library root.
-fn parent(path: &str) -> &str {
+pub(crate) fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or(".", |(folder, _)| folder)
 }
 
@@ -210,15 +225,21 @@ fn has_no_metadata(item: &Asset) -> bool {
     item.metadata_id.is_none() && item.metadata_state == "none"
 }
 
-/// Brings the sightings up to date with a finished scan. After an incomplete one, only copies and records without a
-/// sidecar are looked at.
-pub(crate) fn observe(
+/// Brings the sightings up to date with a finished scan and decides what can be written now.
+pub(crate) fn observe_and_plan(
     sightings: &mut Sightings,
     seen: &ScanObservations,
     result: &ScanResult,
     now: Millis,
-) {
+) -> Plan {
     let view = View::new(seen, result);
+    observe(sightings, &view, now);
+    plan(sightings, &view, now)
+}
+
+/// Brings the sightings up to date with a finished scan. After an incomplete one, only copies and records without a
+/// sidecar are looked at.
+fn observe(sightings: &mut Sightings, view: &View, now: Millis) {
     turn_back_times(sightings, now);
     sightings.copies.retain(|uuid, copy| {
         match view.at(&copy.record.folder, &copy.record.key) {
@@ -237,11 +258,11 @@ pub(crate) fn observe(
             .no_sidecar_since
             .is_none_or(|since| now - since < KEEP)
     });
-    if !seen.complete {
+    if !view.seen.complete {
         return;
     }
-    observe_paths(sightings, &view, now);
-    observe_entries(sightings, &view, now);
+    observe_paths(sightings, view, now);
+    observe_entries(sightings, view, now);
     sightings.learned = true;
 }
 
@@ -267,16 +288,23 @@ fn turn_back_times(sightings: &mut Sightings, now: Millis) {
 fn observe_paths(sightings: &mut Sightings, view: &View, now: Millis) {
     let before = std::mem::take(&mut sightings.first_seen);
     let first_seen_now = if sightings.learned { now } else { 0 };
-    sightings.first_seen = view
-        .items
-        .values()
+    let items = view.items.iter();
+    let mut paths: Vec<(u64, bool)> = items
         .filter(|item| !in_dot_folder(&item.relative_path))
-        .map(|item| {
-            let hash = path_hash(&item.relative_path);
-            let first_seen = if has_no_metadata(item) {
-                before.get(&hash).copied().unwrap_or(first_seen_now)
-            } else {
-                0
+        .map(|item| (path_hash(&item.relative_path), has_no_metadata(item)))
+        .collect();
+    paths.sort_unstable();
+    // Both lists are in the order of the hashes, so one pass finds every known path.
+    let mut before = before.into_iter().peekable();
+    sightings.first_seen = paths
+        .into_iter()
+        .map(|(hash, untagged)| {
+            while before.next_if(|(other, _)| *other < hash).is_some() {}
+            let known = before.peek().filter(|(other, _)| *other == hash);
+            let first_seen = match known {
+                _ if !untagged => 0,
+                Some((_, time)) => *time,
+                None => first_seen_now,
             };
             (hash, first_seen)
         })
@@ -284,11 +312,32 @@ fn observe_paths(sightings: &mut Sightings, view: &View, now: Millis) {
 }
 
 fn observe_entries(sightings: &mut Sightings, view: &View, now: Millis) {
+    // The only sidecar that holds each entry, and the ID of the item there. Copied folders and moves that stopped
+    // halfway have two; nothing here can tell which is right.
+    let mut single: Vec<(&str, Found, Option<FileId>)> = Vec::with_capacity(view.entries.len());
+    let records = sightings.records.keys();
+    let mut lost: Vec<String> = records
+        .filter(|uuid| !view.entries.contains_key(*uuid))
+        .cloned()
+        .collect();
+    let mut ids_changed = false;
+    for (uuid, places) in &view.entries {
+        if places.iter().all(|place| in_dot_folder(place.folder)) {
+            lost.push(uuid.clone());
+        } else if let [place] = places.as_slice() {
+            let id = view.lasting_id(&item_path(place.folder, place.key));
+            let record = sightings.records.get(uuid);
+            ids_changed |= id.is_some() && record.is_none_or(|record| record.file_id != id);
+            single.push((uuid, *place, id));
+        }
+    }
     // Which entry each ID was recorded for, before this scan changes anything.
     let mut owners: HashMap<FileId, Vec<String>> = HashMap::new();
-    for (uuid, record) in &sightings.records {
-        if let (Some(id), true) = (record.file_id, view.entries.contains_key(uuid)) {
-            owners.entry(id).or_default().push(uuid.clone());
+    if ids_changed {
+        for (uuid, record) in &sightings.records {
+            if let (Some(id), true) = (record.file_id, view.entries.contains_key(uuid)) {
+                owners.entry(id).or_default().push(uuid.clone());
+            }
         }
     }
     let regrouped: BTreeSet<String> = groups(sightings, view)
@@ -296,32 +345,19 @@ fn observe_entries(sightings: &mut Sightings, view: &View, now: Millis) {
         .flatten()
         .map(|(uuid, _)| uuid)
         .collect();
-    let uuids: BTreeSet<String> = view
-        .entries
-        .keys()
-        .chain(sightings.records.keys())
-        .cloned()
-        .collect();
-    for uuid in uuids {
-        let places = view.entries.get(&uuid).map_or(&[][..], Vec::as_slice);
-        let mut outside = places.iter().filter(|place| !in_dot_folder(place.folder));
-        match (outside.next(), places.len()) {
-            (Some(place), 1) => {
-                let id = view.lasting_id(&item_path(place.folder, place.key));
-                let displaced = regrouped.contains(&uuid)
-                    || id
-                        .filter(|id| {
-                            let record = sightings.records.get(&uuid);
-                            record.is_none_or(|record| record.file_id != Some(*id))
-                        })
-                        .and_then(|id| owners.get(&id))
-                        .is_some_and(|owners| owners.iter().any(|owner| *owner != uuid));
-                observe_place(sightings, view, displaced, &uuid, *place, now);
-            }
-            // In two places: a copied folder, or a move that stopped halfway. Nothing here can tell.
-            (Some(_), _) => {}
-            (None, _) => observe_lost_entry(sightings, view, &uuid, now),
-        }
+    for (uuid, place, id) in single {
+        let displaced = regrouped.contains(uuid)
+            || id
+                .filter(|id| {
+                    let record = sightings.records.get(uuid);
+                    record.is_none_or(|record| record.file_id != Some(*id))
+                })
+                .and_then(|id| owners.get(&id))
+                .is_some_and(|owners| owners.iter().any(|owner| owner != uuid));
+        observe_place(sightings, view, displaced, uuid, place, id, now);
+    }
+    for uuid in &lost {
+        observe_lost_entry(sightings, view, uuid, now);
     }
 }
 
@@ -333,13 +369,12 @@ fn observe_place(
     displaced: bool,
     uuid: &str,
     place: Found,
+    id: Option<FileId>,
     now: Millis,
 ) {
     // With a record, the removal was never written. Without one, the entry had gone and came back.
     let had_copy = sightings.copies.remove(uuid).is_some();
-    let path = item_path(place.folder, place.key);
     let presence = view.at(place.folder, place.key);
-    let id = view.lasting_id(&path);
     let Some(record) = sightings.records.get_mut(uuid) else {
         let record = match presence {
             Presence::Item(item) => Some(present(place, item, id)),
@@ -369,7 +404,9 @@ fn observe_place(
     }
     match presence {
         Presence::Item(item) if !displaced => {
-            *record = present(place, item, id);
+            if !is_present(record, place, item, id) {
+                *record = present(place, item, id);
+            }
             return;
         }
         // What is known about a displaced item stays.
@@ -440,6 +477,22 @@ fn present(place: Found, item: &Asset, id: Option<FileId>) -> Record {
     }
 }
 
+/// Whether `present` would give the same record. Most items don't change between two scans.
+fn is_present(record: &Record, place: Found, item: &Asset, id: Option<FileId>) -> bool {
+    let modified_at = item.modified_at.as_ref().filter(|_| item.kind == "file");
+    record.folder == place.folder
+        && record.key == place.key
+        && record.kind == item.kind
+        && record.size_bytes == item.size_bytes
+        && record.modified_at.as_ref() == modified_at
+        && record.file_id == id
+        && record.entry == *place.entry
+        && record.sidecar_updated_at == place.updated_at
+        && record.missing_since.is_none()
+        && record.seen_here
+        && record.no_sidecar_since.is_none()
+}
+
 /// No move, regrouping or removal until the item is seen at this place.
 fn not_seen_here(place: Found) -> Record {
     Record {
@@ -506,6 +559,33 @@ pub(crate) struct Plan {
     pub(crate) units: Vec<Unit>,
     /// 0 if something is ready, the shortest wait if something will be soon, otherwise `None`.
     pub(crate) next_due_ms: Option<u64>,
+    /// The same for what isn't ready yet.
+    pub(crate) later_ms: Option<u64>,
+}
+
+impl Unit {
+    /// The folders of the sidecars it may write.
+    pub(crate) fn folders(&self) -> BTreeSet<&str> {
+        let mut folders = BTreeSet::new();
+        for action in &self.actions {
+            let steps = match action {
+                Action::Move(step) | Action::FinishMove(step) => std::slice::from_ref(step),
+                Action::Regroup(steps) => steps,
+                Action::Remove { record, .. } => {
+                    folders.insert(record.folder.as_str());
+                    continue;
+                }
+                Action::Restore { to, .. } => {
+                    folders.insert(to.folder.as_str());
+                    continue;
+                }
+            };
+            for step in steps {
+                folders.extend([step.record.folder.as_str(), step.to.folder.as_str()]);
+            }
+        }
+        folders
+    }
 }
 
 /// Where an entry should go, if the scan shows it clearly.
@@ -530,7 +610,13 @@ struct Arrivals<'a> {
 impl<'a> Arrivals<'a> {
     fn new(sightings: &Sightings, view: &View<'a>) -> Self {
         let mut arrivals = Self::default();
-        for (path, item) in &view.items {
+        // Only a loss or a copy asks, and most scans see neither.
+        let records = &mut sightings.records.values();
+        if sightings.copies.is_empty() && !records.any(|record| record.missing_since.is_some()) {
+            return arrivals;
+        }
+        for item in &view.items {
+            let path = item.relative_path.as_str();
             if item.kind != "file" || !has_no_metadata(item) || in_dot_folder(path) {
                 continue;
             }
@@ -581,12 +667,13 @@ impl<'a> Arrivals<'a> {
     }
 }
 
+pub(crate) fn second(time: &Option<String>) -> Option<i64> {
+    let time = chrono::DateTime::parse_from_rfc3339(time.as_deref()?).ok()?;
+    Some(time.timestamp())
+}
+
 /// Size, time to the second and extension. Never true for folders and empty files.
 fn looks_like(record: &Record, item: &Asset) -> bool {
-    let second = |time: &Option<String>| {
-        let time = chrono::DateTime::parse_from_rfc3339(time.as_deref()?).ok()?;
-        Some(time.timestamp())
-    };
     let modified = second(&record.modified_at);
     record.kind == "file"
         && item.kind == "file"
@@ -600,8 +687,8 @@ fn looks_like(record: &Record, item: &Asset) -> bool {
 impl<'a> View<'a> {
     /// Paths with the record's ID, without those in sync caches.
     fn id_paths(&self, record: &Record) -> Vec<&'a str> {
-        let paths = record.file_id.and_then(|id| self.paths_by_id.get(&id));
-        let paths = paths.into_iter().flatten().copied();
+        let ids = record.file_id.into_iter();
+        let paths = ids.flat_map(|id| self.paths_with_id(id));
         paths.filter(|path| !in_dot_folder(path)).collect()
     }
 
@@ -611,7 +698,7 @@ impl<'a> View<'a> {
         let [path] = paths.as_slice() else {
             return None;
         };
-        let item = self.items.get(path).copied()?;
+        let item = self.item(path)?;
         let old_path = item_path(&record.folder, &record.key);
         (item.kind == record.kind && same_extension(path, &old_path, &record.kind)).then_some(item)
     }
@@ -680,30 +767,41 @@ fn settled_record<'r>(sightings: &'r Sightings, view: &View, uuid: &str) -> Opti
 /// the next one; the last one closes the circle or has a name without metadata. Only groups that can be followed
 /// as a whole are returned.
 fn groups<'a>(sightings: &Sightings, view: &View<'a>) -> Vec<Vec<(String, &'a Asset)>> {
+    // Where each entry's item is now, if it is under another name in the same folder.
+    let mut moved: BTreeMap<&str, &Asset> = BTreeMap::new();
+    for (uuid, record) in &sightings.records {
+        // Nearly every item is where it was, so ask the cheap question first.
+        let old_path = item_path(&record.folder, &record.key);
+        let mut paths = record
+            .file_id
+            .into_iter()
+            .flat_map(|id| view.paths_with_id(id));
+        if record.key == "." || paths.all(|path| path == old_path) {
+            continue;
+        }
+        let item = settled_record(sightings, view, uuid).and_then(|record| view.same_item(record));
+        if let Some(item) = item.filter(|item| {
+            parent(&item.relative_path) == record.folder && item.relative_path != old_path
+        }) {
+            moved.insert(uuid, item);
+        }
+    }
+    if moved.is_empty() {
+        return Vec::new();
+    }
+    // How many entries belong to the item at each path.
+    let mut claims: HashMap<&str, usize> = HashMap::new();
+    for uuid in view.entries.keys() {
+        let item = settled_record(sightings, view, uuid).and_then(|record| view.same_item(record));
+        if let Some(item) = item {
+            *claims.entry(&item.relative_path).or_default() += 1;
+        }
+    }
     let mut entry_at: HashMap<String, Vec<&str>> = HashMap::new();
     for (uuid, places) in &view.entries {
         for place in places {
             let path = item_path(place.folder, place.key);
             entry_at.entry(path).or_default().push(uuid);
-        }
-    }
-    // Where each entry's item is now, if it is under another name in the same folder.
-    let mut moved: BTreeMap<&str, &Asset> = BTreeMap::new();
-    let mut claims: HashMap<&str, usize> = HashMap::new();
-    for uuid in view.entries.keys() {
-        let Some(record) = settled_record(sightings, view, uuid) else {
-            continue;
-        };
-        let Some(item) = view.same_item(record) else {
-            continue;
-        };
-        let path = item.relative_path.as_str();
-        *claims.entry(path).or_default() += 1;
-        if record.key != "."
-            && parent(path) == record.folder
-            && path != item_path(&record.folder, &record.key)
-        {
-            moved.insert(uuid, item);
         }
     }
     let next = |uuid: &str| -> Option<&str> {
@@ -757,24 +855,18 @@ struct Candidate {
 
 /// Decides what can be written now. After an incomplete scan that is only an entry going back to an item at its old
 /// path.
-pub(crate) fn plan(
-    sightings: &Sightings,
-    seen: &ScanObservations,
-    result: &ScanResult,
-    now: Millis,
-) -> Plan {
-    let view = View::new(seen, result);
+fn plan(sightings: &Sightings, view: &View, now: Millis) -> Plan {
     let mut candidates = Vec::new();
     let mut unclaimed = Vec::new();
-    if seen.complete {
-        let arrivals = Arrivals::new(sightings, &view);
-        plan_groups(sightings, &view, now, &mut candidates);
+    if view.seen.complete {
+        let arrivals = Arrivals::new(sightings, view);
+        plan_groups(sightings, view, now, &mut candidates);
         for uuid in view.entries.keys() {
-            plan_missing(sightings, &view, &arrivals, uuid, now, &mut candidates);
-            candidates.extend(finish_move(sightings, &view, uuid, now));
+            plan_missing(sightings, view, &arrivals, uuid, now, &mut candidates);
+            candidates.extend(finish_move(sightings, view, uuid, now));
         }
         for (uuid, copy) in &sightings.copies {
-            candidates.extend(plan_return(sightings, &view, &arrivals, uuid, copy, now));
+            candidates.extend(plan_return(sightings, view, &arrivals, uuid, copy, now));
         }
     }
     let wanted: BTreeSet<String> = candidates
@@ -782,7 +874,7 @@ pub(crate) fn plan(
         .flat_map(|candidate| candidate.wants.iter().cloned())
         .collect();
     // An item known to belong to one entry is never given to another just because of its name.
-    for candidate in same_path_returns(sightings, &view, &candidates, now) {
+    for candidate in same_path_returns(sightings, view, &candidates, now) {
         if !wanted.contains(&candidate.wants[0]) {
             unclaimed.push(candidate);
         }
@@ -834,13 +926,16 @@ fn plan_missing(
     now: Millis,
     candidates: &mut Vec<Candidate>,
 ) {
+    let record = sightings.records.get(uuid);
+    let Some(lost_at) = record.and_then(|record| record.missing_since) else {
+        return;
+    };
     let Some(record) = settled_record(sightings, view, uuid) else {
         return;
     };
-    let absent = matches!(view.at(&record.folder, &record.key), Presence::Absent);
-    let Some(lost_at) = record.missing_since.filter(|_| absent) else {
+    if !matches!(view.at(&record.folder, &record.key), Presence::Absent) {
         return;
-    };
+    }
     match view.find(arrivals, record, lost_at) {
         Match::One(item) => {
             let to = view.target(item, record.key == ".");
@@ -889,10 +984,10 @@ fn may_be_removed(view: &View, arrivals: &Arrivals, record: &Record, lost_at: Mi
 
 /// The app stopped between the two writes of a move.
 fn finish_move(sightings: &Sightings, view: &View, uuid: &str, now: Millis) -> Option<Candidate> {
-    let record = sightings.records.get(uuid)?;
     let [one, two] = view.entries.get(uuid)?.as_slice() else {
         return None;
     };
+    let record = sightings.records.get(uuid)?;
     let is_source = |place: &Found| place.folder == record.folder && place.key == record.key;
     let (source, destination) = if is_source(one) {
         (one, two)
@@ -1040,14 +1135,14 @@ fn assemble(candidates: Vec<Candidate>, now: Millis) -> Plan {
     }
     let mut between = Vec::new();
     let mut within: BTreeMap<String, Vec<Action>> = BTreeMap::new();
-    let mut next_due: Option<Millis> = None;
+    let mut later: Option<Millis> = None;
     for candidate in candidates {
         if candidate.wants.iter().any(|path| wanted[path] > 1) {
             continue;
         }
         let wait = (candidate.ready_at - now).max(0);
-        next_due = Some(next_due.map_or(wait, |due| due.min(wait)));
         if wait > 0 {
+            later = Some(later.map_or(wait, |due| due.min(wait)));
             continue;
         }
         let folder = match &candidate.action {
@@ -1066,11 +1161,14 @@ fn assemble(candidates: Vec<Candidate>, now: Millis) -> Plan {
         }
     }
     let within = within.into_values().map(|actions| Unit { actions });
+    let units: Vec<Unit> = between.into_iter().chain(within).collect();
+    let later_ms = later
+        .filter(|wait| *wait <= SOON)
+        .and_then(|wait| u64::try_from(wait).ok());
     Plan {
-        units: between.into_iter().chain(within).collect(),
-        next_due_ms: next_due
-            .filter(|wait| *wait <= SOON)
-            .and_then(|wait| u64::try_from(wait).ok()),
+        next_due_ms: if units.is_empty() { later_ms } else { Some(0) },
+        units,
+        later_ms,
     }
 }
 

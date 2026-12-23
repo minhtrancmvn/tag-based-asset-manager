@@ -2,7 +2,6 @@
 //!
 //! IDs come from folder listings and file attributes only. Nothing here opens a file's contents, so an online-only
 //! file stays online-only.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::path::{Component, Path, PathBuf};

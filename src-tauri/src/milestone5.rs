@@ -586,6 +586,12 @@ pub(super) fn reconnect_with_writer(
     };
     record_edit_snapshot(&mut inner, &root, &result);
     inner.rename.note_mutation();
+    drop(inner);
+    // The entry now belongs to the file the user chose, so what is known about the old one must not move it again.
+    // The Reconnect itself is done, whatever happens here.
+    let _ = state
+        .sightings
+        .forget(library_id, &root.to_string_lossy(), &entry.id);
     Ok(result)
 }
 

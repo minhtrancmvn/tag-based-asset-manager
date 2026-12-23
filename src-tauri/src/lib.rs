@@ -7,6 +7,7 @@ mod manifest;
 mod media_stream;
 mod model_mesh;
 mod reconcile;
+mod reconcile_apply;
 mod sightings;
 mod step_helper;
 mod step_mesh;
@@ -79,6 +80,7 @@ pub fn run() {
             backend::load_saved_catalog,
             backend::cancel_scan,
             backend::refresh_library,
+            reconcile_apply::reconcile_missing,
             watch::watch_library,
             watch::unwatch_library,
             backend::delete_assets,

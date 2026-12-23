@@ -708,6 +708,7 @@ fn watch_arm_and_refresh_outcome_serialize_to_the_golden_json() {
             scanned_at: "2026-11-28T00:00:00.000Z".into(),
             catalog_token: "token".into(),
         }),
+        reconcile_in_ms: None,
     };
     assert_eq!(
         serde_json::to_string(&outcome).unwrap(),

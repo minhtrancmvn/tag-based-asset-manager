@@ -3,6 +3,14 @@ use crate::backend::{FolderObservation, ScanIssue};
 use crate::manifest::Manifest;
 use crate::sightings::{SightingsStore, Update};
 
+fn observe(sightings: &mut Sightings, seen: &ScanObservations, result: &ScanResult, now: Millis) {
+    super::observe(sightings, &View::new(seen, result), now);
+}
+
+fn plan(sightings: &Sightings, seen: &ScanObservations, result: &ScanResult, now: Millis) -> Plan {
+    super::plan(sightings, &View::new(seen, result), now)
+}
+
 const T0: Millis = 1_800_000_000_000;
 
 fn uuid(entry: u8) -> String {
@@ -317,6 +325,54 @@ fn reconcile_observe_unchanged_library_changes_nothing() {
     let before = sightings.clone();
     world.observe(&mut sightings, T0 + DAY);
     assert_eq!(sightings, before);
+}
+
+#[test]
+fn reconcile_observe_any_change_refreshes_the_record() {
+    type Change = fn(&mut World);
+    let changes: [Change; 5] = [
+        |world| world.files.get_mut("F/a.stl").unwrap().size += 1,
+        |world| world.files.get_mut("F/a.stl").unwrap().modified = "2026-12-02T00:00:00Z".into(),
+        |world| world.files.get_mut("F/a.stl").unwrap().id = 77,
+        |world| {
+            let sidecar = world.sidecars.get_mut("F").unwrap();
+            sidecar.get_mut("a.stl").unwrap().notes = None;
+        },
+        |world| drop(world.updated_at.insert("F".into(), "later".into())),
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        let (mut world, mut sightings) = one();
+        let before = sightings.records[&uuid(1)].clone();
+        change(&mut world);
+        world.observe(&mut sightings, T0 + SECOND);
+        let record = &sightings.records[&uuid(1)];
+        assert_ne!(*record, before, "change {index}");
+        assert_eq!(*record, world.learn().records[&uuid(1)], "change {index}");
+    }
+}
+
+#[test]
+fn reconcile_observe_file_that_was_tagged_counts_as_old() {
+    let (mut world, mut sightings) = one();
+    world.file("F/new.stl");
+    world.observe(&mut sightings, T0 + SECOND);
+    let hash = path_hash("F/new.stl");
+    assert_eq!(sightings.first_seen[&hash], T0 + SECOND);
+    world.entry("F", "new.stl", 3);
+    world.observe(&mut sightings, T0 + 2 * SECOND);
+    world.untag("F", "new.stl");
+    world.observe(&mut sightings, T0 + 3 * SECOND);
+    assert_eq!(sightings.first_seen[&hash], 0);
+}
+
+#[test]
+fn reconcile_observe_extra_entry_in_a_sync_cache_changes_nothing() {
+    let (mut world, mut sightings) = one();
+    let before = sightings.records.clone();
+    world.entry(".cache/F", "a.stl", 1);
+    world.observe(&mut sightings, T0 + SECOND);
+    assert_eq!(sightings.records, before);
+    assert!(sightings.copies.is_empty());
 }
 
 #[test]
