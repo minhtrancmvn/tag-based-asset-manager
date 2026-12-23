@@ -1,6 +1,6 @@
 # Metadata backup import
 
-Status: Approved by the owner on 2026-12-23. No code has been written. The [plan](backup-import-plan.md) awaits approval and proposes three changes of detail. The owner left the open questions to the recommendations below.
+Status: Approved by the owner on 2026-12-23. The [plan](backup-import-plan.md) is approved too. The owner left the open questions to the recommendations below.
 
 ## Problem
 
@@ -36,7 +36,7 @@ The app can export a library's tags and notes to a JSON file but can't load that
 ### Reading the file
 
 - A native file picker chooses the file. The path never goes to or comes from the webview.
-- The file must be a regular file of at most 256 MiB with `backupVersion` 1. A newer version is refused with a message to update the app.
+- The file must be a regular file of at most 1 GiB with `backupVersion` 1. A newer version is refused with a message to update the app.
 - Entries come from the parsed `metadata` of manifests with state `valid`, checked by the same rules as a sidecar. `rawBytes` is ignored while reading, so it takes no memory. A manifest that was blocked at export time, or fails the check, is listed and not imported.
 - Each manifest path must be `.asset-tags.json` inside a relative folder. Absolute paths, `..` and empty parts are refused.
 
@@ -66,7 +66,7 @@ Current UUIDs stay because other parts of the app, such as the cleanup records, 
 
 ### Writing
 
-- Apply takes the library ID and the preview ID, nothing else. A preview is used once. A new scan with changes, any edit, or a library switch makes it invalid.
+- Apply takes the library ID and the preview ID, nothing else. The preview returns one ID for each mode, so the ID decides the mode. A preview is used once. A new scan with changes, any edit, or a library switch makes it invalid.
 - Before the first write, every sidecar is read again. If one changed since the preview, nothing is written and the user is asked to preview again.
 - Each sidecar is written once, atomically, with a new `updatedAt`. A missing sidecar is created. Unrelated entries stay as they are.
 - Writes stop at the first failure. The result lists written, failed and unattempted items. There is no rollback across folders.

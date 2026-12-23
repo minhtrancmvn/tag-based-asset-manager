@@ -1,12 +1,12 @@
 # Implementation Plan: Metadata backup import
 
-Status: awaiting the owner's approval (2026-12-23). No code has been written.
+Status: approved by the owner on 2026-12-23, including the three points below and the three review agents.
 
 - Design: `docs/design/backup-import.md`, approved by the owner on 2026-12-23.
 - `$W` means `/Users/coffeemug/Programming/tag-based-asset-manager/.feature/worktrees/backup-import`. Every path below is under it.
 - The branch is rebased on `main` after v0.20.1. Find symbols by name, not line number.
 
-## Points to approve
+## Approved changes of detail
 
 Reading the code for this plan changed three details of the design. The behavior the owner approved stays the same.
 
@@ -37,7 +37,7 @@ One Cargo feature is switched on: `raw_value` of `serde_json`, which the app alr
 - **Test data.** Temporary folders and disposable libraries only. App tests use the identifier `com.tagbasedassetmanager.importcheck`.
 - **Commits.** Local commits per wave. No push, PR, merge or release without the owner's word. Don't commit `.adr-session.json`.
 - **End of each wave:** `cargo fmt --check`, clippy with `-D warnings`, `cargo test`, `pnpm test`, `pnpm exec tsc --noEmit` and `pnpm build` pass.
-- **Who does the work.** The main session writes everything. Three review agents run once, in Wave 4, if the owner approves them here.
+- **Who does the work.** The main session writes everything. Three review agents run once, in Wave 4.
 
 ## Wave 1: Read and plan, without writing
 
@@ -122,7 +122,7 @@ T1 and T2 use separate files and don't depend on each other's code, except for t
 - **Verification**: `git grep -n -i "import is not implemented\|no .*import"` finds no outdated statement in these files.
 
 ### T9: Review
-- **Agents, only if approved**: `reviewer-silent-failures`, `reviewer-concurrency` and `reviewer-skeptical-senior`, once each on the whole change. Otherwise the main session reviews the change itself.
+- **Agents**: `reviewer-silent-failures`, `reviewer-concurrency` and `reviewer-skeptical-senior`, once each on the whole change.
 - **Verification**: each finding is fixed with a test, or listed with the reason it stays.
 - **After**: T1 to T8
 
