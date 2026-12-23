@@ -2756,7 +2756,7 @@ describe("video preparation", () => {
     const row = result.current.assets[0]!;
     const first = result.current.previewVideo(row);
     const second = result.current.previewVideo(row);
-    expect(api.prepareVideo).toHaveBeenCalledExactlyOnceWith("root1", row.id);
+    expect(api.prepareVideo).toHaveBeenCalledExactlyOnceWith("root1", row.id, false);
     await act(async () => pending.resolve(playable));
     expect(await first).toBe(playable);
     expect(await second).toBe(playable);
@@ -2765,6 +2765,17 @@ describe("video preparation", () => {
     // A changed file is a new video, with its own token.
     vi.mocked(api.prepareVideo).mockResolvedValue({ ...playable, url: `${playable.url}x` });
     expect(((await result.current.previewVideo({ ...row, sizeBytes: (row.sizeBytes ?? 0) + 1 })) as typeof playable).url).toBe(`${playable.url}x`);
+    expect(api.prepareVideo).toHaveBeenCalledTimes(2);
+  });
+
+  it("puts the answer in place of the question once a very large video may be read", async () => {
+    const api = client({ prepareVideo: vi.fn(async (_: string, __: string, readAll?: boolean) => readAll ? playable : { kind: "needsFullRead" as const, bytes: 2 ** 32 }) });
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    expect((await result.current.previewVideo(row))?.kind).toBe("needsFullRead");
+    expect(await result.current.previewVideo(row, true)).toBe(playable);
+    // The preview window now gets the prepared video, not the question again.
+    expect(await result.current.previewVideo(row)).toBe(playable);
     expect(api.prepareVideo).toHaveBeenCalledTimes(2);
   });
 

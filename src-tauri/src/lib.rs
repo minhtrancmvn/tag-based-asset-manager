@@ -7,6 +7,7 @@ mod layout_prefs;
 mod legacy_office;
 mod manifest;
 mod media_stream;
+mod mkv_index;
 mod model_mesh;
 mod reconcile;
 mod reconcile_apply;

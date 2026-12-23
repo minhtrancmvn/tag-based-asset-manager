@@ -34,12 +34,25 @@ pub fn is_video_extension(extension: &str) -> bool {
         .any(|known| known.eq_ignore_ascii_case(extension))
 }
 
-/// The content type of a video the webviews can play: H.264 or AAC in MP4, M4V or MOV, and WebM. `None` for the rest.
+/// WebView2 plays MKV as it is; WebKit opens none, so there the file is served with an MP4 index (`mkv_index`).
+pub const MKV_NEEDS_INDEX: bool = cfg!(target_os = "macos");
+/// Larger MKV files are read for their index only when the person asks: it means reading, and for a file in a cloud
+/// folder downloading, all of it.
+pub const MAX_UNASKED_READ: u64 = 1024 * 1024 * 1024;
+
+pub fn is_mkv(extension: &str) -> bool {
+    extension.eq_ignore_ascii_case("mkv")
+}
+
+/// The content type of a video the webviews can play: H.264 or AAC in MP4, M4V or MOV, WebM, and MKV. `None` for the
+/// rest.
 pub fn playable_mime(extension: &str) -> Option<&'static str> {
     match extension.to_ascii_lowercase().as_str() {
         "mp4" | "m4v" => Some("video/mp4"),
         "mov" => Some("video/quicktime"),
         "webm" => Some("video/webm"),
+        "mkv" if MKV_NEEDS_INDEX => Some("video/mp4"),
+        "mkv" => Some("video/x-matroska"),
         _ => None,
     }
 }
@@ -57,6 +70,10 @@ pub enum VideoSource {
         token: String,
         mime_type: String,
     },
+    /// An MKV file so large that reading it once for its index waits for the person's word.
+    NeedsFullRead {
+        bytes: u64,
+    },
     Unsupported {
         message: String,
     },
@@ -71,6 +88,15 @@ pub struct MediaEntry {
     /// Modification time as the scan recorded it (`system_time_string`).
     pub modified: Option<String>,
     pub mime: &'static str,
+    /// Served before the file's own bytes: the MP4 index of an MKV file (`mkv_index`), empty for every other video.
+    pub prefix: Arc<Vec<u8>>,
+}
+
+impl MediaEntry {
+    /// Bytes the player sees: the prefix and the whole file.
+    fn served_length(&self) -> u64 {
+        self.length + self.prefix.len() as u64
+    }
 }
 
 #[derive(Clone, Default)]
@@ -213,16 +239,17 @@ fn common_headers(content_type: &str, length: u64) -> Vec<(&'static str, String)
     ]
 }
 
-/// The response to one request for `entry`. `read(start, end)` returns bytes `start..=end` of the file. `head` sends
-/// the headers only.
+/// The response to one request for `entry`: a part of its prefix and file, one after the other. `read(start, end)`
+/// returns bytes `start..=end` of the file. `head` sends the headers only.
 pub fn respond(
     entry: &MediaEntry,
     range_header: Option<&str>,
     head: bool,
     read: impl FnOnce(u64, u64) -> std::io::Result<Vec<u8>>,
 ) -> MediaResponse {
-    match parse_range(range_header, entry.length) {
-        ByteRange::NotSatisfiable if entry.length == 0 && range_header.is_none() => {
+    let length = entry.served_length();
+    match parse_range(range_header, length) {
+        ByteRange::NotSatisfiable if length == 0 && range_header.is_none() => {
             let mut response = MediaResponse::plain(200, "");
             response.headers = common_headers(entry.mime, 0);
             response
@@ -231,16 +258,13 @@ pub fn respond(
             let mut response = MediaResponse::plain(416, "Range not satisfiable");
             response
                 .headers
-                .push(("Content-Range", format!("bytes */{}", entry.length)));
+                .push(("Content-Range", format!("bytes */{length}")));
             response
         }
         ByteRange::Satisfiable { start, end } => {
             let count = end - start + 1;
             let mut headers = common_headers(entry.mime, count);
-            headers.push((
-                "Content-Range",
-                format!("bytes {start}-{end}/{}", entry.length),
-            ));
+            headers.push(("Content-Range", format!("bytes {start}-{end}/{length}")));
             if head {
                 return MediaResponse {
                     status: 206,
@@ -248,7 +272,14 @@ pub fn respond(
                     body: Vec::new(),
                 };
             }
-            match read(start, end) {
+            let own = entry.prefix.len() as u64;
+            let from_prefix = &entry.prefix[start.min(own) as usize..(end + 1).min(own) as usize];
+            let from_file = if end < own {
+                Ok(Vec::new())
+            } else {
+                read(start.max(own) - own, end - own)
+            };
+            match from_file.map(|bytes| [from_prefix, &bytes].concat()) {
                 Ok(body) if body.len() as u64 == count => MediaResponse {
                     status: 206,
                     headers,

@@ -12,7 +12,7 @@ export const PREVIEW_EXTENSIONS = {
   pdf: ["pdf"],
   /** Word, Excel and PowerPoint, read as text, with the pictures in docx and pptx files. */
   document: ["doc", "docx", "ppt", "pptx", "xls", "xlsx"],
-  /** Only mp4, m4v, mov and webm play; the others get a message saying so. */
+  /** Only mp4, m4v, mov, mkv and webm play; the others get a message saying so. */
   video: ["3gp", "avi", "flv", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "webm", "wmv"],
 } as const satisfies Record<string, readonly string[]>;
 

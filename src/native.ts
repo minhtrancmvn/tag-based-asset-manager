@@ -36,7 +36,8 @@ export interface LibraryClient {
   /** Text preview of a Word, Excel or PowerPoint file. */
   previewDocument: (libraryId: string, assetId: string) => Promise<DocumentPreview>;
   /** Prepares a video for playback from the app's private streaming address, or says why it can't play. */
-  prepareVideo: (libraryId: string, assetId: string) => Promise<VideoSource>;
+  /** `readAll` allows reading a very large MKV file once; without it such a file answers `needsFullRead`. */
+  prepareVideo: (libraryId: string, assetId: string, readAll?: boolean) => Promise<VideoSource>;
   /** The `.srt` and `.vtt` files beside a video, under its name. */
   loadSubtitles: (libraryId: string, assetId: string) => Promise<Subtitles>;
   /** Like `prepareVideo` for a card thumbnail: kept apart from the video being played. */
@@ -76,8 +77,8 @@ export function toAppError(value: unknown): AppError {
   return { message: "Operation could not finish. Try again or choose another library.", path: null, details: typeof value === "string" ? value : String(value) };
 }
 
-async function prepareVideoWith(command: string, libraryId: string, assetId: string): Promise<VideoSource> {
-  const source = await invoke<{ kind: "playable"; token: string; mimeType: string } | { kind: "unsupported"; message: string }>(command, { libraryId, assetId });
+async function prepareVideoWith(command: string, args: { libraryId: string; assetId: string; readAll?: boolean }): Promise<VideoSource> {
+  const source = await invoke<{ kind: "playable"; token: string; mimeType: string } | { kind: "needsFullRead"; bytes: number } | { kind: "unsupported"; message: string }>(command, args);
   // The token is the whole path of the address; `convertFileSrc` makes the platform's form of it.
   return source.kind === "playable" ? { kind: "playable", url: convertFileSrc(source.token, "tam-media"), mimeType: source.mimeType } : source;
 }
@@ -123,9 +124,9 @@ export const nativeClient: LibraryClient = {
   previewModelThumbnail: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model_thumbnail", { libraryId, assetId }),
   previewPdf: (libraryId, assetId) => invoke<ArrayBuffer>("preview_pdf", { libraryId, assetId }),
   previewDocument: (libraryId, assetId) => invoke<DocumentPreview>("preview_document", { libraryId, assetId }),
-  prepareVideo: (libraryId, assetId) => prepareVideoWith("prepare_video", libraryId, assetId),
+  prepareVideo: (libraryId, assetId, readAll = false) => prepareVideoWith("prepare_video", { libraryId, assetId, readAll }),
   loadSubtitles: (libraryId, assetId) => invoke<Subtitles>("load_subtitles", { libraryId, assetId }),
-  prepareVideoThumbnail: (libraryId, assetId) => prepareVideoWith("prepare_video_thumbnail", libraryId, assetId),
+  prepareVideoThumbnail: (libraryId, assetId) => prepareVideoWith("prepare_video_thumbnail", { libraryId, assetId }),
   previewTagRename: (request, onProgress) => {
     const channel = new Channel<ScanProgress>();
     channel.onmessage = onProgress;

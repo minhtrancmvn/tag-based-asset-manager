@@ -235,6 +235,18 @@ describe("video previews", () => {
     expect(onShown).not.toHaveBeenCalled();
   });
 
+  it("asks before reading a very large MKV and then plays it", async () => {
+    const film = { ...clip, name: "Film.mkv", relativePath: "Film.mkv", extension: "mkv" };
+    const loadVideo = vi.fn(async (_: Asset, readAll?: boolean) => readAll ? playable : { kind: "needsFullRead" as const, bytes: 5 * 1024 ** 3 });
+    render(<AssetPreview asset={film} libraryId="lib" disabled={false} load={vi.fn()} loadVideo={loadVideo} />);
+    expect((await screen.findByText(/has to read the whole file once/)).textContent).toContain("5");
+    expect(loadVideo).toHaveBeenCalledExactlyOnceWith(film);
+    fireEvent.click(screen.getByRole("button", { name: "Read and play" }));
+    expect(screen.getByRole("status").textContent).toBe("Reading the whole video once…");
+    expect(await screen.findByLabelText("Video Film.mkv")).toBeTruthy();
+    expect(loadVideo).toHaveBeenLastCalledWith(film, true);
+  });
+
   it("shows the native reason a video can't be prepared, waits for an operation, and reads a changed file again", async () => {
     const loadVideo = vi.fn().mockRejectedValueOnce({ message: "This file changed after the library was last read.", path: null, details: null }).mockResolvedValue(playable);
     const props = { libraryId: "lib", load: vi.fn(), loadVideo };

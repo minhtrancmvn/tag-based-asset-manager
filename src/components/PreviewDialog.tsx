@@ -15,7 +15,7 @@ interface PreviewDialogProps {
   loadModel: (asset: Asset) => Promise<ModelMesh | null>;
   loadPdf: (asset: Asset) => Promise<ArrayBuffer | null>;
   loadDocument: (asset: Asset) => Promise<DocumentPreview | null>;
-  loadVideo: (asset: Asset) => Promise<VideoSource | null>;
+  loadVideo: (asset: Asset, readAll?: boolean) => Promise<VideoSource | null>;
   loadSubtitles?: (asset: Asset) => Promise<Subtitles | null>;
   onClose: () => void;
   onShown?: (kind: ShownPreview) => void;

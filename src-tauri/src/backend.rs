@@ -2579,19 +2579,33 @@ pub async fn preview_pdf(
     .map_err(|error| AppError::from(format!("PDF preview task failed: {error}")))?
 }
 
+/// Latest video request; reading an MKV file for its index stops once a newer request takes this number.
+static LATEST_VIDEO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Prepares one video for playback and returns the token the webview plays it from (`media_stream`), or why it can't
-/// be played here.
+/// be played here. `read_all` allows reading a very large MKV file once.
 #[tauri::command]
 pub async fn prepare_video(
     library_id: String,
     asset_id: String,
+    read_all: bool,
     state: State<'_, BackendState>,
     registry: State<'_, crate::media_stream::MediaRegistry>,
 ) -> CommandResult<crate::media_stream::VideoSource> {
+    use std::sync::atomic::Ordering;
+    let request = LATEST_VIDEO.fetch_add(1, Ordering::SeqCst) + 1;
     let state = state.inner().clone();
     let registry = registry.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        asset_operations::prepare_video_domain(&state, &registry, &library_id, &asset_id)
+        let superseded = || LATEST_VIDEO.load(Ordering::SeqCst) != request;
+        asset_operations::prepare_video_domain(
+            &state,
+            &registry,
+            &library_id,
+            &asset_id,
+            read_all,
+            &superseded,
+        )
     })
     .await
     .map_err(|error| AppError::from(format!("Video preview task failed: {error}")))?

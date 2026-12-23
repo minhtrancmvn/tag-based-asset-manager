@@ -744,73 +744,107 @@ pub(super) fn preview_model_domain(
 }
 
 /// Prepares one scanned video for playback: checks the file like any other preview and remembers it under a token the
-/// webview plays from `media_stream::SCHEME`. Formats the webviews can't play return a message.
+/// webview plays from `media_stream::SCHEME`. Formats the webviews can't play return a message. Where the webview can't
+/// open MKV, the file is read once for its MP4 index; above `MAX_UNASKED_READ` only with `read_all`.
 pub(super) fn prepare_video_domain(
     state: &BackendState,
     registry: &crate::media_stream::MediaRegistry,
     library_id: &str,
     asset_id: &str,
+    read_all: bool,
+    cancelled: &dyn Fn() -> bool,
 ) -> CommandResult<crate::media_stream::VideoSource> {
-    prepare_video_in(state, registry, library_id, asset_id, false)
+    use crate::media_stream::{is_mkv, VideoSource, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
+    let scanned = open_scanned_video(state, library_id, asset_id)?;
+    let mut prefix = Vec::new();
+    if MKV_NEEDS_INDEX && is_mkv(&scanned.extension) && scanned.length > 0 {
+        if scanned.length > MAX_UNASKED_READ && !read_all {
+            return Ok(VideoSource::NeedsFullRead {
+                bytes: scanned.length,
+            });
+        }
+        match crate::mkv_index::mp4_prefix(&scanned.file, scanned.length, cancelled) {
+            Ok(index) => prefix = index,
+            Err(error) => {
+                return Ok(VideoSource::Unsupported {
+                    message: error.message(),
+                })
+            }
+        }
+    }
+    Ok(playable_source(library_id, scanned, prefix, |entry| {
+        registry.register(entry)
+    }))
 }
 
 /// Like `prepare_video_domain`, for a card thumbnail: the token goes in the registry's thumbnail list, so it can't push
-/// out the video being played.
+/// out the video being played. Never reads a whole file, so an MKV that needs an index gives none.
 pub(super) fn prepare_video_thumbnail_domain(
     state: &BackendState,
     registry: &crate::media_stream::MediaRegistry,
     library_id: &str,
     asset_id: &str,
 ) -> CommandResult<crate::media_stream::VideoSource> {
-    prepare_video_in(state, registry, library_id, asset_id, true)
+    use crate::media_stream::{is_mkv, VideoSource, MKV_NEEDS_INDEX};
+    let scanned = open_scanned_video(state, library_id, asset_id)?;
+    if MKV_NEEDS_INDEX && is_mkv(&scanned.extension) {
+        return Ok(VideoSource::Unsupported {
+            message: "MKV files have no thumbnail here.".into(),
+        });
+    }
+    Ok(playable_source(library_id, scanned, Vec::new(), |entry| {
+        registry.register_thumbnail(entry)
+    }))
 }
 
-fn prepare_video_in(
+fn open_scanned_video(
     state: &BackendState,
-    registry: &crate::media_stream::MediaRegistry,
     library_id: &str,
     asset_id: &str,
-    thumbnail: bool,
-) -> CommandResult<crate::media_stream::VideoSource> {
-    use crate::media_stream::{is_video_extension, playable_mime, MediaEntry, VideoSource};
-    let scanned = open_scanned_preview_file(
+) -> CommandResult<ScannedFile> {
+    use crate::media_stream::is_video_extension;
+    open_scanned_preview_file(
         state,
         library_id,
         asset_id,
         is_video_extension,
         u64::MAX,
         "",
-    )?;
+    )
+}
+
+fn playable_source(
+    library_id: &str,
+    scanned: ScannedFile,
+    prefix: Vec<u8>,
+    register: impl FnOnce(crate::media_stream::MediaEntry) -> String,
+) -> crate::media_stream::VideoSource {
+    use crate::media_stream::{playable_mime, MediaEntry, VideoSource};
     let Some(mime) = playable_mime(&scanned.extension) else {
-        return Ok(VideoSource::Unsupported {
+        return VideoSource::Unsupported {
             message: format!(
-                "This video format (.{}) can't be played here. MP4, M4V, MOV and WebM files play; convert other videos to one of those to preview them.",
+                "This video format (.{}) can't be played here. MP4, M4V, MOV, MKV and WebM files play; convert other videos to one of those to preview them.",
                 scanned.extension
             ),
-        });
+        };
     };
     if scanned.length == 0 {
-        return Ok(VideoSource::Unsupported {
+        return VideoSource::Unsupported {
             message: "This video file is empty.".into(),
-        });
+        };
     }
-    let entry = MediaEntry {
-        library_id: library_id.to_string(),
-        root: scanned.root,
-        path: scanned.path,
-        length: scanned.length,
-        modified: scanned.modified,
-        mime,
-    };
-    let token = if thumbnail {
-        registry.register_thumbnail(entry)
-    } else {
-        registry.register(entry)
-    };
-    Ok(VideoSource::Playable {
-        token,
+    VideoSource::Playable {
+        token: register(MediaEntry {
+            library_id: library_id.to_string(),
+            root: scanned.root,
+            path: scanned.path,
+            length: scanned.length,
+            modified: scanned.modified,
+            mime,
+            prefix: std::sync::Arc::new(prefix),
+        }),
         mime_type: mime.to_string(),
-    })
+    }
 }
 
 /// Reads the `.srt` and `.vtt` files the scan saw beside one video, under its name. Only scanned rows are considered,
@@ -2243,7 +2277,15 @@ mod tests {
         all.push("playing.mp4");
         let _ = targets_for(&state, &root, &all);
         let played = token_of(
-            prepare_video_domain(&state, &registry, "library", "path:playing.mp4").unwrap(),
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:playing.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
         );
         let thumbs: Vec<String> = names
             .iter()
@@ -2305,7 +2347,7 @@ mod tests {
         use crate::media_stream::{MediaRegistry, VideoSource};
         let (_dir, root, state) = tag_test_library();
         let registry = MediaRegistry::default();
-        for name in ["clip.MP4", "talk.webm", "home.mov", "old.mkv", "tiny.avi"] {
+        for name in ["clip.MP4", "talk.webm", "home.mov", "old.wmv", "tiny.avi"] {
             fs::write(root.join(name), vec![5u8; 64]).unwrap();
         }
         fs::write(root.join("empty.mp4"), b"").unwrap();
@@ -2318,14 +2360,15 @@ mod tests {
                 "clip.MP4",
                 "talk.webm",
                 "home.mov",
-                "old.mkv",
+                "old.wmv",
                 "tiny.avi",
                 "empty.mp4",
                 "notes.txt",
                 "Folder",
             ],
         );
-        let prepare = |id: &str| prepare_video_domain(&state, &registry, "library", id);
+        let prepare =
+            |id: &str| prepare_video_domain(&state, &registry, "library", id, false, &|| false);
         for (id, mime) in [
             ("path:clip.MP4", "video/mp4"),
             ("path:talk.webm", "video/webm"),
@@ -2338,12 +2381,12 @@ mod tests {
             assert!(crate::media_stream::is_token(&token), "{token}");
             assert!(!token.contains("clip"));
         }
-        for (id, ext) in [("path:old.mkv", ".mkv"), ("path:tiny.avi", ".avi")] {
+        for (id, ext) in [("path:old.wmv", ".wmv"), ("path:tiny.avi", ".avi")] {
             let VideoSource::Unsupported { message } = prepare(id).unwrap() else {
                 panic!("{id} should not play");
             };
             assert!(
-                message.contains(ext) && message.contains("MP4, M4V, MOV and WebM"),
+                message.contains(ext) && message.contains("MP4, M4V, MOV, MKV and WebM"),
                 "{message}"
             );
         }
@@ -2371,14 +2414,70 @@ mod tests {
     }
 
     #[test]
+    fn an_mkv_is_served_so_that_this_systems_web_view_can_play_it() {
+        use crate::media_stream::{MediaRegistry, VideoSource, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
+        let sample = include_bytes!("../tests/fixtures/sample.mkv");
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("film.mkv"), sample).unwrap();
+        fs::write(root.join("broken.mkv"), b"not a video").unwrap();
+        let long = fs::File::create(root.join("long.mkv")).unwrap();
+        long.set_len(MAX_UNASKED_READ + 1).unwrap();
+        let _ = targets_for(&state, &root, &["film.mkv", "broken.mkv", "long.mkv"]);
+        let registry = MediaRegistry::default();
+        let prepare = |id: &str, read_all: bool| {
+            prepare_video_domain(&state, &registry, "library", id, read_all, &|| false).unwrap()
+        };
+        let VideoSource::Playable { token, mime_type } = prepare("path:film.mkv", false) else {
+            panic!("film.mkv should play");
+        };
+        let served = serve_media_domain(&state, &registry, &token, None, false).body;
+        assert!(served.ends_with(sample));
+        let thumbnail =
+            prepare_video_thumbnail_domain(&state, &registry, "library", "path:film.mkv").unwrap();
+        if MKV_NEEDS_INDEX {
+            assert_eq!(mime_type, "video/mp4");
+            assert_eq!(&served[4..8], b"ftyp");
+            assert!(matches!(thumbnail, VideoSource::Unsupported { .. }));
+            assert_eq!(
+                prepare("path:long.mkv", false),
+                VideoSource::NeedsFullRead {
+                    bytes: MAX_UNASKED_READ + 1
+                }
+            );
+            for id in ["path:long.mkv", "path:broken.mkv"] {
+                let VideoSource::Unsupported { message } = prepare(id, true) else {
+                    panic!("{id} is not a video");
+                };
+                assert!(message.contains("damaged"), "{message}");
+            }
+        } else {
+            assert_eq!(mime_type, "video/x-matroska");
+            assert_eq!(served.len(), sample.len());
+        }
+        // Changed since: the index no longer fits, so nothing is served.
+        fs::write(root.join("film.mkv"), [&sample[..], b"x"].concat()).unwrap();
+        let gone = serve_media_domain(&state, &registry, &token, None, false);
+        assert_eq!(gone.status, 410);
+    }
+
+    #[test]
     fn a_video_larger_than_any_preview_limit_is_still_prepared_because_it_is_streamed() {
         let (_dir, root, state) = tag_test_library();
         let big = fs::File::create(root.join("long.mp4")).unwrap();
         big.set_len(5 * 1024 * 1024 * 1024).unwrap();
         let _ = targets_for(&state, &root, &["long.mp4"]);
         let registry = crate::media_stream::MediaRegistry::default();
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:long.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:long.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         let response = serve_media_domain(
             &state,
             &registry,
@@ -2402,8 +2501,17 @@ mod tests {
         let content: Vec<u8> = (0..200u8).collect();
         fs::write(root.join("clip.mp4"), &content).unwrap();
         let _ = targets_for(&state, &root, &["clip.mp4"]);
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:clip.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         let get = |range: Option<&str>| serve_media_domain(&state, &registry, &token, range, false);
         let part = get(Some("bytes=10-19"));
         assert_eq!((part.status, part.body.as_slice()), (206, &content[10..20]));
@@ -2450,8 +2558,17 @@ mod tests {
         let registry = crate::media_stream::MediaRegistry::default();
         fs::write(root.join("clip.mp4"), vec![3u8; 200]).unwrap();
         let _ = targets_for(&state, &root, &["clip.mp4"]);
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:clip.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         let original = fs::metadata(root.join("clip.mp4"))
             .unwrap()
             .modified()
@@ -2476,10 +2593,28 @@ mod tests {
         fs::write(root.join("clip.mp4"), vec![9u8; 64]).unwrap();
         fs::write(root.join("other.mp4"), vec![9u8; 64]).unwrap();
         let _ = targets_for(&state, &root, &["clip.mp4", "other.mp4"]);
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
-        let other =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:other.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:clip.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
+        let other = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:other.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         assert_eq!(
             serve_media_domain(&state, &registry, &token, None, false).status,
             206
@@ -2505,8 +2640,17 @@ mod tests {
         // Removing the library stops whatever it had prepared.
         fs::write(root.join("clip.mp4"), vec![9u8; 64]).unwrap();
         let _ = targets_for(&state, &root, &["clip.mp4"]);
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:clip.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         assert_eq!(
             serve_media_domain(&state, &registry, &token, None, false).status,
             206

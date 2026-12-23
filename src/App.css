@@ -883,6 +883,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .video-player-large video { max-height: min(68vh, 680px); }
 .video-player-meta { display: flex; flex-wrap: wrap; min-width: 0; column-gap: 10px; color: var(--muted); font-size: var(--fs-micro); }
 .video-player-large .video-player-meta { font-size: var(--fs-small); }
+.video-ask { display: grid; justify-items: start; gap: 8px; }
 .video-player-subtitles { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: var(--fs-small); }
 .video-player-subtitles select { min-width: 0; max-width: 220px; height: 24px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--paper); color: var(--ink); font: inherit; }
 .video-player-subtitles select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

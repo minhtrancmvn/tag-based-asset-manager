@@ -10,6 +10,7 @@ fn entry(length: u64) -> MediaEntry {
         length,
         modified: Some("2026-12-14T00:00:00.000Z".into()),
         mime: "video/mp4",
+        prefix: Default::default(),
     }
 }
 
@@ -35,7 +36,7 @@ fn video_types_split_into_the_ones_that_play_and_the_ones_that_only_get_a_messag
     assert_eq!(playable_mime("M4V"), Some("video/mp4"));
     assert_eq!(playable_mime("MOV"), Some("video/quicktime"));
     assert_eq!(playable_mime("webm"), Some("video/webm"));
-    for extension in ["mkv", "avi", "wmv", "flv", "mpg", "mpeg", "3gp", "mp3"] {
+    for extension in ["avi", "wmv", "flv", "mpg", "mpeg", "3gp", "mp3"] {
         assert_eq!(playable_mime(extension), None, "{extension}");
     }
 }
@@ -372,4 +373,33 @@ fn serve_over_http() {
             let _ = stream.write_all(&response.body);
         });
     }
+}
+
+#[test]
+fn a_prefix_and_the_file_are_served_as_one() {
+    let file: Vec<u8> = (100..200u8).collect();
+    let whole: Vec<u8> = [vec![1, 2, 3, 4, 5], file.clone()].concat();
+    let entry = MediaEntry {
+        prefix: Arc::new(vec![1, 2, 3, 4, 5]),
+        ..entry(100)
+    };
+    for (range, from, to) in [
+        ("bytes=0-1", 0, 1),
+        ("bytes=0-4", 0, 4),
+        ("bytes=3-8", 3, 8),
+        ("bytes=5-5", 5, 5),
+        ("bytes=60-", 60, 104),
+        ("bytes=-3", 102, 104),
+        ("bytes=0-", 0, 104),
+    ] {
+        let response = respond(&entry, Some(range), false, |start, end| {
+            Ok(file[start as usize..=end as usize].to_vec())
+        });
+        assert_eq!(response.status, 206);
+        assert_eq!(response.body, whole[from..=to], "{range}");
+        let stated = format!("bytes {from}-{to}/105");
+        assert!(response.headers.contains(&("Content-Range", stated)));
+    }
+    let past = respond(&entry, Some("bytes=105-"), false, |_, _| unreachable!());
+    assert_eq!(past.status, 416);
 }

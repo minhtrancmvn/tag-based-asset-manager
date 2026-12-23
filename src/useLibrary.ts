@@ -1234,9 +1234,14 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const previewDocument = useCallback((asset: Asset): Promise<DocumentPreview | null> => (
     sharedPreview(documentCache, documentRequest, asset, (libraryId) => client.previewDocument(libraryId, asset.id))
   ), [client, sharedPreview]);
-  const previewVideo = useCallback((asset: Asset): Promise<VideoSource | null> => (
-    sharedPreview(videoCache, videoRequest, asset, (libraryId) => client.prepareVideo(libraryId, asset.id))
-  ), [client, sharedPreview]);
+  const previewVideo = useCallback((asset: Asset, readAll = false): Promise<VideoSource | null> => {
+    // The answer to "read all of it" takes the place of the question, for the details panel and the window alike.
+    if (readAll && videoCache.current?.value.kind === "needsFullRead") {
+      videoCache.current = null;
+      videoRequest.current = null;
+    }
+    return sharedPreview(videoCache, videoRequest, asset, (libraryId) => client.prepareVideo(libraryId, asset.id, readAll));
+  }, [client, sharedPreview]);
   /** Subtitles beside a video, or null while the library can't be read. Not cached: they are small, and may have been edited. */
   const previewSubtitles = useCallback(async (asset: Asset): Promise<Subtitles | null> => {
     const libraryId = stateRef.current.activeLibraryId;
