@@ -893,6 +893,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .document-scroll { max-height: 280px; overflow: auto; padding: 10px; border-radius: var(--radius-control); background: var(--paper); color: var(--ink); font-size: var(--fs-micro); line-height: 1.55; overflow-wrap: anywhere; }
 .asset-preview .document-scroll p, .document-scroll p { margin: 0 0 8px; color: var(--ink); font-size: var(--fs-micro); line-height: 1.55; }
 .document-scroll .document-row { padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); }
+.document-scroll img.document-picture { display: block; width: auto; max-width: 100%; max-height: 320px; margin: 0 0 10px; border-radius: 2px; background: #fff; }
 .document-heading { margin: 10px 0 4px; color: var(--ink); font-size: var(--fs-small); font-weight: 600; line-height: 1.35; }
 .document-heading:first-child { margin-top: 0; }
 h3.document-heading { font-size: calc(var(--fs-small) + 2px); }

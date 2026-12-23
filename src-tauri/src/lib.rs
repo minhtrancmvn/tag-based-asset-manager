@@ -4,6 +4,7 @@ mod catalog_cache;
 mod document_preview;
 mod file_id;
 mod layout_prefs;
+mod legacy_office;
 mod manifest;
 mod media_stream;
 mod model_mesh;

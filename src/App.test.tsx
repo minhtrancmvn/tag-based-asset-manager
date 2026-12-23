@@ -4975,7 +4975,7 @@ describe("preview window", () => {
   });
 
   it("opens a Word file's text with Space and shows it in the details panel on selection", async () => {
-    actions.previewDocument.mockResolvedValue({ kind: "text", truncated: false, blocks: [{ style: "heading", level: 1, text: "Quarterly report" }] });
+    actions.previewDocument.mockResolvedValue({ kind: "text", truncated: false, picturesLeftOut: 0, blocks: [{ style: "heading", level: 1, text: "Quarterly report" }] });
     render(<App />);
     fireEvent.click(row("Brief.docx"));
     const details = screen.getByRole("complementary", { name: "Asset details" });

@@ -1968,8 +1968,9 @@ mod tests {
                 "Spec.pdf",
             ],
         );
-        let DocumentPreview::Text { blocks, truncated } =
-            preview_document_domain(&state, "library", "path:Brief.DOCX", &never).unwrap()
+        let DocumentPreview::Text {
+            blocks, truncated, ..
+        } = preview_document_domain(&state, "library", "path:Brief.DOCX", &never).unwrap()
         else {
             panic!("expected a text preview");
         };
@@ -1981,21 +1982,17 @@ mod tests {
             vec!["Hello & goodbye"]
         );
         assert!(!truncated);
-        let DocumentPreview::Unsupported { message } =
-            preview_document_domain(&state, "library", "path:old.doc", &never).unwrap()
-        else {
-            panic!("expected the legacy message");
-        };
-        assert!(message.contains(".doc"), "{message}");
         let error = |id: &str| {
             preview_document_domain(&state, "library", id, &never)
                 .unwrap_err()
                 .message
         };
-        assert_eq!(
-            error("path:broken.docx"),
-            crate::document_preview::DocumentError::Damaged.message()
-        );
+        for damaged in ["path:broken.docx", "path:old.doc"] {
+            assert_eq!(
+                error(damaged),
+                crate::document_preview::DocumentError::Damaged.message()
+            );
+        }
         for other in ["path:notes.txt", "path:Spec.pdf"] {
             assert_eq!(error(other), "Preview unavailable for this file type");
         }

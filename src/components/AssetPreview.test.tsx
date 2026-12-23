@@ -144,7 +144,7 @@ describe("PDF and document previews", () => {
 
   const pdf: Asset = { ...asset, id: "path:Spec.pdf", name: "Spec.pdf", relativePath: "Spec.pdf", extension: "pdf", modifiedAt: "2026-12-01T00:00:00Z", sizeBytes: 900 };
   const docx: Asset = { ...asset, id: "path:Brief.docx", name: "Brief.docx", relativePath: "Brief.docx", extension: "docx", modifiedAt: "2026-12-01T00:00:00Z", sizeBytes: 900 };
-  const text = { kind: "text" as const, truncated: false, blocks: [{ style: "heading" as const, level: 1, text: "Quarterly report" }, { style: "paragraph" as const, level: 0, text: "Sales rose." }] };
+  const text = { kind: "text" as const, truncated: false, picturesLeftOut: 0, blocks: [{ style: "heading" as const, level: 1, text: "Quarterly report" }, { style: "paragraph" as const, level: 0, text: "Sales rose." }] };
 
   it("shows a PDF page with page controls and reports it shown", async () => {
     const onShown = vi.fn();
@@ -167,12 +167,12 @@ describe("PDF and document previews", () => {
     expect(loadDocument).toHaveBeenCalledWith(docx);
   });
 
-  it("shows the older-format message without reporting a preview", async () => {
+  it("shows an older Word file like any other document", async () => {
     const onShown = vi.fn();
     const old = { ...docx, name: "Old.doc", relativePath: "Old.doc", extension: "doc" };
-    render(<AssetPreview asset={old} libraryId="lib" disabled={false} load={vi.fn()} onShown={onShown} loadDocument={vi.fn().mockResolvedValue({ kind: "unsupported", message: "Older Word files (.doc) can't be previewed." })} />);
-    expect(await screen.findByText("Older Word files (.doc) can't be previewed.")).toBeTruthy();
-    expect(onShown).not.toHaveBeenCalled();
+    render(<AssetPreview asset={old} libraryId="lib" disabled={false} load={vi.fn()} onShown={onShown} loadDocument={vi.fn().mockResolvedValue(text)} />);
+    expect(await screen.findByText("Sales rose.")).toBeTruthy();
+    expect(onShown).toHaveBeenCalledWith("document");
   });
 
   it("shows the native reason a file can't be previewed", async () => {

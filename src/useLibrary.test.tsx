@@ -46,7 +46,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewPdf: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
-    previewDocument: vi.fn().mockResolvedValue({ kind: "text", blocks: [], truncated: false }),
+    previewDocument: vi.fn().mockResolvedValue({ kind: "text", blocks: [], truncated: false, picturesLeftOut: 0 }),
     prepareVideo: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/abc", mimeType: "video/mp4" }),
     prepareVideoThumbnail: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/thumb", mimeType: "video/mp4" }),
     previewTagRename: vi.fn().mockResolvedValue({ status: "cancelled" } satisfies RenamePreviewOutcome),
@@ -2693,7 +2693,7 @@ describe("pinned categories", () => {
 
 describe.each([
   ["PDF", "previewPdf" as const, () => new ArrayBuffer(16), (value: unknown) => (value as ArrayBuffer).byteLength === 16],
-  ["document", "previewDocument" as const, () => ({ kind: "text" as const, blocks: [], truncated: false }), (value: unknown) => (value as { kind: string }).kind === "text"],
+  ["document", "previewDocument" as const, () => ({ kind: "text" as const, blocks: [], truncated: false, picturesLeftOut: 0 }), (value: unknown) => (value as { kind: string }).kind === "text"],
 ])("%s preview", (_name, method, reply, isReply) => {
   it("shares one request and keeps the last result, so the panel and the window read a file once", async () => {
     const pending = deferred<unknown>();

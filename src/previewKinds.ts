@@ -10,7 +10,7 @@ export const PREVIEW_EXTENSIONS = {
   text: ["cfg", "csv", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
   model: ["3mf", "obj", "step", "stl", "stp"],
   pdf: ["pdf"],
-  /** Word, Excel and PowerPoint, read as text. `doc` and `ppt` only get a message saying to save as docx or pptx. */
+  /** Word, Excel and PowerPoint, read as text, with the pictures in docx and pptx files. */
   document: ["doc", "docx", "ppt", "pptx", "xls", "xlsx"],
   /** Only mp4, m4v, mov and webm play; the others get a message saying so. */
   video: ["3gp", "avi", "flv", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "webm", "wmv"],

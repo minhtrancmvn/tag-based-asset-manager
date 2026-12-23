@@ -1,10 +1,14 @@
 //! Text and table previews of Office files: `.docx` as headings, paragraphs and table rows, `.xlsx` and `.xls` as the first
-//! rows of each sheet, `.pptx` as the text of each slide. Nothing is laid out like Word or PowerPoint would; fonts, images,
-//! colours and formatting are not read. Older `.doc` and `.ppt` files get a message, not a parser.
+//! rows of each sheet, `.pptx` as the text of each slide. Nothing is laid out like Word or PowerPoint would; fonts,
+//! colours and formatting are not read. PNG, JPEG, GIF and WebP pictures stored in a `.docx` or `.pptx` come along as
+//! data URLs, after the paragraph or on the slide they belong to; linked pictures are never fetched. Older `.doc` and
+//! `.ppt` files are read as text only (`legacy_office.rs`).
 //!
 //! Everything is read in Rust under fixed limits. The webview only receives the small `DocumentPreview` value.
 
+use crate::legacy_office::{self, WordBlock};
 use crate::model_mesh::{zip_entry_count, Budgeted};
+use base64::Engine as _;
 use calamine::Reader as _;
 use quick_xml::events::{BytesStart, Event};
 use serde::Serialize;
@@ -23,6 +27,9 @@ const MAX_ROWS: usize = 200;
 const MAX_COLUMNS: usize = 50;
 const MAX_CELL_CHARS: usize = 500;
 const MAX_SLIDES: usize = 200;
+/// Pictures sent to the window from one file, and their size in total.
+const MAX_PICTURES: usize = 20;
+const MAX_PICTURE_BYTES: u64 = 16 * 1024 * 1024;
 /// Checked every this many XML events.
 const CANCEL_EVERY: usize = 512;
 
@@ -54,7 +61,7 @@ pub enum DocumentFormat {
     Xlsx,
     Xls,
     Pptx,
-    /// Binary `.doc`: told apart from the others only to say why there is no preview.
+    /// Binary `.doc`.
     LegacyDoc,
     /// Binary `.ppt`.
     LegacyPpt,
@@ -124,6 +131,8 @@ pub enum BlockStyle {
     Paragraph,
     /// A table row, its cells joined with " | ".
     Row,
+    /// `text` is empty and `picture` holds the picture.
+    Picture,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -132,6 +141,20 @@ pub struct TextBlock {
     /// 1 to 6 for a heading, 0 otherwise.
     pub level: u8,
     pub text: String,
+    /// A data URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+impl TextBlock {
+    fn text(style: BlockStyle, level: u8, text: String) -> Self {
+        Self {
+            style,
+            level,
+            text,
+            picture: None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -149,6 +172,8 @@ pub struct SheetPreview {
 pub struct SlidePreview {
     pub number: usize,
     pub paragraphs: Vec<String>,
+    /// Data URLs.
+    pub pictures: Vec<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -161,6 +186,8 @@ pub enum DocumentPreview {
     Text {
         blocks: Vec<TextBlock>,
         truncated: bool,
+        /// Pictures the file has but the preview doesn't: another format, linked, or over the limits.
+        pictures_left_out: usize,
     },
     Sheets {
         sheets: Vec<SheetPreview>,
@@ -171,9 +198,7 @@ pub enum DocumentPreview {
         slides: Vec<SlidePreview>,
         total_slides: usize,
         truncated: bool,
-    },
-    Unsupported {
-        message: String,
+        pictures_left_out: usize,
     },
 }
 
@@ -279,6 +304,24 @@ impl<R: Read + Seek> Package<R> {
         self.archive.index_for_name(name).is_some()
     }
 
+    /// One part's bytes, or `None` when it is missing, damaged, protected or larger than `max`.
+    fn bytes(&mut self, name: &str, max: u64) -> Option<Vec<u8>> {
+        let entry = self.archive.by_name(name).ok()?;
+        if entry.encrypted() || entry.size() > max {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        Budgeted {
+            inner: entry,
+            remaining: &self.remaining,
+            exceeded: &self.exceeded,
+        }
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+        (bytes.len() as u64 <= max).then_some(bytes)
+    }
+
     /// Streams the XML events of one part to `on`. Every DOCTYPE is refused, so no entity is ever defined or expanded.
     fn walk(
         &mut self,
@@ -329,6 +372,151 @@ impl<R: Read + Seek> Package<R> {
                 }
             }
         }
+    }
+}
+
+/// What a relationship ID in one part points to.
+enum Target {
+    Part(String),
+    /// Outside the package; never followed.
+    External,
+}
+
+/// The part a relationship target names, seen from `folder` (`word`, `ppt/slides`). `None` when it leaves the package.
+fn part_name(folder: &str, target: &str) -> Option<String> {
+    let mut path: Vec<&str> = if target.starts_with('/') {
+        Vec::new()
+    } else {
+        folder.split('/').collect()
+    };
+    for step in target.split('/') {
+        match step {
+            "" | "." => {}
+            ".." => {
+                path.pop()?;
+            }
+            step => path.push(step),
+        }
+    }
+    Some(path.join("/"))
+}
+
+fn relationships<R: Read + Seek>(
+    package: &mut Package<R>,
+    folder: &str,
+    file: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<std::collections::HashMap<String, Target>, DocumentError> {
+    let mut targets = std::collections::HashMap::new();
+    let name = format!("{folder}/_rels/{file}.rels");
+    if !package.has(&name) {
+        return Ok(targets);
+    }
+    package.walk(&name, cancelled, &mut |event| {
+        if let Event::Start(element) | Event::Empty(element) = event {
+            if element.local_name().as_ref() == "Relationship" {
+                if let (Some(id), Some(target)) =
+                    (attribute(element, "Id"), attribute(element, "Target"))
+                {
+                    let external = attribute(element, "TargetMode")
+                        .is_some_and(|mode| mode.eq_ignore_ascii_case("external"));
+                    if external {
+                        targets.insert(id, Target::External);
+                    } else if let Some(part) = part_name(folder, &target) {
+                        targets.insert(id, Target::Part(part));
+                    }
+                }
+            }
+        }
+        Ok(Flow::Continue)
+    })?;
+    Ok(targets)
+}
+
+/// Follows the pictures of one part's XML. Office writes a drawing twice when older programs need another form of it
+/// (`mc:Fallback`), so that second form is skipped.
+#[derive(Default)]
+struct PictureFinder {
+    fallback: usize,
+}
+
+impl PictureFinder {
+    /// The relationship ID of a picture this event places on the page. An empty ID stands for a linked picture.
+    fn see(&mut self, event: &Event<'_>) -> Option<String> {
+        match event {
+            Event::Start(element) if element.local_name().as_ref() == "Fallback" => {
+                self.fallback += 1;
+                None
+            }
+            Event::End(element) if element.local_name().as_ref() == "Fallback" => {
+                self.fallback = self.fallback.saturating_sub(1);
+                None
+            }
+            Event::Start(element) | Event::Empty(element) if self.fallback == 0 => {
+                match element.local_name().as_ref() {
+                    "blip" => prefixed_attribute(element, "embed")
+                        .or_else(|| prefixed_attribute(element, "link").map(|_| String::new())),
+                    "imagedata" => prefixed_attribute(element, "id"),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The picture type its first bytes show; the name in the package is not trusted.
+fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xFF\xD8\xFF") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Reads pictures out of a package until the limits are reached, and counts the ones left out.
+struct Pictures {
+    left: usize,
+    bytes_left: u64,
+    left_out: usize,
+}
+
+impl Pictures {
+    fn new() -> Self {
+        Self {
+            left: MAX_PICTURES,
+            bytes_left: MAX_PICTURE_BYTES,
+            left_out: 0,
+        }
+    }
+
+    /// The picture as a data URL, or `None` after counting it as left out. A picture that can't be read never fails
+    /// the text around it.
+    fn load<R: Read + Seek>(
+        &mut self,
+        package: &mut Package<R>,
+        target: Option<&Target>,
+    ) -> Option<String> {
+        let shown = match target {
+            Some(Target::Part(part)) if self.left > 0 => package
+                .bytes(part, self.bytes_left)
+                .and_then(|bytes| picture_type(&bytes).map(|mime| (mime, bytes))),
+            _ => None,
+        };
+        let Some((mime, bytes)) = shown else {
+            self.left_out += 1;
+            return None;
+        };
+        self.left -= 1;
+        self.bytes_left -= bytes.len() as u64;
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Some(format!("data:{mime};base64,{data}"))
     }
 }
 
@@ -434,7 +622,12 @@ fn read_docx<R: Read + Seek>(
     let mut outline: Option<u8> = None;
     let mut in_text = false;
     let mut tables: Vec<Table> = Vec::new();
+    let mut finder = PictureFinder::default();
+    // Relationship IDs waiting for the end of their paragraph or table row, then placed as (block index, ID).
+    let mut waiting: Vec<String> = Vec::new();
+    let mut placed: Vec<(usize, String)> = Vec::new();
     package.walk("word/document.xml", cancelled, &mut |event| {
+        waiting.extend(finder.see(event));
         match event {
             Event::Start(element) | Event::Empty(element) => {
                 let empty = matches!(event, Event::Empty(_));
@@ -466,6 +659,9 @@ fn read_docx<R: Read + Seek>(
                     let text = tidy(&paragraph);
                     paragraph.clear();
                     if text.is_empty() {
+                        if tables.is_empty() {
+                            placed.extend(waiting.drain(..).map(|id| (blocks.len(), id)));
+                        }
                         return Ok(Flow::Continue);
                     }
                     if let Some(table) = tables.last_mut() {
@@ -476,15 +672,13 @@ fn read_docx<R: Read + Seek>(
                     } else {
                         let level = heading_level(&style, outline);
                         let kept = budget.take(&text);
-                        blocks.push(TextBlock {
-                            style: if level.is_some() {
-                                BlockStyle::Heading
-                            } else {
-                                BlockStyle::Paragraph
-                            },
-                            level: level.unwrap_or(0),
-                            text: kept,
-                        });
+                        let style = if level.is_some() {
+                            BlockStyle::Heading
+                        } else {
+                            BlockStyle::Paragraph
+                        };
+                        blocks.push(TextBlock::text(style, level.unwrap_or(0), kept));
+                        placed.extend(waiting.drain(..).map(|id| (blocks.len(), id)));
                         if budget.spent() {
                             return Ok(Flow::Stop);
                         }
@@ -513,14 +707,13 @@ fn read_docx<R: Read + Seek>(
                             .is_empty()
                         {
                             let kept = budget.take(&joined);
-                            blocks.push(TextBlock {
-                                style: BlockStyle::Row,
-                                level: 0,
-                                text: kept,
-                            });
+                            blocks.push(TextBlock::text(BlockStyle::Row, 0, kept));
                             if budget.spent() {
                                 return Ok(Flow::Stop);
                             }
+                        }
+                        if tables.len() == 1 {
+                            placed.extend(waiting.drain(..).map(|id| (blocks.len(), id)));
                         }
                     }
                 }
@@ -537,9 +730,33 @@ fn read_docx<R: Read + Seek>(
         }
         Ok(Flow::Continue)
     })?;
+    let mut pictures = Pictures::new();
+    if !placed.is_empty() {
+        let targets = relationships(package, "word", "document.xml", cancelled)?;
+        let mut shown = Vec::new();
+        for (at, id) in placed {
+            if cancelled() {
+                return Err(DocumentError::Cancelled);
+            }
+            if let Some(picture) = pictures.load(package, targets.get(&id)) {
+                shown.push((at, picture));
+            }
+        }
+        // From the back, so earlier places stay right.
+        for (at, picture) in shown.into_iter().rev() {
+            blocks.insert(
+                at,
+                TextBlock {
+                    picture: Some(picture),
+                    ..TextBlock::text(BlockStyle::Picture, 0, String::new())
+                },
+            );
+        }
+    }
     Ok(DocumentPreview::Text {
         blocks,
         truncated: budget.truncated,
+        pictures_left_out: pictures.left_out,
     })
 }
 
@@ -618,11 +835,15 @@ fn read_pptx<R: Read + Seek>(
     let total_slides = parts.len();
     let mut slides = Vec::new();
     let mut budget = TextBudget::new(limits);
+    let mut pictures = Pictures::new();
     for (index, part) in parts.iter().take(MAX_SLIDES).enumerate() {
+        let mut finder = PictureFinder::default();
+        let mut found: Vec<String> = Vec::new();
         let mut paragraphs = Vec::new();
         let mut paragraph = String::new();
         let mut in_text = false;
         package.walk(part, cancelled, &mut |event| {
+            found.extend(finder.see(event));
             match event {
                 Event::Start(element) | Event::Empty(element) => {
                     match element.local_name().as_ref() {
@@ -654,9 +875,18 @@ fn read_pptx<R: Read + Seek>(
             }
             Ok(Flow::Continue)
         })?;
+        let mut shown = Vec::new();
+        if !found.is_empty() {
+            let (folder, file) = part.rsplit_once('/').unwrap_or(("", part));
+            let targets = relationships(package, folder, file, cancelled)?;
+            for id in found {
+                shown.extend(pictures.load(package, targets.get(&id)));
+            }
+        }
         slides.push(SlidePreview {
             number: index + 1,
             paragraphs,
+            pictures: shown,
         });
         if budget.spent() {
             break;
@@ -666,6 +896,67 @@ fn read_pptx<R: Read + Seek>(
         truncated: budget.truncated || total_slides > slides.len(),
         total_slides,
         slides,
+        pictures_left_out: pictures.left_out,
+    })
+}
+
+fn read_doc<R: Read + Seek>(reader: R, limits: &Limits) -> Result<DocumentPreview, DocumentError> {
+    let (parts, truncated) =
+        legacy_office::read_doc(reader, limits.max_file_bytes, limits.max_text_chars)?;
+    let blocks = parts
+        .into_iter()
+        .filter_map(|part| {
+            let (style, text) = match part {
+                WordBlock::Paragraph(text) => (BlockStyle::Paragraph, tidy(&text)),
+                WordBlock::Row(cells) => {
+                    let cells: Vec<String> = cells.iter().map(|cell| tidy(cell)).collect();
+                    (BlockStyle::Row, cells.join(" | "))
+                }
+            };
+            (!text.is_empty()).then(|| TextBlock::text(style, 0, text))
+        })
+        .collect();
+    Ok(DocumentPreview::Text {
+        blocks,
+        truncated,
+        pictures_left_out: 0,
+    })
+}
+
+fn read_ppt<R: Read + Seek>(
+    reader: R,
+    limits: &Limits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<DocumentPreview, DocumentError> {
+    let deck = legacy_office::read_ppt(
+        reader,
+        limits.max_file_bytes,
+        MAX_SLIDES,
+        limits.max_text_chars,
+        cancelled,
+    )?;
+    let mut budget = TextBudget::new(limits);
+    let mut slides = Vec::new();
+    for (index, runs) in deck.slides.iter().enumerate() {
+        let mut paragraphs = Vec::new();
+        for text in runs.iter().flat_map(|run| run.split('\r')) {
+            // `\u{b}` is a line break inside a paragraph; `tidy` turns it into a space.
+            let text = tidy(text);
+            if !text.is_empty() && !budget.spent() {
+                paragraphs.push(budget.take(&text));
+            }
+        }
+        slides.push(SlidePreview {
+            number: index + 1,
+            paragraphs,
+            pictures: Vec::new(),
+        });
+    }
+    Ok(DocumentPreview::Slides {
+        truncated: budget.truncated || budget.spent() || deck.total_slides > slides.len(),
+        total_slides: deck.total_slides,
+        slides,
+        pictures_left_out: 0,
     })
 }
 
@@ -803,12 +1094,8 @@ pub fn read_document<R: Read + Seek>(
         return Err(DocumentError::FileTooLarge);
     }
     match format {
-        DocumentFormat::LegacyDoc => Ok(DocumentPreview::Unsupported {
-            message: "Older Word files (.doc) can't be previewed. Save the file as .docx to preview it.".into(),
-        }),
-        DocumentFormat::LegacyPpt => Ok(DocumentPreview::Unsupported {
-            message: "Older PowerPoint files (.ppt) can't be previewed. Save the file as .pptx to preview it.".into(),
-        }),
+        DocumentFormat::LegacyDoc => read_doc(reader, limits),
+        DocumentFormat::LegacyPpt => read_ppt(reader, limits, cancelled),
         DocumentFormat::Docx => read_docx(&mut Package::open(reader, limits)?, limits, cancelled),
         DocumentFormat::Pptx => read_pptx(&mut Package::open(reader, limits)?, limits, cancelled),
         DocumentFormat::Xlsx => read_xlsx(reader, limits, cancelled),

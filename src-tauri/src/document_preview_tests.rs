@@ -179,8 +179,9 @@ fn docx_stops_at_the_character_budget_and_says_so() {
         max_text_chars: 100,
         ..Limits::default()
     };
-    let DocumentPreview::Text { blocks, truncated } =
-        read_with(DocumentFormat::Docx, &docx(&body), &limits).unwrap()
+    let DocumentPreview::Text {
+        blocks, truncated, ..
+    } = read_with(DocumentFormat::Docx, &docx(&body), &limits).unwrap()
     else {
         panic!("not text");
     };
@@ -394,6 +395,7 @@ fn slides(preview: DocumentPreview) -> (Vec<(usize, Vec<String>)>, usize, bool) 
             slides,
             total_slides,
             truncated,
+            ..
         } => (
             slides
                 .into_iter()
@@ -659,20 +661,229 @@ fn xls_that_is_not_a_workbook_is_refused() {
     );
 }
 
+/// `sample.doc` was written by macOS `textutil` from a small HTML page.
 #[test]
-fn old_word_and_powerpoint_files_get_a_message_not_a_parser() {
-    for (format, word) in [
-        (DocumentFormat::LegacyDoc, ".doc"),
-        (DocumentFormat::LegacyPpt, ".ppt"),
-    ] {
-        let DocumentPreview::Unsupported { message } =
-            read(format, b"\xD0\xCF\x11\xE0anything").unwrap()
-        else {
-            panic!("expected a message");
-        };
-        assert!(message.contains(word), "{message}");
-        assert!(message.contains("Save the file as"), "{message}");
+fn doc_reads_a_real_word_97_file() {
+    let bytes = include_bytes!("../tests/fixtures/sample.doc");
+    assert_eq!(
+        blocks(read(DocumentFormat::LegacyDoc, bytes).unwrap()),
+        [
+            (BlockStyle::Paragraph, "Gear box — spec"),
+            (
+                BlockStyle::Paragraph,
+                "First “quoted” paragraph with a link."
+            ),
+            (BlockStyle::Paragraph, "Số lượng 齿轮 😀"),
+            (BlockStyle::Row, "Part | Count"),
+            (BlockStyle::Row, "Gear | 4"),
+            (BlockStyle::Paragraph, "Last line"),
+        ]
+        .map(|(style, text)| (style, 0, text.to_string()))
+    );
+    for format in [DocumentFormat::LegacyDoc, DocumentFormat::LegacyPpt] {
+        assert_eq!(
+            read(format, b"\xD0\xCF\x11\xE0anything").unwrap_err(),
+            DocumentError::Damaged
+        );
     }
+    // A workbook under the wrong name.
+    let workbook = include_bytes!("../tests/fixtures/sample.xls");
+    assert_eq!(
+        read(DocumentFormat::LegacyPpt, workbook).unwrap_err(),
+        DocumentError::Damaged
+    );
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+const JPEG: &[u8] = b"\xFF\xD8\xFFrest";
+
+fn rels(items: &[(&str, &str, bool)]) -> String {
+    let items: String = items
+        .iter()
+        .map(|(id, target, external)| {
+            let mode = if *external {
+                " TargetMode=\"External\""
+            } else {
+                ""
+            };
+            format!("<Relationship Id=\"{id}\" Type=\"image\" Target=\"{target}\"{mode}/>")
+        })
+        .collect();
+    format!("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{items}</Relationships>")
+}
+
+fn zip_bytes(parts: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in parts {
+        writer
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut writer, bytes).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+fn data_url(mime: &str, bytes: &[u8]) -> String {
+    format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+fn drawing(id: &str) -> String {
+    format!("<w:r><w:drawing><a:blip r:embed=\"{id}\"/></w:drawing></w:r>")
+}
+
+/// A document over `body`, its relationships and the picture parts.
+fn docx_with_pictures(body: &str, rels: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
+    let document = format!("<w:document xmlns:w=\"w\" xmlns:a=\"a\" xmlns:r=\"r\" xmlns:v=\"v\" xmlns:mc=\"mc\"><w:body>{body}</w:body></w:document>");
+    let mut all: Vec<(&str, &[u8])> = vec![
+        ("word/document.xml", document.as_bytes()),
+        ("word/_rels/document.xml.rels", rels.as_bytes()),
+    ];
+    all.extend_from_slice(parts);
+    zip_bytes(&all)
+}
+
+/// Each block's text, or its picture.
+fn shown(preview: DocumentPreview) -> (Vec<String>, usize) {
+    let DocumentPreview::Text {
+        blocks,
+        pictures_left_out,
+        ..
+    } = preview
+    else {
+        panic!("not a text preview");
+    };
+    let shown = blocks
+        .into_iter()
+        .map(|block| {
+            assert_eq!(block.style == BlockStyle::Picture, block.picture.is_some());
+            block.picture.unwrap_or(block.text)
+        })
+        .collect();
+    (shown, pictures_left_out)
+}
+
+#[test]
+fn docx_pictures_follow_the_paragraph_or_row_they_are_in() {
+    let body = format!(
+        "{}<w:p>{}<w:r><w:t>Caption</w:t></w:r></w:p><w:p>{}</w:p><w:tbl><w:tr><w:tc><w:p>{}</w:p>{}</w:tc></w:tr></w:tbl>{}",
+        paragraph("Before"), drawing("rId1"), drawing("rId2"), drawing("rId1"), paragraph("Cell"), paragraph("After"),
+    );
+    let bytes = docx_with_pictures(
+        &body,
+        &rels(&[
+            ("rId1", "media/a.png", false),
+            ("rId2", "/word/media/b.bin", false),
+        ]),
+        &[("word/media/a.png", PNG), ("word/media/b.bin", JPEG)],
+    );
+    let (png, jpeg) = (data_url("image/png", PNG), data_url("image/jpeg", JPEG));
+    assert_eq!(
+        shown(read(DocumentFormat::Docx, &bytes).unwrap()),
+        (
+            vec![
+                "Before".into(),
+                "Caption".into(),
+                png.clone(),
+                jpeg,
+                "Cell".into(),
+                png,
+                "After".into()
+            ],
+            0
+        )
+    );
+}
+
+#[test]
+fn docx_counts_pictures_it_leaves_out_and_skips_the_second_form_of_a_drawing() {
+    let body = format!(
+        "<w:p>{}{}{}{}<w:r><w:drawing><a:blip r:link=\"rId3\"/></w:drawing></w:r><mc:AlternateContent><mc:Choice>{}</mc:Choice><mc:Fallback><w:pict><v:imagedata r:id=\"rId1\"/></w:pict></mc:Fallback></mc:AlternateContent><w:pict><v:imagedata r:id=\"rId1\"/></w:pict></w:p>",
+        drawing("rId2"), drawing("rId3"), drawing("rId4"), drawing("rId9"), drawing("rId1"),
+    );
+    let bytes = docx_with_pictures(
+        &body,
+        &rels(&[
+            ("rId1", "media/a.png", false),
+            ("rId2", "media/chart.emf", false),
+            ("rId3", "https://example.com/a.png", true),
+            ("rId4", "../../secret.png", false),
+        ]),
+        &[
+            ("word/media/a.png", PNG),
+            ("word/media/chart.emf", b"\x01\0\0\0"),
+            ("secret.png", PNG),
+        ],
+    );
+    let png = data_url("image/png", PNG);
+    // Left out: the metafile, the two linked ones, the path out of the package and the unknown ID.
+    assert_eq!(
+        shown(read(DocumentFormat::Docx, &bytes).unwrap()),
+        (vec![png.clone(), png], 5)
+    );
+}
+
+#[test]
+fn pictures_stop_at_their_count_and_size_without_losing_text() {
+    let body: String = (0..MAX_PICTURES + 3)
+        .map(|index| {
+            format!(
+                "<w:p>{}<w:r><w:t>{index}</w:t></w:r></w:p>",
+                drawing("rId1")
+            )
+        })
+        .collect();
+    let targets = rels(&[("rId1", "media/a.png", false)]);
+    let bytes = docx_with_pictures(&body, &targets, &[("word/media/a.png", PNG)]);
+    let (blocks, left_out) = shown(read(DocumentFormat::Docx, &bytes).unwrap());
+    assert_eq!((blocks.len(), left_out), (2 * MAX_PICTURES + 3, 3));
+
+    let mut large = PNG.to_vec();
+    large.resize(MAX_PICTURE_BYTES as usize * 2 / 3, 0);
+    let body = format!(
+        "<w:p>{}{}</w:p>{}",
+        drawing("rId1"),
+        drawing("rId1"),
+        paragraph("End")
+    );
+    let bytes = docx_with_pictures(&body, &targets, &[("word/media/a.png", &large)]);
+    let (blocks, left_out) = shown(read(DocumentFormat::Docx, &bytes).unwrap());
+    assert_eq!((blocks.len(), left_out), (2, 1));
+    assert_eq!(blocks[1], "End");
+}
+
+#[test]
+fn pptx_pictures_stay_on_their_slide() {
+    let presentation = format!("<p:presentation {P}><p:sldIdLst><p:sldId id=\"1\" r:id=\"rId1\"/><p:sldId id=\"2\" r:id=\"rId2\"/></p:sldIdLst></p:presentation>");
+    let deck = rels(&[
+        ("rId1", "slides/slide1.xml", false),
+        ("rId2", "slides/slide2.xml", false),
+    ]);
+    let with_picture = format!("<p:sld {P}><p:cSld><p:spTree><p:pic><p:blipFill><a:blip r:embed=\"rId5\"/></p:blipFill></p:pic></p:spTree></p:cSld></p:sld>");
+    let bytes = zip_bytes(&[
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", deck.as_bytes()),
+        ("ppt/slides/slide1.xml", slide(&["Words"]).as_bytes()),
+        ("ppt/slides/slide2.xml", with_picture.as_bytes()),
+        (
+            "ppt/slides/_rels/slide2.xml.rels",
+            rels(&[("rId5", "../media/a.png", false)]).as_bytes(),
+        ),
+        ("ppt/media/a.png", PNG),
+    ]);
+    let DocumentPreview::Slides {
+        slides,
+        pictures_left_out,
+        ..
+    } = read(DocumentFormat::Pptx, &bytes).unwrap()
+    else {
+        panic!("not slides");
+    };
+    assert_eq!(slides[0].pictures, Vec::<String>::new());
+    assert_eq!(slides[1].pictures, [data_url("image/png", PNG)]);
+    assert_eq!(pictures_left_out, 0);
 }
 
 #[test]
@@ -690,17 +901,20 @@ fn float_text_reads_like_a_person_would_write_it() {
 #[test]
 fn previews_serialize_with_a_kind_tag_and_camel_case_fields() {
     let text = serde_json::to_value(DocumentPreview::Text {
-        blocks: vec![TextBlock {
-            style: BlockStyle::Heading,
-            level: 2,
-            text: "H".into(),
-        }],
+        blocks: vec![
+            TextBlock::text(BlockStyle::Heading, 2, "H".into()),
+            TextBlock {
+                picture: Some("data:x".into()),
+                ..TextBlock::text(BlockStyle::Picture, 0, String::new())
+            },
+        ],
         truncated: false,
+        pictures_left_out: 2,
     })
     .unwrap();
     assert_eq!(
         text,
-        serde_json::json!({ "kind": "text", "blocks": [{ "style": "heading", "level": 2, "text": "H" }], "truncated": false })
+        serde_json::json!({ "kind": "text", "blocks": [{ "style": "heading", "level": 2, "text": "H" }, { "style": "picture", "level": 0, "text": "", "picture": "data:x" }], "truncated": false, "picturesLeftOut": 2 })
     );
     let sheets = serde_json::to_value(DocumentPreview::Sheets {
         sheets: vec![SheetPreview {
@@ -720,22 +934,16 @@ fn previews_serialize_with_a_kind_tag_and_camel_case_fields() {
         slides: vec![SlidePreview {
             number: 1,
             paragraphs: vec!["p".into()],
+            pictures: vec!["data:x".into()],
         }],
         total_slides: 5,
         truncated: true,
+        pictures_left_out: 0,
     })
     .unwrap();
     assert_eq!(
         slides,
-        serde_json::json!({ "kind": "slides", "slides": [{ "number": 1, "paragraphs": ["p"] }], "totalSlides": 5, "truncated": true })
-    );
-    let unsupported = serde_json::to_value(DocumentPreview::Unsupported {
-        message: "m".into(),
-    })
-    .unwrap();
-    assert_eq!(
-        unsupported,
-        serde_json::json!({ "kind": "unsupported", "message": "m" })
+        serde_json::json!({ "kind": "slides", "slides": [{ "number": 1, "paragraphs": ["p"], "pictures": ["data:x"] }], "totalSlides": 5, "truncated": true, "picturesLeftOut": 0 })
     );
 }
 
@@ -798,7 +1006,9 @@ fn sample_corpus() {
             &never,
         );
         let summary = match &outcome {
-            Ok(DocumentPreview::Text { blocks, truncated }) => {
+            Ok(DocumentPreview::Text {
+                blocks, truncated, ..
+            }) => {
                 format!("text, {} blocks, truncated {truncated}", blocks.len())
             }
             Ok(DocumentPreview::Sheets {
@@ -810,7 +1020,6 @@ fn sample_corpus() {
                 total_slides,
                 ..
             }) => format!("slides, {} of {total_slides}", slides.len()),
-            Ok(DocumentPreview::Unsupported { .. }) => "older format message".to_string(),
             Err(error) => format!("{error:?}"),
         };
         println!(
