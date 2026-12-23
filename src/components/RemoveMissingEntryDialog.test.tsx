@@ -18,7 +18,7 @@ describe("RemoveMissingEntryDialog", () => {
     render(<RemoveMissingEntryDialog asset={missing} busy={false} onCancel={onCancel} onConfirm={onConfirm} />);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("theme:fox")).toBeTruthy();
-    expect(screen.getByText(/deletes its tags and notes/)).toBeTruthy();
+    expect(screen.getByText(/Removing the entry deletes its tags and notes from/)).toBeTruthy();
     expect(screen.getByText(/No asset files are changed\./)).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onCancel).toHaveBeenCalledOnce();
@@ -63,5 +63,12 @@ describe("RemoveMissingEntryDialog", () => {
     render(<RemoveMissingEntryDialog asset={missing} busy onCancel={vi.fn()} onConfirm={vi.fn()} />);
     expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Remove entry" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("reconcile: Remove missing entry text", () => {
+  it("reconcile: warns that a renamed file may get its tags by itself", () => {
+    render(<RemoveMissingEntryDialog asset={missing} busy={false} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    expect(screen.getByText("If you renamed or moved this file, cancel and wait about a minute: the app may move its tags by itself. Removing the entry here deletes its tags and notes permanently.")).toBeTruthy();
   });
 });

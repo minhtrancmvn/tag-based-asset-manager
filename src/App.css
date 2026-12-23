@@ -283,16 +283,18 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
   scrollbar-color: var(--line) transparent; scrollbar-width: thin;
 }
 .page-heading { display: flex; align-items: flex-end; justify-content: space-between; flex: 0 0 auto; gap: 16px; }
-.page-heading > div:first-child { min-width: 0; }
+/* Fills the row, so the status line under the summary gets the full width. */
+.page-heading > div:first-child { flex: 1; min-width: 0; }
 /* Centred, not baseline: a button's baseline is its icon's bottom edge, which would lift the Rescan label. Every item is body size. */
 .summary-strip { display: flex; flex-wrap: wrap; align-items: center; margin: 6px 0 0; gap: 4px 18px; color: var(--muted); font-size: var(--fs-body); }
 .summary-strip > div { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
 .summary-strip small { color: var(--muted); font-size: var(--fs-body); }
 .summary-strip strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .summary-strip strong span { color: var(--muted); font-weight: 400; }
-.refresh-status { color: var(--muted); font-size: var(--fs-body); }
-/* Empty: out of the layout, but kept in the accessibility tree so the first message is announced. */
-.refresh-status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Its own line under the summary, reserved while empty so a message moves neither Rescan nor the list. Size containment keeps
+   a long text from widening the heading; the empty region stays in the accessibility tree so the first message is announced. */
+.refresh-status { order: 1; flex: 0 0 100%; min-width: 0; min-height: 1.5em; line-height: 1.5; contain: inline-size; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-body); }
+.refresh-status-cut { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* The negative margin keeps the 24px control from making the line taller. */
 .summary-strip .rescan-button { height: 24px; margin: -2px 0 -2px -6px; padding: 0 8px; gap: 5px; color: var(--ink); font-size: var(--fs-body); }
 

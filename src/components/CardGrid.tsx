@@ -20,6 +20,8 @@ export interface CardGridProps {
   onContextMenu: (event: MouseEvent<HTMLElement>, asset: Asset) => void;
   /** Enter or Space on a card: select it alone, and with Space open its preview window. */
   onChoose: (asset: Asset, openPreview: boolean) => void;
+  /** Focus this card, because the focused row went away. A new object asks again. */
+  restoreFocus?: { id: string } | null;
 }
 
 /** Width assumed before the first measurement, and in tests where nothing has a size. */
@@ -28,7 +30,7 @@ const FALLBACK_WIDTH = 960;
 /** The catalog as cards: a windowed grid, so only the cards near the viewport exist. */
 export function CardGrid({
   assets, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
-  onSelect, onOpen, onContextMenu, onChoose,
+  onSelect, onOpen, onContextMenu, onChoose, restoreFocus,
 }: CardGridProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(FALLBACK_WIDTH);
@@ -73,10 +75,35 @@ export function CardGrid({
     return (selectedHere ?? mounted[0])?.id ?? null;
   }, [focusedId, mounted, selectedSet]);
 
+  /** Scrolls a card into view when it is out of it, so the window draws it. */
+  const reveal = useCallback((index: number) => {
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+    const target = scrollTopToReveal(index, metrics, scroll.scrollTop, scroll.clientHeight || viewportHeight);
+    if (target !== scroll.scrollTop) scroll.scrollTop = target;
+  }, [metrics, scrollRef, viewportHeight]);
+
+  // A request made before this grid existed is old news: switching to Cards must not move focus.
+  const handledFocus = useRef(restoreFocus);
+  // Declared before the effect below, which then focuses the card.
+  useLayoutEffect(() => {
+    if (restoreFocus === handledFocus.current) return;
+    handledFocus.current = restoreFocus;
+    if (!restoreFocus || document.activeElement !== document.body) return;
+    const index = assets.findIndex((asset) => asset.id === restoreFocus.id);
+    if (index < 0) return;
+    reveal(index);
+    pendingFocus.current = restoreFocus.id;
+    setFocusedId(restoreFocus.id);
+    // Once per request.
+  }, [restoreFocus]);
+
   // Arrow keys can move focus to a card that isn't drawn yet; focus it once it is.
   useLayoutEffect(() => {
     const id = pendingFocus.current;
     if (!id) return;
+    // A wait that outlived the user's next move never takes focus back.
+    if (document.activeElement !== document.body && !rootRef.current?.contains(document.activeElement)) { pendingFocus.current = null; return; }
     const card = [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === id);
     if (card) {
       pendingFocus.current = null;
@@ -95,14 +122,10 @@ export function CardGrid({
     const next = index < 0 ? null : nextCardIndex(index, event.key, metrics.columns, assets.length);
     if (next === null) return;
     event.preventDefault();
-    const scroll = scrollRef.current;
-    if (scroll) {
-      const target = scrollTopToReveal(next, metrics, scroll.scrollTop, scroll.clientHeight || viewportHeight);
-      if (target !== scroll.scrollTop) scroll.scrollTop = target;
-    }
+    reveal(next);
     pendingFocus.current = assets[next].id;
     setFocusedId(assets[next].id);
-  }, [assets, metrics, onChoose, scrollRef, viewportHeight]);
+  }, [assets, metrics, onChoose, reveal]);
 
   const handleFocus = useCallback((asset: Asset) => setFocusedId(asset.id), []);
 

@@ -124,6 +124,7 @@ function setLibraryResult(overrides: Partial<{
   paused: boolean;
   refreshProblem: string | null;
   refreshHeld: boolean;
+  cleanupNotice: import("./cleanupNotice").CleanupNotice | null;
 }> = {}) {
   vi.mocked(useLibrary).mockReturnValue({
     state: libraryState,
@@ -4473,7 +4474,7 @@ describe("background refresh", () => {
 
     it("keeps the empty status region in the accessibility tree", () => {
       const css = readFileSync(resolve(process.cwd(), "src/App.css"), "utf8");
-      const rules = [...css.matchAll(/\.refresh-status:empty\s*\{([^}]*)\}/g)].map((match) => match[1]!);
+      const rules = [...css.matchAll(/\.refresh-status[^{},]*\{([^}]*)\}/g)].map((match) => match[1]!);
       expect(rules.length).toBeGreaterThan(0);
       for (const rule of rules) expect(rule).not.toMatch(/display\s*:\s*none|visibility\s*:\s*hidden/);
     });
@@ -5277,5 +5278,178 @@ describe("rows shown while scanning", () => {
     render(<App />);
     fireEvent.doubleClick(within(screen.getByRole("table")).getByText("Models", { selector: ".folder-name" }));
     expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).not.toContain("Models");
+  });
+});
+
+describe("reconcile status line", () => {
+  type Notice = import("./cleanupNotice").CleanupNotice;
+  const moved = "At 14:32: Moved tags from a.stl to b.stl.";
+  const success: Notice = { at: 0, outcomes: [{ failed: false, text: moved }], moreText: null };
+  const writeFailed = "Couldn't update tags in Figures. Check that the folder can be written to.";
+  const copyFailed = "Couldn't save a copy of the tags on this computer, so those tags were not changed.";
+  const failure: Notice = { at: 0, outcomes: [{ failed: true, text: writeFailed }, { failed: true, text: copyFailed }], moreText: "2 more changes." };
+  const cut = () => refreshStatus().classList.contains("refresh-status-cut");
+
+  it("reconcile: shows one outcome, cut off with its full text as the tooltip", () => {
+    setLibraryResult({ cleanupNotice: success });
+    render(<App />);
+    expect(refreshStatus().textContent).toBe(moved);
+    expect(refreshStatus().getAttribute("title")).toBe(moved);
+    expect(refreshStatus().closest(".summary-strip")).not.toBeNull();
+    expect(cut()).toBe(true);
+  });
+
+  it("reconcile: reads several sentences as one text", () => {
+    setLibraryResult({ cleanupNotice: { at: 0, outcomes: [success.outcomes[0]!, { failed: false, text: "Removed the entry for c.stl." }], moreText: "1 more change." } });
+    render(<App />);
+    expect(refreshStatus().textContent).toBe(`${moved} Removed the entry for c.stl. 1 more change.`);
+    expect(refreshStatus().getAttribute("title")).toBe(refreshStatus().textContent);
+  });
+
+  it("reconcile: wraps a notice that holds a failure, so both failures read in full", () => {
+    setLibraryResult({ cleanupNotice: failure });
+    render(<App />);
+    expect(refreshStatus().textContent).toBe(`${writeFailed} ${copyFailed} 2 more changes.`);
+    expect(cut()).toBe(false);
+    expect(refreshStatus().hasAttribute("title")).toBe(false);
+  });
+
+  it("reconcile: keeps the notice for an item outside the current folder", () => {
+    const text = "At 14:32: Removed the entry for Elsewhere.stl.";
+    setLibraryResult({ cleanupNotice: { at: 0, outcomes: [{ failed: false, text }], moreText: null } });
+    render(<App />);
+    fireEvent.doubleClick(rowNode("asset-2")!);
+    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("Models");
+    expect(refreshStatus().textContent).toBe(text);
+  });
+
+  it("reconcile: comes before the polling text, which returns once the notice clears", () => {
+    setLibraryResult({ cleanupNotice: success, liveStatus: "polling", liveReason: "volume-no-alerts" });
+    const { rerender } = render(<App />);
+    const node = refreshStatus();
+    expect(node.textContent).toBe(moved);
+    setLibraryResult({ liveStatus: "polling", liveReason: "volume-no-alerts" });
+    rerender(<App />);
+    expect(refreshStatus()).toBe(node);
+    expect(node.textContent).toBe("Live updates unavailable for this folder; checking every minute");
+    expect(cut()).toBe(false);
+  });
+
+  it("reconcile: comes after a refresh problem and a draft pause, which are never cut off", () => {
+    setLibraryResult({ cleanupNotice: success, refreshProblem: "Couldn't check for changes, showing last scan" });
+    const view = render(<App />);
+    expect(refreshStatus().textContent).toBe("Couldn't check for changes, showing last scan");
+    expect(cut()).toBe(false);
+    expect(refreshStatus().hasAttribute("title")).toBe(false);
+    setLibraryResult({ cleanupNotice: success, refreshHeld: true });
+    view.rerender(<App />);
+    fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
+    expect(refreshStatus().textContent).toBe("Live updates paused until the typed tag is added or cleared");
+    expect(cut()).toBe(false);
+    expect(refreshStatus().hasAttribute("title")).toBe(false);
+  });
+
+  it("reconcile: gives the status its own line with a reserved height, and cuts only the marked text", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/App.css"), "utf8");
+    const rule = (selector: string) => [...css.matchAll(new RegExp(`\\n\\${selector}\\s*\\{([^}]*)\\}`, "g"))].map((match) => match[1]!).join(" ");
+    const base = rule(".refresh-status");
+    expect(base).toMatch(/flex:\s*0 0 100%/);
+    expect(base).toMatch(/order:\s*1/);
+    expect(base).toMatch(/line-height:\s*1\.5/);
+    expect(base).toMatch(/min-height:\s*1\.5em/);
+    expect(base).toMatch(/min-width:\s*0/);
+    expect(base).not.toMatch(/nowrap|ellipsis/);
+    const cutRule = rule(".refresh-status-cut");
+    for (const declaration of [/white-space:\s*nowrap/, /overflow:\s*hidden/, /text-overflow:\s*ellipsis/]) expect(cutRule).toMatch(declaration);
+  });
+});
+
+describe("reconcile focus after rows change", () => {
+  const rows = () => catalogRows(3);
+  const card = (id: string) => document.querySelector<HTMLElement>(`.card-grid [data-asset-id="${id}"]`);
+  const showCards = () => fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+  const panelButton = (name: string) => within(screen.getByRole("complementary", { name: "Asset details" })).getByRole("button", { name });
+
+  it.each([
+    ["at the same index", "synthetic-1", "synthetic-2"],
+    ["before it when it was last", "synthetic-2", "synthetic-1"],
+  ])("reconcile: in Cards focuses the card %s", (_where, gone, expected) => {
+    setLibraryResult({ assets: rows() });
+    const { rerender } = render(<App />);
+    showCards();
+    act(() => card(gone)!.focus());
+    setLibraryResult({ assets: rows().filter((row) => row.id !== gone) });
+    rerender(<App />);
+    expect(document.activeElement).toBe(card(expected));
+  });
+
+  it("reconcile: in the list focuses the row at that index when a details button loses its row", () => {
+    setLibraryResult({ assets: rows() });
+    const { rerender } = render(<App />);
+    fireEvent.click(rowNode("synthetic-1")!);
+    act(() => panelButton("Reveal").focus());
+    setLibraryResult({ assets: rows().filter((row) => row.id !== "synthetic-1") });
+    rerender(<App />);
+    expect(document.activeElement).toBe(rowNode("synthetic-2"));
+  });
+
+  it("reconcile: in Cards focuses the card at that index when a details button loses its row", () => {
+    setLibraryResult({ assets: rows() });
+    const { rerender } = render(<App />);
+    showCards();
+    fireEvent.click(card("synthetic-2")!);
+    act(() => panelButton("Reveal").focus());
+    setLibraryResult({ assets: rows().slice(0, 2) });
+    rerender(<App />);
+    expect(document.activeElement).toBe(card("synthetic-1"));
+  });
+
+  it("reconcile: scrolls to a row far from the view when a details button loses it", () => {
+    const catalog = catalogRows(200);
+    setLibraryResult({ assets: catalog });
+    const { rerender } = render(<App />);
+    fireEvent.click(rowNode("synthetic-0")!);
+    fireEvent.scroll(tableScroll(), { target: { scrollTop: 150 * 40 } });
+    act(() => panelButton("Reveal").focus());
+    setLibraryResult({ assets: catalog.slice(1) });
+    rerender(<App />);
+    expect(document.activeElement).toBe(rowNode("synthetic-1"));
+  });
+
+  it("reconcile: leaves focus alone while the details button's row is still there", () => {
+    setLibraryResult({ assets: rows() });
+    const { rerender } = render(<App />);
+    fireEvent.click(rowNode("synthetic-1")!);
+    const reveal = panelButton("Reveal");
+    act(() => reveal.focus());
+    setLibraryResult({ assets: rows().slice(1) });
+    rerender(<App />);
+    expect(document.activeElement).toBe(reveal);
+  });
+
+  it.each(["list", "cards"])("reconcile: takes no focus from an input when rows go (%s)", (layout) => {
+    setLibraryResult({ assets: rows() });
+    const { rerender } = render(<App />);
+    if (layout === "cards") showCards();
+    fireEvent.click(layout === "cards" ? card("synthetic-1")! : rowNode("synthetic-1")!);
+    const search = screen.getByRole("textbox", { name: "Search names" });
+    act(() => search.focus());
+    setLibraryResult({ assets: rows().filter((row) => row.id !== "synthetic-1") });
+    rerender(<App />);
+    expect(document.activeElement).toBe(search);
+  });
+});
+
+describe("reconcile dialog texts", () => {
+  it("reconcile: tells on a Missing row that the app may act by itself", () => {
+    const missing: Asset = { ...assets[0], status: "missing", metadataState: "valid", metadataId: "metadata-uuid" };
+    setLibraryResult({ assets: [missing, assets[1]] });
+    render(<App />);
+    const text = /The app may move or remove this entry by itself once it knows what happened to the file\. On some drives that takes 7 days\./;
+    // Folders sort first.
+    fireEvent.click(assetRows()[0]);
+    expect(screen.queryByText(text)).toBeNull();
+    fireEvent.click(assetRows()[1]);
+    expect(screen.getByText(text)).toBeTruthy();
   });
 });

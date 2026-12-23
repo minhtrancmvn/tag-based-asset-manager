@@ -46,3 +46,34 @@ describe("DeleteAssetsDialog", () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 });
+
+describe("reconcile: Delete dialog texts", () => {
+  const restored = "Tags and notes of the selected items are removed from this library. If you put an item back in the same place within 30 days, the app on this computer restores them. Removing this library from the app ends that.";
+  const contents = "Folders include all their contents and sidecars. Tags inside a folder go with it and come back with it.";
+  const untagged: Asset = { ...file, id: "path:b.stl", name: "b.stl", relativePath: "b.stl", tags: [], notes: "  \n ", status: "untagged" };
+
+  /** The whole text after the review step. */
+  function reviewed(assets: Asset[]): string {
+    render(<DeleteAssetsDialog assets={assets} busy={false} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review delete" }));
+    return screen.getByRole("dialog").textContent ?? "";
+  }
+  const times = (text: string, part: string) => text.split(part).length - 1;
+
+  it.each<[string, Asset[], number, number]>([
+    ["a tagged file", [file], 1, 0],
+    ["a file with notes only", [{ ...untagged, notes: "Keep supports." }], 1, 0],
+    ["an untagged file with blank notes", [untagged], 0, 0],
+    ["a folder without its own tags", [folder], 0, 1],
+    ["a tagged folder", [{ ...folder, tags: ["favorite"] }], 1, 1],
+    ["a mixed selection", [file, untagged, folder], 1, 1],
+  ])("reconcile: for %s", (_name, assets, tags, folders) => {
+    const text = reviewed(assets);
+    expect(times(text, "Items move to Trash / Recycle Bin.")).toBe(1);
+    expect(times(text, restored)).toBe(tags);
+    expect(times(text, contents)).toBe(folders);
+    expect(times(text, "Folders include")).toBe(folders);
+    expect(text).not.toContain("Nothing is permanently deleted");
+    expect(text).not.toContain("Metadata in remaining folders");
+  });
+});
