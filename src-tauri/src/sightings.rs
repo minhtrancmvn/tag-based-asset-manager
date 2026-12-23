@@ -64,7 +64,12 @@ pub(crate) struct SavedCopy {
     pub(crate) back_since: Option<Millis>,
 }
 
-/// Everything remembered about one library. Records and copies are keyed by the entry's UUID in lowercase.
+/// The key of an entry's record and copy. Sidecars may spell the same UUID in several ways.
+pub(crate) fn uuid_key(id: &str) -> String {
+    Uuid::parse_str(id).map_or_else(|_| id.to_lowercase(), |uuid| uuid.to_string())
+}
+
+/// Everything remembered about one library. Records and copies are keyed by `uuid_key`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Sightings {
@@ -73,8 +78,9 @@ pub(crate) struct Sightings {
     /// False until a complete scan was recorded; every file that scan finds counts as old.
     pub(crate) learned: bool,
     pub(crate) records: BTreeMap<String, Record>,
-    /// `path_hash` of each file without tags, and when it was first seen (0 for one that was always there).
-    pub(crate) known_untagged: BTreeMap<u64, Millis>,
+    /// `path_hash` of each file and folder, and when something was first seen there. 0 means old: it was there
+    /// before this app, or it has metadata, so it still counts as old if the metadata goes away.
+    pub(crate) first_seen: BTreeMap<u64, Millis>,
     pub(crate) copies: BTreeMap<String, SavedCopy>,
 }
 
@@ -94,7 +100,7 @@ impl Sightings {
     }
 }
 
-/// A path in `known_untagged`, so the file doesn't list the names of untagged files.
+/// A path in `first_seen`, so the file doesn't list the names of untagged files.
 pub(crate) fn path_hash(relative_path: &str) -> u64 {
     let digest = Sha256::digest(relative_path.as_bytes());
     digest
@@ -200,7 +206,7 @@ impl SightingsStore {
         let state = libraries.entry(library_id.to_string()).or_default();
         state.written = self.next_sequence();
         self.change(state, library_id, root_path, |sightings| {
-            sightings.records.remove(&uuid.to_lowercase());
+            sightings.records.remove(&uuid_key(uuid));
         })
     }
 
@@ -316,7 +322,7 @@ impl WriteGuard {
             for copy in copies {
                 sightings
                     .copies
-                    .insert(copy.record.entry.id.to_lowercase(), copy);
+                    .insert(uuid_key(&copy.record.entry.id), copy);
             }
         })
     }
@@ -329,7 +335,7 @@ impl WriteGuard {
     ) -> Result<(), String> {
         self.change(|sightings| {
             for (uuid, record) in changes {
-                let uuid = uuid.to_lowercase();
+                let uuid = uuid_key(&uuid);
                 if let Some(record) = record {
                     sightings.copies.remove(&uuid);
                     sightings.records.insert(uuid, record);

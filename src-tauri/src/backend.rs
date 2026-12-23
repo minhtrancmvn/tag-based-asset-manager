@@ -2580,30 +2580,30 @@ enum ListedEntry {
 /// What a scan saw besides rows and issues, for telling a renamed file from a deleted one. Never sent to the
 /// frontend and no part of the catalog token.
 #[cfg_attr(not(test), allow(dead_code))]
-struct ScanObservations {
+pub(crate) struct ScanObservations {
     /// Every folder was listed and every sidecar was read or found absent. System folders directly under the
     /// library root don't count.
-    complete: bool,
+    pub(crate) complete: bool,
     /// Identity of the library root's volume.
-    volume: Option<String>,
+    pub(crate) volume: Option<String>,
     /// By relative path, for rows on that volume. They last only in folders with `ids_are_lasting`.
-    file_ids: HashMap<String, FileId>,
+    pub(crate) file_ids: HashMap<String, FileId>,
     /// By relative path, `.` for the root.
-    folders: HashMap<String, FolderObservation>,
+    pub(crate) folders: HashMap<String, FolderObservation>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
-struct FolderObservation {
+pub(crate) struct FolderObservation {
     /// All its entries were listed and inspected.
-    listed: bool,
-    sidecar: SidecarObservation,
+    pub(crate) listed: bool,
+    pub(crate) sidecar: SidecarObservation,
     /// The exact names listed, also those without a row. Empty if the folder has no sidecar.
-    names: HashSet<String>,
-    ids_are_lasting: bool,
+    pub(crate) names: HashSet<String>,
+    pub(crate) ids_are_lasting: bool,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
-enum SidecarObservation {
+pub(crate) enum SidecarObservation {
     Valid(manifest::Manifest),
     Absent,
     Blocked,

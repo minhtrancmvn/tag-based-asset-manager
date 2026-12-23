@@ -6,6 +6,7 @@ mod file_id;
 mod manifest;
 mod media_stream;
 mod model_mesh;
+mod reconcile;
 mod sightings;
 mod step_helper;
 mod step_mesh;

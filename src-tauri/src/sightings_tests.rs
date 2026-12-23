@@ -71,7 +71,7 @@ fn sightings_round_trip_keeps_unknown_fields() {
             sightings.learned = true;
             sightings.records.insert(A.into(), record(A, "a.stl"));
             sightings.copies.insert(B.into(), copy(B, "b.stl"));
-            sightings.known_untagged.insert(path_hash("c.stl"), 0);
+            sightings.first_seen.insert(path_hash("c.stl"), 0);
             expected = sightings.clone();
         })
         .unwrap();
