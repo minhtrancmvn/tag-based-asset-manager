@@ -614,6 +614,14 @@ describe("TagRenameDialog outcomes", () => {
     expect(view.props.onClose).toHaveBeenCalledOnce();
   });
 
+  it("shows a pin that could not be moved with the complete outcome and announces it", async () => {
+    const pinFailure = "The category was renamed, but its pin could not be moved. Pin the new name again. disk full";
+    await applyWith({ status: "applied", result: makeApplied(), queryUpdated: false, pinFailure });
+    expect(screen.getByRole("heading", { name: "Rename complete" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("its pin could not be moved");
+    expect(screen.getAllByText(/Pin the new name again\. disk full/).some((node) => node.closest(".rename-outcome"))).toBe(true);
+  });
+
   it("keeps a partial outcome in the dialog with exact counts, the failing sidecar and a way to continue", async () => {
     const result = makeApplied({
       outcome: "partial", queryMigrated: false, committed: [asset("Models/A.stl")], failed: [target("Models/B.stl")], unattempted: [target("Models/C.stl"), target("Models/D.stl")],

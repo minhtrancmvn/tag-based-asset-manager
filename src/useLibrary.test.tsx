@@ -2677,10 +2677,14 @@ describe("pinned categories", () => {
   it("reports a pin that could not be moved without undoing the rename", async () => {
     const failure = { message: "Could not save library settings", path: null, details: null };
     const { result } = await setupPins({ renamePinnedCategory: vi.fn().mockRejectedValue(failure) });
-    expect(await renameNow(result)).toMatchObject({ status: "applied", result: { outcome: "complete" } });
+    const outcome = await renameNow(result);
+    expect(outcome).toMatchObject({ status: "applied", result: { outcome: "complete" } });
     expect(result.current.pinnedCategories).toEqual(["old"]);
-    expect(result.current.error?.message).toContain("its pin could not be moved");
-    expect(result.current.error?.message).toContain("Could not save library settings");
+    // The dialog shows this with its outcome. The catalog's error panel is hidden while the dialog is open.
+    const pinFailure = outcome.status === "applied" ? outcome.pinFailure : null;
+    expect(pinFailure).toContain("its pin could not be moved");
+    expect(pinFailure).toContain("Could not save library settings");
+    expect(result.current.error).toBeNull();
     expect(result.current.assets.map((row) => row.tags)).toContainEqual(["new"]);
   });
 });
