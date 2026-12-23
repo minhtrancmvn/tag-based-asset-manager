@@ -927,3 +927,39 @@ The stop check in T8 repeats this with tagged items, `observe`, `plan` and the s
 **Checks.** Rust 582 + 2 tests, frontend 1481 tests, `tsc`, `pnpm build`, clippy and fmt clean. The T2 to T4 tests were written together with the code, not seen failing first. Instead, 19 rules were broken one at a time, and each break failed at least one test.
 
 **Not verified:** Windows. `file_id.rs` and its tests type-check for Windows in a separate small crate, but the Windows lines in `backend.rs` have not been compiled and nothing has run there (T4b).
+
+## Missing-entry cleanup: Wave 2, backend (2026-12-23)
+
+Tasks T4b to T9 of the [plan](design/missing-entry-cleanup-plan.md). The backend is complete, but the frontend doesn't call `reconcile_missing` yet, so outside changes are remembered and planned but not written. Delete in the app does drop entries already.
+
+- **T4b, Windows.** [Run 51285508780](https://github.com/minhtrancmvn/tag-based-asset-manager/actions/runs/51285508780) failed one test: Windows names a volume even for a folder that doesn't exist, so a missing root was trusted. After the fix, [run 51288563007](https://github.com/minhtrancmvn/tag-based-asset-manager/actions/runs/51288563007) at 7836c01 passed tests, Clippy and the installer build. T7 to T9 have not run on Windows.
+- **T5 and T6, planner.** `reconcile.rs` holds the rules as pure functions.
+- **T7, apply.** `reconcile_apply.rs` reads every fact again from disk before each unit's write. It is a file of its own instead of a part of `reconcile.rs`, which stays free of disk access.
+- **T8, scans.** `scan_library` and `refresh_library` record each finished scan and return `reconcileInMs`. `scan_library` returns a small wrapper around `ScanResult` with the same JSON the plan describes, so `ScanResult` itself (rated CRITICAL) did not change.
+- **T9, Delete.** Entries of trashed items are dropped with one write per sidecar and a saved copy. `metadataLeft` names items whose entry is still there.
+
+**Refinements to the design:**
+
+- `first_seen` tracks tagged paths too, as old ones.
+- A new file that takes the first name of a renumbered row doesn't stop the group, if the whole group can be followed.
+- When several copies share one old path, the ID decides, then the look, then the latest removal. A claim by path yields to a claim by ID or look.
+- An expired copy stays while its old folder or sidecar can't be read, unless the listing shows that the item is absent.
+- A name that isn't valid Unicode makes a scan incomplete.
+- Path hashes use FNV-1a, because hashing every path with SHA-256 took about 9 ms per scan.
+
+**S3 stop check.** 50,000 files, release build, 5,000 of them tagged, limit 283 ms:
+
+| Version | Median with `observe`, `plan` and save |
+|---|---|
+| First version | about 380 ms, over the limit |
+| After the lookup tables were built once and unchanged records left alone | 275 ms (20 runs) |
+
+That is about 15 to 20 ms on top of the same scan without cleanup. Untagged scans measured 244 ms in the last session, faster than the 257.7 ms baseline, so against that figure the increase is 13%. Most of the rest is reading 500 sidecars, which scans did before. The first scan of a library also writes the file and took about 300 ms. Not repeated on Windows.
+
+**Checks.** Rust 733 + 2 tests, frontend 1481 tests, `tsc`, `pnpm build`, Clippy and fmt clean. Tests were mostly written with the code, not seen failing first. Instead, single rules were broken on purpose:
+
+- Planner: 70 breaks of the first version, 65 caught. After the speed work the 63 that still matched were repeated and 58 were caught; 26 new or adjusted ones were added and 22 caught.
+- Apply, scans and Delete: 44 breaks, 40 caught.
+- Each one that was not caught has a second check behind it or can't change a result.
+
+**Not verified:** changes made on another computer, Dropbox, CloudMounter, Windows sync folders, S2, and the real Trash with this Delete (tests use a stand-in folder).
