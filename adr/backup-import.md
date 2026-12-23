@@ -1,7 +1,7 @@
 # ADR: Metadata backup import
 
 **Date:** 2026-12-23
-**Status:** Accepted by the owner. Implemented on `feature/backup-import`, not merged.
+**Status:** Accepted by the owner. Implemented.
 **Complexity:** Medium. One new native module, two new commands, one new dialog. No new dependency (one more `serde_json` feature), no frontend permission, CSP or sidecar format change.
 
 Design: `docs/design/backup-import.md`. Plan: `docs/design/backup-import-plan.md`.
