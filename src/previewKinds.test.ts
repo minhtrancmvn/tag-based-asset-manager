@@ -23,7 +23,7 @@ describe("preview kinds", () => {
     expect(previewKind(file("drawing.iges"))).toBeNull();
     for (const name of ["a.mp4", "b.MOV", "c.webm", "d.m4v", "e.mkv", "f.avi", "g.wmv"]) expect(previewKind(file(name))).toBe("video");
     for (const name of ["a.svg", "b.BMP", "c.ico", "d.avif"]) expect(previewKind(file(name))).toBe("image");
-    for (const name of ["a.heic", "b.tiff", "c.mp3", "d.ogv", "e.psd"]) expect(previewKind(file(name))).toBeNull();
+    for (const name of ["a.xcf", "b.jxl", "c.mp3", "d.ogv", "e.psd"]) expect(previewKind(file(name))).toBeNull();
     expect(previewKind(file("report.PDF", "PDF"))).toBe("pdf");
     for (const name of ["a.docx", "b.XLSX", "c.pptx", "d.doc", "e.xls", "f.ppt"]) expect(previewKind(file(name))).toBe("document");
     for (const name of ["a.odt", "b.rtf", "c.docm", "d.xlsm", "e.pages", "f.key"]) expect(previewKind(file(name))).toBeNull();

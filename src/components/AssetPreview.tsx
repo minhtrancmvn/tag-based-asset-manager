@@ -143,7 +143,7 @@ function FilePreviewBody({ asset, libraryId, disabled, load, onShown }: PreviewB
       : disabled ? <p>Preview unavailable while another operation is running.</p>
         : loading ? <p role="status">Loading preview…</p>
           : error ? <p role="alert">{error}</p>
-            : preview?.kind === "image" && preview.content ? <img src={preview.content} alt={`Preview of ${asset.name}`} onLoad={() => onShownRef.current?.("image")} onError={() => setError("Image could not be decoded.")} />
+            : preview?.kind === "image" && preview.content ? <><img src={preview.content} alt={`Preview of ${asset.name}`} onLoad={() => onShownRef.current?.("image")} onError={() => setError("Image could not be decoded.")} />{preview.truncated && preview.message && <p>{preview.message}</p>}</>
               : preview?.kind === "text" && preview.content !== null ? <><pre>{preview.content || "Empty file."}</pre>{preview.truncated && <p>Showing first 64 KiB.</p>}</>
                 : <p>{preview?.message ?? "No preview available for this file."}</p>;
 }

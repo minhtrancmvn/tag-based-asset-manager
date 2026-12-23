@@ -534,16 +534,9 @@ pub(super) fn preview_asset_domain(
         if bytes.len() as u64 > IMAGE_PREVIEW_LIMIT {
             return Ok(unsupported("Image exceeds 32 MiB preview limit"));
         }
-        return Ok(PreviewResult {
-            kind: "image".into(),
-            content: Some(format!(
-                "data:{mime_type};base64,{}",
-                base64::engine::general_purpose::STANDARD.encode(bytes)
-            )),
-            mime_type: Some(mime_type.into()),
-            truncated: false,
-            message: None,
-        });
+        // Nothing below needs the library; decoding must not hold up other work.
+        drop(inner);
+        return Ok(picture_result(mime_type, bytes));
     }
     if !is_text_candidate(&path) {
         return Ok(unsupported("Preview unavailable for this file type"));
@@ -576,6 +569,35 @@ pub(super) fn preview_asset_domain(
         truncated,
         message: truncated.then(|| "Preview truncated to 64 KiB".into()),
     })
+}
+
+/// A picture the webview can show: a TIFF as PNG, anything else as it is.
+fn picture_result(mime_type: &str, bytes: Vec<u8>) -> PreviewResult {
+    if mime_type == HEIC_MIME && !HEIC_SHOWN {
+        return unsupported("HEIC pictures can only be previewed on a Mac.");
+    }
+    let (mime_type, bytes, truncated) = if mime_type == TIFF_MIME {
+        match crate::tiff_picture::first_page(&bytes) {
+            Ok(picture) => ("image/png", picture.png, picture.more_pages),
+            // Palettes and a few other layouts: WebKit reads TIFF through macOS, so let it try the file itself.
+            Err(crate::tiff_picture::TiffError::Unreadable) if cfg!(target_os = "macos") => {
+                (mime_type, bytes, false)
+            }
+            Err(error) => return unsupported(error.message()),
+        }
+    } else {
+        (mime_type, bytes, false)
+    };
+    PreviewResult {
+        kind: "image".into(),
+        content: Some(format!(
+            "data:{mime_type};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )),
+        mime_type: Some(mime_type.into()),
+        truncated,
+        message: truncated.then(|| "Only the first page is shown.".into()),
+    }
 }
 
 /// Shown when a previewed file no longer matches the scan. Background refresh updates the row, and the preview reloads.
@@ -917,6 +939,11 @@ fn open_checked_file(root: &Path, path: &Path, expected_size: u64) -> CommandRes
     Ok(file)
 }
 
+const TIFF_MIME: &str = "image/tiff";
+const HEIC_MIME: &str = "image/heic";
+/// WebKit decodes HEIC through macOS; WebView2 has no decoder for it.
+const HEIC_SHOWN: bool = cfg!(target_os = "macos");
+
 fn image_mime(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
@@ -926,6 +953,8 @@ fn image_mime(path: &Path) -> Option<&'static str> {
         "bmp" => Some("image/bmp"),
         "ico" => Some("image/x-icon"),
         "avif" => Some("image/avif"),
+        "heic" | "heif" => Some(HEIC_MIME),
+        "tif" | "tiff" => Some(TIFF_MIME),
         // Shown only as a picture (an `<img>` runs no script in an SVG), never as a document.
         "svg" => Some("image/svg+xml"),
         _ => None,
@@ -1630,8 +1659,8 @@ mod tests {
         );
         let mut every: Vec<&str> = kinds.values().flatten().map(String::as_str).collect();
         every.extend([
-            "iges", "igs", "zip", "html", "odt", "rtf", "xlsm", "docm", "heic", "tiff", "psd",
-            "mp3", "ogv", "svgz",
+            "iges", "igs", "zip", "html", "odt", "rtf", "xlsm", "docm", "jxl", "psd", "mp3", "ogv",
+            "svgz",
         ]);
         for kind in kinds.keys() {
             for extension in &every {
@@ -2039,9 +2068,12 @@ mod tests {
             ("b.ico", b"\0\0\x01\0"),
             ("c.avif", b"ftypavif"),
             ("d.svg", svg),
+            ("photo.heic", b"ftypheic"),
+            ("odd.tiff", b"II*\0"),
         ] {
             fs::write(root.join(name), bytes).unwrap();
         }
+        fs::write(root.join("scan.TIF"), crate::tiff_picture::tests::sample()).unwrap();
         let big = fs::File::create(root.join("big.png")).unwrap();
         big.set_len(IMAGE_PREVIEW_LIMIT + 1).unwrap();
         let fits = fs::File::create(root.join("fits.png")).unwrap();
@@ -2049,7 +2081,17 @@ mod tests {
         let _ = targets_for(
             &state,
             &root,
-            &["a.BMP", "b.ico", "c.avif", "d.svg", "big.png", "fits.png"],
+            &[
+                "a.BMP",
+                "b.ico",
+                "c.avif",
+                "d.svg",
+                "photo.heic",
+                "odd.tiff",
+                "scan.TIF",
+                "big.png",
+                "fits.png",
+            ],
         );
         for (id, mime) in [
             ("path:a.BMP", "image/bmp"),
@@ -2069,6 +2111,28 @@ mod tests {
                     .starts_with(&format!("data:{mime};base64,")),
                 "{id}"
             );
+        }
+        // A TIFF arrives as PNG; HEIC is passed on where the webview can show it.
+        let scan = preview_asset_domain(&state, "library", "path:scan.TIF").unwrap();
+        assert_eq!(scan.mime_type.as_deref(), Some("image/png"));
+        assert!(scan
+            .content
+            .unwrap()
+            .starts_with("data:image/png;base64,iVBORw0KGgo"));
+        let photo = preview_asset_domain(&state, "library", "path:photo.heic").unwrap();
+        let odd = preview_asset_domain(&state, "library", "path:odd.tiff").unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(photo.mime_type.as_deref(), Some("image/heic"));
+            assert_eq!(odd.mime_type.as_deref(), Some("image/tiff"));
+        } else {
+            assert_eq!(
+                photo.message.as_deref(),
+                Some("HEIC pictures can only be previewed on a Mac.")
+            );
+            assert!(odd
+                .message
+                .unwrap()
+                .starts_with("This TIFF can't be shown."));
         }
         let too_large = preview_asset_domain(&state, "library", "path:big.png").unwrap();
         assert_eq!(too_large.kind, "unsupported");

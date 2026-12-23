@@ -5,8 +5,8 @@ import type { Asset } from "./types";
  * and that fixture to the native readers (`image_mime`, `is_text_candidate`, `ModelFormat`) by an asset_operations test.
  */
 export const PREVIEW_EXTENSIONS = {
-  /** SVG is shown as a picture only: it is loaded as an image, so no script in it runs. */
-  image: ["avif", "bmp", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"],
+  /** SVG is shown as a picture only: it is loaded as an image, so no script in it runs. TIFF arrives as PNG; HEIC shows on macOS only. */
+  image: ["avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"],
   text: ["cfg", "csv", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
   model: ["3mf", "obj", "step", "stl", "stp"],
   pdf: ["pdf"],

@@ -25,6 +25,13 @@ describe("AssetPreview", () => {
     expect(screen.getByText("Showing first 64 KiB.")).toBeTruthy();
     expect(screen.getByLabelText("Asset preview").querySelector("script")).toBeNull();
   });
+  it("says when only the first page of a picture is shown", async () => {
+    const load = vi.fn(async (): Promise<PreviewResult> => ({ kind: "image", content: "data:image/png;base64,iVBORw0KGgo=", mimeType: "image/png", truncated: true, message: "Only the first page is shown." }));
+    render(<AssetPreview asset={{ ...asset, name: "scan.tif", extension: "tif" }} libraryId="library-1" disabled={false} load={load} />);
+    expect(await screen.findByRole("img")).toBeTruthy();
+    expect(screen.getByText("Only the first page is shown.")).toBeTruthy();
+  });
+
   it("renders a raster image", async () => {
     const image: PreviewResult = { kind: "image", content: "data:image/png;base64,iVBORw0KGgo=", mimeType: "image/png", truncated: false, message: null };
     render(<AssetPreview asset={{ ...asset, name: "photo.png" }} libraryId="lib" disabled={false} load={vi.fn().mockResolvedValue(image)} />);

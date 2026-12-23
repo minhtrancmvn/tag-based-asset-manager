@@ -1,6 +1,6 @@
 {
   "document": ["doc", "docx", "ppt", "pptx", "xls", "xlsx"],
-  "image": ["avif", "bmp", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"],
+  "image": ["avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"],
   "model": ["3mf", "obj", "step", "stl", "stp"],
   "pdf": ["pdf"],
   "text": ["cfg", "csv", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],

@@ -12,6 +12,7 @@ mod reconcile_apply;
 mod sightings;
 mod step_helper;
 mod step_mesh;
+mod tiff_picture;
 mod usage;
 mod watch;
 mod web_link;
