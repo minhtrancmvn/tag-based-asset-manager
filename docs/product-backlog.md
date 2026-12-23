@@ -247,6 +247,12 @@ Decided in the implementation, open to change:
 - Pinned groups come first in the prefix-group list, above the unpinned ones; the plain-tag list and the Tags header count are unchanged. The order inside each part is alphabetical; the user cannot reorder pins.
 - The settings write rolls back like the theme setting: a failed write leaves the pins as they were and shows the error.
 
+## MISSING-CLEANUP — Automatic cleanup of missing tag entries
+
+**Status:** Implemented on branch `feature/missing-entry-cleanup` (2026-12-23), not merged or released. Automated tests only; it has not been run in the real app. Changes made on another computer, Windows sync folders, Dropbox and CloudMounter are untested. See the [design](design/missing-entry-cleanup.md), [plan](design/missing-entry-cleanup-plan.md), [manual test plan](manual-test-plan.md#missing-entry-cleanup-acceptance) and [progress log](progress-log.md).
+
+Requested on 2026-11-18: Delete in the app also removes the tags entry, files deleted outside the app lose their entries automatically, and renames and moves keep tags where possible. Hiding missing rows and bulk removal of all missing entries were declined. No on/off setting and no list of removed entries were requested.
+
 ## Broader deferred capabilities
 
 - Metadata backup import: requires explicit overwrite/conflict/recovery design.

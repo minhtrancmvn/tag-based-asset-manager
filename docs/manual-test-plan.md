@@ -48,7 +48,7 @@ Record OS version, architecture, build, test ID, library location, expected/actu
 | M3-06 | Check `animal` and `flexi` in the sidebar, then right-click `printed` and choose Exclude tag status:printed | AND/NOT matches manifest data; the excluded tag shows a minus and strike-through until Stop excluding tag; clicking a chip adds the filter without changing selection |
 | M3-07 | Autocomplete suggestion versus typed-prefix Enter | Clicking suggestion selects full tag; Enter creates exact typed tag, not unwanted first suggestion |
 | M3-08 | Break JSON, unsupported schema, invalid tag types/UUID/key | Visible blocked state/error; attempted edits preserve original manifest bytes |
-| M3-09 | Rename/delete asset externally then rescan | Missing reference shown and not deleted; tags remain, editing missing target blocked |
+| M3-09 | Rename/delete asset externally then rescan | Missing reference shown first and not removed by the scan itself; editing the missing target is blocked. Automatic cleanup may move or remove the entry later (see the CLEANUP rows) |
 | M3-10 | Duplicate UUID or parent+self folder ownership conflict | Involved rows warning/blocked, no silent merge or write |
 | M3-11 | Change target tags externally after scan then edit | No overwrite. If the change has not appeared yet, the edit reports "This item changed outside the app. The list is updated; try again." and the retry succeeds (refresh recovers; Rescan also works) |
 | M3-12 | Edit two sibling rows sequentially | Both edits succeed without whole-library rescan; unrelated/latest entries preserved |
@@ -95,7 +95,7 @@ Record OS version, architecture, build, test ID, library location, expected/actu
 | M5-10 | Confirm reconnect | UUID/tags/notes/unknown data transferred to explicit target; asset bytes/paths unchanged; source stale key removed only as repair |
 | M5-11 | Source reappears, stale revision, target gains identity or changes folder/link | Repair rejected, original preserved; no automatic matching |
 | M5-12 | Write failure or refresh failure after reconnect | Write failure original preserved; postcommit refresh failure explicitly says reconnect saved and asks rescan |
-| M5-12a | Delete a tagged file outside the app, rescan, choose Remove missing entry, Cancel, then confirm | Cancel leaves manifest bytes unchanged; confirm removes only that key, keeps other entries/unknown fields and asset bytes, clears the issue; file reappearing or stale revision is rejected |
+| M5-12a | Delete a tagged file outside the app, rescan, choose Remove missing entry at once (before automatic cleanup acts), Cancel, then confirm | Cancel leaves manifest bytes unchanged; confirm removes only that key, keeps other entries/unknown fields and asset bytes, clears the issue; file reappearing or stale revision is rejected |
 | M5-13 | Export to native-selected new JSON path then cancel next picker | Valid metadata-only backup with assets/issues/manifest raw bytes; cancellation neutral, no new file |
 | M5-14 | Export to `overwrite-check.json` in disposable backup folder; record SHA-256; export again to exact same folder and manually enter `overwrite-check.json` instead of fresh timestamped default; also test asset/sidecar/symlink destinations | Backup refuses overwrite, original SHA-256 unchanged. Saving a new timestamped name does not exercise collision handling |
 | M5-15 | Inject publish failure/unsupported filesystem | Error with path/details, no partial backup or overwrite, temp cleanup attempted |
@@ -116,9 +116,9 @@ Native debug reconnect UI was exercised on synthetic assets on 2026-10-07: eligi
 | SCAN-01 | Stop a large scan during traversal or sidecar loading | Partial rows discarded, visible Scan stopped state; Choose library and active selector unlock; late results/progress cannot replace new library |
 | SCAN-02 | Stop then immediately choose another folder; cancel picker; Rescan | Cancel picker preserves registration; new scan resets stopped state; no stale cancellation error from previous library |
 | TRASH-01 | Context Delete, inspector Delete or Delete selected; Cancel/Escape | Exact target list; no native Trash operation before Review and explicit final confirmation |
-| TRASH-02 | Confirm disposable file/folder selection | System Trash / Recycle Bin receives exact targets; folder contents and contained sidecars included; remaining sidecars unchanged; completed rows removed from UI |
+| TRASH-02 | Confirm disposable file/folder selection | System Trash / Recycle Bin receives exact targets; folder contents and contained sidecars included; in the sidecars that stay, only the trashed items' entries are removed, with a new `updatedAt`; completed rows removed from UI and no Missing row appears |
 | TRASH-03 | Root, missing, unsafe link/reparse, modified file or overlapping folder/child selection | Rejected before first move; no permanent-delete fallback; untouched targets remain |
-| TRASH-04 | Inject later-target failure; restore completed target via OS file manager then Rescan | Completed moves reported and never rolled back silently; unprocessed targets remain; restored bytes/UUID/tags recover from preserved sidecars |
+| TRASH-04 | Inject later-target failure; restore completed target via OS file manager then Rescan | Completed moves reported and never rolled back silently; unprocessed targets remain; an item restored to the same place within 30 days gets its UUID, tags and notes back from the app's copy after a scan and a short wait |
 | TRASH-05 | macOS: in a library under iCloud Drive or Documents with iCloud on, make four small uploaded files online-only (`ls -lO` shows `dataless`; in Finder choose Remove Download), select all four and Delete | The files go to iCloud's trash without a download alert and stay online-only. If the system refuses, the dialog ends with the system's error and "Finder was not asked…", never an alert that blocks it |
 | PREVIEW-01 | Select UTF-8 text, PNG/JPEG/GIF/WebP | Details shows bounded text/image; text limit 64 KiB, image limit 8 MiB; no writes |
 | PREVIEW-02 | Select another row/library before preview returns | Old content never shown under new selection; errors explicit; missing/folder/unsupported types not read as executable content |
@@ -266,6 +266,47 @@ Notes:
 
 - The first ask is modal and blocks adding a library, so every library a row needs is registered before the row starts. USAGE-09 (a) reaches the undecided state with tracked actions available only because a failed save lets **Close** dismiss the dialog for the session.
 - The capture rows show that no request is attempted. They do not show what Google Analytics receives; USAGE-10, 13 and 14 do.
+
+## Missing-entry cleanup acceptance
+
+Status: **not run.** No row below has been run on any platform, and the feature has not yet run in a real app window.
+
+Setup for every row: build with the identifier `com.tagbasedassetmanager.cleanupcheck`; use disposable libraries only, with `TAM-cleanup-check` folders in cloud services; use small files with different sizes unless a row says otherwise; tag them in the app and wait for one background check (or Rescan) so the app has seen them. Keep a copy of each `.asset-tags.json` and each asset's SHA-256 before the steps and compare afterwards. Record OS, build SHA, drive or service, app open or closed, row ID, expected and actual result, and latency. Never use a real library.
+
+"Trusted drive" means local APFS or NTFS outside the untested sync folders the app recognizes, plus OneDrive and iCloud Drive on macOS. exFAT, network shares, CloudMounter, Dropbox, Google Drive under `~/Library/CloudStorage`, and the OneDrive, iCloud Drive, Dropbox and CloudMounter folders on Windows have no trusted file IDs. A sync folder the app does not recognize (for example a mirrored Google Drive folder on a local APFS or NTFS disk) is treated as trusted; record which kind you tested. Without trusted IDs: there, only a lookalike (same size, extension and modification time, and only one) can follow a rename, swaps keep tags with the names, and removal takes 7 days.
+
+| ID | Action | Expected result |
+|---|---|---|
+| CLEANUP-01 | Rename a tagged file in Finder/Explorer, then move another to a folder that has a sidecar and a third to a folder that has none. Do it once with the app open and once with it closed, then open it | Tags, notes and UUID appear under the new name or folder; no Missing row remains. About 12 s plus three scans, or about a minute more for the folder without a sidecar |
+| CLEANUP-02 | Swap the names of two tagged files; then renumber a series of three or more in one folder. Once open, once closed | Trusted drive: each file keeps its own tags, written in one change. Elsewhere: tags stay with the names |
+| CLEANUP-03 | Close the app, move tagged files out of a folder, delete that folder, open the app. Repeat with the app open | The tags come back at the files' new place |
+| CLEANUP-04 | Delete a tagged file in the app; then use Put Back / Restore in the system Trash. Once with the app open, once restoring while it is closed | No Missing row after Delete; after restore the same UUID, tags and notes return (after about 5 s, or 60 s if the folder has no sidecar) |
+| CLEANUP-05 | Delete a tagged file in Finder/Explorer on a trusted APFS or NTFS drive; once with the app open, once closed | The row shows as Missing, then disappears within about 5 minutes without a click; the message names the file |
+| CLEANUP-06 | Delete a tagged file outside the app on an exFAT drive. Wait 10 minutes. Then quit the test app, set that entry's `missingSince` (milliseconds) in its `sightings` file back by more than 7 days, open it and let a check run | The Missing row stays for the 10 minutes and is removed only after the stored time is changed |
+| CLEANUP-07a | Tag a file on one computer only and open the synced library on a second computer that never saw the file, with the file absent | Nothing changes on the second computer; the row stays Missing |
+| CLEANUP-07b | Make one folder unreadable, then delete a tagged file elsewhere | Nothing is moved or removed while the folder can't be read; the folder is listed under Needs attention |
+| CLEANUP-07c | Make two copies (same size, extension and time) of a tagged file, then delete the original; and separately rename a tagged file to another extension | Both entries stay Missing; nothing is written |
+| CLEANUP-07d | Copy a sidecar that names files into an empty folder; add the files only after 10 minutes or more | No entry is removed or moved, however long the files take; rows become ready when the files arrive |
+| CLEANUP-08 | Cause one move, several moves, a removal and a restore | Status line reads "At HH:MM: Moved tags from a to b.", or "Moved tags for N items, including …", and the matching removal and restore texts; a path is shown when the folder changed; a screen reader reads the whole message; Rescan clears it |
+| CLEANUP-09 | With online-only files in a cloud library, run rows 01 and 05; compare hashes of all assets on a local library | No asset file changes; no online-only file is downloaded (`ls -lO` shows `dataless`, or Files On-Demand status) |
+| CLEANUP-10 | While a rename or deletion is waiting to be applied, add a tag, edit notes, bulk edit, rename a tag, and Delete a file | Each action succeeds, waits at most for one sidecar change, and no tag or note is lost |
+| CLEANUP-11 | Delete a tagged file outside the app and open Remove missing entry during the wait; hold the dialog open for 2 minutes, then Cancel. Repeat, and while the dialog is open change that entry from outside (edit its tags in the sidecar or from another computer), then confirm | The app writes nothing by itself while the dialog is open. After Cancel cleanup continues. A confirm on the changed entry says "This entry has changed. The list is updated." and writes nothing |
+| CLEANUP-12 | With VoiceOver or Narrator, cause two identical cleanup messages one after the other in the same minute | Record whether the second one is announced |
+| CLEANUP-13 | Rename and delete tagged files on a drive that is only checked every minute (network share or CloudMounter) | The rename is followed by lookalike; removal waits 7 days; record the latency |
+| CLEANUP-14 | Delete a tagged file in the app, remove the library from the app, add the same folder again, then put the file back | The tags do not return; the app's `sightings` file for the old library ID is gone after removal |
+| CLEANUP-15 | On a second computer or by copying, let renamed or moved files arrive in a folder before that folder's sidecar does (at least 2 minutes apart) | Record what each computer writes and whether a conflict copy appears. No tags or notes are lost |
+| CLEANUP-16 | Windows: set a sidecar read-only, rename a tagged file in that folder, and count write attempts for 5 minutes with Process Monitor | "Couldn't update tags in <folder>. Check that the folder can be written to." appears; no write loop (one attempt, and another only after 5 minutes or after the sidecar changes); clearing read-only lets the move complete |
+
+Run CLEANUP-06 and 08 once on macOS and once on Windows. Coverage matrix for CLEANUP-01 to 05, 07, 09 and 10, each with the app open and closed. Mark each cell with the result; an empty or "not run" cell is not a pass. A change "from another computer" means making the rename, move or delete on a second computer and watching the first.
+
+| Place | macOS, this computer | macOS, from another computer | Windows, this computer | Windows, from another computer |
+|---|---|---|---|---|
+| Local drive (APFS / NTFS) | not run | not applicable | not run | not applicable |
+| OneDrive | not run | not run | not run | not run |
+| iCloud Drive | not run | not run | not run | not run |
+| Dropbox | not run | not run | not run | not run |
+| CloudMounter | not run | not run | not run | not run |
+| Google Drive | not run | not run | not run | not run |
 
 ## Spaces, Unicode and OneDrive
 

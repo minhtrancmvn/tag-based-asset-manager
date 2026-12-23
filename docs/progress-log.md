@@ -987,3 +987,11 @@ Tasks T10 to T12b of the [plan](design/missing-entry-cleanup-plan.md). Cleanup n
 The status line was measured in WebKit with made-up data, at 820 and 1440 pixels wide, at normal size and at half those widths with double pixel density to stand in for 200% zoom, in Workshop and Midnight. Rescan never moved, one-line texts did not move the list, and failure texts were not cut off. That check also showed the line using only 413 pixels in a wide window, which is fixed. Below 720 pixels the page scrolls sideways, as before.
 
 **Not verified:** the real app window on macOS and Windows, and screen readers.
+
+## Missing-entry cleanup: documentation (T13, 2026-12-23)
+
+Updated `metadata-format.md` (automatic cleanup rules), `privacy-policy.md` (the local file and its fields, 30-day copies, automatic writes; effective date not changed, the owner sets it), `README.md`, `product-backlog.md`, `manual-test-plan.md` (CLEANUP rows, none run; TRASH-02, TRASH-04, M3-09 and M5-12a adjusted), `CLAUDE.md` and `AGENTS.md`.
+
+Where the code is more precise than the design, the documents follow the code: an expired copy is kept, and can still be restored, while an item at its old path can take it or that folder or sidecar can't be read; if only a sidecar disappears and the file stays, the remembered details are kept for 30 days but never written back; the local file holds a path hash for every file and folder outside dot paths, tagged ones included.
+
+No app code changed and no app tests were run for this task. The feature has still not run in the real app.

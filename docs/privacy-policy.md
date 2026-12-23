@@ -8,7 +8,12 @@ Tag-based Asset Manager is a desktop app that catalogs and tags files in folders
 
 - App settings: the folders you add as libraries, your saved searches, your theme, your usage data choice and, if you said yes, a random ID, kept in the app's own data folder on your computer.
 - A copy of each library's last catalog (the file and folder names, paths, sizes, dates, tags and notes the app shows), kept in the same data folder so the next start can show it before the scan finishes. It never leaves your computer and is deleted when you remove the library from the app.
-- Tags and notes: kept in `.asset-tags.json` files inside the folders you tag.
+- Tags and notes: kept in `.asset-tags.json` files inside the folders you tag. The app also keeps copies of them in its own data folder, as described here.
+- Details of tagged items, so tags can follow a renamed, moved or returning file. One file per library, in the app's data folder. It never leaves your computer and is never written into your folders. It holds:
+  - for the library: a format version number, the app's ID for the library, the library folder's path, an identifier of the drive, and whether the first full scan is done;
+  - for each tagged item: its folder and name inside the library, whether it is a file or folder, its size, its last-changed time, the file ID your system gave it (only on drives where the app trusts that ID), everything in its tags entry (its ID, tags, notes and any other fields in the tag file), the tag file's last-edit time, whether the app has seen the item at that place, when it first found the item missing, and when it first found the tag file gone;
+  - for each copy of removed tags: the same details, when the copy was made, and when something was first seen again at the old place;
+  - for every file and folder the app has seen, apart from those whose name, or a parent folder's name, starts with a dot: a short code calculated from its path, and when the app first saw it. The name itself is not written in this list, but someone who has this data and guesses a name could check the guess.
 - Backups: JSON files written only where you choose when you export.
 
 ## Usage data, only if you say yes
@@ -43,7 +48,7 @@ The data is used only to understand which features are used and decide what to i
 
 ## Access to your files
 
-The app reads only the folders you add. It writes tag files in those folders, writes a backup file where you choose, copies a file path to the clipboard when you ask, opens files and folders in other apps when you ask, and moves items to the Recycle Bin or Trash only after you confirm. It never changes the contents of your files.
+The app reads only the folders you add. It writes tag files in those folders when you edit, rename or delete, and it also updates them by itself after a scan: it moves tags to a renamed or moved file, removes the entry of a deleted file, and puts removed tags back when the file returns. It writes a backup file where you choose, copies a file path to the clipboard when you ask, opens files and folders in other apps when you ask, and moves items to the Recycle Bin or Trash only after you confirm. It never changes the contents of your files other than these tag files, and it does not read file contents to recognize a renamed file.
 
 ## Microsoft and Windows
 
@@ -51,7 +56,13 @@ The Microsoft Store and Windows components the app relies on, such as Microsoft 
 
 ## Removing your data
 
-Removing a library in the app deletes its saved searches from the app's settings. Deleting the `.asset-tags.json` files in a folder removes its tags. Turning off usage data deletes the random ID once the choice is saved. You can uninstall the app at any time.
+Removing a library in the app deletes its saved searches from the app's settings, its saved catalog, and the details of tagged items described above. Deleting the `.asset-tags.json` files in a folder removes its tags from that folder, but copies in the app's data folder outlive the deleted file.
+
+When the app removes a file's tags, or a tagged file's folder or tag file disappears, the app keeps a copy of the name, tags and notes for 30 days so they can come back. Older copies are deleted the next time the app scans that library, unless the file is back in the same place. Removing the library deletes them at once.
+
+Some limits apply to those copies. If only the tag file disappears and the file is still there, the app keeps the details for 30 days but does not put the tags back by itself. A copy older than 30 days is also kept while its old folder or tag file can't be read. Nothing is deleted while the app does not scan the library. Tags you remove with **Remove missing entry** are not kept as a copy; the remembered details are dropped at a later full scan. To delete this data, remove the library in the app; do not rely on uninstalling to delete it.
+
+Turning off usage data deletes the random ID once the choice is saved. You can uninstall the app at any time.
 
 ## Children
 
