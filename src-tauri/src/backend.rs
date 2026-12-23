@@ -1,3 +1,4 @@
+use crate::file_id::{self, FileId, RootVolume};
 use crate::manifest;
 use crate::usage::{self, UsageConsent};
 use crate::watch::WatchState;
@@ -2526,6 +2527,12 @@ struct DirListing {
     /// The library root itself could not be read, which fails the whole scan.
     root_error: Option<String>,
     cancelled: bool,
+    /// Something in this folder could not be read, so its rows may not be everything in it.
+    incomplete: bool,
+    /// Every Unicode name the folder listed, also of entries without a row. Only when observing.
+    names: HashSet<String>,
+    /// Only when observing.
+    ids_are_lasting: bool,
 }
 
 impl DirListing {
@@ -2535,6 +2542,9 @@ impl DirListing {
             entries: Vec::new(),
             root_error: None,
             cancelled: false,
+            incomplete: false,
+            names: HashSet::new(),
+            ids_are_lasting: false,
         }
     }
 
@@ -2545,9 +2555,11 @@ impl DirListing {
         }
     }
 
+    /// The folder was not listed.
     fn with_issue(issue: ScanIssue) -> Self {
         Self {
             issues: vec![issue],
+            incomplete: true,
             ..Self::empty()
         }
     }
@@ -2560,18 +2572,72 @@ enum ListedEntry {
         relative: PathBuf,
         /// Set for a folder: what to list next.
         folder: Option<(PathBuf, PathBuf)>,
+        /// Only when observing, and only on the library root's volume.
+        file_id: Option<FileId>,
     },
+}
+
+/// What a scan saw besides rows and issues, for telling a renamed file from a deleted one. Never sent to the
+/// frontend and no part of the catalog token.
+#[cfg_attr(not(test), allow(dead_code))]
+struct ScanObservations {
+    /// Every folder was listed and every sidecar was read or found absent. System folders directly under the
+    /// library root don't count.
+    complete: bool,
+    /// Identity of the library root's volume.
+    volume: Option<String>,
+    /// By relative path, for rows on that volume. They last only in folders with `ids_are_lasting`.
+    file_ids: HashMap<String, FileId>,
+    /// By relative path, `.` for the root.
+    folders: HashMap<String, FolderObservation>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+struct FolderObservation {
+    /// All its entries were listed and inspected.
+    listed: bool,
+    sidecar: SidecarObservation,
+    /// The exact names listed, also those without a row. Empty if the folder has no sidecar.
+    names: HashSet<String>,
+    ids_are_lasting: bool,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+enum SidecarObservation {
+    Valid(manifest::Manifest),
+    Absent,
+    Blocked,
+    /// The folder changed between its listing and the read.
+    NotRead,
+}
+
+/// Folders the system keeps at the top of a volume and users usually can't open.
+const SYSTEM_FOLDERS: [&str; 7] = [
+    ".Spotlight-V100",
+    ".Trashes",
+    ".fseventsd",
+    ".DocumentRevisions-V100",
+    ".TemporaryItems",
+    "System Volume Information",
+    "$RECYCLE.BIN",
+];
+
+/// Whether `folder` is one of them directly under the library root, or inside one.
+fn in_system_folder(folder: &str) -> bool {
+    let top = folder.split('/').next().unwrap_or_default();
+    SYSTEM_FOLDERS.contains(&top)
 }
 
 /// Lists one folder the way a scan does. `dir` is checked again here, right before it is read. Each entry is
 /// inspected without following links: symlinks, reparse points and other special entries are reported and skipped.
 /// An entry's own path needs no further check, because its folder was just verified and a listed name never holds
-/// a separator or `..`.
+/// a separator or `..`. `observe` also collects names and file IDs.
 fn list_directory(
     root: &Path,
     dir: &Path,
     relative_dir: &Path,
     stopped: &dyn Fn() -> bool,
+    observe: Option<&RootVolume>,
 ) -> DirListing {
     let metadata = match fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
@@ -2612,6 +2678,15 @@ fn list_directory(
         }
     };
     let mut listing = DirListing::empty();
+    let device = file_id::device_and_id(&metadata).0;
+    let on_root_volume = observe.is_some_and(|volume| volume.contains(device));
+    listing.ids_are_lasting = observe.is_some_and(|volume| volume.ids_are_lasting(dir, device));
+    #[cfg(windows)]
+    let listed_ids = if on_root_volume {
+        file_id::ids_in_folder(dir)
+    } else {
+        HashMap::new()
+    };
     for entry in read {
         if stopped() {
             return DirListing::cancelled();
@@ -2619,6 +2694,7 @@ fn list_directory(
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
+                listing.incomplete = true;
                 listing.entries.push(ListedEntry::Issue(issue(
                     "Could not read directory entry",
                     relative_dir,
@@ -2629,12 +2705,16 @@ fn list_directory(
         };
         let name_os = entry.file_name();
         let Some(name) = name_os.to_str() else {
+            listing.incomplete = true;
             listing.entries.push(ListedEntry::Issue(issue_text(
                 "Skipped entry with non-Unicode name",
                 relative_dir,
             )));
             continue;
         };
+        if observe.is_some() {
+            listing.names.insert(name.to_string());
+        }
         let child_relative = if relative_dir == Path::new(".") {
             PathBuf::from(name)
         } else {
@@ -2656,6 +2736,7 @@ fn list_directory(
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {
+                listing.incomplete = true;
                 listing.entries.push(ListedEntry::Issue(issue(
                     "Could not inspect entry",
                     &child_relative,
@@ -2708,10 +2789,19 @@ fn list_directory(
             )),
         };
         let folder = ty.is_dir().then(|| (path, child_relative.clone()));
+        #[cfg(not(windows))]
+        let file_id = {
+            let (entry_device, id) = file_id::device_and_id(&metadata);
+            // A folder that is a mount point has its ID on the other volume.
+            id.filter(|_| on_root_volume && entry_device == device)
+        };
+        #[cfg(windows)]
+        let file_id = listed_ids.get(&name_os).copied();
         listing.entries.push(ListedEntry::Row {
             asset: Box::new(asset),
             relative: child_relative,
             folder,
+            file_id,
         });
     }
     listing
@@ -2730,9 +2820,44 @@ fn scan_tree_cancellable(
     root: &Path,
     library_id: &str,
     scan_id: &str,
-    mut progress: impl FnMut(ScanProgress),
+    progress: impl FnMut(ScanProgress),
     is_cancelled: impl Fn() -> bool + Sync,
 ) -> Result<ScanResult, String> {
+    scan_tree_with(root, library_id, scan_id, progress, is_cancelled, None)
+        .map(|(result, _)| result)
+}
+
+/// `scan_tree_cancellable` that also returns what it saw. Rows, issues and the token are the same.
+#[cfg_attr(not(test), allow(dead_code))]
+fn scan_tree_observed(
+    root: &Path,
+    library_id: &str,
+    scan_id: &str,
+    progress: impl FnMut(ScanProgress),
+    is_cancelled: impl Fn() -> bool + Sync,
+) -> Result<(ScanResult, ScanObservations), String> {
+    let volume = RootVolume::read(root);
+    let (result, observations) = scan_tree_with(
+        root,
+        library_id,
+        scan_id,
+        progress,
+        is_cancelled,
+        Some(&volume),
+    )?;
+    let observations = observations.ok_or("Scanner stopped unexpectedly")?;
+    Ok((result, observations))
+}
+
+/// Observations are collected only when `observe` holds the root's volume.
+fn scan_tree_with(
+    root: &Path,
+    library_id: &str,
+    scan_id: &str,
+    mut progress: impl FnMut(ScanProgress),
+    is_cancelled: impl Fn() -> bool + Sync,
+    observe: Option<&RootVolume>,
+) -> Result<(ScanResult, Option<ScanObservations>), String> {
     let root_meta =
         fs::symlink_metadata(root).map_err(|e| format!("Library root unavailable: {e}"))?;
     reject_reparse_or_symlink(&root_meta)
@@ -2744,6 +2869,8 @@ fn scan_tree_cancellable(
     let mut issues = Vec::new();
     let mut visited = 0usize;
     let mut seen = HashSet::new();
+    let mut file_ids = HashMap::new();
+    let mut folders: HashMap<String, FolderObservation> = HashMap::new();
     // Folders are listed on worker threads, because on a cloud or network volume each listing can wait on the
     // network. This thread alone counts entries, reports progress and decides what to list next, so progress and
     // cancellation behave as in a one-thread walk. The order folders finish in doesn't matter: rows are sorted
@@ -2752,7 +2879,7 @@ fn scan_tree_cancellable(
     let stopped = || stop.load(Ordering::Relaxed) || is_cancelled();
     let (job_sender, job_receiver) = std::sync::mpsc::channel::<(PathBuf, PathBuf)>();
     let job_receiver = Mutex::new(job_receiver);
-    let (listing_sender, listings) = std::sync::mpsc::channel::<DirListing>();
+    let (listing_sender, listings) = std::sync::mpsc::channel::<(PathBuf, DirListing)>();
     let outcome = std::thread::scope(|scope| -> Result<(), String> {
         for _ in 0..SCAN_THREADS {
             let job_receiver = &job_receiver;
@@ -2767,9 +2894,9 @@ fn scan_tree_cancellable(
                 let listing = if stopped() {
                     DirListing::cancelled()
                 } else {
-                    list_directory(root, &dir, &relative_dir, stopped)
+                    list_directory(root, &dir, &relative_dir, stopped, observe)
                 };
-                if listing_sender.send(listing).is_err() {
+                if listing_sender.send((relative_dir, listing)).is_err() {
                     break;
                 }
             });
@@ -2782,7 +2909,7 @@ fn scan_tree_cancellable(
                 .map_err(|_| unexpected())?;
             let mut outstanding = 1usize;
             while outstanding > 0 {
-                let listing = listings.recv().map_err(|_| unexpected())?;
+                let (relative_dir, listing) = listings.recv().map_err(|_| unexpected())?;
                 outstanding -= 1;
                 if listing.cancelled || is_cancelled() {
                     return Err("SCAN_CANCELLED".to_string());
@@ -2791,6 +2918,20 @@ fn scan_tree_cancellable(
                     return Err(error);
                 }
                 issues.extend(listing.issues);
+                if observe.is_some() {
+                    let folder = path_string(&relative_dir)
+                        .filter(|path| !path.is_empty())
+                        .unwrap_or_else(|| ".".into());
+                    folders.insert(
+                        folder,
+                        FolderObservation {
+                            listed: !listing.incomplete,
+                            sidecar: SidecarObservation::NotRead,
+                            names: listing.names,
+                            ids_are_lasting: listing.ids_are_lasting,
+                        },
+                    );
+                }
                 for entry in listing.entries {
                     if is_cancelled() {
                         return Err("SCAN_CANCELLED".to_string());
@@ -2801,9 +2942,13 @@ fn scan_tree_cancellable(
                             asset,
                             relative,
                             folder,
+                            file_id,
                         } => {
                             if !seen.insert(relative) {
                                 continue;
+                            }
+                            if let Some(id) = file_id {
+                                file_ids.insert(asset.relative_path.clone(), id);
                             }
                             assets.push(*asset);
                             if let Some(job) = folder {
@@ -2855,7 +3000,8 @@ fn scan_tree_cancellable(
         metadata_state: "none".into(),
         metadata_revision: manifest::revision(&(None::<String>, ".", "none")),
     });
-    merge_manifest_metadata_cancellable(root, &mut assets, &mut issues, &is_cancelled)?;
+    let manifests =
+        merge_manifest_metadata_cancellable(root, &mut assets, &mut issues, &is_cancelled)?;
     if is_cancelled() {
         return Err("SCAN_CANCELLED".into());
     }
@@ -2873,14 +3019,55 @@ fn scan_tree_cancellable(
     issues
         .sort_by(|a, b| (&a.path, &a.message, &a.details).cmp(&(&b.path, &b.message, &b.details)));
     let catalog_token = catalog_token(&assets, &issues);
-    Ok(ScanResult {
+    let observations =
+        observe.map(|volume| scan_observations(volume, file_ids, folders, manifests));
+    let result = ScanResult {
         library_id: library_id.into(),
         scan_id: scan_id.into(),
         assets,
         issues,
         scanned_at,
         catalog_token,
-    })
+    };
+    Ok((result, observations))
+}
+
+/// Joins each listed folder with its sidecar. A folder without one in `manifests` failed its check right before
+/// the read and stays `NotRead`.
+fn scan_observations(
+    volume: &RootVolume,
+    file_ids: HashMap<String, FileId>,
+    mut folders: HashMap<String, FolderObservation>,
+    manifests: HashMap<String, manifest::ReadManifest>,
+) -> ScanObservations {
+    use manifest::ReadManifest;
+    for (path, state) in manifests {
+        let Some(folder) = folders.get_mut(&path) else {
+            continue;
+        };
+        folder.sidecar = match state {
+            ReadManifest::Valid { manifest, .. } => SidecarObservation::Valid(manifest),
+            ReadManifest::Blocked { .. } => SidecarObservation::Blocked,
+            ReadManifest::Missing => {
+                folder.names = HashSet::new();
+                SidecarObservation::Absent
+            }
+        };
+    }
+    let complete = folders.iter().all(|(path, folder)| {
+        in_system_folder(path)
+            || (folder.listed
+                && matches!(
+                    folder.sidecar,
+                    SidecarObservation::Valid(_) | SidecarObservation::Absent
+                ))
+    });
+    ScanObservations {
+        complete,
+        volume: volume.identity.clone(),
+        file_ids,
+        folders,
+    }
 }
 
 /// `f` applied to every item on up to `threads` threads, with the results in item order.
@@ -2926,12 +3113,13 @@ fn merge_manifest_metadata(root: &Path, assets: &mut Vec<Asset>, issues: &mut Ve
         .expect("uncancelled metadata merge");
 }
 
+/// Returns the sidecar state of every folder that could still be checked right before the read.
 fn merge_manifest_metadata_cancellable(
     root: &Path,
     assets: &mut Vec<Asset>,
     issues: &mut Vec<ScanIssue>,
     is_cancelled: &(impl Fn() -> bool + Sync),
-) -> Result<(), String> {
+) -> Result<HashMap<String, manifest::ReadManifest>, String> {
     use manifest::ReadManifest;
     let mut dirs: Vec<String> = assets
         .iter()
@@ -3237,7 +3425,7 @@ fn merge_manifest_metadata_cancellable(
             }
         }
     }
-    Ok(())
+    Ok(manifests)
 }
 
 fn metadata_display_path(directory: &str, key: &str) -> String {
@@ -3341,6 +3529,10 @@ mod refresh_tests;
 #[cfg(test)]
 #[path = "saved_catalog_tests.rs"]
 mod saved_catalog_tests;
+
+#[cfg(test)]
+#[path = "scan_observation_tests.rs"]
+mod scan_observation_tests;
 
 #[cfg(test)]
 #[path = "tag_rename_tests.rs"]
