@@ -813,6 +813,89 @@ fn prepare_video_in(
     })
 }
 
+/// Reads the `.srt` and `.vtt` files the scan saw beside one video, under its name. Only scanned rows are considered,
+/// and each file is opened with the same checks as any preview. A file that can't be read is named, not fatal.
+pub(super) fn load_subtitles_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+) -> CommandResult<crate::subtitles::Subtitles> {
+    use crate::subtitles::{
+        is_subtitle_extension, label_for, parse, Subtitles, Track, MAX_FILE_BYTES, MAX_TRACKS,
+    };
+    let mut found: Vec<(String, String, String)> = {
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        let root = approved_edit_root(&inner, library_id)?;
+        let snapshot = inner
+            .scan_snapshots
+            .get(library_id)
+            .filter(|snapshot| snapshot.root == root)
+            .ok_or_else(|| AppError::from("Scan library before previewing assets"))?;
+        let video = snapshot.assets.get(asset_id).ok_or_else(|| {
+            AppError::from("Asset was absent during scan; rescan before previewing")
+        })?;
+        let folder = Path::new(&video.relative_path).parent();
+        let siblings = || {
+            snapshot.assets.values().filter(|asset| {
+                asset.kind == "file"
+                    && asset.status != "missing"
+                    && Path::new(&asset.relative_path).parent() == folder
+            })
+        };
+        let other_videos: Vec<&str> = siblings()
+            .filter(|asset| {
+                asset.id != video.id
+                    && Path::new(&asset.name)
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(crate::media_stream::is_video_extension)
+            })
+            .map(|asset| asset.name.as_str())
+            .collect();
+        siblings()
+            .filter_map(|asset| {
+                let label = label_for(&video.name, &asset.name)?;
+                // `film.part2.srt` belongs to `film.part2.mp4` when that is there, not to `film.mp4`.
+                let closer = other_videos.iter().any(|other| {
+                    label_for(other, &asset.name).is_some_and(|theirs| theirs.len() < label.len())
+                });
+                (!closer).then(|| (label, asset.name.clone(), asset.id.clone()))
+            })
+            .collect()
+    };
+    found.sort();
+    found.truncate(MAX_TRACKS);
+    let mut subtitles = Subtitles::default();
+    for (label, name, id) in found {
+        let cues = open_scanned_preview_file(
+            state,
+            library_id,
+            &id,
+            is_subtitle_extension,
+            MAX_FILE_BYTES,
+            "",
+        )
+        .ok()
+        .and_then(|scanned| {
+            let mut bytes = Vec::with_capacity(scanned.length as usize);
+            scanned
+                .file
+                .take(MAX_FILE_BYTES)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            parse(&bytes, &scanned.extension)
+        });
+        match cues {
+            Some(cues) => subtitles.tracks.push(Track { label, cues }),
+            None => subtitles.failed.push(name),
+        }
+    }
+    Ok(subtitles)
+}
+
 /// Answers one request from the webview's video player. `token` names a video `prepare_video_domain` registered; the
 /// library must still be approved and the file must still be the regular file it was prepared for, or the answer is
 /// "gone". The backend lock is held only to read the approved root, never during file access.
@@ -2178,6 +2261,43 @@ mod tests {
             .collect();
         assert!(registry.lookup(&played).is_some());
         assert!(thumbs.iter().all(|token| registry.lookup(token).is_some()));
+    }
+
+    #[test]
+    fn subtitles_beside_a_video_are_read_and_the_rest_is_left_alone() {
+        let (_dir, root, state) = tag_test_library();
+        let cue = "1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+        fs::create_dir(root.join("Sub")).unwrap();
+        let names = [
+            "film.mp4",
+            "film.part2.mp4",
+            "film.srt",
+            "Film.en.srt",
+            "film.vi.srt",
+            "film.de.srt",
+            "film.part2.srt",
+            "film.part2.fr.srt",
+            "other.srt",
+            "Sub/film.srt",
+        ];
+        for name in names {
+            fs::write(root.join(name), cue).unwrap();
+        }
+        fs::write(root.join("film.de.srt"), "no times in here").unwrap();
+        let _ = targets_for(&state, &root, &names);
+        // Changed after the scan, so it is not the file the scan saw.
+        fs::write(root.join("film.vi.srt"), format!("{cue}more")).unwrap();
+        let read = |id: &str| load_subtitles_domain(&state, "library", id).unwrap();
+        let labels = |found: &crate::subtitles::Subtitles| -> Vec<String> {
+            found.tracks.iter().map(|t| t.label.clone()).collect()
+        };
+        let film = read("path:film.mp4");
+        assert_eq!(labels(&film), ["", "en"]);
+        assert_eq!(film.tracks[0].cues[0].text, "Hello");
+        assert_eq!(film.failed, ["film.de.srt", "film.vi.srt"]);
+        assert_eq!(labels(&read("path:film.part2.mp4")), ["", "fr"]);
+        assert!(load_subtitles_domain(&state, "library", "path:gone.mp4").is_err());
+        assert!(load_subtitles_domain(&state, "unknown", "path:film.mp4").is_err());
     }
 
     #[test]

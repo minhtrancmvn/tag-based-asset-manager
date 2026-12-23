@@ -13,6 +13,7 @@ mod reconcile_apply;
 mod sightings;
 mod step_helper;
 mod step_mesh;
+mod subtitles;
 mod tiff_picture;
 mod usage;
 mod watch;
@@ -101,6 +102,7 @@ pub fn run() {
             backend::preview_pdf,
             backend::prepare_video,
             backend::prepare_video_thumbnail,
+            backend::load_subtitles,
             backend::edit_tags,
             backend::edit_notes,
             backend::bulk_edit_tags,

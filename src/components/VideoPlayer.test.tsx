@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { VideoPlayer } from "./VideoPlayer";
 
 // jsdom has no media engine; these stand in for the parts of a video element the player calls.
@@ -83,6 +83,48 @@ describe("VideoPlayer", () => {
     fireEvent.error(screen.getByLabelText("Video a.mp4", { selector: "video" }));
     expect(screen.getByRole("alert")).toBeTruthy();
     rerender(<VideoPlayer url={`${url}1`} label="b.mp4" />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers the subtitles beside the video, off at first, and names the ones it couldn't read", async () => {
+    vi.stubGlobal("VTTCue", class { constructor(public startTime: number, public endTime: number, public text: string) {} });
+    const tracks: { label: string; mode: string; cues: unknown[]; addCue: (cue: unknown) => void }[] = [];
+    Object.defineProperty(HTMLMediaElement.prototype, "textTracks", { configurable: true, get: () => tracks });
+    Object.defineProperty(HTMLMediaElement.prototype, "addTextTrack", { configurable: true, value: (_kind: string, label: string) => {
+      const track = { label, mode: "hidden", cues: [] as unknown[], addCue(cue: unknown) { this.cues.push(cue); } };
+      tracks.push(track);
+      return track;
+    } });
+    const loadSubtitles = vi.fn().mockResolvedValue({
+      tracks: [{ label: "", cues: [{ start: 1, end: 2, text: "Hello" }] }, { label: "vi", cues: [{ start: 1, end: 2, text: "Xin chào" }] }],
+      failed: ["film.de.srt"],
+    });
+    render(<VideoPlayer url={url} label="film.mp4" loadSubtitles={loadSubtitles} />);
+    const video = screen.getByLabelText("Video film.mp4") as HTMLVideoElement;
+    expect(loadSubtitles).not.toHaveBeenCalled();
+    metadata(video, 10, 640, 360);
+    fireEvent.loadedMetadata(video);
+    const select = await screen.findByRole("combobox", { name: "Subtitles" });
+    expect(loadSubtitles).toHaveBeenCalledOnce();
+    expect(tracks.map((track) => [track.label, track.mode, track.cues.length])).toEqual([["Subtitles", "disabled", 1], ["Vietnamese", "disabled", 1]]);
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(tracks.map((track) => track.mode)).toEqual(["disabled", "showing"]);
+    fireEvent.change(select, { target: { value: "-1" } });
+    expect(tracks.map((track) => track.mode)).toEqual(["disabled", "disabled"]);
+    expect(screen.getByText("Subtitles couldn't be read: film.de.srt")).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
+  it("plays on without a word when there are no subtitles or they can't be asked for", async () => {
+    const none = vi.fn().mockResolvedValue({ tracks: [], failed: [] });
+    const { rerender } = render(<VideoPlayer url={url} label="a.mp4" loadSubtitles={none} />);
+    metadata(screen.getByLabelText("Video a.mp4") as HTMLVideoElement, 10, 640, 360);
+    await waitFor(() => expect(none).toHaveBeenCalledOnce());
+    const broken = vi.fn().mockRejectedValue(new Error("no"));
+    rerender(<VideoPlayer url={`${url}1`} label="b.mp4" loadSubtitles={broken} />);
+    metadata(screen.getByLabelText("Video b.mp4") as HTMLVideoElement, 10, 640, 360);
+    await waitFor(() => expect(broken).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

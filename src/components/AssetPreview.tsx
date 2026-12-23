@@ -4,6 +4,7 @@ import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
 import type { VideoSource } from "../videoSource";
+import type { Subtitles } from "../subtitles";
 import { previewKind } from "../previewKinds";
 import { toAppError } from "../native";
 import { ModelViewer } from "./ModelViewer";
@@ -26,6 +27,8 @@ interface PreviewBodyProps {
   loadDocument?: (asset: Asset) => Promise<DocumentPreview | null>;
   /** Prepares a video for playback. Without it, videos fall back to `load` like any other file. */
   loadVideo?: (asset: Asset) => Promise<VideoSource | null>;
+  /** Reads the subtitle files beside a video. */
+  loadSubtitles?: (asset: Asset) => Promise<Subtitles | null>;
   /** Called when an image has loaded, text has rendered, a model, PDF page or document was drawn; never on error or for unsupported previews. */
   onShown?: (kind: ShownPreview) => void;
   /** The larger layout of the preview window. */
@@ -66,7 +69,7 @@ export function PreviewBody(props: PreviewBodyProps) {
   if (props.loadVideo && kind === "video") {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo} loading="Preparing video…"
       render={(source) => source.kind === "playable"
-        ? <VideoPlayer url={source.url} label={asset.name} large={large} onShown={() => onShown?.("video")} />
+        ? <VideoPlayer url={source.url} label={asset.name} large={large} loadSubtitles={props.loadSubtitles && (() => props.loadSubtitles!(asset))} onShown={() => onShown?.("video")} />
         : <p>{source.message}</p>} />;
   }
   return <FilePreviewBody {...props} />;

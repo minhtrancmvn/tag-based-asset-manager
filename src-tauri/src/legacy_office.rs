@@ -52,7 +52,7 @@ fn utf16(bytes: &[u8]) -> String {
 }
 
 /// Windows-1252, the 8-bit form both formats use.
-fn western(bytes: &[u8]) -> String {
+pub(crate) fn western(bytes: &[u8]) -> String {
     const HIGH: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
         '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',

@@ -4,6 +4,7 @@ import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
 import type { VideoSource } from "../videoSource";
+import type { Subtitles } from "../subtitles";
 import { PreviewBody, type ShownPreview } from "./AssetPreview";
 
 interface PreviewDialogProps {
@@ -15,6 +16,7 @@ interface PreviewDialogProps {
   loadPdf: (asset: Asset) => Promise<ArrayBuffer | null>;
   loadDocument: (asset: Asset) => Promise<DocumentPreview | null>;
   loadVideo: (asset: Asset) => Promise<VideoSource | null>;
+  loadSubtitles?: (asset: Asset) => Promise<Subtitles | null>;
   onClose: () => void;
   onShown?: (kind: ShownPreview) => void;
 }
@@ -25,7 +27,7 @@ const typing = (target: EventTarget | null) => target instanceof HTMLElement && 
  * Larger preview of one file, opened with Space like Quick Look. Space or Escape closes it. Focus returns to what had
  * it before, or to the file's row when that node was replaced while the window was open.
  */
-export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadVideo, onClose, onShown }: PreviewDialogProps) {
+export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadVideo, loadSubtitles, onClose, onShown }: PreviewDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -81,7 +83,7 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
           <button className="icon-button" type="button" aria-label="Close preview" title="Close (Space or Esc)" onClick={onClose}><X size={17} /></button>
         </div>
         <div className="preview-dialog-body">
-          <PreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadVideo={loadVideo} onShown={onShown} large />
+          <PreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadVideo={loadVideo} loadSubtitles={loadSubtitles} onShown={onShown} large />
         </div>
       </section>
     </div>

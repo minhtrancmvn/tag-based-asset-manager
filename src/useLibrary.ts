@@ -12,6 +12,7 @@ import { createThumbnailApi } from "./thumbnailApi";
 import { ThumbnailStore } from "./thumbnails";
 import type { ModelMesh } from "./modelMesh";
 import type { DocumentPreview } from "./documentPreview";
+import type { Subtitles } from "./subtitles";
 import type { VideoSource } from "./videoSource";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
@@ -1236,6 +1237,12 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const previewVideo = useCallback((asset: Asset): Promise<VideoSource | null> => (
     sharedPreview(videoCache, videoRequest, asset, (libraryId) => client.prepareVideo(libraryId, asset.id))
   ), [client, sharedPreview]);
+  /** Subtitles beside a video, or null while the library can't be read. Not cached: they are small, and may have been edited. */
+  const previewSubtitles = useCallback(async (asset: Asset): Promise<Subtitles | null> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current) return null;
+    return client.loadSubtitles(libraryId, asset.id);
+  }, [client]);
   /** Card thumbnails. Reads only, so they are not serialized with mutations; a library change forgets them all. */
   const thumbnails = useMemo(() => createThumbnailApi({
     store: thumbnailStore.current as ThumbnailStore,
@@ -1508,7 +1515,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, thumbnails,
+    deleteAssets, deleting, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

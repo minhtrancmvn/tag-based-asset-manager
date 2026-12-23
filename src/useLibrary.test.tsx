@@ -48,6 +48,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     previewPdf: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
     previewDocument: vi.fn().mockResolvedValue({ kind: "text", blocks: [], truncated: false, picturesLeftOut: 0 }),
     prepareVideo: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/abc", mimeType: "video/mp4" }),
+    loadSubtitles: vi.fn().mockResolvedValue({ tracks: [], failed: [] }),
     prepareVideoThumbnail: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/thumb", mimeType: "video/mp4" }),
     previewTagRename: vi.fn().mockResolvedValue({ status: "cancelled" } satisfies RenamePreviewOutcome),
     applyTagRename: vi.fn().mockResolvedValue({

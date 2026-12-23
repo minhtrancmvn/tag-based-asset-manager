@@ -2614,6 +2614,21 @@ pub async fn prepare_video_thumbnail(
     .map_err(|error| AppError::from(format!("Video thumbnail task failed: {error}")))?
 }
 
+/// Reads the subtitle files beside one video (`subtitles`).
+#[tauri::command]
+pub async fn load_subtitles(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<crate::subtitles::Subtitles> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        asset_operations::load_subtitles_domain(&state, &library_id, &asset_id)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Subtitle task failed: {error}")))?
+}
+
 /// Answers one request to `tam-media://`: a token, an optional `Range` header, and nothing else is read from it.
 pub(crate) fn serve_media_request(
     state: &BackendState,
