@@ -257,7 +257,7 @@ The effective date in [privacy-policy.md](privacy-policy.md) is the release date
 
 ## BACKUP-IMPORT — Import a metadata backup
 
-**Status:** Implemented on 2026-12-23 on `feature/backup-import`, not merged. See the [design](design/backup-import.md), [plan](design/backup-import-plan.md) and [manual test plan](manual-test-plan.md#backup-import-acceptance).
+**Status:** Implemented on 2026-12-24 on `feature/backup-import`, not merged. Tested in the app on one Mac (local APFS and exFAT); the app on Windows is untested. See the [design](design/backup-import.md), [plan](design/backup-import-plan.md) and [manual test plan](manual-test-plan.md#backup-import-acceptance).
 
 The owner left the open questions (conflicts, matching, missing files, other libraries, undo) to recommendations and approved the design and plan on 2026-12-23. Not included: restoring selected items only, an undo command, and saved searches, pinned categories or settings, which the backup doesn't hold.
 

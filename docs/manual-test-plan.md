@@ -346,7 +346,17 @@ Run CLEANUP-06 and 08 once on macOS and once on Windows. Coverage matrix for CLE
 
 ## Backup import acceptance
 
-Status: **not run yet.**
+Status: **run on one Mac, not run on Windows.** 2026-12-24, macOS 27.2.1 (Apple Silicon), debug build from e1fa4c0, small libraries of placeholder files. Files were changed by scripts, and the app and its file windows were operated through the accessibility interface.
+
+| Rows | macOS result |
+|---|---|
+| IMPORT-01, 02, 03, 05 | Pass on local APFS and on exFAT |
+| IMPORT-04 | Pass on local APFS; tags had followed both files after 8 s |
+| IMPORT-06 | Pass on both for a closed file window, Escape, Back and the focus. Cancel during the scan was not run in the app, because the test library is scanned too fast |
+| IMPORT-07, 08, 09, 10 | Pass on local APFS |
+| Extra checks | Tab order, arrow keys, the export inside the dialog and the warning for another library pass. Screen reader not run |
+
+On exFAT macOS lists names with accents in another Unicode form than most programs type. An entry whose name is stored in the other form is listed as not found, as designed. Names tagged in the app match.
 
 Use a disposable library with tagged files in two folders, a tagged folder, notes, an unknown field in one entry, a Unicode name and an untagged file. Record a hash of every asset and sidecar before each row.
 

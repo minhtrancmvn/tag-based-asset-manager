@@ -1055,3 +1055,7 @@ Built on `feature/backup-import` after the owner approved the [design](design/ba
 - **Three texts:** a cut-off backup was called a file of another kind, one line did not say that a whole metadata file is skipped, and a change to other fields was called an added tag.
 
 **Left as it is.** After all sidecars are lost, a folder that was copied outside the app can't be restored, in either copy, because both have the same UUIDs. This follows the approved rule for duplicates; the entries are listed.
+
+**Checks at e1fa4c0.** Rust 815 + 2 tests, frontend 1649 tests, `tsc`, `pnpm build`, Clippy and fmt clean on macOS. The Windows code was not compiled here; "Windows checks" does that.
+
+**App test on macOS.** IMPORT-01 to 10 pass with disposable libraries, apart from the parts listed as not run in the [manual test plan](manual-test-plan.md#backup-import-acceptance). Asset hashes were equal at the end of the runs that compared them. No app code changed after the test.
