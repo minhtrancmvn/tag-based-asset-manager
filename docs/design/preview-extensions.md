@@ -1,6 +1,6 @@
 # Preview extensions and remembered layout
 
-Status: layout and source commit are built; everything under "To build" is a proposal awaiting the owner's approval (2026-12-24).
+Status: approved by the owner on 2026-12-24, with HEIC on macOS only and AVI left out. "Built" lists what is done.
 
 ## Built
 

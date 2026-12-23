@@ -11,7 +11,7 @@ vi.mock("../modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi
 // jsdom has no canvas; PDF pages are drawn by this stand-in.
 vi.mock("../pdfPages", () => {
   class PdfPasswordError extends Error {}
-  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
+  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, text: vi.fn(async () => []), textLayer: vi.fn(async () => ({ elements: [] })), links: vi.fn(async () => []), render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
 });
 
 afterEach(cleanup);

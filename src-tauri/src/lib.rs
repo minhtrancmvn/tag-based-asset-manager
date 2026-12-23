@@ -14,6 +14,7 @@ mod step_helper;
 mod step_mesh;
 mod usage;
 mod watch;
+mod web_link;
 
 use tauri::Manager;
 
@@ -89,6 +90,7 @@ pub fn run() {
             reconcile_apply::reconcile_missing,
             watch::watch_library,
             watch::unwatch_library,
+            web_link::open_web_link,
             backend::delete_assets,
             backend::preview_asset,
             backend::preview_model,

@@ -24,7 +24,7 @@ vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
 vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
 vi.mock("./pdfPages", () => {
   class PdfPasswordError extends Error {}
-  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
+  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, text: vi.fn(async () => []), textLayer: vi.fn(async () => ({ elements: [] })), links: vi.fn(async () => []), render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
 });
 vi.mock("./windowVisibility", async (importActual) => {
   const actual = await importActual<typeof import("./windowVisibility")>();
@@ -4942,7 +4942,7 @@ describe("preview window", () => {
     actions.previewAsset.mockResolvedValue({ kind: "text", content: "print at 0.2 mm", mimeType: "text/plain", truncated: false, message: null });
     actions.previewModel.mockResolvedValue(mesh());
     // Reset by the global `vi.clearAllMocks()`, so it is set here for every test of this block.
-    vi.mocked(openPdf).mockImplementation(async () => ({ pageCount: 3, render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() }));
+    vi.mocked(openPdf).mockImplementation(async () => ({ pageCount: 3, text: vi.fn(async () => []), textLayer: vi.fn(async () => ({ elements: [] })), links: vi.fn(async () => []), render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() }));
   });
 
   it("opens with Space on a previewable row, selecting it first; Enter only selects", async () => {

@@ -65,7 +65,7 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
       return;
     }
     if (event.key !== "Tab" || !dialogRef.current) return;
-    const controls = [...dialogRef.current.querySelectorAll<HTMLElement>("button:not(:disabled), canvas[tabindex]")];
+    const controls = [...dialogRef.current.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), canvas[tabindex]")];
     if (!controls.length) return;
     const first = controls[0];
     const last = controls[controls.length - 1];
