@@ -1,0 +1,362 @@
+//! What this computer last saw of each tagged item, saved per library in the app's own data folder.
+//!
+//! A scan compares the library with these records to tell a renamed file from a deleted one. The file also keeps
+//! removed entries for 30 days. It never leaves this computer, is never written inside a library, and is deleted
+//! with the library's registration. Losing it is safe: nothing happens until items have been seen again.
+//!
+//! The lock here is held for one load, change and save. Never take it with the backend lock held, and never make a
+//! library-volume call inside `update`'s closure.
+#![cfg_attr(not(test), allow(dead_code))]
+
+use crate::file_id::FileId;
+use crate::manifest::Entry;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use uuid::Uuid;
+
+const VERSION: u32 = 1;
+/// A larger file is not read.
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+const FOLDER: &str = "sightings";
+
+/// Milliseconds since 1970, UTC.
+pub(crate) type Millis = i64;
+
+/// One tagged item: where its entry is and what the item looked like when it was last seen there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Record {
+    /// The folder whose sidecar holds the entry, relative to the library root (`.` for the root).
+    pub(crate) folder: String,
+    /// The entry's key in that sidecar: a name, or `.` for the folder itself.
+    pub(crate) key: String,
+    /// `file` or `folder`.
+    pub(crate) kind: String,
+    pub(crate) size_bytes: Option<u64>,
+    pub(crate) modified_at: Option<String>,
+    /// Only from a folder with lasting IDs, on the volume in `Sightings::volume`.
+    pub(crate) file_id: Option<FileId>,
+    /// The whole entry, unknown fields included.
+    pub(crate) entry: Entry,
+    /// The sidecar's `updatedAt`, for a sidecar that has to be created again.
+    pub(crate) sidecar_updated_at: String,
+    /// When the item was first found missing or displaced.
+    pub(crate) missing_since: Option<Millis>,
+    /// Whether the item was ever seen at this place on this computer.
+    pub(crate) seen_here: bool,
+    /// When the sidecar was first found gone while the item was still there.
+    pub(crate) no_sidecar_since: Option<Millis>,
+}
+
+/// A removed entry, kept so it can come back with its item.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SavedCopy {
+    pub(crate) record: Record,
+    pub(crate) removed_at: Millis,
+    /// When an item was first seen again at the old path.
+    pub(crate) back_since: Option<Millis>,
+}
+
+/// Everything remembered about one library. Records and copies are keyed by the entry's UUID in lowercase.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Sightings {
+    /// The volume the file IDs belong to.
+    pub(crate) volume: Option<String>,
+    /// False until a complete scan was recorded; every file that scan finds counts as old.
+    pub(crate) learned: bool,
+    pub(crate) records: BTreeMap<String, Record>,
+    /// `path_hash` of each file without tags, and when it was first seen (0 for one that was always there).
+    pub(crate) known_untagged: BTreeMap<u64, Millis>,
+    pub(crate) copies: BTreeMap<String, SavedCopy>,
+}
+
+impl Sightings {
+    /// File IDs of another volume mean nothing here, so they are dropped and learned again.
+    fn bind_volume(&mut self, volume: Option<&str>) {
+        if self.volume.as_deref() == volume {
+            return;
+        }
+        self.volume = volume.map(str::to_string);
+        for record in self.records.values_mut() {
+            record.file_id = None;
+        }
+        for copy in self.copies.values_mut() {
+            copy.record.file_id = None;
+        }
+    }
+}
+
+/// A path in `known_untagged`, so the file doesn't list the names of untagged files.
+pub(crate) fn path_hash(relative_path: &str) -> u64 {
+    let digest = Sha256::digest(relative_path.as_bytes());
+    digest
+        .iter()
+        .take(8)
+        .fold(0, |hash, byte| (hash << 8) | u64::from(*byte))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedFile {
+    version: u32,
+    library_id: String,
+    root_path: String,
+    sightings: Sightings,
+}
+
+/// What became of a scan's update.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Update<T> {
+    Applied(T),
+    /// The scan may describe the library as it was before a newer scan or a sidecar write. Scan again.
+    Ignored,
+}
+
+#[derive(Default)]
+struct LibraryState {
+    /// The newest scan applied.
+    applied: u64,
+    /// Taken when the last sidecar write finished; scans that started earlier are out of date.
+    written: u64,
+    /// Sidecar writes under way.
+    writing: usize,
+    deleted: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct SightingsStore {
+    dir: PathBuf,
+    sequence: Arc<AtomicU64>,
+    libraries: Arc<Mutex<HashMap<String, LibraryState>>>,
+}
+
+impl SightingsStore {
+    /// `app_data` is the folder holding the settings file.
+    pub(crate) fn new(app_data: &Path) -> Self {
+        Self {
+            dir: app_data.join(FOLDER),
+            sequence: Arc::default(),
+            libraries: Arc::default(),
+        }
+    }
+
+    /// Numbers a scan. Take it before the scan reads anything.
+    pub(crate) fn next_sequence(&self) -> u64 {
+        self.sequence.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Applies a finished scan: loads, changes and saves under one lock. Nothing is written when nothing changed.
+    /// An error means nothing was saved and the scan doesn't count as applied.
+    pub(crate) fn update<T>(
+        &self,
+        library_id: &str,
+        root_path: &str,
+        volume: Option<&str>,
+        sequence: u64,
+        change: impl FnOnce(&mut Sightings) -> T,
+    ) -> Result<Update<T>, String> {
+        let mut libraries = self.lock();
+        let state = libraries.entry(library_id.to_string()).or_default();
+        if state.writing > 0 || sequence < state.applied || sequence < state.written {
+            return Ok(Update::Ignored);
+        }
+        let result = self.change(state, library_id, root_path, |sightings| {
+            sightings.bind_volume(volume);
+            change(sightings)
+        })?;
+        state.applied = sequence;
+        Ok(Update::Applied(result))
+    }
+
+    /// Marks a sidecar write as under way until the guard is dropped, so no scan that overlaps it is applied.
+    pub(crate) fn begin_write(&self, library_id: &str, root_path: &str) -> WriteGuard {
+        self.lock()
+            .entry(library_id.to_string())
+            .or_default()
+            .writing += 1;
+        WriteGuard {
+            store: self.clone(),
+            library_id: library_id.to_string(),
+            root_path: root_path.to_string(),
+        }
+    }
+
+    /// Drops the record of an entry the user connected to another file. A scan already running can't bring it back.
+    pub(crate) fn forget(
+        &self,
+        library_id: &str,
+        root_path: &str,
+        uuid: &str,
+    ) -> Result<(), String> {
+        let mut libraries = self.lock();
+        let state = libraries.entry(library_id.to_string()).or_default();
+        state.written = self.next_sequence();
+        self.change(state, library_id, root_path, |sightings| {
+            sightings.records.remove(&uuid.to_lowercase());
+        })
+    }
+
+    /// Deletes a removed library's file and refuses any save for it still on its way.
+    pub(crate) fn delete(&self, library_id: &str) {
+        let mut libraries = self.lock();
+        libraries.entry(library_id.to_string()).or_default().deleted = true;
+        let _ = fs::remove_file(self.file_for(library_id));
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, LibraryState>> {
+        // Every save replaces the file whole, so a panic elsewhere leaves nothing half done.
+        self.libraries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The file for a library. Named by a hash of the ID, so no ID text ever becomes part of a path.
+    fn file_for(&self, library_id: &str) -> PathBuf {
+        let digest = Sha256::digest(library_id.as_bytes());
+        self.dir.join(format!("{digest:x}.json"))
+    }
+
+    /// `state` proves the lock is held.
+    fn change<T>(
+        &self,
+        state: &LibraryState,
+        library_id: &str,
+        root_path: &str,
+        change: impl FnOnce(&mut Sightings) -> T,
+    ) -> Result<T, String> {
+        if state.deleted {
+            return Err("The library was removed from the app".into());
+        }
+        let before = self.read(library_id)?;
+        let mut sightings = before
+            .as_deref()
+            .and_then(|bytes| parse(bytes, library_id, root_path))
+            .unwrap_or_default();
+        let result = change(&mut sightings);
+        let after = serde_json::to_vec(&SavedFile {
+            version: VERSION,
+            library_id: library_id.to_string(),
+            root_path: root_path.to_string(),
+            sightings,
+        })
+        .map_err(|error| error.to_string())?;
+        if before.as_ref() != Some(&after) {
+            self.write(library_id, &after)?;
+        }
+        Ok(result)
+    }
+
+    /// `None` if there is no usable file. A file that exists but can't be read right now is an error, because
+    /// replacing it would lose the saved copies.
+    fn read(&self, library_id: &str) -> Result<Option<Vec<u8>>, String> {
+        let path = self.file_for(library_id);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        if !metadata.is_file() || metadata.len() > MAX_BYTES {
+            return Ok(None);
+        }
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        fs::File::open(&path)
+            .and_then(|file| file.take(MAX_BYTES).read_to_end(&mut bytes))
+            .map_err(|error| error.to_string())?;
+        Ok(Some(bytes))
+    }
+
+    fn write(&self, library_id: &str, bytes: &[u8]) -> Result<(), String> {
+        fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        let temp = self.dir.join(format!(".sightings-{}.tmp", Uuid::new_v4()));
+        let written = (|| {
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)?;
+            out.write_all(bytes)?;
+            out.sync_all()?;
+            drop(out);
+            // Replaces an existing file on every platform.
+            fs::rename(&temp, self.file_for(library_id))
+        })();
+        if written.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        written.map_err(|error: std::io::Error| error.to_string())
+    }
+}
+
+/// A damaged file, another version, another library or another root counts as empty.
+fn parse(bytes: &[u8], library_id: &str, root_path: &str) -> Option<Sightings> {
+    let file: SavedFile = serde_json::from_slice(bytes).ok()?;
+    (file.version == VERSION && file.library_id == library_id && file.root_path == root_path)
+        .then_some(file.sightings)
+}
+
+/// A sidecar write under way. The saves here belong to that write, so no newer scan can make them void.
+pub(crate) struct WriteGuard {
+    store: SightingsStore,
+    library_id: String,
+    root_path: String,
+}
+
+impl WriteGuard {
+    /// Saves entries about to be removed. Only `Ok` means they are on disk; otherwise don't remove anything.
+    /// Their records stay until `finish_unit`.
+    pub(crate) fn save_copies(&self, copies: Vec<SavedCopy>) -> Result<(), String> {
+        self.change(|sightings| {
+            for copy in copies {
+                sightings
+                    .copies
+                    .insert(copy.record.entry.id.to_lowercase(), copy);
+            }
+        })
+    }
+
+    /// Records what was written, by UUID: a record at its new place, which ends its copy, or `None` for an entry
+    /// that is gone, which leaves its copy.
+    pub(crate) fn finish_unit(
+        &self,
+        changes: BTreeMap<String, Option<Record>>,
+    ) -> Result<(), String> {
+        self.change(|sightings| {
+            for (uuid, record) in changes {
+                let uuid = uuid.to_lowercase();
+                if let Some(record) = record {
+                    sightings.copies.remove(&uuid);
+                    sightings.records.insert(uuid, record);
+                } else {
+                    sightings.records.remove(&uuid);
+                }
+            }
+        })
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Sightings)) -> Result<(), String> {
+        let mut libraries = self.store.lock();
+        let state = libraries.entry(self.library_id.clone()).or_default();
+        self.store
+            .change(state, &self.library_id, &self.root_path, change)
+    }
+}
+
+impl Drop for WriteGuard {
+    fn drop(&mut self) {
+        let mut libraries = self.store.lock();
+        let state = libraries.entry(self.library_id.clone()).or_default();
+        state.writing = state.writing.saturating_sub(1);
+        state.written = self.store.next_sequence();
+    }
+}
+
+#[cfg(test)]
+#[path = "sightings_tests.rs"]
+mod tests;
