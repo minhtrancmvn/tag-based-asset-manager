@@ -10,7 +10,7 @@ fn id_of(path: &Path) -> FileId {
 
 #[cfg(windows)]
 fn id_of(path: &Path) -> FileId {
-    ids_in_folder(path.parent().unwrap())[path.file_name().unwrap()]
+    ids_in_folder(path.parent().unwrap()).0[path.file_name().unwrap()]
 }
 
 fn names(path: &str) -> Vec<String> {
@@ -71,6 +71,8 @@ fn file_id_not_trusted_on_untested_cloud_folders() {
         "/Users/me/Library/CloudStorage/GoogleDrive-me/My Drive",
         "/Users/me/Dropbox/Models",
         "/Users/me/Dropbox (Personal)/Models",
+        "/Users/me/My Drive/Models",
+        "/Users/me/Google Drive/Models",
     ] {
         assert!(in_untested_cloud_folder(&names(path), false), "{path}");
     }
@@ -87,6 +89,8 @@ fn file_id_not_trusted_on_untested_cloud_folders() {
         r"C:\Users\me\iCloudDrive\Models",
         r"D:\Dropbox\Models",
         r"C:\CloudMounter\Drive",
+        r"C:\Users\me\My Drive\Models",
+        r"C:\Users\me\Google Drive\Models",
     ] {
         assert!(in_untested_cloud_folder(&names(path), true), "{path}");
     }
@@ -188,7 +192,9 @@ fn file_id_listing_matches_each_file() {
     for index in 0..900 {
         fs::write(dir.path().join(format!("asset-{index:04}-ä.stl")), b"x").unwrap();
     }
-    let ids = ids_in_folder(dir.path());
+    let (ids, all) = ids_in_folder(dir.path());
+    assert!(all);
+    assert!(!ids_in_folder(&dir.path().join("missing")).1);
     for index in 0..900 {
         let name = format!("asset-{index:04}-ä.stl");
         let file = fs::File::open(dir.path().join(&name)).unwrap();

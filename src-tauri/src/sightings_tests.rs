@@ -28,6 +28,8 @@ fn record(uuid: &str, key: &str) -> Record {
         .unwrap(),
         sidecar_updated_at: "2026-12-15T00:00:00Z".into(),
         missing_since: Some(5),
+        displaced_since: None,
+        moving_to: None,
         seen_here: true,
         no_sidecar_since: None,
     }
@@ -292,4 +294,76 @@ fn sightings_failed_write_keeps_old_file() {
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(unread.is_err());
     assert_eq!(store.read("lib").unwrap(), before);
+}
+
+/// Its ID can't be learned again, so nothing could tell a renamed item from a deleted one.
+#[test]
+fn sightings_volume_change_leaves_a_missing_item_alone() {
+    let (_dir, store) = store();
+    add(&store, A, "a.stl");
+    let mut present = record(B, "b.stl");
+    present.missing_since = None;
+    store
+        .update(
+            "lib",
+            ROOT,
+            Some("volume"),
+            store.next_sequence(),
+            |sightings| {
+                sightings.records.insert(B.into(), present);
+            },
+        )
+        .unwrap();
+    store
+        .update("lib", ROOT, Some("other"), store.next_sequence(), |_| ())
+        .unwrap();
+    let records = saved(&store).records;
+    assert_eq!(
+        (records[A].seen_here, records[A].missing_since),
+        (false, None)
+    );
+    assert!(records[B].seen_here);
+}
+
+#[test]
+fn sightings_forget_also_drops_the_copy() {
+    let (_dir, store) = store();
+    add(&store, A, "a.stl");
+    let guard = store.begin_write("lib", ROOT);
+    guard
+        .save_copies(vec![copy(A, "a.stl"), copy(B, "b.stl")])
+        .unwrap();
+    drop(guard);
+    store.forget("lib", ROOT, A).unwrap();
+    let left = saved(&store);
+    assert!(left.records.is_empty());
+    assert_eq!(left.copies.keys().collect::<Vec<_>>(), [B]);
+}
+
+#[test]
+fn sightings_too_large_file_is_not_written() {
+    let (_dir, mut store) = store();
+    add(&store, A, "a.stl");
+    let before = store.read("lib").unwrap();
+    store.max_bytes = before.as_ref().unwrap().len() as u64 + 10;
+    let guard = store.begin_write("lib", ROOT);
+    assert!(guard.save_copies(vec![copy(B, "b.stl")]).is_err());
+    drop(guard);
+    assert_eq!(store.read("lib").unwrap(), before);
+}
+
+#[test]
+fn sightings_sweep_deletes_only_leftovers() {
+    let (_dir, store) = store();
+    add(&store, A, "a.stl");
+    let gone = store.file_for("gone");
+    let temporary = store.dir.join(".sightings-1.tmp");
+    let other = store.dir.join("notes.txt");
+    for path in [&gone, &temporary, &other] {
+        fs::write(path, "x").unwrap();
+    }
+    store.sweep(&["lib".into()]);
+    assert!(!gone.exists() && !temporary.exists());
+    assert!(other.exists());
+    assert_eq!(saved(&store).records.len(), 1);
 }

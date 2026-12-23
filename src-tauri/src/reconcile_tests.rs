@@ -35,6 +35,7 @@ struct World {
     blocked: BTreeSet<String>,
     unlisted: BTreeSet<String>,
     lasting: bool,
+    ids_missing: bool,
     next_id: u64,
 }
 
@@ -48,6 +49,7 @@ impl World {
             blocked: BTreeSet::new(),
             unlisted: BTreeSet::new(),
             lasting: true,
+            ids_missing: false,
             next_id: 100,
         }
     }
@@ -232,6 +234,7 @@ impl World {
             .collect();
         let seen = ScanObservations {
             complete: self.blocked.is_empty() && self.unlisted.is_empty(),
+            ids_missing: self.ids_missing,
             volume: Some("volume".into()),
             file_ids,
             folders,
@@ -420,7 +423,8 @@ fn reconcile_observe_displaced_item_keeps_its_old_record() {
             &sightings.records[&uuid(number)],
         );
         assert_eq!(new.file_id, old.file_id);
-        assert_eq!(new.missing_since, Some(T0 + SECOND));
+        assert_eq!(new.displaced_since, Some(T0 + SECOND));
+        assert_eq!(new.missing_since, None);
     }
 }
 
@@ -1266,6 +1270,34 @@ fn reconcile_plan_file_in_a_dot_folder_is_no_target() {
     assert_eq!(actions(&done), ["remove 1: F/a.stl"]);
 }
 
+/// Windows could not list the IDs of some folder, and the file may be in it.
+#[test]
+fn reconcile_plan_id_that_could_not_be_looked_up_is_not_gone() {
+    let (mut world, sightings) = one();
+    world.delete("F/a.stl");
+    world.ids_missing = true;
+    assert_inert(&world, &sightings);
+    world.ids_missing = false;
+    let done = after(&world, &mut sightings.clone(), 61 * SECOND);
+    assert_eq!(done, ["remove 1: F/a.stl"]);
+}
+
+/// A NAS moves deleted files there and keeps their size and time.
+#[test]
+fn reconcile_plan_file_in_a_nas_recycle_folder_is_no_target() {
+    for folder in ["#recycle", "@Recycle"] {
+        let mut world = World::new();
+        world.lasting = false;
+        world.tagged("F/a.stl", 1);
+        let mut sightings = world.learn();
+        world.rename("F/a.stl", &format!("{folder}/F/a.stl"));
+        let done = after(&world, &mut sightings, 61 * SECOND);
+        assert_eq!(done, NOTHING, "{folder}");
+        let done = step(&world, &mut sightings, T0 + 8 * DAY);
+        assert_eq!(actions(&done), ["remove 1: F/a.stl"], "{folder}");
+    }
+}
+
 #[test]
 fn reconcile_plan_incomplete_scan_moves_and_removes_nothing() {
     let (mut world, mut sightings) = one();
@@ -1522,14 +1554,41 @@ fn reconcile_plan_interrupted_move_is_finished() {
     let (mut world, mut sightings) = interrupted();
     let done = step(&world, &mut sightings.clone(), T0 + SECOND);
     assert_eq!(actions(&done), ["finish 1: F/a.stl > G/b.stl"]);
-    // By look, on a drive without lasting IDs.
+    // By look, on a drive without lasting IDs: only a move that was noted, and only to that place.
     let record = sightings.records.get_mut(&uuid(1)).unwrap();
     record.file_id = None;
+    let done = step(&world, &mut sightings.clone(), T0 + SECOND);
+    assert_eq!(actions(&done), NOTHING);
+    let record = sightings.records.get_mut(&uuid(1)).unwrap();
+    record.moving_to = Some(("H".into(), "b.stl".into()));
+    let done = step(&world, &mut sightings.clone(), T0 + SECOND);
+    assert_eq!(actions(&done), NOTHING);
+    let record = sightings.records.get_mut(&uuid(1)).unwrap();
+    record.moving_to = Some(("G".into(), "b.stl".into()));
     let done = step(&world, &mut sightings, T0 + SECOND);
     assert_eq!(actions(&done), ["finish 1: F/a.stl > G/b.stl"]);
     world.files.get_mut("G/b.stl").unwrap().size += 1;
     let done = step(&world, &mut sightings, T0 + SECOND);
     assert_eq!(actions(&done), NOTHING);
+}
+
+/// The user duplicated a folder with its sidecar, then renamed the original file.
+#[test]
+fn reconcile_plan_copied_folder_is_no_interrupted_move() {
+    let mut world = World::new();
+    world.lasting = false;
+    world.tagged("F/a.stl", 1);
+    let file = world.files["F/a.stl"].clone();
+    world.tagged("F copy/a.stl", 1);
+    look_like(&mut world, "F copy/a.stl", &file);
+    let entry = world.sidecars["F"]["a.stl"].clone();
+    let copied = world.sidecars.remove("F copy").unwrap();
+    assert_eq!(copied["a.stl"], entry);
+    let mut sightings = world.learn();
+    world.sidecars.insert("F copy".into(), copied);
+    step(&world, &mut sightings, T0 + SECOND);
+    world.rename("F/a.stl", "F/b.stl");
+    assert_inert(&world, &sightings);
 }
 
 #[test]
@@ -1563,6 +1622,8 @@ fn reconcile_plan_interrupted_move_is_left_alone_when_unsure() {
         let (mut world, mut sightings) = (world.clone(), sightings.clone());
         let record = sightings.records.get_mut(&uuid(1)).unwrap();
         (record.file_id, record.size_bytes) = (None, Some(size));
+        let key = path.strip_prefix("G/").unwrap();
+        record.moving_to = Some(("G".into(), key.into()));
         world.rename("G/b.stl", path);
         world.files.get_mut(path).unwrap().size = size;
         if path != "G/b.stl" {
@@ -1790,6 +1851,22 @@ fn reconcile_plan_new_version_over_an_old_file_is_left_alone() {
     assert_inert(&world, &sightings);
 }
 
+/// Another file under the name is not a loss, so the wait starts when the name goes away.
+#[test]
+fn reconcile_plan_time_under_another_file_is_no_time_missing() {
+    let (mut world, mut sightings) = numbered(2);
+    world.delete("F/1.stl");
+    world.rename("F/2.stl", "F/1.stl");
+    step(&world, &mut sightings, T0 + SECOND);
+    world.delete("F/1.stl");
+    let gone = T0 + DAY;
+    let removal = "remove 1: F/1.stl".to_string();
+    let done = actions(&step(&world, &mut sightings, gone));
+    assert!(!done.contains(&removal), "{done:?}");
+    let done = actions(&step(&world, &mut sightings, gone + REMOVE_AFTER));
+    assert!(done.contains(&removal), "{done:?}");
+}
+
 #[test]
 fn reconcile_plan_save_with_a_tagged_backup_keeps_tags_with_the_names() {
     let mut world = World::new();
@@ -1811,7 +1888,7 @@ fn reconcile_plan_save_with_a_tagged_backup_keeps_tags_with_the_names() {
 // Units.
 
 #[test]
-fn reconcile_plan_one_unit_per_sidecar_and_per_move_between_two() {
+fn reconcile_plan_one_unit_per_sidecar_and_per_pair_of_folders() {
     let mut world = World::new();
     for (path, number) in [
         ("F/a.stl", 1),
@@ -1830,5 +1907,5 @@ fn reconcile_plan_one_unit_per_sidecar_and_per_move_between_two() {
     step(&world, &mut sightings, T0 + SECOND);
     let done = step(&world, &mut sightings, T0 + 6 * SECOND);
     let sizes: Vec<_> = done.units.iter().map(|unit| unit.actions.len()).collect();
-    assert_eq!(sizes, [1, 1, 2]);
+    assert_eq!(sizes, [2, 2]);
 }

@@ -82,12 +82,12 @@ The app remembers tagged items in its own app-data folder (`sightings/<sha256 of
 
 ### Terms
 
-- **Complete scan:** every folder was listed and every sidecar was read or found absent, and every name was valid Unicode. The system folders `.Spotlight-V100`, `.Trashes`, `.fseventsd`, `.DocumentRevisions-V100`, `.TemporaryItems`, `System Volume Information` and `$RECYCLE.BIN` directly under the root don't count. All automatic actions need a complete scan, except a restore at the same path.
-- **Lasting file ID:** the macOS inode or Windows file ID, trusted only on a local `apfs` or `NTFS` volume with a volume identity, on the same volume as the library root, and outside untested sync folders. Untested means a Dropbox folder, any `~/Library/CloudStorage` folder other than OneDrive, and on Windows the OneDrive, iCloud Drive, Dropbox and CloudMounter folders. Sync folders are recognized by folder name or location (and, on Windows, the OneDrive environment variables), so another sync client's folder on a local APFS or NTFS disk, such as a mirrored Google Drive folder, is treated like any local folder although it was not tested. Only OneDrive and iCloud Drive on macOS were tested for keeping IDs, and only for changes made on the same Mac. Stored IDs are dropped when the volume identity changes.
+- **Complete scan:** every folder was listed and every sidecar was read or found absent, and every name was valid Unicode. A sidecar that macOS 13 or older shows as `..asset-tags.json.icloud` is online only, not absent, so it makes the scan incomplete. The system folders `.Spotlight-V100`, `.Trashes`, `.fseventsd`, `.DocumentRevisions-V100`, `.TemporaryItems`, `System Volume Information` and `$RECYCLE.BIN` directly under the root don't count. All automatic actions need a complete scan, except a restore at the same path.
+- **Lasting file ID:** the macOS inode or Windows file ID, trusted only on a local `apfs` or `NTFS` volume with a volume identity, on the same volume as the library root, and outside untested sync folders. Untested means a Dropbox folder, a folder named `My Drive` or `Google Drive`, any `~/Library/CloudStorage` folder other than OneDrive, and on Windows the OneDrive, iCloud Drive, Dropbox and CloudMounter folders. Sync folders are recognized by folder name or location (and, on Windows, the OneDrive environment variables), so another sync client's folder on a local APFS or NTFS disk, such as a Syncthing folder or a renamed Google Drive folder, is treated like any local folder although it was not tested. Only OneDrive and iCloud Drive on macOS were tested for keeping IDs, and only for changes made on the same Mac. Stored IDs are dropped when the volume identity changes. An entry whose file is missing at that moment then stays `missing` until the file is seen at that place again, because its ID can't be learned again.
 - **Record:** what was last seen of one entry. An entry that was never seen together with its item on this computer gets no automatic action.
 - **New file:** an untagged file first seen after the app's first complete scan of that library.
 
-An entry whose UUID is in more than one place gets no automatic action, except "Finishing an interrupted move". Entries inside a path with a part that starts with a dot get no automatic action except a restore at the same path, and such a path is never a target. A target never has metadata of its own, not even an entry without tags. If two actions want the same target, neither runs. All waits are counted on this computer's clock; a stored time later than the clock is set back to the clock.
+An entry whose UUID is in more than one place gets no automatic action, except "Finishing an interrupted move". Entries inside a path with a part that starts with a dot get no automatic action except a restore at the same path, and such a path is never a target. The same holds for paths with a part named `#recycle` or `@Recycle`, where network drives keep deleted files. A target never has metadata of its own, not even an entry without tags. If two actions want the same target, neither runs. All waits are counted on this computer's clock; a stored time later than the clock is set back to the clock.
 
 ### Finding a target
 
@@ -106,8 +106,8 @@ All of these must hold:
 
 1. The entry was seen with its file at its current place on this computer.
 2. It is a file. Folder entries are never removed by this rule.
-3. The path is really absent: not listed, the system answers "not found" just before writing, and there is no `.<name>.icloud` stand-in.
-4. The ID is nowhere in the library and no lookalike exists, not even several.
+3. The path is really absent (another file under the same name is not a loss, and the wait starts when the name goes away): not listed, the system answers "not found" just before writing, and there is no `.<name>.icloud` stand-in.
+4. The ID is nowhere in the library and no lookalike exists, not even several. If Windows could not list the file IDs of a folder on the root's volume, an ID that was not found counts as unknown and nothing is moved or removed for it.
 5. No new untagged file with the same extension was first seen in that folder within 10 minutes of the loss.
 6. Two complete scans found it missing at least 60 seconds apart if its record has a file ID, otherwise at least 7 days apart.
 7. A copy of the entry was saved on this computer first. If it can't be saved, nothing is removed.
@@ -122,12 +122,12 @@ A restore at the old path also works after an incomplete scan: the item's folder
 
 ### Finishing an interrupted move
 
-A move between folders writes the destination first. If the app stopped before writing the source, the source entry is removed only if the record points to the source and was seen there, both entries are equal, the source name is absent, the destination item matches the record by ID or as a lookalike, and neither path is inside a dot path. A copy is saved first. Otherwise both stay and are reported as duplicates.
+A move between folders writes the destination first. If the app stopped before writing the source, the source entry is removed only if the record points to the source and was seen there, both entries are equal, the source name is absent, neither path is inside a dot path, and the destination item matches the record by ID, or it is a lookalike and this app had noted that very move before writing the destination. A folder copied together with its sidecar looks like a stopped move, so a lookalike alone is not enough. A copy is saved first. Otherwise both stay and are reported as duplicates.
 
 ### What an automatic write changes
 
 - `updatedAt` of an existing sidecar stays as it was, so two computers that apply the same change to the same bytes write the same bytes. A sidecar that has to be created takes the latest `updatedAt` among the entries written into it (the remembered `updatedAt` of the sidecar each entry came from).
-- All changes to one sidecar go into one atomic replacement, under the same rules as other writes. An emptied sidecar is not deleted.
+- All changes to one sidecar go into one atomic replacement, and all moves from one folder to another write each of the two sidecars once, under the same rules as other writes. An emptied sidecar is not deleted.
 - Every fact is read from disk again right before writing. An action that no longer agrees is skipped. A plan is used once, only from the newest scan and for less than 60 seconds.
 - A failed sidecar or copy write is reported and tried again after 5 minutes or when the sidecar's content changes.
 

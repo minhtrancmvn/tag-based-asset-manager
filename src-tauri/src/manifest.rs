@@ -10,6 +10,8 @@ use std::{
 };
 
 pub const MANIFEST_NAME: &str = ".asset-tags.json";
+/// What macOS 13 and older show in its place while iCloud Drive keeps it online only.
+pub(crate) const MANIFEST_STAND_IN: &str = "..asset-tags.json.icloud";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -480,7 +482,7 @@ pub(crate) fn write_atomic_with_replace(
     result
 }
 
-fn replace(temp: &Path, destination: &Path) -> Result<(), String> {
+pub(crate) fn replace(temp: &Path, destination: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         fs::rename(temp, destination)

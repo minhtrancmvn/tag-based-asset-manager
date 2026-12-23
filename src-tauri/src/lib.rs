@@ -60,6 +60,7 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let backend = backend::BackendState::load(data_dir.join("settings.json"))?;
+            backend.sweep_sightings();
             let usage = usage::UsageState::for_app(backend.usage_stop_flag());
             let (consent, client_id) = backend.usage_settings();
             app.manage(backend);

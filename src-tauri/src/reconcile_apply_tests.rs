@@ -630,6 +630,56 @@ fn reconcile_apply_move_between_folders_writes_the_destination_first() {
 }
 
 #[test]
+fn reconcile_apply_many_moves_write_each_sidecar_once() {
+    let library = Library::new();
+    for name in ["1.stl", "2.stl", "3.stl"] {
+        library.file(&format!("F/{name}"));
+    }
+    library.sidecar("F", &[("1.stl", 1), ("2.stl", 2), ("3.stl", 3)]);
+    library.sidecar("G", &[]);
+    library.scan();
+    for name in ["1.stl", "2.stl", "3.stl"] {
+        library.rename(&format!("F/{name}"), &format!("G/{name}"));
+    }
+    library.settle();
+    let order = RefCell::new(Vec::new());
+    let outcome = library.write_with(&|path, expected, bytes| {
+        let folder = path.parent().unwrap().file_name().unwrap();
+        order
+            .borrow_mut()
+            .push(folder.to_str().unwrap().to_string());
+        manifest::write_atomic(path, expected, bytes)
+    });
+    assert_eq!(counts(&outcome), [3, 0, 0, 0, 0]);
+    assert_eq!(*order.borrow(), ["G", "F"]);
+    assert!(library.entries("F").is_empty());
+    let expected = [("1.stl", 1), ("2.stl", 2), ("3.stl", 3)];
+    assert_eq!(library.entries("G"), keys(&expected));
+}
+
+/// macOS 13 and older show an online-only sidecar under another name.
+#[test]
+fn reconcile_apply_online_only_sidecar_is_not_replaced() {
+    let library = one();
+    library.delete("F/a.stl");
+    library.settle();
+    assert_eq!(counts(&library.run()), [0, 1, 0, 0, 0]);
+    let stand_in = library.root.join("F/..asset-tags.json.icloud");
+    library.file("F/a.stl");
+    // Evicted before the scan.
+    fs::rename(library.sidecar_path("F"), &stand_in).unwrap();
+    library.settle();
+    assert_eq!(counts(&library.run()), NOTHING);
+    assert_eq!(library.bytes("F"), None);
+    // Evicted between the scan and the write.
+    fs::rename(&stand_in, library.sidecar_path("F")).unwrap();
+    assert_eq!(library.settle(), Some(0));
+    fs::rename(library.sidecar_path("F"), &stand_in).unwrap();
+    assert_eq!(counts(&library.run()), NOTHING);
+    assert_eq!(library.bytes("F"), None);
+}
+
+#[test]
 fn reconcile_apply_destination_write_fails() {
     let library = between();
     let outcome = library.write_with(&|_, _, _| Err("stopped".into()));
@@ -925,6 +975,58 @@ fn reconcile_apply_reconnect_is_not_undone() {
     library.settle();
     assert_eq!(counts(&library.run()), [1, 0, 0, 0, 0]);
     assert_eq!(library.entries("."), keys(&[("c.blend", 1)]));
+}
+
+impl Library {
+    /// Scans and returns the row for `path`, as the Remove missing entry dialog gets it.
+    fn row(&self, path: &str) -> Asset {
+        let rows = self.refresh(|| {}).result.unwrap().assets;
+        let mut rows = rows.into_iter();
+        rows.find(|row| row.relative_path == path).unwrap()
+    }
+
+    fn remove_missing(&self, row: &Asset) {
+        let revision = &row.metadata_revision;
+        remove_missing_entry_domain(&self.state, "library", &row.id, revision).unwrap();
+    }
+}
+
+#[test]
+fn reconcile_apply_entry_removed_by_hand_stays_removed_after_a_failed_cleanup() {
+    let library = one();
+    library.delete("F/a.stl");
+    library.scan();
+    library.later(61 * SECOND);
+    let row = library.row("F/a.stl");
+    // The copy is saved, but the entry stays.
+    let outcome = library.write_with(&|_, _, _| Err("stopped".into()));
+    assert_eq!(counts(&outcome), [0, 0, 0, 1, 0]);
+    assert_eq!(library.copies(), [1]);
+    library.remove_missing(&row);
+    assert!(library.copies().is_empty());
+    library.file("F/a.stl");
+    library.settle();
+    library.run();
+    assert_eq!(library.entries("F"), keys(&[("keep.stl", 2)]));
+}
+
+#[test]
+fn reconcile_apply_entry_removed_by_hand_stays_removed_when_its_folder_goes() {
+    let library = one();
+    library.delete("F/a.stl");
+    library.remove_missing(&library.row("F/a.stl"));
+    fs::remove_dir_all(library.root.join("F")).unwrap();
+    library.settle();
+    assert_eq!(library.copies(), [2], "only the entry that was still there");
+}
+
+#[test]
+fn reconcile_scan_that_cannot_be_remembered_asks_again() {
+    let library = one();
+    let folder = library.dir.path().join("app/sightings");
+    fs::remove_dir_all(&folder).unwrap();
+    fs::write(&folder, "in the way").unwrap();
+    assert_eq!(library.scan(), Some(300_000));
 }
 
 // Real scans feed the cleanup.
@@ -1427,6 +1529,11 @@ fn reconcile_apply_plan_of_another_volume_or_root_is_refused() {
     };
     scan_other_volume();
     library.later(8 * DAY);
+    // The missing file's ID meant something on the first drive only, so nothing tells whether it was renamed.
+    assert_eq!(scan_other_volume(), None);
+    library.delete("F/keep.stl");
+    scan_other_volume();
+    library.later(61 * SECOND);
     assert_eq!(scan_other_volume(), Some(0));
     assert_eq!(counts(&library.run()), NOTHING);
     assert_eq!(library.entries("F"), keys(&[("a.stl", 1), ("keep.stl", 2)]));

@@ -995,3 +995,27 @@ Updated `metadata-format.md` (automatic cleanup rules), `privacy-policy.md` (the
 Where the code is more precise than the design, the documents follow the code: an expired copy is kept, and can still be restored, while an item at its old path can take it or that folder or sidecar can't be read; if only a sidecar disappears and the file stays, the remembered details are kept for 30 days but never written back; the local file holds a path hash for every file and folder outside dot paths, tagged ones included.
 
 No app code changed and no app tests were run for this task. The feature has still not run in the real app.
+
+## Missing-entry cleanup: reviews (T14, 2026-12-23)
+
+Three read-only reviews of 71ebd22 (concurrency, silent failures, production readiness) found no critical or high defect, no deadlock and no lock-order violation. Each finding was checked against the code before a fix.
+
+**Fixed, with a test that failed first unless noted:**
+
+- **A copied folder was taken for an interrupted move.** On drives without lasting IDs, renaming a file whose folder had been duplicated moved its tags to the duplicate at once, and nothing could bring them back. The app now notes a move before writing it, and without the file's ID it finishes only a noted move.
+- **Remove missing entry could be undone** by a copy from a failed cleanup write, or by the record if the folder went away before the next scan. It now drops both.
+- **A changed drive identity could turn "unsure" into a removal** after 7 days, because a missing file's ID can't be learned again. Such an entry now stays Missing until its file is seen.
+- **Removed libraries could leave data behind** if the file could not be deleted, or after a crash while saving. The app deletes such leftovers at its next start, unless its settings can't be read. The sweep is tested; its call at start is not.
+- **Moving many files between two folders** wrote both sidecars once per file. Now each is written once.
+- **An online-only sidecar on macOS 13 and older** counted as absent, so a restore could have created a second one.
+- **Mirrored Google Drive folders** named `My Drive` or `Google Drive` now count as untested, so removal waits 7 days. Other unrecognized sync folders on a local disk are still treated as local.
+- **NAS recycle folders** (`#recycle`, `@Recycle`) are no longer a target.
+- **Time under another file's name** no longer counts as time missing.
+- **A scan whose result can't be saved** keeps a failure message that is still true and asks again after 5 minutes.
+- **Cleanup no longer starts while the window is hidden.**
+- **Windows:** if a folder's file IDs can't be listed, an ID that was not found counts as unknown. The planner rule and a missing folder are tested, a listing that stops halfway is not.
+- **Saving the local file:** a file over 256 MiB is refused instead of written and then ignored. The replacement is flushed like a sidecar's, which has no test.
+
+**Not a defect:** Delete on an entry whose UUID exists twice would lose its copy, but the app does not offer Delete for such rows.
+
+**Checks.** Rust 747 + 2 tests, frontend 1589 tests, `tsc`, `pnpm build`, Clippy and fmt clean on macOS. The Windows code was not compiled here; "Windows checks" does that.

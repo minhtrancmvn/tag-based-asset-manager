@@ -228,6 +228,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   /** A due refresh is waiting only on a block (an edit, dialog, menu or operation). */
   const [refreshHeld, setRefreshHeld] = useState(false);
   const [refreshVisible, setRefreshVisibleState] = useState(true);
+  /** The same, for code that runs between renders. */
+  const windowVisible = useRef(true);
   /** Bumped to tear down and re-arm the library watch. */
   const [armRequest, setArmRequest] = useState(0);
   const scanBusy = useRef(false);
@@ -452,8 +454,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       // The rows now include what the last run wrote, unless this result was dropped.
       if (outcome !== "stale") showHeldCleanup();
       if (reply.reconcileInMs !== 0) return;
-      // Cleanup writes sidecars, so it starts only where a refresh could. Otherwise it waits until unblocked.
-      if (request.cancelled || operationEpoch.current !== epoch || operation.current || scanBusy.current || refreshBlocked.current || getRefreshBlocked.current()) {
+      // Cleanup writes sidecars, so it starts only where a refresh could. Otherwise it waits until unblocked and visible.
+      if (request.cancelled || !windowVisible.current || operationEpoch.current !== epoch || operation.current || scanBusy.current || refreshBlocked.current || getRefreshBlocked.current()) {
         noteWaiting(0);
         return;
       }
@@ -1375,6 +1377,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const setGetRefreshBlocked = useCallback((check: () => boolean) => { getRefreshBlocked.current = check; }, []);
   const setRefreshVisible = useCallback((visible: boolean) => {
     scheduler.current?.visible(visible);
+    windowVisible.current = visible;
     setRefreshVisibleState(visible);
   }, []);
   const notifyRefreshFocus = useCallback(() => { scheduler.current?.focus(); }, []);

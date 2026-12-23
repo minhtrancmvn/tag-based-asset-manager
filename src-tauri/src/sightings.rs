@@ -8,7 +8,7 @@
 //! library-volume call inside `update`'s closure.
 
 use crate::file_id::FileId;
-use crate::manifest::Entry;
+use crate::manifest::{self, Entry};
 use crate::reconcile::{Plan, Unit};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,9 +21,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
 
 const VERSION: u32 = 1;
-/// A larger file is not read.
+/// A larger file is neither read nor written.
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const FOLDER: &str = "sightings";
+const TEMPORARY: &str = ".sightings-";
 
 /// Milliseconds since 1970, UTC.
 pub(crate) type Millis = i64;
@@ -46,8 +47,12 @@ pub(crate) struct Record {
     pub(crate) entry: Entry,
     /// The sidecar's `updatedAt`, for a sidecar that has to be created again.
     pub(crate) sidecar_updated_at: String,
-    /// When the item was first found missing or displaced.
+    /// When the item was first found missing.
     pub(crate) missing_since: Option<Millis>,
+    /// When another entry's item was first found under this name.
+    pub(crate) displaced_since: Option<Millis>,
+    /// Folder and key of a move between two sidecars this app is writing. Still set only if the move stopped halfway.
+    pub(crate) moving_to: Option<(String, String)>,
     /// Whether the item was ever seen at this place on this computer.
     pub(crate) seen_here: bool,
     /// When the sidecar was first found gone while the item was still there.
@@ -85,14 +90,18 @@ pub(crate) struct Sightings {
 }
 
 impl Sightings {
-    /// File IDs of another volume mean nothing here, so they are dropped and learned again.
+    /// File IDs of another volume mean nothing here, so they are dropped and learned again. A missing item can't be
+    /// learned again, and without its ID a renamed one looks deleted, so its entry waits until the item is seen.
     fn bind_volume(&mut self, volume: Option<&str>) {
         if self.volume.as_deref() == volume {
             return;
         }
         self.volume = volume.map(str::to_string);
         for record in self.records.values_mut() {
-            record.file_id = None;
+            if record.file_id.take().is_some() && record.missing_since.is_some() {
+                record.missing_since = None;
+                record.seen_here = false;
+            }
         }
         for copy in self.copies.values_mut() {
             copy.record.file_id = None;
@@ -168,6 +177,8 @@ const PLAN_LIFE: Millis = 60 * 1000;
 #[derive(Clone)]
 pub(crate) struct SightingsStore {
     dir: PathBuf,
+    /// `MAX_BYTES`, or less in tests.
+    max_bytes: u64,
     sequence: Arc<AtomicU64>,
     libraries: Arc<Mutex<HashMap<String, LibraryState>>>,
 }
@@ -177,6 +188,7 @@ impl SightingsStore {
     pub(crate) fn new(app_data: &Path) -> Self {
         Self {
             dir: app_data.join(FOLDER),
+            max_bytes: MAX_BYTES,
             sequence: Arc::default(),
             libraries: Arc::default(),
         }
@@ -286,7 +298,8 @@ impl SightingsStore {
         }
     }
 
-    /// Drops the record of an entry the user connected to another file. A scan already running can't bring it back.
+    /// Drops the record and the copy of an entry the user removed or connected to another file. A scan already running
+    /// can't bring them back.
     pub(crate) fn forget(
         &self,
         library_id: &str,
@@ -298,10 +311,28 @@ impl SightingsStore {
         state.written = self.next_sequence();
         self.change(state, library_id, root_path, |sightings| {
             sightings.records.remove(&uuid_key(uuid));
+            sightings.copies.remove(&uuid_key(uuid));
         })
     }
 
-    /// Deletes a removed library's file and refuses any save for it still on its way.
+    /// Deletes what a crash or a failed `delete` left behind: temporary files, and files of libraries that are no
+    /// longer in the app. Only for the start of the app, before anything is saved.
+    pub(crate) fn sweep(&self, library_ids: &[String]) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        let known: BTreeSet<PathBuf> = library_ids.iter().map(|id| self.file_for(id)).collect();
+        for path in entries.flatten().map(|entry| entry.path()) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let is_temporary = name.starts_with(TEMPORARY) && name.ends_with(".tmp");
+            if is_temporary || (name.ends_with(".json") && !known.contains(&path)) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+
+    /// Deletes a removed library's file and refuses any save for it still on its way. If the file can't be deleted
+    /// now, `sweep` does it at the next start.
     pub(crate) fn delete(&self, library_id: &str) {
         let mut libraries = self.lock();
         libraries.entry(library_id.to_string()).or_default().deleted = true;
@@ -367,34 +398,39 @@ impl SightingsStore {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.to_string()),
         };
-        if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        if !metadata.is_file() || metadata.len() > self.max_bytes {
             return Ok(None);
         }
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
         fs::File::open(&path)
-            .and_then(|file| file.take(MAX_BYTES).read_to_end(&mut bytes))
+            .and_then(|file| file.take(self.max_bytes).read_to_end(&mut bytes))
             .map_err(|error| error.to_string())?;
         Ok(Some(bytes))
     }
 
     fn write(&self, library_id: &str, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() as u64 > self.max_bytes {
+            return Err("Too much to remember for this library".into());
+        }
         fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
-        let temp = self.dir.join(format!(".sightings-{}.tmp", Uuid::new_v4()));
+        let temp = self.dir.join(format!("{TEMPORARY}{}.tmp", Uuid::new_v4()));
         let written = (|| {
             let mut out = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&temp)?;
             out.write_all(bytes)?;
-            out.sync_all()?;
-            drop(out);
-            // Replaces an existing file on every platform.
-            fs::rename(&temp, self.file_for(library_id))
-        })();
+            out.sync_all()
+        })()
+        .map_err(|error: std::io::Error| error.to_string())
+        // A sidecar is written next, so a saved copy must outlast a power cut from here on.
+        .and_then(|()| manifest::replace(&temp, &self.file_for(library_id)));
         if written.is_err() {
             let _ = fs::remove_file(&temp);
+        } else if let Ok(dir) = fs::File::open(&self.dir) {
+            let _ = dir.sync_all();
         }
-        written.map_err(|error: std::io::Error| error.to_string())
+        written
     }
 }
 
@@ -421,6 +457,17 @@ impl WriteGuard {
                 sightings
                     .copies
                     .insert(uuid_key(&copy.record.entry.id), copy);
+            }
+        })
+    }
+
+    /// Notes where entries are about to be moved, so a move that stops halfway can be told from a copied folder.
+    pub(crate) fn begin_moves(&self, moves: Vec<(String, (String, String))>) -> Result<(), String> {
+        self.change(|sightings| {
+            for (uuid, to) in moves {
+                if let Some(record) = sightings.records.get_mut(&uuid_key(&uuid)) {
+                    record.moving_to = Some(to);
+                }
             }
         })
     }

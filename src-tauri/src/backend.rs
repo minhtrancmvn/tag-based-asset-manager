@@ -2352,6 +2352,20 @@ impl BackendState {
         })
     }
 
+    /// Deletes leftovers of libraries that are no longer in the app. Call it once, at the start. Without readable
+    /// settings nobody knows which libraries those are, so nothing is deleted.
+    pub(crate) fn sweep_sightings(&self) {
+        let library_ids: Vec<String> = {
+            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if inner.startup_issue.is_some() {
+                return;
+            }
+            let libraries = inner.libraries.iter();
+            libraries.map(|library| library.id.clone()).collect()
+        };
+        self.sightings.sweep(&library_ids);
+    }
+
     /// Voids rename previews and scans that started before a sidecar was written.
     pub(crate) fn note_sidecar_written(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2712,6 +2726,8 @@ struct DirListing {
     names: HashSet<String>,
     /// Only when observing.
     ids_are_lasting: bool,
+    /// Windows could not list this folder's file IDs, or not all of them.
+    ids_missing: bool,
 }
 
 impl DirListing {
@@ -2724,6 +2740,7 @@ impl DirListing {
             incomplete: false,
             names: HashSet::new(),
             ids_are_lasting: false,
+            ids_missing: false,
         }
     }
 
@@ -2762,6 +2779,8 @@ pub(crate) struct ScanObservations {
     /// Every folder was listed and every sidecar was read or found absent. System folders directly under the
     /// library root don't count.
     pub(crate) complete: bool,
+    /// Some file IDs could not be listed, so an ID that is nowhere may still exist.
+    pub(crate) ids_missing: bool,
     /// Identity of the library root's volume.
     pub(crate) volume: Option<String>,
     /// By relative path, for rows on that volume. They last only in folders with `ids_are_lasting`.
@@ -2859,7 +2878,9 @@ fn list_directory(
     listing.ids_are_lasting = observe.is_some_and(|volume| volume.ids_are_lasting(dir, device));
     #[cfg(windows)]
     let listed_ids = if on_root_volume {
-        file_id::ids_in_folder(dir)
+        let (ids, all) = file_id::ids_in_folder(dir);
+        listing.ids_missing = !all;
+        ids
     } else {
         HashMap::new()
     };
@@ -3045,6 +3066,7 @@ fn scan_tree_with(
     let mut visited = 0usize;
     let mut seen = HashSet::new();
     let mut file_ids = HashMap::new();
+    let mut ids_missing = false;
     let mut folders: HashMap<String, FolderObservation> = HashMap::new();
     // Folders are listed on worker threads, because on a cloud or network volume each listing can wait on the
     // network. This thread alone counts entries, reports progress and decides what to list next, so progress and
@@ -3093,6 +3115,7 @@ fn scan_tree_with(
                     return Err(error);
                 }
                 issues.extend(listing.issues);
+                ids_missing |= listing.ids_missing;
                 if observe.is_some() {
                     let folder = path_string(&relative_dir)
                         .filter(|path| !path.is_empty())
@@ -3195,7 +3218,7 @@ fn scan_tree_with(
         .sort_by(|a, b| (&a.path, &a.message, &a.details).cmp(&(&b.path, &b.message, &b.details)));
     let catalog_token = catalog_token(&assets, &issues);
     let observations =
-        observe.map(|volume| scan_observations(volume, file_ids, folders, manifests));
+        observe.map(|volume| scan_observations(volume, file_ids, ids_missing, folders, manifests));
     let result = ScanResult {
         library_id: library_id.into(),
         scan_id: scan_id.into(),
@@ -3212,6 +3235,7 @@ fn scan_tree_with(
 fn scan_observations(
     volume: &RootVolume,
     file_ids: HashMap<String, FileId>,
+    ids_missing: bool,
     mut folders: HashMap<String, FolderObservation>,
     manifests: HashMap<String, manifest::ReadManifest>,
 ) -> ScanObservations {
@@ -3223,6 +3247,10 @@ fn scan_observations(
         folder.sidecar = match state {
             ReadManifest::Valid { manifest, .. } => SidecarObservation::Valid(manifest),
             ReadManifest::Blocked { .. } => SidecarObservation::Blocked,
+            // It exists, but only online.
+            ReadManifest::Missing if folder.names.contains(manifest::MANIFEST_STAND_IN) => {
+                SidecarObservation::Blocked
+            }
             ReadManifest::Missing => {
                 folder.names = HashSet::new();
                 SidecarObservation::Absent
@@ -3239,6 +3267,7 @@ fn scan_observations(
     });
     ScanObservations {
         complete,
+        ids_missing,
         volume: volume.identity.clone(),
         file_ids,
         folders,

@@ -110,8 +110,11 @@ pub(crate) fn record_scan(
             )
         }
         Ok(Update::Ignored) => Some(SCAN_AGAIN),
-        // Nothing was remembered, so nothing may be written either. The next scan tries again.
-        Err(_) => None,
+        // Nothing was remembered, so nothing may be written either. Asking again later also keeps a failure message
+        // that is still true.
+        Err(_) => state
+            .has_library(library_id, Path::new(root_path))
+            .then_some(SOON as u64),
     }
 }
 
@@ -238,6 +241,10 @@ impl Fresh<'_> {
             let path = checked_folder(self.root, folder).ok()?;
             let (bytes, manifest) = match manifest::read(&path) {
                 ReadManifest::Valid { manifest, bytes } => (Some(bytes), manifest),
+                // It may exist, but only online.
+                ReadManifest::Missing if !is_not_there(&path.join(manifest::MANIFEST_STAND_IN)) => {
+                    return None
+                }
                 ReadManifest::Missing => (None, Manifest::empty()),
                 ReadManifest::Blocked { .. } => return None,
             };
@@ -334,6 +341,11 @@ impl Fresh<'_> {
     }
 }
 
+/// The system itself says "not found", not "access denied" or a timeout.
+fn is_not_there(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// The content of a sidecar, for telling whether it changed since a write failed.
 pub(crate) fn fingerprint(manifest: Option<&Manifest>) -> String {
     manifest::revision(&manifest)
@@ -352,6 +364,8 @@ struct Job<'a> {
 struct Pending {
     done: Vec<Done>,
     copies: Vec<SavedCopy>,
+    /// Entries on their way to another sidecar.
+    moves: Vec<(String, (String, String))>,
     records: BTreeMap<String, Option<Record>>,
 }
 
@@ -378,7 +392,7 @@ impl Job<'_> {
         if pending.done.is_empty() {
             return Vec::new();
         }
-        self.write(unit, &fresh, pending)
+        self.write(&fresh, pending)
     }
 
     /// A folder whose last write failed is left alone until its sidecar changes or the wait is over.
@@ -476,7 +490,6 @@ impl Job<'_> {
         }
     }
 
-    /// The system itself says "not found", not "access denied" or a timeout.
     fn is_really_absent(&self, record: &Record, fresh: &mut Fresh) -> bool {
         let stand_in = format!(".{}.icloud", record.key);
         let Some(folder) = fresh.folder(&record.folder) else {
@@ -484,26 +497,29 @@ impl Job<'_> {
         };
         !folder.names.contains(&record.key)
             && !folder.names.contains(&stand_in)
-            && std::fs::symlink_metadata(folder.path.join(&record.key))
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            && is_not_there(&folder.path.join(&record.key))
     }
 
     /// Saves the copies, then writes the sidecars, then the new records. After a stop or failure anywhere, each
     /// entry is still in a sidecar or in a saved copy.
-    fn write(&self, unit: &Unit, fresh: &Fresh, pending: Pending) -> Vec<Done> {
+    fn write(&self, fresh: &Fresh, pending: Pending) -> Vec<Done> {
         let store = self.state.sightings();
         let guard = store.begin_write(self.library_id, &self.root.to_string_lossy());
         let changed = fresh.sidecars.iter().filter(|(_, sidecar)| sidecar.changed);
         let mut changed: Vec<_> = changed.collect();
-        if !pending.copies.is_empty() && (self.tools.save)(&guard, pending.copies).is_err() {
+        // Between two folders the destination comes first, so the entry is never nowhere. The moves are noted before,
+        // so the next scan knows them if the second write doesn't happen.
+        let destination = pending.moves.first().map(|(_, (folder, _))| folder.clone());
+        if let Some(destination) = destination {
+            changed.sort_by_key(|(folder, _)| **folder != destination);
+        }
+        let noted = pending.moves.is_empty() || guard.begin_moves(pending.moves).is_ok();
+        let saved = pending.copies.is_empty() || (self.tools.save)(&guard, pending.copies).is_ok();
+        if !noted || !saved {
             for (folder, sidecar) in changed {
                 self.note_failure(folder, sidecar, true);
             }
             return Vec::new();
-        }
-        // Between two folders the destination comes first, so the entry is never nowhere.
-        if let [Action::Move(step)] = unit.actions.as_slice() {
-            changed.sort_by_key(|(folder, _)| **folder != step.to.folder);
         }
         let mut wrote = false;
         let mut failed = false;
@@ -567,6 +583,10 @@ fn follow(steps: &[Step], fresh: &mut Fresh, pending: &mut Pending) {
         let record = seen_at(&step.to, &step.record.entry, updated_at);
         pending.records.insert(step.uuid.clone(), Some(record));
         pending.done.push(moved_paths(step));
+        if step.record.folder != step.to.folder {
+            let to = (step.to.folder.clone(), step.to.key.clone());
+            pending.moves.push((step.uuid.clone(), to));
+        }
     }
 }
 
@@ -588,6 +608,8 @@ fn seen_at(target: &Target, entry: &Entry, sidecar_updated_at: String) -> Record
         entry: entry.clone(),
         sidecar_updated_at,
         missing_since: None,
+        displaced_since: None,
+        moving_to: None,
         seen_here: true,
         no_sidecar_since: None,
     }

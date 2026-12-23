@@ -385,6 +385,8 @@ fn drop_from_sidecar(
                     entry,
                     sidecar_updated_at: metadata.updated_at.clone(),
                     missing_since: None,
+                    displaced_since: None,
+                    moving_to: None,
                     seen_here: true,
                     no_sidecar_since: None,
                 },

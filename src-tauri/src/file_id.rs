@@ -104,7 +104,10 @@ fn component_names(path: &Path) -> Vec<String> {
 /// tested on Windows.
 fn in_untested_cloud_folder(names: &[String], windows: bool) -> bool {
     let is_dropbox = |name: &String| name == "dropbox" || name.starts_with("dropbox (");
-    if names.iter().any(is_dropbox) {
+    // Where Google Drive mirrors files. A client that downloads a renamed file anew would make the old one look
+    // deleted.
+    let is_google = |name: &String| name == "my drive" || name == "google drive";
+    if names.iter().any(|name| is_dropbox(name) || is_google(name)) {
         return true;
     }
     if windows {
@@ -282,11 +285,14 @@ fn parse_directory_records(buffer: &[u8]) -> Vec<(Vec<u16>, FileId)> {
     records
 }
 
-/// The IDs of everything directly in `dir`, from one listing, without opening the entries. Empty if the folder
-/// can't be listed this way: its entries then have no ID, which is always safe.
+/// The IDs of everything directly in `dir`, from one listing, without opening the entries. The second value is false
+/// if the listing failed or stopped early: an ID that is not in it may still exist.
 #[cfg(windows)]
-pub(crate) fn ids_in_folder(dir: &Path) -> std::collections::HashMap<std::ffi::OsString, FileId> {
+pub(crate) fn ids_in_folder(
+    dir: &Path,
+) -> (std::collections::HashMap<std::ffi::OsString, FileId>, bool) {
     use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Foundation::ERROR_NO_MORE_FILES;
     use windows_sys::Win32::Storage::FileSystem::{
         FileIdBothDirectoryInfo, GetFileInformationByHandleEx, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -299,7 +305,7 @@ pub(crate) fn ids_in_folder(dir: &Path) -> std::collections::HashMap<std::ffi::O
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(dir)
     else {
-        return ids;
+        return (ids, false);
     };
     // The records need 8-byte alignment.
     let mut buffer = vec![0u64; 8 * 1024];
@@ -315,9 +321,10 @@ pub(crate) fn ids_in_folder(dir: &Path) -> std::collections::HashMap<std::ffi::O
                 size as u32,
             )
         };
-        // Also ends the listing: each call continues where the last one stopped.
+        // Each call continues where the last one stopped, until there is nothing left.
         if ok == 0 {
-            return ids;
+            let error = std::io::Error::last_os_error().raw_os_error();
+            return (ids, error == Some(ERROR_NO_MORE_FILES as i32));
         }
         // SAFETY: every byte of `buffer` is initialized, and `u8` has no alignment need.
         let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), size) };

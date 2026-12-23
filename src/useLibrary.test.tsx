@@ -2936,6 +2936,23 @@ describe("reconcile: running the cleanup", () => {
     expect(api.trackUsage).not.toHaveBeenCalled();
   });
 
+  it("does not run while the window is hidden, and runs once it is visible again", async () => {
+    const pending = deferred<RefreshOutcome>();
+    const refresh = vi.fn<LibraryClient["refresh"]>()
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValue({ status: "unchanged", committed: false, result: null, reconcileInMs: 0 });
+    const { api, ticks, result } = await setupRefresh({ refresh });
+    await startRefresh(result, ticks);
+    await act(async () => { result.current.setRefreshVisible(false); });
+    await act(async () => pending.resolve({ status: "unchanged", committed: false, result: null, reconcileInMs: 0 }));
+    await passGap(ticks);
+    expect(api.reconcileMissing).not.toHaveBeenCalled();
+    await act(async () => { result.current.setRefreshVisible(true); });
+    // The watch never arms here, so the refresh waits out its grace.
+    await passGap(ticks, 15_000);
+    expect(api.reconcileMissing).toHaveBeenCalledOnce();
+  });
+
   it("waits for the moment a manual scan reports", async () => {
     const { api, ticks } = await setupRefresh({ scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, reconcileInMs: 12_000 })) });
     await passGap(ticks, 11_999);

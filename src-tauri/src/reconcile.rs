@@ -204,9 +204,17 @@ pub(crate) fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or(".", |(folder, _)| folder)
 }
 
-/// Sync clients keep deleted files in such folders.
+/// Sync clients keep deleted files in such folders, and network drives in recycle folders.
 fn in_dot_folder(path: &str) -> bool {
-    path != "." && path.split('/').any(|part| part.starts_with('.'))
+    let is_recycle = |part: &str| {
+        ["#recycle", "@recycle"]
+            .iter()
+            .any(|name| part.eq_ignore_ascii_case(name))
+    };
+    path != "."
+        && path
+            .split('/')
+            .any(|part| part.starts_with('.') || is_recycle(part))
 }
 
 fn extension(path: &str) -> Option<String> {
@@ -277,6 +285,7 @@ fn turn_back_times(sightings: &mut Sightings, now: Millis) {
     });
     for record in records.chain(copies) {
         clamp(&mut record.missing_since);
+        clamp(&mut record.displaced_since);
         clamp(&mut record.no_sidecar_since);
     }
     for time in sightings.first_seen.values_mut() {
@@ -409,8 +418,13 @@ fn observe_place(
             }
             return;
         }
-        // What is known about a displaced item stays.
-        Presence::Item(_) | Presence::Absent => {
+        // What is known about a displaced item stays. It isn't missing: its wait starts when the name is gone.
+        Presence::Item(_) => {
+            record.missing_since = None;
+            record.displaced_since.get_or_insert(now);
+        }
+        Presence::Absent => {
+            record.displaced_since = None;
             if record.seen_here {
                 record.missing_since.get_or_insert(now);
             }
@@ -489,6 +503,8 @@ fn is_present(record: &Record, place: Found, item: &Asset, id: Option<FileId>) -
         && record.entry == *place.entry
         && record.sidecar_updated_at == place.updated_at
         && record.missing_since.is_none()
+        && record.displaced_since.is_none()
+        && record.moving_to.is_none()
         && record.seen_here
         && record.no_sidecar_since.is_none()
 }
@@ -505,6 +521,8 @@ fn not_seen_here(place: Found) -> Record {
         entry: place.entry.clone(),
         sidecar_updated_at: place.updated_at.to_string(),
         missing_since: None,
+        displaced_since: None,
+        moving_to: None,
         seen_here: false,
         no_sidecar_since: None,
     }
@@ -548,7 +566,7 @@ pub(crate) enum Action {
     FinishMove(Step),
 }
 
-/// Everything ready for one sidecar, or one move between two.
+/// Everything ready for one sidecar, or the moves from one to another.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Unit {
     pub(crate) actions: Vec<Action>,
@@ -709,6 +727,9 @@ impl<'a> View<'a> {
                 Some(item) if has_no_metadata(item) => Match::One(item),
                 _ => Match::Unclear,
             };
+        }
+        if record.file_id.is_some() && self.seen.ids_missing {
+            return Match::Unclear;
         }
         match arrivals.lookalikes(record, lost_at).as_slice() {
             [] => Match::None,
@@ -897,7 +918,8 @@ fn plan_groups(sightings: &Sightings, view: &View, now: Millis, candidates: &mut
             let Some(record) = sightings.records.get(&uuid) else {
                 continue;
             };
-            let known = record.missing_since.unwrap_or(now);
+            let known = record.missing_since.or(record.displaced_since);
+            let known = known.unwrap_or(now);
             ready_at = ready_at.max(known + SETTLE);
             if has_no_metadata(item) {
                 ready_at = ready_at.max(first_seen(sightings, item, now) + SETTLE);
@@ -982,7 +1004,8 @@ fn may_be_removed(view: &View, arrivals: &Arrivals, record: &Record, lost_at: Mi
     is_file && !has_stand_in && !arrivals.may_be_edited(record, lost_at)
 }
 
-/// The app stopped between the two writes of a move.
+/// The app stopped between the two writes of a move. A folder copied with its sidecar looks the same, so without the
+/// item's ID only a move noted before it was written counts.
 fn finish_move(sightings: &Sightings, view: &View, uuid: &str, now: Millis) -> Option<Candidate> {
     let [one, two] = view.entries.get(uuid)?.as_slice() else {
         return None;
@@ -1007,7 +1030,9 @@ fn finish_move(sightings: &Sightings, view: &View, uuid: &str, now: Millis) -> O
         return None;
     };
     let matches = if view.id_paths(record).is_empty() {
-        looks_like(record, item)
+        let noted = record.moving_to.as_ref();
+        noted.is_some_and(|(folder, key)| folder == destination.folder && key == destination.key)
+            && looks_like(record, item)
     } else {
         view.same_item(record)
             .is_some_and(|same| same.relative_path == item.relative_path)
@@ -1133,7 +1158,7 @@ fn assemble(candidates: Vec<Candidate>, now: Millis) -> Plan {
     for path in candidates.iter().flat_map(|candidate| &candidate.wants) {
         *wanted.entry(path.clone()).or_default() += 1;
     }
-    let mut between = Vec::new();
+    let mut between: BTreeMap<(String, String), Vec<Action>> = BTreeMap::new();
     let mut within: BTreeMap<String, Vec<Action>> = BTreeMap::new();
     let mut later: Option<Millis> = None;
     for candidate in candidates {
@@ -1146,22 +1171,25 @@ fn assemble(candidates: Vec<Candidate>, now: Millis) -> Plan {
             continue;
         }
         let folder = match &candidate.action {
-            Action::Move(step) if step.record.folder != step.to.folder => None,
-            Action::FinishMove(step) if step.record.folder != step.to.folder => None,
-            Action::Move(step) | Action::FinishMove(step) => Some(&step.record.folder),
-            Action::Regroup(steps) => steps.first().map(|step| &step.record.folder),
-            Action::Remove { record, .. } => Some(&record.folder),
-            Action::Restore { to, .. } => Some(&to.folder),
+            Action::Move(step) | Action::FinishMove(step)
+                if step.record.folder != step.to.folder =>
+            {
+                let folders = (step.record.folder.clone(), step.to.folder.clone());
+                between.entry(folders).or_default().push(candidate.action);
+                continue;
+            }
+            Action::Move(step) | Action::FinishMove(step) => step.record.folder.clone(),
+            // A group is never empty.
+            Action::Regroup(steps) => steps
+                .first()
+                .map_or_else(String::new, |step| step.record.folder.clone()),
+            Action::Remove { record, .. } => record.folder.clone(),
+            Action::Restore { to, .. } => to.folder.clone(),
         };
-        match folder.cloned() {
-            Some(folder) => within.entry(folder).or_default().push(candidate.action),
-            None => between.push(Unit {
-                actions: vec![candidate.action],
-            }),
-        }
+        within.entry(folder).or_default().push(candidate.action);
     }
-    let within = within.into_values().map(|actions| Unit { actions });
-    let units: Vec<Unit> = between.into_iter().chain(within).collect();
+    let units = between.into_values().chain(within.into_values());
+    let units: Vec<Unit> = units.map(|actions| Unit { actions }).collect();
     let later_ms = later
         .filter(|wait| *wait <= SOON)
         .and_then(|wait| u64::try_from(wait).ok());
