@@ -344,6 +344,27 @@ Run CLEANUP-06 and 08 once on macOS and once on Windows. Coverage matrix for CLE
 | CloudMounter | not run | not run | not run | not run |
 | Google Drive | not run | not run | not run | not run |
 
+## Backup import acceptance
+
+Status: **not run yet.**
+
+Use a disposable library with tagged files in two folders, a tagged folder, notes, an unknown field in one entry, a Unicode name and an untagged file. Record a hash of every asset and sidecar before each row.
+
+| ID | Steps | Expected |
+|---|---|---|
+| IMPORT-01 | Export, delete all sidecars, Rescan, import with Keep and add | Every item has its tags, notes, UUID and unknown field again. The list shows them without a Rescan |
+| IMPORT-02 | Export, change tags on several items in bulk, import with Replace | The confirmation gives the number of changed items and says there is no undo. Tags and notes are those of the export |
+| IMPORT-03 | Export, add a tag to one item, remove a tag from another, change a note, import with Keep and add | The added tag and the changed note stay, the removed tag is back |
+| IMPORT-04 | Export, rename one file and move another, wait until their tags follow, delete their tags, import with Replace | Both get their tags at the new place |
+| IMPORT-05 | Import the same file again | Everything is up to date, **Import** is off and no sidecar changes |
+| IMPORT-06 | Close the file picker; cancel during the scan; close the review with Escape; go Back from the confirmation | Nothing in the library changes and focus returns to the button. Asset hashes are equal after every row |
+| IMPORT-07 | Import a backup with an entry for a deleted file, one for a file that is now a folder, and a blocked manifest | Each is listed under its reason, the rest is imported |
+| IMPORT-08 | Make one folder read-only, import into two folders, then allow writing and import again | The result names the sidecar, what was written and what was not. The second import finishes the job |
+| IMPORT-09 | Change a sidecar outside the app while the review is open, then import | Nothing is written; the dialog asks to choose the file again |
+| IMPORT-10 | Choose a text file named `.json`, a sidecar, and a backup with `backupVersion` 2 | A clear message for each, no change |
+
+Also check once: keyboard only (Tab stays in the dialog, arrow keys switch the mode), **Export current metadata first** returns to the same review, and a backup of another library shows the warning.
+
 ## Spaces, Unicode and OneDrive
 
 | ID | Scenario | Expected result |

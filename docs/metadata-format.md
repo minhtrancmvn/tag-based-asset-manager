@@ -164,9 +164,20 @@ A confirmed rename changes tags across the whole active library, subfolders incl
 
 `validate_metadata` performs fresh read-only scan and reports malformed/unsupported/invalid-value manifests, duplicate UUIDs, missing direct references and unreadable directories. Likely `.asset-tags*.json` conflict copies are attention issues, excluded from normal assets, never automatically merged or deleted. Validation does not repair or persist scan state.
 
-`export_metadata` accepts only library ID; native save picker authorizes one new JSON destination. Existing destinations—including assets or canonical sidecars—refused. Backup version 1 includes `exportedAt`, library summary, scanned `assets`, `issues` and `manifests`. Each readable manifest record contains relative `path`, `state`, parsed `metadata` when valid and exact `rawBytes` array; blocked/unreadable records include error and raw bytes only when safely readable. No ordinary asset contents copied. Import is not implemented.
+`export_metadata` accepts only library ID; native save picker authorizes one new JSON destination. Existing destinations—including assets or canonical sidecars—refused. Backup version 1 includes `exportedAt`, library summary, scanned `assets`, `issues` and `manifests`. Each readable manifest record contains relative `path`, `state`, parsed `metadata` when valid and exact `rawBytes` array; blocked/unreadable records include error and raw bytes only when safely readable. No ordinary asset contents copied.
 
 Backup publication uses flushed same-directory private temporary file and create-only hardlink publication, so existing destination cannot be replaced by a race. Requires hardlink-capable destination filesystem; unsupported filesystems return error without overwrite fallback. No backup upload. Native-selected parent canonicalized/revalidated; symlink/reparse destinations rejected. Existing filesystem race limitations still apply.
+
+### Importing a backup
+
+`preview_backup_import` lets the user pick a file in the native picker, reads it, scans the library and returns what each mode would change. It writes nothing. `apply_backup_import` takes the library ID and a preview ID, which also decides the mode.
+
+- **File:** a regular file of at most 1 GiB with `backupVersion` 1. Entries come from the parsed `metadata` of manifests with state `valid`, checked by the same rules as a sidecar; `rawBytes` is ignored. Manifests that are blocked or fail the check are listed, not imported. A manifest path must be `.asset-tags.json` in a relative folder, without empty parts or `..`.
+- **Matching:** by UUID if exactly one sidecar of the library has it and the item exists, otherwise by exact path if the library doesn't have the UUID. The kind must be the same. Missing items, items whose sidecar is blocked, duplicate UUIDs and entries that want an item another entry fits better are skipped and listed.
+- **Combining:** an item without an entry gets the backup's entry, UUID included. Otherwise the current UUID stays. *Keep and add* adds missing tags, missing unknown fields, and notes where there are none. *Replace* takes tags and notes from the backup, also when it has no notes; unknown fields in the backup win, other current ones stay. Items that the backup doesn't mention are never changed.
+- **Writing:** before the first write every affected sidecar is read again and must be as the preview saw it, or nothing is written. Each sidecar is written once, atomically, with a new `updatedAt`. Writing stops at the first failure without rollback, and the result names the written, failed and unattempted items. Importing the same file again finishes the job.
+
+A new folder entry goes to the folder's own `.` entry; an entry held by the parent stays there.
 
 ## Theme preference in local settings
 
