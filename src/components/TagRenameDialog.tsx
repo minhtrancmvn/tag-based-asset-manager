@@ -1,5 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
+import { PagedList } from "./PagedList";
 import { queryTokenTagValue, tokenizeQuery } from "../catalog";
 import { deriveRenameMigration, mapTag, normalizeRenameMapping } from "../tagRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration, RewriteFailureReason } from "../tagRename";
@@ -62,7 +63,6 @@ export interface TagRenameDialogProps {
   onResolve?: () => void;
 }
 
-const PAGE_SIZE = 25;
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex='0']";
 
 type Pending = "preview" | "apply" | null;
@@ -125,34 +125,6 @@ function blockerWho(blocker: RenameBlocker): string {
 
 function skipLabel(row: RenameSkippedRow): string {
   return row.reason === "missing" ? "Missing: the file is gone, so its metadata cannot be edited" : "Blocked: its metadata cannot be safely edited";
-}
-
-interface PagedListProps<T> {
-  label: string;
-  noun: string;
-  items: readonly T[];
-  render: (item: T, index: number) => ReactNode;
-}
-
-/** A bounded list in a focusable scroll region, revealed one page at a time. */
-function PagedList<T>({ label, noun, items, render }: PagedListProps<T>) {
-  const [shown, setShown] = useState(PAGE_SIZE);
-  const regionRef = useRef<HTMLDivElement>(null);
-  const visible = items.slice(0, shown);
-  const remaining = items.length - visible.length;
-  return (
-    <div className="rename-list">
-      <div ref={regionRef} className="rename-list-scroll" role="region" aria-label={label} tabIndex={0}>
-        <ul>{visible.map(render)}</ul>
-      </div>
-      {remaining > 0 && (
-        <button
-          className="secondary-button" type="button"
-          onClick={() => { if (remaining <= PAGE_SIZE) regionRef.current?.focus(); setShown((count) => count + PAGE_SIZE); }}
-        >Show {Math.min(PAGE_SIZE, remaining)} more {noun}</button>
-      )}
-    </div>
-  );
 }
 
 function describeNotice(notice: Notice, error: AppError | null): { alert: boolean; text: string; detail: string | null } {

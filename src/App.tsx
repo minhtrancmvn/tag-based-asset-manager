@@ -4,7 +4,7 @@ import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3,
   FolderOpen, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
-  Pencil, Pin, PinOff, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Undo2,
+  Pencil, Pin, PinOff, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Undo2, Upload 
 } from "lucide-react";
 import { addExcludedTag, addRequiredTag, formatDate, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
@@ -28,6 +28,7 @@ import { PreviewDialog } from "./components/PreviewDialog";
 import { previewKind } from "./previewKinds";
 import { ThemeSettings } from "./components/ThemeSettings";
 import { AppUpdates } from "./components/AppUpdates";
+import { BackupImportDialog } from "./components/BackupImportDialog";
 import { TagRenameDialog } from "./components/TagRenameDialog";
 import { UsageConsentDialog } from "./components/UsageConsentDialog";
 import type { UsageMessage, UsageMessageId } from "./components/UsageConsentDialog";
@@ -198,6 +199,7 @@ function App() {
     getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
+    previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,
     liveStatus, liveReason, paused, refreshProblem, refreshHeld, cleanupNotice,
   } = useLibrary();
@@ -244,6 +246,10 @@ function App() {
   const keyboardTagMenu = useRef<{ origin: HTMLElement; at: number } | null>(null);
   // Key of the tag or group action that should regain focus once it is enabled, or the TAGS header if it is gone.
   const pendingTagFocus = useRef<string | null>(null);
+  const [backupImportOpen, setBackupImportOpen] = useState(false);
+  const importButtonRef = useRef<HTMLButtonElement>(null);
+  /** The import dialog just closed; its button takes the focus back once it is enabled again. */
+  const pendingImportFocus = useRef(false);
   const [recovery, setRecovery] = useState<{ source: Asset; targets: Asset[]; libraryId: string } | null>(null);
   const [removal, setRemoval] = useState<{ asset: Asset; libraryId: string } | null>(null);
   const [libraryRemoval, setLibraryRemoval] = useState<LibrarySummary | null>(null);
@@ -283,7 +289,7 @@ function App() {
   const inspectorOpenRef = useRef(true);
   const previewKeyRef = useRef<string | null>(null);
   const appShellRef = useRef<HTMLDivElement>(null);
-  const busy = Boolean(loading || scanning || editingAssetId !== null || bulkEditing || savingSearch || savingTheme || savingUsage || actionBusy || recoveryBusy || deleting || installingUpdate || renamePreviewing || renameApplying);
+  const busy = Boolean(loading || scanning || editingAssetId !== null || bulkEditing || savingSearch || savingTheme || savingUsage || actionBusy || recoveryBusy || deleting || installingUpdate || renamePreviewing || renameApplying || importPreviewing || importApplying);
   // Browsing folders only reads rows already on screen, so it stays open while a scan shows saved or earlier rows;
   // nothing else can start during a scan.
   const browseBlocked = busy && !(scanning && !loading);
@@ -306,12 +312,13 @@ function App() {
     if (savingUsage) return "Saving usage data choice. Wait before updating.";
     if (usageDialog !== null) return "Usage data dialog open. Close it before updating.";
     if (usageUnsaved) return "Usage data is off but not saved. Choose Save \"off\" under Usage data first, or sharing will turn back on after the update restarts the app.";
+    if (backupImportOpen || importPreviewing || importApplying) return "Backup import open. Finish or close it before updating.";
     // Rename reasons come last so every fixed check above keeps its own message.
     if (renamePreviewing || renameApplying) return "Tag rename in progress. Wait for it to finish before updating.";
     if (tagRenameRequest !== null) return "Tag rename dialog open. Finish or cancel the rename before updating.";
     if (renameNotices.length > 0) return "Tag rename not finished. Retry it or resolve the rename notice before updating.";
     return null;
-  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
+  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
 
   const getUpdateBlockedReason = useCallback(() => {
     if (updateBlockedReason) return updateBlockedReason;
@@ -325,7 +332,7 @@ function App() {
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
   const otherDialogOpen = bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || libraryRemoval !== null || removal !== null
-    || recovery !== null || tagRenameRequest !== null || updateDialogOpen || installingUpdate;
+    || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null;
 
   // Background refresh waits while anything on screen could lose typed work or a target. The hook adds its own
@@ -396,6 +403,8 @@ function App() {
     setRenameNotices([]);
     keyboardTagMenu.current = null;
     pendingTagFocus.current = null;
+    setBackupImportOpen(false);
+    pendingImportFocus.current = false;
     setRecovery(null);
     setRemoval(null);
     setDeleteTargets(null);
@@ -744,6 +753,11 @@ function App() {
     pendingTagFocus.current = null;
     const target = [...(appShellRef.current?.querySelectorAll<HTMLElement>("[data-tag-key]") ?? [])].find((item) => item.dataset.tagKey === key);
     (target ?? tagsHeaderRef.current)?.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => {
+    if (!pendingImportFocus.current || backupImportOpen || busy) return;
+    pendingImportFocus.current = false;
+    importButtonRef.current?.focus({ preventScroll: true });
   });
   const librarySavedSearches = (savedSearches ?? []).filter((search) => search.libraryId === library?.id);
   const notesDraftTarget = notesDraft ? JSON.parse(notesDraft.key) as [string, string, string] : null;
@@ -1167,6 +1181,12 @@ function App() {
     setTagRenameRequest({ libraryId: library.id, mode, source, originKey, origin });
   }
 
+  function closeBackupImport(): void {
+    pendingImportFocus.current = true;
+    dismissError();
+    setBackupImportOpen(false);
+  }
+
   function closeTagRename(): void {
     if (!tagRenameRequest) return;
     // Focus falls back to the TAGS header when the renamed source no longer exists.
@@ -1310,6 +1330,7 @@ function App() {
           <div className="sidebar-bottom">
             <button className="sidebar-action" type="button" disabled={!library || busy || !isDesktop} onClick={() => void validateMetadata()} title={!isDesktop ? "Open in desktop app to validate metadata" : undefined}><ShieldCheck size={15} /> Validate metadata</button>
             {library && <button className="sidebar-action" type="button" disabled={busy} onClick={() => void exportMetadata()} title="Export this library's metadata as a JSON backup"><Download size={15} /> Export JSON backup</button>}
+            {library && <button ref={importButtonRef} className="sidebar-action" type="button" disabled={busy || !isDesktop} onClick={() => { dismissError(); setBackupImportOpen(true); }} title="Load tags and notes from a JSON backup into this library"><Upload size={15} /> Import JSON backup</button>}
             {validation && validation.libraryId === library?.id && <section className={`validation-panel ${validation.issues.length ? "validation-issues" : "validation-clean"}`} aria-label="Metadata validation results"><div className="validation-heading"><strong>{validation.issues.length ? `${validation.issues.length} validation issue${validation.issues.length === 1 ? "" : "s"}` : "Metadata validation passed"}</strong><span>{validation.assetsChecked} checked · {formatDate(validation.validatedAt)}</span></div>{validation.issues.length ? <details><summary>Review validation issues</summary><ul>{validation.issues.map((item, index) => <li key={`${item.path}-${index}`}><strong>{item.message}</strong><code title={item.path}>{item.path}</code>{item.details && <details><summary>Technical details</summary><pre>{item.details}</pre></details>}</li>)}</ul></details> : <p>No metadata integrity problems found.</p>}</section>}
             {library && <button className="sidebar-action remove-library" type="button" disabled={busy} onClick={() => setLibraryRemoval(library)}>Remove library registration</button>}
           </div>
@@ -1336,7 +1357,7 @@ function App() {
           {!isDesktop && <div className="preview-banner"><CircleAlert size={17} /><div><strong>Desktop app required</strong><span>Library selection and scanning need the Tauri desktop app. No demo data is loaded in browser preview.</span></div></div>}
           {noLibrary && isDesktop && !loading && <div className="preview-banner"><FolderOpen size={17} /><div><strong>Choose a library folder</strong><span>Select a folder to register it locally and scan its files. Scanning will not modify files or folders.</span></div></div>}
 
-          {error && !removal && !tagRenameRequest && <section className="error-panel" role="alert"><div><CircleAlert size={17} /><strong>{error.message}</strong></div>{(error.path || error.details) && <details><summary>Technical details</summary>{error.path && <p className="error-path">{error.path}</p>}{error.details && <pre>{error.details}</pre>}</details>}<button type="button" onClick={dismissError} aria-label="Dismiss error"><X size={15} /></button></section>}
+          {error && !removal && !tagRenameRequest && !backupImportOpen && <section className="error-panel" role="alert"><div><CircleAlert size={17} /><strong>{error.message}</strong></div>{(error.path || error.details) && <details><summary>Technical details</summary>{error.path && <p className="error-path">{error.path}</p>}{error.details && <pre>{error.details}</pre>}</details>}<button type="button" onClick={dismissError} aria-label="Dismiss error"><X size={15} /></button></section>}
           {visibleIssues.length > 0 && library && <details className="issues-panel" key={currentFolder} open={view === "attention"}><summary><CircleAlert size={16} /> Scan issues in this folder <span>{visibleIssues.length} issue{visibleIssues.length === 1 ? "" : "s"}</span></summary><ul>{visibleIssues.map((issue, index) => <li key={`${issue.path}-${index}`}><strong>{issue.message}</strong><code>{issue.path}</code>{issue.details && <details><summary>Details</summary><pre>{issue.details}</pre></details>}</li>)}</ul></details>}
           {isEmptyLibrary && <div className="empty-library-note"><FolderOpen size={16} /><span>This folder is empty. No files or folders at this level.</span></div>}
 
@@ -1393,6 +1414,13 @@ function App() {
           onApply={(previewId) => applyTagRename(previewId, { read: () => latestQuery.current, write: setQuery })}
           onClose={closeTagRename} onOutcome={recordRenameOutcome}
           resume={tagRenameRequest.resume} onResolve={tagRenameRequest.resume ? () => resolveRename(tagRenameRequest) : undefined}
+        />
+      )}
+      {backupImportOpen && library && (
+        <BackupImportDialog
+          key={library.id} progress={importProgress} error={error} exportedTo={exportResult?.path ?? null}
+          onPreview={previewBackupImport} onCancelPreview={cancelBackupImportPreview} onApply={applyBackupImport}
+          onExport={exportMetadata} onClose={closeBackupImport}
         />
       )}
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}

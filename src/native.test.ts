@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  AppError, Asset, RenameApplyResult, UsageConsentResult, UsageSummary, RenameCollision, RenameDiscardReason, RenameMapping, RenameOutcome, RenamePreview, RenamePreviewOutcome,
+  AppError, Asset, BackupImportPreviewOutcome, RenameApplyResult, UsageConsentResult, UsageSummary, RenameCollision, RenameDiscardReason, RenameMapping, RenameOutcome, RenamePreview, RenamePreviewOutcome,
   ReconcileResult, RefreshOutcome, RenamePreviewRequest, RenameSavedSearchReplacement, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters,
   WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
@@ -190,6 +191,19 @@ describe("native DTO bridge", () => {
   it("applies a tag rename by library ID and opaque preview ID only", async () => {
     await nativeClient.applyTagRename("root1", "preview-1");
     expect(mocks.invoke.mock.calls).toEqual([["apply_tag_rename", { libraryId: "root1", previewId: "preview-1" }]]);
+  });
+  it("previews a backup import by library ID and scan ID only, with a typed progress channel", async () => {
+    const outcome = JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as BackupImportPreviewOutcome;
+    mocks.invoke.mockResolvedValueOnce(outcome);
+    const progress = vi.fn();
+    expect(await nativeClient.previewBackupImport("library", "import", progress)).toBe(outcome);
+    expect(mocks.invoke.mock.calls).toEqual([["preview_backup_import", { libraryId: "library", scanId: "import", onProgress: mocks.channels[0] }]]);
+    mocks.channels[0]?.onmessage?.({ libraryId: "library", scanId: "import", visited: 7 });
+    expect(progress).toHaveBeenCalledWith({ libraryId: "library", scanId: "import", visited: 7 });
+  });
+  it("applies a backup import by library ID and opaque preview ID only", async () => {
+    await nativeClient.applyBackupImport("library", "keep-id");
+    expect(mocks.invoke.mock.calls).toEqual([["apply_backup_import", { libraryId: "library", previewId: "keep-id" }]]);
   });
   it("sends the consent choice and the usage event under their pinned argument names", async () => {
     mocks.invoke.mockResolvedValueOnce({ status: "busy" });

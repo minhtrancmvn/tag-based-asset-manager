@@ -283,3 +283,54 @@ export interface RenameApplyResult {
   outcome: RenameOutcome;
   queryMigrated: boolean;
 }
+
+/** Tags and notes of one entry, as a backup import shows them. */
+export interface BackupEntryValues { tags: string[]; notes: string | null }
+
+export interface BackupImportItem { path: string; kind: AssetKind }
+
+export interface BackupImportNewItem extends BackupImportItem { after: BackupEntryValues }
+
+export interface BackupImportChangedItem extends BackupImportNewItem { before: BackupEntryValues }
+
+/** What one mode would do. Its ID is all that `applyBackupImport` accepts, so the ID decides the mode. */
+export interface BackupImportModePreview {
+  previewId: string;
+  changed: BackupImportChangedItem[];
+  upToDate: number;
+  /** Sidecars this mode writes, those of the new items included. */
+  sidecarCount: number;
+}
+
+export type BackupImportSkipReason =
+  | "notFound" | "missing" | "duplicateInLibrary" | "duplicateInBackup" | "kindChanged" | "blocked" | "sameTarget" | "unreadableInBackup";
+
+export interface BackupImportSkippedEntry { path: string; reason: BackupImportSkipReason; details: string | null }
+
+export interface BackupImportPreview {
+  libraryId: string;
+  scanId: string;
+  backupName: string;
+  backupRoot: string;
+  exportedAt: string;
+  otherLibrary: boolean;
+  /** Items without an entry; both modes give them the backup's. */
+  newItems: BackupImportNewItem[];
+  keep: BackupImportModePreview;
+  replace: BackupImportModePreview;
+  skipped: BackupImportSkippedEntry[];
+}
+
+export type BackupImportPreviewOutcome =
+  | { status: "ready"; preview: BackupImportPreview }
+  | { status: "cancelled" }
+  | { status: "discarded" };
+
+export interface BackupImportResult {
+  libraryId: string;
+  written: BackupImportItem[];
+  failed: BackupImportItem[];
+  unattempted: BackupImportItem[];
+  failingSidecar: string | null;
+  error: AppError | null;
+}

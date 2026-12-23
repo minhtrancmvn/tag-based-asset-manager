@@ -1175,6 +1175,12 @@ fn backup_apply_refuses_after_an_edit_in_the_app() {
     refused_after(|library| library.tag("b.stl", "edited"));
 }
 
+/// No sidecar of the import differs here, so only the generation can tell.
+#[test]
+fn backup_apply_refuses_after_any_other_change_to_the_library_state() {
+    refused_after(|library| library.state.inner.lock().unwrap().rename.note_mutation());
+}
+
 #[test]
 fn backup_apply_refuses_a_removed_library() {
     let library = filled();
@@ -1186,6 +1192,46 @@ fn backup_apply_refuses_a_removed_library() {
     let files = library.files();
     assert!(library.apply(&imports, &preview.keep.preview_id).is_err());
     assert_eq!(library.files(), files);
+}
+
+#[test]
+fn backup_apply_a_refused_preview_is_used_up() {
+    let library = filled();
+    let backup = library.export();
+    fs::remove_file(library.sidecar("sub")).unwrap();
+    library.tag("a.stl", "mine");
+    let imports = ImportState::default();
+    let preview = library.preview(&imports, &backup);
+    let seen = fs::read(library.sidecar(".")).unwrap();
+    library.write(".", &[]);
+    assert!(library
+        .apply(&imports, &preview.replace.preview_id)
+        .is_err());
+    fs::write(library.sidecar("."), seen).unwrap();
+    assert!(library
+        .apply(&imports, &preview.replace.preview_id)
+        .is_err());
+}
+
+/// The scan has read the sidecar when progress reports the last item; the preview reads it again for its digest.
+#[test]
+fn backup_apply_preview_is_discarded_when_a_sidecar_changed_since_the_scan_read_it() {
+    let library = filled();
+    let backup = library.export();
+    library.tag("a.stl", "mine");
+    let mut calls = 0;
+    let outcome = library
+        .preview_with(&ImportState::default(), &backup, |_| calls += 1)
+        .unwrap();
+    assert!(matches!(outcome, Some(ImportPreviewOutcome::Ready { .. })));
+    let mut call = 0;
+    let outcome = library.preview_with(&ImportState::default(), &backup, |_| {
+        call += 1;
+        if call == calls {
+            library.write(".", &[("a.stl", entry(1, &["late"], None))]);
+        }
+    });
+    assert_eq!(outcome.unwrap(), Some(ImportPreviewOutcome::Discarded));
 }
 
 #[test]

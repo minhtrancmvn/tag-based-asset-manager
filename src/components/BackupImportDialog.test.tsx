@@ -1,0 +1,287 @@
+// @vitest-environment jsdom
+import { StrictMode } from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BackupImportDialog } from "./BackupImportDialog";
+import type { BackupImportDialogProps } from "./BackupImportDialog";
+import type { AppError, BackupImportPreview, BackupImportResult, BackupImportSkipReason } from "../types";
+import type { BackupImportApplyResult, BackupImportPreviewResult } from "../useLibrary";
+
+afterEach(cleanup);
+
+const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: BackupImportPreview }).preview;
+const done: BackupImportResult = {
+  libraryId: "library", written: [{ path: "sub/c.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null,
+};
+const diskFull: AppError = { message: "Could not write metadata", path: "/models/sub/.asset-tags.json", details: "No space left on device" };
+
+function deferred<T>() {
+  let settle!: (value: T) => void;
+  const promise = new Promise<T>((done) => { settle = done; });
+  return { promise, settle };
+}
+
+/** Clicks and keys, with the promises they start settled before returning. */
+const user = {
+  click: (target: HTMLElement) => act(async () => { fireEvent.click(target); }),
+  press: (key: string, shiftKey = false) => act(async () => { fireEvent.keyDown(document.activeElement ?? document.body, { key, shiftKey }); }),
+};
+
+function setup(overrides: Partial<BackupImportDialogProps> = {}, preview: Partial<BackupImportPreview> = {}) {
+  const props: BackupImportDialogProps = {
+    progress: 0, error: null, exportedTo: null,
+    onPreview: vi.fn(async (): Promise<BackupImportPreviewResult> => ({ status: "ready", preview: { ...golden, ...preview } })),
+    onCancelPreview: vi.fn(async () => {}),
+    onApply: vi.fn(async (): Promise<BackupImportApplyResult> => ({ status: "applied", result: done })),
+    onExport: vi.fn(async () => true),
+    onClose: vi.fn(),
+    ...overrides,
+  };
+  const view = render(<StrictMode><BackupImportDialog {...props} /></StrictMode>);
+  const show = (next: Partial<BackupImportDialogProps>) => view.rerender(<StrictMode><BackupImportDialog {...props} {...next} /></StrictMode>);
+  return { props, show };
+}
+const dialog = () => screen.getByRole("dialog", { name: "Import JSON backup" });
+const reviewed = () => screen.findByRole("heading", { name: "What this import changes" });
+const count = (label: string) => within(screen.getByText(label).closest("div")!).getByRole("definition").textContent;
+
+describe("backup import dialog", () => {
+  it("asks for the file once when it opens and shows the scan's progress", async () => {
+    const { props, show } = setup({ onPreview: vi.fn(() => new Promise<BackupImportPreviewResult>(() => {})) });
+    expect(props.onPreview).toHaveBeenCalledTimes(1);
+    expect(dialog().textContent).toContain("Choose a backup file");
+    show({ progress: 384 });
+    expect(dialog().textContent).toContain("384 items visited");
+    expect(dialog().contains(document.activeElement)).toBe(true);
+  });
+
+  it.each(["closed", "cancelled", "stale"] as const)("closes when the preview is %s", async (status) => {
+    const { props } = setup({ onPreview: vi.fn(async (): Promise<BackupImportPreviewResult> => ({ status })) });
+    await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("stops the preview with Escape or Cancel, asking once", async () => {
+    const { props } = setup({ onPreview: vi.fn(() => new Promise<BackupImportPreviewResult>(() => {})) });
+    await user.press("Escape");
+    await user.press("Escape");
+    expect(props.onCancelPreview).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the backup's library, folder and date, and focuses the review", async () => {
+    setup();
+    const heading = await reviewed();
+    expect(document.activeElement).toBe(heading);
+    expect(dialog().textContent).toContain("Models");
+    expect(dialog().textContent).toContain("/models");
+    expect(dialog().textContent).toContain("2026");
+    expect(dialog().textContent).not.toContain("another library");
+  });
+
+  it("warns about a backup of another library, and shows an unreadable date as it is", async () => {
+    setup({}, { otherLibrary: true, exportedAt: "last week" });
+    await reviewed();
+    expect(screen.getByText(/This backup is of another library/)).toBeTruthy();
+    expect(dialog().textContent).toContain("last week");
+  });
+
+  it("starts with Keep and add, and switches the mode without another preview", async () => {
+    const { props } = setup();
+    await reviewed();
+    expect((screen.getByRole("radio", { name: /Keep and add/ }) as HTMLInputElement).checked).toBe(true);
+    expect([count("New"), count("Changed"), count("Up to date"), count("Skipped")]).toEqual(["1", "0", "5", "1"]);
+    await user.click(screen.getByRole("radio", { name: /Replace/ }));
+    expect([count("New"), count("Changed"), count("Up to date"), count("Skipped")]).toEqual(["1", "1", "4", "1"]);
+    expect(props.onPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists changed items with tags and notes before and after", async () => {
+    setup();
+    await reviewed();
+    await user.click(screen.getByRole("radio", { name: /Replace/ }));
+    const list = screen.getByRole("region", { name: "Changed items", hidden: true });
+    expect(list.textContent).toContain("a.stl");
+    expect(list.textContent).toContain("Before: tags mine, red; notes “note a”");
+    expect(list.textContent).toContain("After: tags red; notes “note a”");
+  });
+
+  it("says so when only other fields of an entry change", async () => {
+    const same = { tags: ["red"], notes: null };
+    setup({}, { keep: { previewId: "keep-id", changed: [{ path: "a.stl", kind: "file", before: same, after: same }], upToDate: 0, sidecarCount: 1 } });
+    await reviewed();
+    const list = screen.getByRole("region", { name: "Changed items", hidden: true });
+    expect(list.textContent).toContain("Tags and notes stay the same; other fields of its entry change.");
+  });
+
+  it.each<[BackupImportSkipReason, RegExp]>([
+    ["notFound", /Not in this library/],
+    ["missing", /file or folder is missing/],
+    ["duplicateInLibrary", /More than one item in this library has the same ID/],
+    ["duplicateInBackup", /same ID more than once in the backup/],
+    ["kindChanged", /file where the backup has a folder, or the other way round/],
+    ["blocked", /metadata in this library can't be read or edited/],
+    ["sameTarget", /Another entry of the backup goes to the same item/],
+    ["unreadableInBackup", /can't be read in the backup/],
+  ])("names the reason for entries skipped as %s", async (reason, text) => {
+    setup({}, { skipped: [{ path: "x/y.stl", reason, details: "because" }, { path: "z.stl", reason, details: null }] });
+    await reviewed();
+    const summary = screen.getByText(text);
+    expect(summary.textContent).toContain("2");
+    const list = within(summary.closest("details")!).getByRole("region", { hidden: true });
+    expect(list.textContent).toContain("x/y.stl");
+    expect(list.textContent).toContain("because");
+    expect(list.textContent).toContain("z.stl");
+  });
+
+  it("can't import when the mode would change nothing, but the other mode still can", async () => {
+    setup({}, { newItems: [] });
+    await reviewed();
+    const button = screen.getByRole("button", { name: "Import" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(dialog().textContent).toContain("Nothing to import");
+    await user.click(screen.getByRole("radio", { name: /Replace/ }));
+    expect(button.disabled).toBe(false);
+    expect(dialog().textContent).not.toContain("Nothing to import");
+  });
+
+  it("exports the current metadata, says where, and stays on the same preview", async () => {
+    const { props, show } = setup();
+    await reviewed();
+    await user.click(screen.getByRole("button", { name: "Export current metadata first" }));
+    expect(props.onExport).toHaveBeenCalledTimes(1);
+    show({ exportedTo: "/Backups/before.json" });
+    expect((await screen.findByText(/Current metadata exported/)).textContent).toContain("/Backups/before.json");
+    expect(props.onPreview).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Import" })).toBeTruthy();
+  });
+
+  it("does not claim an export of before the dialog opened, or one that failed", async () => {
+    const { show } = setup({ exportedTo: "/Backups/old.json", onExport: vi.fn(async () => false) });
+    await reviewed();
+    expect(dialog().textContent).not.toContain("Current metadata exported");
+    await user.click(screen.getByRole("button", { name: "Export current metadata first" }));
+    show({ exportedTo: null, error: diskFull });
+    expect(dialog().textContent).not.toContain("Current metadata exported");
+    expect(screen.getByRole("alert").textContent).toContain("Could not write metadata");
+  });
+
+  it("ignores Escape while an export runs", async () => {
+    const pending = deferred<boolean>();
+    const { props } = setup({ onExport: vi.fn(() => pending.promise) });
+    await reviewed();
+    await user.click(screen.getByRole("button", { name: "Export current metadata first" }));
+    fireEvent.keyDown(dialog(), { key: "Escape" });
+    expect(props.onClose).not.toHaveBeenCalled();
+    pending.settle(true);
+    await waitFor(() => expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(dialog().contains(document.activeElement)).toBe(true);
+  });
+
+  it("confirms Replace with the exact warning and applies the Replace preview", async () => {
+    const changed = Array.from({ length: 12 }, (_, index) => ({ ...golden.replace.changed[0]!, path: `${index}.stl` }));
+    const { props } = setup({}, { newItems: [], replace: { ...golden.replace, changed } });
+    await reviewed();
+    await user.click(screen.getByRole("radio", { name: /Replace/ }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(screen.getByText("This replaces the tags and notes of 12 items with those in the backup. There is no undo. To go back later, export the current metadata first. Entries added by this import would stay.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Replace and import" }));
+    expect(vi.mocked(props.onApply).mock.calls).toEqual([["replace-id"]]);
+  });
+
+  it("confirms Keep and add without a replace warning, and goes back without writing", async () => {
+    const { props } = setup();
+    await reviewed();
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(dialog().textContent).not.toContain("This replaces");
+    expect(dialog().textContent).toContain("No tag or note is removed");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await reviewed();
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await user.click(screen.getByRole("button", { name: "Confirm import" }));
+    expect(vi.mocked(props.onApply).mock.calls).toEqual([["keep-id"]]);
+  });
+
+  it("can't be closed while it writes, then shows the result until closed", async () => {
+    const pending = deferred<BackupImportApplyResult>();
+    const { props } = setup({ onApply: vi.fn(() => pending.promise) });
+    await reviewed();
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await user.click(screen.getByRole("button", { name: "Confirm import" }));
+    fireEvent.keyDown(dialog(), { key: "Escape" });
+    fireEvent.mouseDown(dialog().parentElement!);
+    expect((screen.getByRole("button", { name: "Close import dialog" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(props.onClose).not.toHaveBeenCalled();
+    pending.settle({ status: "applied", result: done });
+    const heading = await screen.findByRole("heading", { name: "Import complete" });
+    expect(document.activeElement).toBe(heading);
+    expect(dialog().textContent).toContain("1 item imported");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the sidecar and what is left after a failed write, and offers the file again", async () => {
+    const result: BackupImportResult = {
+      ...done, failed: [{ path: "sub/d.stl", kind: "file" }], unattempted: [{ path: "z.stl", kind: "file" }], failingSidecar: "sub/.asset-tags.json", error: diskFull,
+    };
+    const { props } = setup({ onApply: vi.fn(async (): Promise<BackupImportApplyResult> => ({ status: "applied", result })) });
+    await reviewed();
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await user.click(screen.getByRole("button", { name: "Confirm import" }));
+    await screen.findByRole("heading", { name: "Import not finished" });
+    const alert = screen.getByRole("alert").textContent;
+    expect(alert).toContain("sub/.asset-tags.json");
+    expect(alert).toContain("Could not write metadata");
+    expect(alert).toContain("Importing the same file again continues");
+    expect(dialog().textContent).toContain("1 item imported");
+    const list = screen.getByRole("region", { name: "Items not imported", hidden: true });
+    expect(list.textContent).toContain("sub/d.stl");
+    expect(list.textContent).toContain("z.stl");
+    await user.click(screen.getByRole("button", { name: "Choose the file again" }));
+    expect(props.onPreview).toHaveBeenCalledTimes(2);
+    await reviewed();
+  });
+
+  it("shows why native refused and starts over with the file", async () => {
+    const refused: AppError = { message: "The library changed since the preview. Preview the backup again.", path: null, details: "a.stl" };
+    const { props, show } = setup({ onApply: vi.fn(async (): Promise<BackupImportApplyResult> => ({ status: "failed" })) });
+    await reviewed();
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await user.click(screen.getByRole("button", { name: "Confirm import" }));
+    show({ error: refused });
+    expect((await screen.findByRole("alert")).textContent).toContain("The library changed since the preview. Preview the backup again.");
+    expect(screen.queryByRole("button", { name: "Confirm import" })).toBeNull();
+    show({ error: null });
+    await user.click(screen.getByRole("button", { name: "Choose the file again" }));
+    expect(props.onPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["discarded", /The library changed while the backup was compared/],
+    ["unavailable", /Another library operation is running/],
+  ] as const)("explains a preview that is %s and offers the file again", async (status, text) => {
+    setup({ onPreview: vi.fn(async (): Promise<BackupImportPreviewResult> => ({ status })) });
+    expect((await screen.findByRole("alert")).textContent).toMatch(text);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Choose the file again" }));
+  });
+
+  it("keeps Tab inside the dialog", async () => {
+    setup();
+    await reviewed();
+    screen.getByRole("button", { name: "Import" }).focus();
+    await user.press("Tab");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close import dialog" }));
+    await user.press("Tab", true);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Import" }));
+  });
+
+  it("closes with Escape from the review", async () => {
+    const { props } = setup();
+    await reviewed();
+    fireEvent.keyDown(dialog(), { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+});

@@ -8,7 +8,7 @@ import { useLibrary } from "./useLibrary";
 import { encodeModelMesh } from "./modelMesh";
 import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
-import type { AppTheme, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
+import type { AppTheme, BackupImportPreview, BackupImportResult, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
 import type { Asset, BulkTagResult, ReconcileResult, ReconcileTally, TrashResult, WatchSignal } from "./types";
 
 const registered: LibraryState = {
@@ -55,6 +55,8 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
       committed: [], failed: [], unattempted: [], failingSidecar: null, skipped: [], uninspectable: [],
       savedSearches: [], error: null, outcome: "complete", queryMigrated: true,
     } satisfies RenameApplyResult),
+    previewBackupImport: vi.fn().mockResolvedValue(null),
+    applyBackupImport: vi.fn(async (libraryId) => ({ libraryId, written: [], failed: [], unattempted: [], failingSidecar: null, error: null })),
     setUsageConsent: vi.fn().mockResolvedValue({ status: "saved", usage: { available: true, consent: "declined", saved: true } }),
     trackUsage: vi.fn().mockResolvedValue(undefined),
     ...overrides,
@@ -3429,5 +3431,161 @@ describe("reconcile: Delete that leaves a tags entry", () => {
     await act(async () => { await result.current.deleteAssets([baseRow, rowB]); });
     const shown = kind === "stale" ? "Some items changed outside the app. The list is updated; try again." : failure;
     expect(result.current.error?.message).toBe(`1 of 2 items moved to Trash / Recycle Bin. ${shown} ${one}`);
+  });
+});
+
+describe("backup import", () => {
+  const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: BackupImportPreview }).preview;
+  const ready = () => vi.fn<LibraryClient["previewBackupImport"]>(async (libraryId, scanId) => ({ status: "ready", preview: { ...golden, libraryId, scanId } }));
+  const imported = (overrides: Partial<BackupImportResult> = {}): BackupImportResult => ({
+    libraryId: "root1", written: [{ path: "a.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, ...overrides,
+  });
+  const tagged = { ...scanResult.assets[0]!, tags: ["red"], metadataRevision: "rev-imported" };
+  const changedRefresh = () => vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({
+    status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, assets: [tagged], catalogToken: "token-imported" },
+  }));
+  function deferred<T>() {
+    let resolvePromise!: (value: T) => void;
+    let rejectPromise!: (reason: unknown) => void;
+    const promise = new Promise<T>((done, fail) => { resolvePromise = done; rejectPromise = fail; });
+    return { promise, resolve: resolvePromise, reject: rejectPromise };
+  }
+
+  it("returns the preview and leaves the rows alone", async () => {
+    const api = client({ previewBackupImport: ready() });
+    const { result } = await loadedHook(api);
+    const rows = result.current.assets;
+    let outcome!: Awaited<ReturnType<typeof result.current.previewBackupImport>>;
+    await act(async () => { outcome = await result.current.previewBackupImport(); });
+    expect(outcome).toMatchObject({ status: "ready", preview: { backupName: "Models", libraryId: "root1" } });
+    expect(result.current.assets).toBe(rows);
+    expect(result.current.importPreviewing).toBe(false);
+  });
+
+  it("tells a closed picker, a cancelled and a discarded preview apart", async () => {
+    const previewBackupImport = vi.fn<LibraryClient["previewBackupImport"]>()
+      .mockResolvedValueOnce(null).mockResolvedValueOnce({ status: "cancelled" }).mockResolvedValueOnce({ status: "discarded" });
+    const { result } = await loadedHook(client({ previewBackupImport }));
+    for (const status of ["closed", "cancelled", "discarded"]) {
+      await act(async () => { expect(await result.current.previewBackupImport()).toEqual({ status }); });
+    }
+    expect(result.current.error).toBeNull();
+  });
+
+  it("refuses a second operation while one runs, and reports progress of its own scan only", async () => {
+    const pending = deferred<null>();
+    let report!: (progress: ScanProgress) => void;
+    let scanId = "";
+    const api = client({ previewBackupImport: vi.fn((_libraryId, id, onProgress) => { scanId = id; report = onProgress; return pending.promise; }) });
+    const { result } = await loadedHook(api);
+    let first!: Promise<unknown>;
+    act(() => { first = result.current.previewBackupImport(); });
+    expect(result.current.importPreviewing).toBe(true);
+    act(() => { report({ libraryId: "root1", scanId, visited: 12 }); report({ libraryId: "root1", scanId: "other", visited: 99 }); });
+    expect(result.current.importProgress).toBe(12);
+    await act(async () => {
+      expect(await result.current.previewBackupImport()).toEqual({ status: "unavailable" });
+      expect(await result.current.applyBackupImport("keep-id")).toEqual({ status: "unavailable" });
+      expect(await result.current.editTags(result.current.assets[0]!, ["x"], [])).toBe(false);
+    });
+    expect(api.applyBackupImport).not.toHaveBeenCalled();
+    await act(async () => { pending.resolve(null); await first; });
+  });
+
+  it("stops the preview with its scan ID, and asks again if native only starts afterwards", async () => {
+    const pending = deferred<Awaited<ReturnType<LibraryClient["previewBackupImport"]>>>();
+    let report!: (progress: ScanProgress) => void;
+    let scanId = "";
+    const api = client({ previewBackupImport: vi.fn((_libraryId, id, onProgress) => { scanId = id; report = onProgress; return pending.promise; }) });
+    const { result } = await loadedHook(api);
+    let first!: Promise<unknown>;
+    act(() => { first = result.current.previewBackupImport(); });
+    await act(async () => { await result.current.cancelBackupImportPreview(); });
+    expect(vi.mocked(api.cancelScan).mock.calls).toEqual([["root1", scanId]]);
+    // The picker was still open, so native had no scan to stop yet.
+    act(() => { report({ libraryId: "root1", scanId, visited: 128 }); report({ libraryId: "root1", scanId, visited: 256 }); });
+    expect(vi.mocked(api.cancelScan).mock.calls).toEqual([["root1", scanId], ["root1", scanId]]);
+    await act(async () => {
+      pending.resolve({ status: "ready", preview: { ...golden, libraryId: "root1", scanId } });
+      expect(await first).toEqual({ status: "cancelled" });
+    });
+  });
+
+  it("stops a running preview when the app unmounts and drops its answer", async () => {
+    const pending = deferred<null>();
+    let scanId = "";
+    const api = client({ previewBackupImport: vi.fn((_libraryId, id) => { scanId = id; return pending.promise; }) });
+    const { result, unmount } = await loadedHook(api);
+    let first!: Promise<unknown>;
+    act(() => { first = result.current.previewBackupImport(); });
+    unmount();
+    expect(api.cancelScan).toHaveBeenCalledWith("root1", scanId);
+    pending.resolve(null);
+    expect(await first).toEqual({ status: "stale" });
+  });
+
+  it("rejects a preview or a result of another library", async () => {
+    const api = client({
+      previewBackupImport: vi.fn(async (_libraryId, scanId) => ({ status: "ready" as const, preview: { ...golden, libraryId: "root2", scanId } })),
+      applyBackupImport: vi.fn(async () => imported({ libraryId: "root2" })),
+    });
+    const { result } = await loadedHook(api);
+    await act(async () => { expect(await result.current.previewBackupImport()).toEqual({ status: "failed" }); });
+    expect(result.current.error).not.toBeNull();
+    await act(async () => { expect(await result.current.applyBackupImport("keep-id")).toEqual({ status: "failed" }); });
+    expect(result.current.error).not.toBeNull();
+  });
+
+  it("applies by preview ID, refreshes once inside the operation without a token, and sends no usage event", async () => {
+    const refresh = changedRefresh();
+    const api = client({ applyBackupImport: vi.fn(async () => imported()), refresh });
+    const { result } = await loadedHook(api);
+    refresh.mockClear();
+    await act(async () => { expect(await result.current.applyBackupImport("replace-id")).toEqual({ status: "applied", result: imported() }); });
+    expect(vi.mocked(api.applyBackupImport).mock.calls).toEqual([["root1", "replace-id"]]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh.mock.calls[0]![2]).toBeNull();
+    expect(result.current.assets).toEqual([tagged]);
+    expect(result.current.importApplying).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(api.trackUsage).not.toHaveBeenCalled();
+  });
+
+  it("keeps a partial result and still refreshes what was written", async () => {
+    const error = { message: "Disk full", path: "sub/.asset-tags.json", details: null };
+    const partial = imported({ failed: [{ path: "sub/c.stl", kind: "file" }], failingSidecar: "sub/.asset-tags.json", error });
+    const refresh = changedRefresh();
+    const { result } = await loadedHook(client({ applyBackupImport: vi.fn(async () => partial), refresh }));
+    refresh.mockClear();
+    await act(async () => { expect(await result.current.applyBackupImport("keep-id")).toEqual({ status: "applied", result: partial }); });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(result.current.assets).toEqual([tagged]);
+  });
+
+  it("does not rescan when nothing was written", async () => {
+    const refresh = changedRefresh();
+    const { result } = await loadedHook(client({ applyBackupImport: vi.fn(async () => imported({ written: [] })), refresh }));
+    refresh.mockClear();
+    await act(async () => { await result.current.applyBackupImport("keep-id"); });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("keeps the result when the refresh after it fails, and has another one follow", async () => {
+    const refresh = changedRefresh();
+    const { result } = await loadedHook(client({ applyBackupImport: vi.fn(async () => imported()), refresh }));
+    refresh.mockClear();
+    refresh.mockRejectedValueOnce({ message: "Folder is offline", path: null, details: null });
+    await act(async () => { expect(await result.current.applyBackupImport("keep-id")).toEqual({ status: "applied", result: imported() }); });
+    expect(result.current.error).toBeNull();
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    expect(refresh.mock.calls[1]![2]).toBeNull();
+    await waitFor(() => expect(result.current.assets).toEqual([tagged]));
+  }, 10_000);
+
+  it("shows why native refused and applies nothing", async () => {
+    const refused = { message: "The library changed since the preview. Preview the backup again.", path: null, details: "a.stl" };
+    const { result } = await loadedHook(client({ applyBackupImport: vi.fn(async () => { throw refused; }) }));
+    await act(async () => { expect(await result.current.applyBackupImport("keep-id")).toEqual({ status: "failed" }); });
+    expect(result.current.error).toEqual(refused);
   });
 });
