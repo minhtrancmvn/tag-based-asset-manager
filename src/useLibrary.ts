@@ -108,7 +108,8 @@ export type RenamePreviewResult =
   | { status: "failed" };
 
 export type RenameApplyHookResult =
-  | { status: "applied"; result: RenameApplyResult; queryUpdated: boolean }
+  /** `pinFailure` explains a rename that saved everything except moving the category's pin to the new name. */
+  | { status: "applied"; result: RenameApplyResult; queryUpdated: boolean; pinFailure?: string }
   | { status: "unavailable" }
   | { status: "stale" }
   | { status: "failed" };
@@ -1334,7 +1335,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       }
       // A prefix rename that wrote every sidecar renames the category, so its pin follows. Partial results keep the pin on
       // the old name, which still has rows; the retry that finishes the rename moves it.
-      let pinFailure: AppError | null = null;
+      let pinFailure: string | undefined;
       const { mapping } = result;
       if (mapping.mode === "prefix" && result.failed.length === 0 && result.unattempted.length === 0
         && (stateRef.current.pinnedCategories ?? []).some((pin) => pin.libraryId === libraryId && pin.name === mapping.source)) {
@@ -1346,17 +1347,17 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
             setState(updated);
           }
         } catch (failure) {
-          pinFailure = toAppError(failure);
+          pinFailure = `The category was renamed, but its pin could not be moved. Pin the new name again. ${toAppError(failure).message}`;
         }
       }
       if (result.error) {
         // Partial or settings-failed: the rows shown no longer match a scan, so the next refresh sends no token.
         appliedToken.current = null;
         setError(result.error);
-      } else if (pinFailure && live()) {
-        setError({ ...pinFailure, message: `The category was renamed, but its pin could not be moved. Pin the new name again. ${pinFailure.message}` });
+        // The retry that finishes the rename moves the pin too.
+        pinFailure = undefined;
       }
-      return { status: "applied", result, queryUpdated };
+      return pinFailure ? { status: "applied", result, queryUpdated, pinFailure } : { status: "applied", result, queryUpdated };
     } catch (failure) {
       if (!live()) return { status: "stale" };
       setError(toAppError(failure));

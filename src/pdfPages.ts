@@ -4,10 +4,12 @@
  * app, so the content security policy (`default-src 'self'`) needs no change.
  *
  * Nothing in a PDF runs: no scripting, fonts are not fetched, WebAssembly is not used, and no text layer, annotation
- * layer or link is created. A page is only painted onto a canvas.
+ * layer or link is created. A page is only painted onto a canvas. The character maps that Chinese, Japanese and Korean
+ * PDFs name without embedding come from this app's own bundle (`pdfCharacterMaps.ts`), also without a request.
  */
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+import { BundledCharacterMaps } from "./pdfCharacterMaps";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -40,6 +42,9 @@ export async function openPdf(data: ArrayBuffer): Promise<PdfPages> {
   const task = getDocument({
     data: new Uint8Array(data.slice(0)),
     useWasm: false,
+    useWorkerFetch: false,
+    cMapPacked: true,
+    BinaryDataFactory: BundledCharacterMaps,
     useSystemFonts: false,
     disableFontFace: false,
     disableAutoFetch: true,

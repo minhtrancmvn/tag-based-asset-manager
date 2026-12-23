@@ -31,6 +31,8 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
   const previousFocus = useRef<HTMLElement | null>(null);
   const assetId = useRef(asset.id);
   assetId.current = asset.id;
+  const close = useRef(onClose);
+  close.current = onClose;
 
   useEffect(() => {
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -43,8 +45,20 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
     };
   }, []);
 
+  // Escape is caught on its way down: once a video has played, WebKit's player controls keep the key press to themselves.
+  useEffect(() => {
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close.current();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, []);
+
   function handleKeyDown(event: KeyboardEvent<HTMLElement>): void {
-    if (event.key === "Escape" || (event.key === " " && !typing(event.target))) {
+    if (event.key === " " && !typing(event.target)) {
       event.preventDefault();
       event.stopPropagation();
       onClose();

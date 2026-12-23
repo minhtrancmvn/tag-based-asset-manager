@@ -69,7 +69,7 @@ type Pending = "preview" | "apply" | null;
 type NoticeKind = "cancelled" | "discarded" | "unavailable" | "stale" | "failed" | "invalid";
 interface Notice { during: "preview" | "apply"; kind: NoticeKind; reason?: RenameDiscardReason }
 interface Review { preview: RenamePreview; migration: RenameMigration; confirming: boolean }
-interface Outcome { result: RenameApplyResult; queryUpdated: boolean; migration: RenameMigration }
+interface Outcome { result: RenameApplyResult; queryUpdated: boolean; migration: RenameMigration; pinFailure?: string }
 type NativeRejection = "stale-preview" | "unknown-search" | "changed-filters" | "retry-rejected" | "other";
 
 const mappingErrorText: Record<RenameMappingError, string> = {
@@ -386,8 +386,8 @@ export function TagRenameDialog({
     // Native consumes the preview on every outcome, so none of these paths may leave it usable.
     setReview(null);
     if (result.status === "applied") {
-      setOutcome({ result: result.result, queryUpdated: result.queryUpdated, migration });
-      setAnnouncement(outcomeAnnouncement(result.result));
+      setOutcome({ result: result.result, queryUpdated: result.queryUpdated, migration, pinFailure: result.pinFailure });
+      setAnnouncement([outcomeAnnouncement(result.result), result.pinFailure].filter(Boolean).join(" "));
     } else {
       setNotice({ during: "apply", kind: result.status });
       setAnnouncement("The rename did not complete.");
@@ -698,7 +698,7 @@ function ConfirmSection({ review, mode, headingRef }: { review: Review; mode: Re
 }
 
 function OutcomeSection({ outcome, mode, headingRef }: { outcome: Outcome; mode: RenameMode; headingRef: React.Ref<HTMLHeadingElement> }) {
-  const { result, queryUpdated, migration } = outcome;
+  const { result, queryUpdated, migration, pinFailure } = outcome;
   const titleId = useId();
   const names = mode === "prefix"
     ? { from: `${result.mapping.source}:`, to: `${result.mapping.destination}:`, noun: "prefix group" }
@@ -719,6 +719,7 @@ function OutcomeSection({ outcome, mode, headingRef }: { outcome: Outcome; mode:
         {migration.activeQuery.changed && (queryUpdated
           ? <p>Active query updated.</p>
           : <p>The active query was edited while the rename ran, so it was left as you typed it.</p>)}
+        {pinFailure && <p className="dialog-error">{pinFailure}</p>}
         <SkippedWarning skipped={result.skipped.length} uninspectable={result.uninspectable.length} tense="after" />
         {skippedLists}
       </section>
