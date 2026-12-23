@@ -963,3 +963,27 @@ That is about 15 to 20 ms on top of the same scan without cleanup. Untagged scan
 - Each one that was not caught has a second check behind it or can't change a result.
 
 **Not verified:** changes made on another computer, Dropbox, CloudMounter, Windows sync folders, S2, and the real Trash with this Delete (tests use a stand-in folder).
+
+## Missing-entry cleanup: Wave 3, frontend (2026-12-23)
+
+Tasks T10 to T12b of the [plan](design/missing-entry-cleanup-plan.md). Cleanup now runs after scans and background refreshes, and its result shows below the summary line. No real app has run it yet.
+
+- **Windows, Wave 2.** [Run 51300297899](https://github.com/minhtrancmvn/tag-based-asset-manager/actions/runs/51300297899) at 7807ea1 passed tests, Clippy and the installer build, so T7 to T9 pass there. Wave 3 has not run on Windows.
+- **T10 to T11c.** The scheduler has one timer for cleanup. The hook runs it under the rules of a background refresh, refreshes once after a change and then shows the message. Reconnect and Remove missing entry refresh once when the entry changed.
+- **T12a.** The status text has its own line with one line of reserved height. Focus moves to the nearest row or card when its item goes away.
+- **T12b.** Dialog texts as in the design.
+
+**Choices the design left open:**
+
+- Several removals or restores read "Removed the entries for 3 items, including c.stl." and "Restored tags for 3 items, including d.stl."
+- Failures come before successes in the two outcomes shown. The rest reads "1 more change." or "3 more changes."
+- A failure cleared by an edit or a manual scan doesn't come back while it is unchanged.
+- When several folders can't be written, only the first is named.
+- A partly failed Delete says "moved to Trash / Recycle Bin" once.
+- A long failure message can take two or three lines and then moves the list down.
+
+**Checks.** Rust 734 + 2 tests, frontend 1588 tests, `tsc`, `pnpm build`, Clippy and fmt clean. T11c fails when one ending is changed. Of 12 rules broken on purpose in the frontend, 9 were caught at first. Two showed missing tests, which were added and now catch them. The last one has a second check behind it.
+
+The status line was measured in WebKit with made-up data, at 820 and 1440 pixels wide, at normal size and at half those widths with double pixel density to stand in for 200% zoom, in Workshop and Midnight. Rescan never moved, one-line texts did not move the list, and failure texts were not cut off. That check also showed the line using only 413 pixels in a wide window, which is fixed. Below 720 pixels the page scrolls sideways, as before.
+
+**Not verified:** the real app window on macOS and Windows, and screen readers.

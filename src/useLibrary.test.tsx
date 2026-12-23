@@ -3239,11 +3239,18 @@ describe("reconcile: status message", () => {
     expect(result.current.cleanupNotice).toBeNull();
   });
 
-  it("stays when an edit fails", async () => {
-    const { check, followUp, result } = await setupNotice({ reconcileMissing: runs(movedRun()), editTags: vi.fn().mockRejectedValue({ message: "Disk full", path: null, details: null }) });
+  const diskFull = () => vi.fn().mockRejectedValue({ message: "Disk full", path: null, details: null });
+  it.each<[string, Partial<LibraryClient>, (hook: Hook) => Promise<unknown>]>([
+    ["tag edit", { editTags: diskFull() }, (hook) => hook.editTags(baseRow, ["x"], [])],
+    ["notes edit", { editNotes: diskFull() }, (hook) => hook.editNotes(baseRow, "note")],
+    ["bulk edit", { bulkEditTags: diskFull() }, (hook) => hook.bulkEditTags([baseRow], ["x"], [])],
+    ["Delete", { deleteAssets: diskFull() }, (hook) => hook.deleteAssets([baseRow])],
+  ])("stays when a %s fails", async (_name, overrides, act_) => {
+    const { check, followUp, result } = await setupNotice({ reconcileMissing: runs(movedRun()), ...overrides });
     await check();
     await followUp();
-    await act(async () => { await result.current.editTags(baseRow, ["x"], []); });
+    await act(async () => { await act_(result.current); });
+    expect(result.current.error?.message).toBe("Disk full");
     expect(result.current.cleanupNotice).not.toBeNull();
   });
 

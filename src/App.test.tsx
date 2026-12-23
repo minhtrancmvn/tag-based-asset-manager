@@ -5427,6 +5427,20 @@ describe("reconcile focus after rows change", () => {
     expect(document.activeElement).toBe(reveal);
   });
 
+  it("reconcile: moves no focus when a details button goes away but its row stays", () => {
+    const missing = rows().map((row) => row.id === "synthetic-1" ? { ...row, status: "missing" as const, metadataState: "valid" as const, metadataId: "metadata-uuid", metadataRevision: "rev1" } : row);
+    setLibraryResult({ assets: missing });
+    const { rerender } = render(<App />);
+    fireEvent.click(rowNode("synthetic-1")!);
+    const reconnect = panelButton("Reconnect metadata");
+    act(() => reconnect.focus());
+    setLibraryResult({ assets: rows() });
+    rerender(<App />);
+    expect(reconnect.isConnected).toBe(false);
+    expect(rowNode("synthetic-1")).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it.each(["list", "cards"])("reconcile: takes no focus from an input when rows go (%s)", (layout) => {
     setLibraryResult({ assets: rows() });
     const { rerender } = render(<App />);
