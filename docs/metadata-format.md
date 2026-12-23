@@ -133,7 +133,7 @@ A move between folders writes the destination first. If the app stopped before w
 
 A confirmed **Delete** is not an automatic write. After an item reaches Trash, its entry in the parent folder's sidecar is removed, one write per sidecar, after a copy was saved, and `updatedAt` is set to the time of the Delete. A folder's own sidecar goes to Trash with the folder. If an entry can't be removed, the item stays trashed and the app says which entry is left.
 
-This cleanup has not yet run in the real app, and changes made on another computer, Windows sync folders, Dropbox and CloudMounter are untested.
+This cleanup was tested in the app on one Mac (local APFS, exFAT, OneDrive and iCloud Drive). The app on Windows, changes made on another computer, Dropbox and CloudMounter are untested.
 
 ## Fixture library
 

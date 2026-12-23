@@ -1019,3 +1019,13 @@ Three read-only reviews of 71ebd22 (concurrency, silent failures, production rea
 **Not a defect:** Delete on an entry whose UUID exists twice would lose its copy, but the app does not offer Delete for such rows.
 
 **Checks.** Rust 747 + 2 tests, frontend 1589 tests, `tsc`, `pnpm build`, Clippy and fmt clean on macOS. The Windows code was not compiled here; "Windows checks" does that.
+
+## Missing-entry cleanup: app test on macOS (T15, 2026-12-23)
+
+"Windows checks" run 51312029049 passed at 7995c73: 725 + 2 Rust tests and the unsigned installer build. The app itself has not been run on Windows.
+
+The app built from 7995c73 ran on one Mac with disposable libraries on local APFS, exFAT, OneDrive and iCloud Drive. Results per row, and the rows not run, are in the [manual test plan](manual-test-plan.md#missing-entry-cleanup-acceptance). No tags, notes or asset contents were lost in any run. No app code changed.
+
+- **OneDrive can break a fast swap.** When two names are swapped at once, OneDrive renames one of the files to a conflict name, with or without the app. The app then writes nothing until the name is corrected.
+- **Delete within about a second of a restore leaves the entry behind.** The app's list does not show the restored tags yet, so Delete treats the item as untagged. Automatic cleanup removes the entry later and keeps a copy. Left as it is, because no tags are lost.
+- **Leftover files in app data were deleted at start.** Files of libraries no longer in the test app's settings were gone after the next start, which covers the call that T14 listed as untested.

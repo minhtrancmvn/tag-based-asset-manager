@@ -269,7 +269,24 @@ Notes:
 
 ## Missing-entry cleanup acceptance
 
-Status: **not run.** No row below has been run on any platform, and the feature has not yet run in a real app window.
+Status: **run on one Mac, not run on Windows.** 2026-12-23, macOS 27.2.1 (Apple Silicon), app built from 7995c73, small libraries of placeholder files. Changes were made by scripts and the app's buttons were pressed through the accessibility interface.
+
+| Rows | macOS result |
+|---|---|
+| 01, 02, 03, 05, 07c, 17 | Pass on local APFS, exFAT, OneDrive and iCloud Drive, each with the app open and closed, with one exception below. Moves and swaps took 6 to 10 s, a move into a folder without a sidecar 61 to 65 s, removals 61 to 65 s (102 s for both on iCloud Drive with the app closed). On exFAT, tags stayed with the names after the swap and the deleted file's entry stayed, as expected. Asset contents unchanged |
+| 02 on OneDrive | Two names swapped within a moment: not followed. OneDrive itself gave one of the files a conflict name, also with the app closed. The app wrote nothing, and finished the swap 7 s after the name was corrected. With 5 s between the renames the swap passed |
+| 04 | Pass on local APFS, app open (8 s) and closed (6 s). The file was moved out of Trash through Finder scripting, not with the Put Back command. See the note on Delete below |
+| 06 | Pass on exFAT: the entry stayed for 10 minutes and at 6.9 days, and was removed at 7.01 days. The sidecar was checked; the Missing row was not confirmed on screen |
+| 07a, 12, 13, 15 | Not run: they need a second computer, VoiceOver, or a drive that is checked every minute |
+| 07b | Pass on local APFS: nothing written for 75 s, the change was applied 63 s after the folder became readable |
+| 07d | Partly run: entries for files that never arrived were left alone for 100 to 400 s on every drive above. The 10-minute wait and the later arrival were not run |
+| 08 | Pass for one move, several moves, one and several removals, a restore, and Rescan clearing the text. Screen reader not run |
+| 09 | Pass on iCloud Drive, app open: a move and a removal, and the online-only files stayed online-only. OneDrive not run |
+| 10 | Pass on local APFS, app open, for a tag, notes, a whole-library rename and Delete, each within 0.5 s. Bulk edit not run |
+| 11, 18 | Pass on local APFS |
+| 14 | Pass on local APFS. The folder was added again by editing the test app's settings, not with the folder picker |
+
+**Delete right after a restore:** if Delete is confirmed within about a second after the app restored an item's tags, the app's list does not show those tags yet. The file goes to Trash but its entry stays. On a trusted drive the entry was removed by itself after 62 s, with a copy saved; elsewhere it stays Missing for up to 7 days. No tags are lost.
 
 Setup for every row: build with the identifier `com.tagbasedassetmanager.cleanupcheck`; use disposable libraries only, with `TAM-cleanup-check` folders in cloud services; use small files with different sizes unless a row says otherwise; tag them in the app and wait for one background check (or Rescan) so the app has seen them. Keep a copy of each `.asset-tags.json` and each asset's SHA-256 before the steps and compare afterwards. Record OS, build SHA, drive or service, app open or closed, row ID, expected and actual result, and latency. Never use a real library.
 
@@ -303,9 +320,9 @@ Run CLEANUP-06 and 08 once on macOS and once on Windows. Coverage matrix for CLE
 
 | Place | macOS, this computer | macOS, from another computer | Windows, this computer | Windows, from another computer |
 |---|---|---|---|---|
-| Local drive (APFS / NTFS) | not run | not applicable | not run | not applicable |
-| OneDrive | not run | not run | not run | not run |
-| iCloud Drive | not run | not run | not run | not run |
+| Local drive (APFS / NTFS) | 01 to 05, 07c pass, open and closed; 07b, 10 pass, open only; 10 without bulk edit; 07d partly; 09 hashes unchanged | not applicable | not run | not applicable |
+| OneDrive | 01, 03, 05, 07c pass, open and closed; 02 passes unless OneDrive adds a conflict name; 07d partly; 04, 07b, 09, 10 not run | not run | not run | not run |
+| iCloud Drive | 01, 02, 03, 05, 07c pass, open and closed; 09 passes, open only; 07d partly; 04, 07b, 10 not run | not run | not run | not run |
 | Dropbox | not run | not run | not run | not run |
 | CloudMounter | not run | not run | not run | not run |
 | Google Drive | not run | not run | not run | not run |
