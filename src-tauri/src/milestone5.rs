@@ -197,7 +197,7 @@ impl MissingRepair {
         }
     }
 
-    fn before(self) -> &'static str {
+    pub(super) fn before(self) -> &'static str {
         match self {
             Self::Reconnect => "reconnecting",
             Self::Remove => "removing it",

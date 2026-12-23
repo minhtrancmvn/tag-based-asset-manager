@@ -1036,15 +1036,16 @@ function App() {
     const request = ++reconnectRequest.current;
     const targets = await getReconnectTargets(asset);
     const current = latestAssets.current.find((row) => row.id === asset.id && row.metadataId === asset.metadataId && row.metadataRevision === asset.metadataRevision && row.status === "missing");
-    if (!targets || request !== reconnectRequest.current || latestLibraryId.current !== libraryId || !current) return;
+    // Anything but a list means there is nothing to choose from: the call failed, or the entry changed and the list was updated.
+    if (!Array.isArray(targets) || request !== reconnectRequest.current || latestLibraryId.current !== libraryId || !current) return;
     setRecovery({ source: current, targets, libraryId });
   }
 
   async function confirmReconnect(source: Asset, target: Asset): Promise<boolean> {
     if (!recovery || recovery.libraryId !== library?.id || recovery.source.id !== source.id || !recovery.targets.some((item) => item.id === target.id && item.metadataRevision === target.metadataRevision)) return false;
-    const success = await reconnectAsset(source, target);
-    if (success) setRecovery(null);
-    return success;
+    const outcome = await reconnectAsset(source, target);
+    if (outcome !== false) setRecovery(null);
+    return outcome === true;
   }
 
   function beginRemoveMissing(asset: Asset): void {
@@ -1062,9 +1063,9 @@ function App() {
     if (!removal || removal.libraryId !== library?.id) return false;
     const current = latestAssets.current.find((row) => row.id === removal.asset.id && row.metadataId === removal.asset.metadataId && row.metadataRevision === removal.asset.metadataRevision && row.status === "missing");
     if (!current) return false;
-    const success = await removeMissingEntry(current);
-    if (success) setRemoval(null);
-    return success;
+    const outcome = await removeMissingEntry(current);
+    if (outcome !== false) setRemoval(null);
+    return outcome === true;
   }
 
   async function copyRelativePath(asset: Asset): Promise<void> {

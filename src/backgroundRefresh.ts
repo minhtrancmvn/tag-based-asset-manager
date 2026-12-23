@@ -65,6 +65,8 @@ export interface RefreshScheduler {
   readonly paused: boolean;
   unblocked(): void;
   nudge(): void;
+  /** Marks a refresh due after `ms`, when native has cleanup waiting; replaces any earlier wait, null clears it. */
+  reconcileDue(ms: number | null): void;
   manualScanStarted(): number;
   manualScanSucceeded(seqAtStart: number): void;
   finished(outcome: RefreshFinish): void;
@@ -95,6 +97,7 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
   let recheckTimer: Handle | null = null;
   let intervalTimer: Handle | null = null;
   let statusTimer: Handle | null = null;
+  let reconcileTimer: Handle | null = null;
   /** Set from a return to the window until its re-arm reports (or ARM_GRACE_MS passes); no refresh starts meanwhile. */
   let armWaitTimer: Handle | null = null;
 
@@ -107,6 +110,13 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
     if (recheckTimer !== null) {
       clearTimer(recheckTimer);
       recheckTimer = null;
+    }
+  }
+
+  function clearReconcile(): void {
+    if (reconcileTimer !== null) {
+      clearTimer(reconcileTimer);
+      reconcileTimer = null;
     }
   }
 
@@ -255,6 +265,16 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
       markDirty();
       evaluate();
     },
+    reconcileDue(ms): void {
+      if (disposed) return;
+      clearReconcile();
+      if (ms === null) return;
+      reconcileTimer = setTimer(() => {
+        reconcileTimer = null;
+        markDirty();
+        evaluate();
+      }, ms);
+    },
     manualScanStarted(): number {
       return seq;
     },
@@ -293,6 +313,7 @@ export function createRefreshScheduler<Handle>(deps: RefreshSchedulerDeps<Handle
       disposed = true;
       clearRecheck();
       stopArmWait();
+      clearReconcile();
       if (intervalTimer !== null) clearTimer(intervalTimer);
       if (statusTimer !== null) clearTimer(statusTimer);
       intervalTimer = null;

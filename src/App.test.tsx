@@ -15,6 +15,7 @@ import { usageMessageText } from "./components/UsageConsentDialog";
 import { openPdf } from "./pdfPages";
 import type { UsageMessageId } from "./components/UsageConsentDialog";
 import type { RenameMigration } from "./tagRename";
+import type { StaleRefreshed } from "./useLibrary";
 import type { Asset, LibraryState, LibrarySummary, RenameApplyResult, RenameMapping, RenamePreview, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue } from "./types";
 
 vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
@@ -75,9 +76,9 @@ const actions = {
   performAction: vi.fn<(_: Asset, __: import("./types").AssetAction) => Promise<boolean>>(),
   validateMetadata: vi.fn<() => Promise<boolean>>(),
   exportMetadata: vi.fn<() => Promise<boolean>>(),
-  getReconnectTargets: vi.fn<(_: Asset) => Promise<Asset[] | null>>(),
-  reconnectAsset: vi.fn<(_: Asset, __: Asset) => Promise<boolean>>(),
-  removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean>>(),
+  getReconnectTargets: vi.fn<(_: Asset) => Promise<Asset[] | StaleRefreshed | null>>(),
+  reconnectAsset: vi.fn<(_: Asset, __: Asset) => Promise<boolean | StaleRefreshed>>(),
+  removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean | StaleRefreshed>>(),
   deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
@@ -148,6 +149,7 @@ function setLibraryResult(overrides: Partial<{
     bulkEditing: false,
     savedSearches: [],
     pinnedCategories: [],
+    cleanupNotice: null,
     setCategoryPinned: actions.setCategoryPinned,
     savingSearch: false,
     saveSearch: actions.saveSearch,
@@ -1757,6 +1759,32 @@ describe("scanned library UI", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove entry" }));
     await waitFor(() => expect(actions.removeMissingEntry).toHaveBeenCalledWith(missing));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Remove entry for Old Fox.stl" })).toBeNull());
+  });
+
+  it("reconcile: closes the Reconnect and Remove dialogs when the entry had changed", async () => {
+    const missing: Asset = { ...assets[0], name: "Old Fox.stl", relativePath: "Old Fox.stl", status: "missing", metadataState: "valid", metadataId: "metadata-uuid", metadataRevision: "missing-revision" };
+    const stale = { status: "stale-refreshed" } as const;
+    actions.getReconnectTargets.mockResolvedValueOnce(stale).mockResolvedValueOnce([assets[0]]);
+    actions.reconnectAsset.mockResolvedValueOnce(stale);
+    actions.removeMissingEntry.mockResolvedValueOnce(stale);
+    setLibraryResult({ assets: [missing] });
+    render(<App />);
+    const choose = (item: string) => {
+      fireEvent.contextMenu(assetRows()[0]);
+      fireEvent.click(within(screen.getByRole("menu", { name: "Actions for Old Fox.stl" })).getByRole("menuitem", { name: item }));
+    };
+    choose("Reconnect metadata");
+    await act(async () => {});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    choose("Reconnect metadata");
+    await screen.findByRole("dialog", { name: "Reconnect metadata" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Existing file in same folder" }), { target: { value: assets[0].id } });
+    fireEvent.click(screen.getByRole("button", { name: "Review reconnect" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm reconnect" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    choose("Remove missing entry");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove entry" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it.each(["Cancel", "Escape"])("returns focus to the missing row after context-menu removal %s", async (dismiss) => {
