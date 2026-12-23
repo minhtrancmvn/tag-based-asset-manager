@@ -143,14 +143,14 @@ Native debug reconnect UI was exercised on synthetic assets on 2026-10-07: eligi
 | PREVIEW-09 | Select STEP files exported from Fusion, SolidWorks or Onshape, and FreeCAD: a single part, an assembly that repeats a part, a part in inches, an assembly whose parts are in separate files; then a STEP file the reader can't finish (`ocsas_screw.step`), and select another model while it runs | Parts and assembly copies are drawn where the assembly places them, sizes in mm (an inch part shows 25.4 times its inch size); the separate-files assembly says "no shapes to show"; the unfinishable file says it took more than 30 seconds while the app stays responsive; choosing another model stops the helper at once; no helper process is left after 30 seconds (Activity Monitor or Task Manager) and the helper never shows a window or a Dock or taskbar icon |
 | PREVIEW-10 | Windows: the installer build and the test-signed MSIX (Store) build, select a STEP file | The helper starts from the installed location without a console window and the model is drawn, in both builds |
 
-Results for PREVIEW-11 to PREVIEW-16: **run on one Mac, not run on Windows.** 2026-12-23, macOS 27.2.1 (Apple Silicon), app built from v0.20.0, with generated files.
+Results for PREVIEW-11 to PREVIEW-16: **run on one Mac, not run on Windows.** 2026-12-23, macOS 27.2.1 (Apple Silicon), app built from v0.20.0, with generated files. Two rows failed in part, were fixed, and passed again the same day in an app built with the fixes.
 
 | Row | macOS result |
 |---|---|
-| PREVIEW-11 | **Fails for one file:** a PDF with Japanese text whose font is not embedded shows a blank page and no message. Pass for several pages, a large page, embedded and not embedded Latin fonts, embedded CJK text, a scanned page, password-protected, damaged and over 32 MiB, and for paging to page 50 of 60. The console and network were not watched |
+| PREVIEW-11 | Pass after a fix: a PDF with Japanese text whose font is not embedded showed a blank page and no message in v0.20.0. Japanese, Simplified and Traditional Chinese and Korean files without embedded fonts now show their text. Pass for several pages, a large page, embedded and not embedded Latin fonts, embedded CJK text, a scanned page, password-protected, damaged and over 32 MiB, and for paging to page 50 of 60. The console and network were not watched |
 | PREVIEW-12 | Pass, with files made by scripts, not by Word, Excel or PowerPoint |
 | PREVIEW-13 | Pass. The `.ppt` was only a file with that extension |
-| PREVIEW-14 | **Fails in part:** after a video has played, Escape does not close the window while the player has focus, and a playing video keeps playing. The Close button works. Pass for start and end index, a 1.3 GB MP4, MOV and WebM: length and size shown, nothing starts by itself, playback started in 0.4 s on the large file, Space pauses without closing, and 45 MB was read in the first seconds. Skipping forward works; dragging the seek bar and going back were not confirmed |
+| PREVIEW-14 | Pass after a fix: in v0.20.0, Escape did not close the window once a video had played and the player had focus. It now closes the window before playing, while playing, when paused, at the end and from the player's own buttons. Pass for start and end index, a 1.3 GB MP4, MOV and WebM: length and size shown, nothing starts by itself, playback started in 0.4 s on the large file, Space pauses without closing, and 45 MB was read in the first seconds. Skipping forward works; dragging the seek bar and going back were not confirmed |
 | PREVIEW-15 | Pass for MKV, AVI, an empty MP4 and a codec the web view lacks. A replaced video is loaded again from the new file, and a deleted one closes the window and leaves the list. Neither shows an error. HEVC and ProRes play on this Mac |
 | PREVIEW-16 | Pass: BMP, ICO, AVIF, SVG and a PNG just under 32 MiB are drawn, and one over it says so. The SVG's script did not run and its link was not requested. The console was not watched |
 
@@ -186,8 +186,8 @@ Rename cases for release acceptance must be run on Windows 11, Apple Silicon mac
 
 Status: **run on one Mac, not run on Windows.** 2026-12-23, macOS 27.2.1 (Apple Silicon), app built from v0.20.0, buttons pressed through the accessibility interface.
 
-- **Pass:** PIN-01 to PIN-06 and PIN-08.
-- **PIN-07 fails in part:** Pin and Unpin show "Could not save library settings" and leave the list as it was. After a pinned prefix rename the rename finishes, but the message that its pin could not be moved never appears: the rename dialog does not show it, and closing the dialog clears it. The pin is lost from the list without a word.
+- **Pass:** PIN-01 to PIN-08.
+- **PIN-07 passed after a fix.** Pin and Unpin show "Could not save library settings" and leave the list as it was. In v0.20.0, the message that a renamed category's pin could not be moved never appeared. The rename dialog now shows it under "Rename complete".
 - **Not run:** VoiceOver. PIN-08 was checked by removing the tag from the only row that had it, not by opening another folder.
 
 Use a disposable library with tags such as `category:animal`, `style:flexi` and `status:printed`, and copy it before the rename rows.

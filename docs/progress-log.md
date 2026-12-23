@@ -1029,3 +1029,13 @@ The app built from 7995c73 ran on one Mac with disposable libraries on local APF
 - **OneDrive can break a fast swap.** When two names are swapped at once, OneDrive renames one of the files to a conflict name, with or without the app. The app then writes nothing until the name is corrected.
 - **Delete within about a second of a restore leaves the entry behind.** The app's list does not show the restored tags yet, so Delete treats the item as untagged. Automatic cleanup removes the entry later and keeps a copy. Left as it is, because no tags are lost.
 - **Leftover files in app data were deleted at start.** Files of libraries no longer in the test app's settings were gone after the next start, which covers the call that T14 listed as untested.
+
+## Three bugs from the macOS preview and pin tests (2026-12-23)
+
+The v0.20.0 tests of PREVIEW-11 to 16 and PIN-01 to 08 on one Mac found three bugs. Each fix has a test that failed first, and each passed again in the real app on macOS.
+
+- **Blank page for CJK PDFs without embedded fonts.** pdf.js needs Adobe's character maps for these, and none were bundled. All of them are now in the app, each as its own small script chunk loaded on first use, because the content security policy blocks the app from fetching its own files. The policy is unchanged. The letters are drawn with the computer's own fonts, so their style can differ from the original.
+- **Escape after a video has played.** WebKit's player controls keep the key press, so the preview window never saw it. The window now catches Escape before the player does.
+- **No message when a renamed category's pin could not be moved.** The message went to the catalog's error panel, which is hidden while the rename dialog is open and cleared when it closes. The dialog now shows it with the result.
+
+**Not run:** Windows, where CJK text needs fonts that are installed on that computer.

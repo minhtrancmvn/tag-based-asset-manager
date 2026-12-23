@@ -61,7 +61,7 @@ Allow previews of `.3mf` files. Press Space on a selected catalog file to previe
 
 ## DOC-PREVIEW — PDF, Office, image and video previews
 
-**Status:** Implemented on 2026-12-14; automated tests, a browser check of the real PDF engine under the app's CSP, and a real-browser check of the video range server only. PREVIEW-11 to 16 ran on one Mac on 2026-12-23 and found two bugs (Escape after playback, blank page for CJK text without an embedded font); see the [manual test plan](manual-test-plan.md). Not run on Windows.
+**Status:** Implemented on 2026-12-14; automated tests, a browser check of the real PDF engine under the app's CSP, and a real-browser check of the video range server only. PREVIEW-11 to 16 ran on one Mac on 2026-12-23 and found two bugs, both fixed (Escape after playback, blank page for CJK text without an embedded font); see the [manual test plan](manual-test-plan.md). Not run on Windows.
 
 ### User request
 
@@ -224,7 +224,7 @@ Automatically keep the catalog up to date when files or folders are added, chang
 
 ## PIN-CATEGORY — Pin and unpin a category tag
 
-**Status:** Implemented on 2026-12-12 with the assumptions below (prefix groups only, alphabetical order inside the pinned and unpinned parts, no reordering). PIN-01 to PIN-08 ran on one Mac on 2026-12-23 and found one bug (no message when a renamed category loses its pin); see the [manual test plan](manual-test-plan.md#pinned-category-acceptance). Not run on Windows.
+**Status:** Implemented on 2026-12-12 with the assumptions below (prefix groups only, alphabetical order inside the pinned and unpinned parts, no reordering). PIN-01 to PIN-08 ran on one Mac on 2026-12-23 and found one bug, now fixed (no message when a renamed category loses its pin); see the [manual test plan](manual-test-plan.md#pinned-category-acceptance). Not run on Windows.
 
 ### User request
 
