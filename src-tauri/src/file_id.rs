@@ -53,6 +53,10 @@ pub(crate) struct RootVolume {
 impl RootVolume {
     /// Anything that can't be read counts as a drive without lasting IDs.
     pub(crate) fn read(root: &Path) -> Self {
+        // Windows names a volume even for a folder that doesn't exist.
+        let Ok(metadata) = std::fs::symlink_metadata(root) else {
+            return Self::default();
+        };
         let identity = volume_identity(root);
         let lasting = identity.is_some()
             && crate::watch::volume_info(root)
@@ -60,9 +64,7 @@ impl RootVolume {
         Self {
             identity,
             lasting,
-            device: std::fs::symlink_metadata(root)
-                .ok()
-                .and_then(|metadata| device_and_id(&metadata).0),
+            device: device_and_id(&metadata).0,
             cloud_roots: named_cloud_roots(),
         }
     }

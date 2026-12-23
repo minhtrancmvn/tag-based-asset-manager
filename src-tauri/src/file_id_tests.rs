@@ -117,6 +117,7 @@ fn file_id_not_trusted_on_a_missing_root() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing");
     let volume = RootVolume::read(&missing);
+    assert_eq!(volume, RootVolume::default());
     assert!(!volume.ids_are_lasting(&missing, volume.device));
 }
 
