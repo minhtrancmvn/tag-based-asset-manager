@@ -235,3 +235,53 @@ describe("collageFor", () => {
     expect(collageFor(folder("F"), Array.from({ length: 9 }, (_, index) => asset(`p${index}.png`)))).toHaveLength(4);
   });
 });
+
+describe("reconcile: CardGrid restored focus", () => {
+  const many = Array.from({ length: 300 }, (_, index) => asset(`file-${index}.txt`));
+
+  function setup(active: HTMLElement | null = null) {
+    const scrollRef = createRef<HTMLDivElement>();
+    const thumbs = fakeThumbnails();
+    const props: ComponentProps<typeof CardGrid> = {
+      assets: many, selectedIds: [], folderTree: new Map(), thumbnails: thumbs.api, scrollRef, scrollTop: 0, viewportHeight: 600,
+      onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(),
+    };
+    const draw = (extra: Partial<ComponentProps<typeof CardGrid>>) => (
+      <div ref={scrollRef as React.RefObject<HTMLDivElement>}><input aria-label="other" /><CardGrid {...props} {...extra} /></div>
+    );
+    const view = render(draw({}));
+    active?.focus();
+    return { scrollRef, show: (extra: Partial<ComponentProps<typeof CardGrid>>) => view.rerender(draw(extra)) };
+  }
+
+  it("reconcile: focuses the asked card when it is drawn", () => {
+    const { show } = setup();
+    show({ restoreFocus: { id: "path:file-1.txt" } });
+    expect(document.activeElement?.getAttribute("data-asset-id")).toBe("path:file-1.txt");
+  });
+
+  it("reconcile: scrolls to a card that isn't drawn and focuses it once it is", () => {
+    const { scrollRef, show } = setup();
+    const request = { id: "path:file-250.txt" };
+    show({ restoreFocus: request });
+    const top = scrollRef.current!.scrollTop;
+    expect(top).toBeGreaterThan(0);
+    expect(document.activeElement).toBe(document.body);
+    show({ restoreFocus: request, scrollTop: top });
+    expect(document.activeElement?.getAttribute("data-asset-id")).toBe(request.id);
+  });
+
+  it("reconcile: ignores a request that is older than the grid", () => {
+    const scrollRef = createRef<HTMLDivElement>();
+    grid(many, { scrollRef, restoreFocus: { id: "path:file-1.txt" } });
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("reconcile: never takes focus from another control", () => {
+    const { show } = setup();
+    const input = screen.getByRole<HTMLInputElement>("textbox", { name: "other" });
+    input.focus();
+    show({ restoreFocus: { id: "path:file-1.txt" } });
+    expect(document.activeElement).toBe(input);
+  });
+});

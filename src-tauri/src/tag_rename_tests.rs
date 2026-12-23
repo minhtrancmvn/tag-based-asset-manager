@@ -646,6 +646,7 @@ fn scan_through_command(state: &BackendState, scan_id: &str) -> ScanResult {
     ))
     .unwrap()
     .expect("scan completes")
+    .result
 }
 
 // ---------------------------------------------------------------------------

@@ -496,6 +496,82 @@ describe("background refresh scheduler", () => {
     expect(statuses).toEqual([]);
   });
 
+  describe("reconcile timer", () => {
+    it("reconcileDue starts a refresh when it fires", () => {
+      const { scheduler, start } = setup();
+      scheduler.reconcileDue(1_000);
+      vi.advanceTimersByTime(999);
+      expect(start).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it("reconcileDue replaces the earlier timer", () => {
+      const { scheduler, start } = setup();
+      scheduler.reconcileDue(1_000);
+      scheduler.reconcileDue(3_000);
+      vi.advanceTimersByTime(2_999);
+      expect(start).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it("reconcileDue(null) clears the timer", () => {
+      const { scheduler, start } = setup();
+      scheduler.reconcileDue(1_000);
+      scheduler.reconcileDue(null);
+      vi.advanceTimersByTime(10_000);
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it("reconcileDue waits while blocked", () => {
+      const { scheduler, start, state, held } = setup();
+      state.blocked = true;
+      scheduler.reconcileDue(0);
+      vi.advanceTimersByTime(10_000);
+      expect(start).not.toHaveBeenCalled();
+      expect(held).toEqual([true]);
+      state.blocked = false;
+      scheduler.unblocked();
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it("reconcileDue waits while hidden or paused", () => {
+      const { scheduler, start } = setup();
+      scheduler.visible(false);
+      scheduler.reconcileDue(0);
+      vi.advanceTimersByTime(10_000);
+      expect(start).not.toHaveBeenCalled();
+      scheduler.setPaused(true);
+      scheduler.visible(true);
+      scheduler.armed(true);
+      expect(start).not.toHaveBeenCalled();
+      scheduler.setPaused(false);
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it("reconcileDue keeps the minimum gap between refreshes", () => {
+      const { scheduler, start } = setup();
+      scheduler.signal(changed);
+      scheduler.finished("unchanged");
+      scheduler.reconcileDue(0);
+      vi.advanceTimersByTime(MIN_GAP_MS - 1);
+      expect(start).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(start).toHaveBeenCalledTimes(2);
+    });
+
+    it("dispose clears the reconcile timer", () => {
+      const { scheduler, start } = setup();
+      scheduler.reconcileDue(1_000);
+      scheduler.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      scheduler.reconcileDue(0);
+      vi.advanceTimersByTime(10_000);
+      expect(start).not.toHaveBeenCalled();
+    });
+  });
+
   describe("blocked predicate", () => {
     const names = Object.keys(noFlags) as (keyof RefreshBlockFlags)[];
 

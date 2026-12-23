@@ -19,6 +19,8 @@ export function DeleteAssetsDialog({ assets, busy, onCancel, onConfirm }: Delete
   const [error, setError] = useState<string | null>(null);
   const disabled = busy || submitting;
   const folders = assets.filter((asset) => asset.kind === "folder").length;
+  // A folder counts by its own tags and notes; what is inside it is covered by the folder sentence.
+  const hasMetadata = assets.some((asset) => asset.tags.length > 0 || Boolean(asset.notes?.trim()));
 
   useEffect(() => {
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -57,10 +59,10 @@ export function DeleteAssetsDialog({ assets, busy, onCancel, onConfirm }: Delete
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !disabled) onCancel(); }}>
       <section ref={dialogRef} className="workflow-dialog delete-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={handleKeyDown}>
-        <div className="workflow-dialog-heading"><div><h2 id={titleId}>Delete {assets.length === 1 ? assets[0].name : `${assets.length} items`}</h2><p className="dialog-subtitle">Items move to Trash / Recycle Bin. Nothing is permanently deleted.</p></div><button className="icon-button" type="button" aria-label="Cancel delete" onClick={onCancel} disabled={disabled}><X size={17} /></button></div>
+        <div className="workflow-dialog-heading"><div><h2 id={titleId}>Delete {assets.length === 1 ? assets[0].name : `${assets.length} items`}</h2><p className="dialog-subtitle">Items move to Trash / Recycle Bin.</p></div><button className="icon-button" type="button" aria-label="Cancel delete" onClick={onCancel} disabled={disabled}><X size={17} /></button></div>
         <div className="bulk-target-summary"><span><strong>{assets.length}</strong> selected {assets.length === 1 ? "item" : "items"}{folders ? ` · ${folders} folder${folders === 1 ? "" : "s"}` : ""}</span></div>
         <ul className="delete-target-list">{assets.map((asset) => <li key={asset.id}><span className={asset.kind === "folder" ? "delete-folder" : ""} title={asset.relativePath}>{asset.relativePath}</span>{asset.tags.length > 0 && <em>{asset.tags.join(", ")}</em>}</li>)}</ul>
-        {confirming && <p className="dialog-error" role="alert">This moves the listed items to Trash / Recycle Bin. Folders include all their contents and sidecars. Metadata in remaining folders is preserved for recovery; a rescan may show missing references. Restore through your system file manager. No permanent-delete fallback.</p>}
+        {confirming && <p className="dialog-error" role="alert">This moves the listed items to Trash / Recycle Bin. {folders > 0 && "Folders include all their contents and sidecars. Tags inside a folder go with it and come back with it. "}{hasMetadata && "Tags and notes of the selected items are removed from this library. If you put an item back in the same place within 30 days, the app on this computer restores them. Removing this library from the app ends that. "}Restore through your system file manager. No permanent-delete fallback.</p>}
         {error && <div className="dialog-error" role="alert">{error}</div>}
         <div className="dialog-actions">
           <button className="secondary-button" type="button" onClick={onCancel} disabled={disabled}>Cancel</button>

@@ -1,7 +1,7 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AppError, AppTheme, Asset, AssetAction, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
-  PreviewResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
+  PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
   SearchFilters, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
 import type { UsageEvent } from "./usage";
@@ -20,6 +20,8 @@ export interface LibraryClient {
   loadSavedCatalog: (libraryId: string) => Promise<SavedCatalog | null>;
   cancelScan: (libraryId: string, scanId: string) => Promise<boolean>;
   refresh: (libraryId: string, scanId: string, knownToken: string | null) => Promise<RefreshOutcome>;
+  /** Moves, removes and restores the entries the last scan found ready. `cancelScan` with the run ID stops it. */
+  reconcileMissing: (libraryId: string, runId: string) => Promise<ReconcileResult>;
   watchLibrary: (libraryId: string, onSignal: (signal: WatchSignal) => void) => Promise<WatchArm>;
   unwatchLibrary: (token: number) => Promise<void>;
   deleteAssets: (libraryId: string, targets: BulkTagTarget[]) => Promise<TrashResult>;
@@ -101,6 +103,7 @@ export const nativeClient: LibraryClient = {
   loadSavedCatalog: (libraryId) => invoke<SavedCatalog | null>("load_saved_catalog", { libraryId }),
   cancelScan: (libraryId, scanId) => invoke<boolean>("cancel_scan", { libraryId, scanId }),
   refresh: (libraryId, scanId, knownToken) => invoke<RefreshOutcome>("refresh_library", { libraryId, scanId, knownToken }),
+  reconcileMissing: (libraryId, runId) => invoke<ReconcileResult>("reconcile_missing", { libraryId, runId }),
   watchLibrary: (libraryId, onSignal) => {
     const channel = new Channel<WatchSignal>();
     channel.onmessage = onSignal;

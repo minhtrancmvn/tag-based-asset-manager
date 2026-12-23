@@ -1810,6 +1810,7 @@ pub(super) fn apply_tag_rename_domain(
     writer: impl FnMut(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
     persist_settings: impl FnOnce(&Inner) -> Result<(), String>,
 ) -> CommandResult<RenameApplyResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
     let mut inner = state
         .inner
         .lock()

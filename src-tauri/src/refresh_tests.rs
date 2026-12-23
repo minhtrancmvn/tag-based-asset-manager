@@ -53,6 +53,7 @@ fn plain(status: &'static str) -> RefreshOutcome {
         status,
         committed: false,
         result: None,
+        reconcile_in_ms: None,
     }
 }
 
@@ -427,6 +428,16 @@ fn refresh_library_stale_messages_pinned() {
     assert_eq!(listed.len(), 7);
     assert_eq!(expected.len(), listed.len(), "fixture has duplicates");
     assert_eq!(found, expected);
+}
+
+/// The frontend refreshes once when Reconnect or Remove missing entry fails with one of these endings.
+#[test]
+fn refresh_library_stale_messages_repair_endings_pinned() {
+    let endings = [MissingRepair::Reconnect, MissingRepair::Remove]
+        .map(|repair| format!("rescan before {}", repair.before()));
+    let listed: Vec<String> =
+        serde_json::from_str(include_str!("../../fixtures/stale-repair-endings.json")).unwrap();
+    assert_eq!(listed, endings);
 }
 
 #[cfg(not(feature = "refresh-debug-counter"))]

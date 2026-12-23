@@ -70,6 +70,7 @@ export function RemoveMissingEntryDialog({ asset, busy, error, onCancel, onConfi
         <form aria-label="Remove missing entry confirmation" onSubmit={(event) => { event.preventDefault(); void confirmRemoval(); }}>
           <ul className="delete-target-list"><li><span title={asset.relativePath}>{asset.relativePath}</span>{asset.tags.length > 0 && <em>{asset.tags.join(", ")}</em>}</li></ul>
           <p className="bulk-warning">This file is no longer in its folder. Removing the entry deletes its tags{asset.notes ? " and notes" : ""} from the folder's .asset-tags.json. No asset files are changed. Export a metadata backup first if you might need them again.</p>
+          <p className="bulk-warning">If you renamed or moved this file, cancel and wait about a minute: the app may move its tags by itself. Removing the entry here deletes its tags and notes permanently.</p>
           {failureMessage && <div className="dialog-error" role="alert"><strong>{failureMessage}</strong>{(error?.path || error?.details) && <details><summary>Technical details</summary>{error.path && <p>{error.path}</p>}{error.details && <pre>{error.details}</pre>}</details>}</div>}
           <div className="dialog-actions">
             <button className="secondary-button" type="button" onClick={onCancel} disabled={disabled}>Cancel</button>

@@ -13,6 +13,16 @@ export const STALE_MESSAGES: readonly string[] = [
   "Manifest changed during bulk preflight; rescan before editing",
 ];
 
+/**
+ * How native errors end when Reconnect or Remove missing entry found the entry changed.
+ * Pinned to fixtures/stale-repair-endings.json.
+ */
+export const STALE_REPAIR_ENDINGS: readonly string[] = ["rescan before reconnecting", "rescan before removing it"];
+
+export function isStaleRepairMessage(message: string | null | undefined): boolean {
+  return typeof message === "string" && STALE_REPAIR_ENDINGS.some((ending) => message.endsWith(ending));
+}
+
 export function isStaleMessage(message: string | null | undefined): boolean {
   return typeof message === "string" && STALE_MESSAGES.includes(message);
 }

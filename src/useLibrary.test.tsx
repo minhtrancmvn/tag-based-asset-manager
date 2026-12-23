@@ -9,7 +9,7 @@ import { encodeModelMesh } from "./modelMesh";
 import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
 import type { AppTheme, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
-import type { Asset, BulkTagResult, TrashResult, WatchSignal } from "./types";
+import type { Asset, BulkTagResult, ReconcileResult, ReconcileTally, TrashResult, WatchSignal } from "./types";
 
 const registered: LibraryState = {
   libraries: [{ id: "root1", name: "Library", rootPath: "/selected/library", assetCount: 0, lastScanAt: null }],
@@ -27,6 +27,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId })), cancelScan: vi.fn().mockResolvedValue(true),
     loadSavedCatalog: vi.fn().mockResolvedValue(null),
     refresh: vi.fn().mockResolvedValue({ status: "unchanged", committed: false, result: null } satisfies RefreshOutcome),
+    reconcileMissing: vi.fn(async () => reconciled({ status: "nothing" })),
     watchLibrary: vi.fn().mockResolvedValue({ token: 1, healthy: true, reason: null } satisfies WatchArm),
     unwatchLibrary: vi.fn().mockResolvedValue(undefined),
     editTags: vi.fn(async (_libraryId, _assetId, _revision, addTags) => ({ ...scanResult.assets[0], tags: addTags, metadataId: "new-uuid", metadataRevision: "rev2", metadataState: "valid" as const, status: "ready" as const })),
@@ -58,6 +59,13 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     trackUsage: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
+}
+const noItems: ReconcileTally = { count: 0, first: null };
+function tally(count: number, path: string, to?: string): ReconcileTally {
+  return { count, first: to === undefined ? { path } : { path, to } };
+}
+function reconciled(overrides: Partial<ReconcileResult> = {}): ReconcileResult {
+  return { status: "done", moved: noItems, removed: noItems, restored: noItems, failedWrites: noItems, failedCopies: noItems, ...overrides };
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -730,7 +738,7 @@ describe("native library lifecycle", () => {
     const { result, unmount } = renderHook(() => useLibrary(api));
     await waitFor(() => expect(result.current.assets).toHaveLength(1));
     const missing = { ...result.current.assets[0], status: "missing" as const, metadataState: "valid" as const, metadataId: "uuid" };
-    let repair!: Promise<boolean>;
+    let repair!: Promise<boolean | StaleRefreshed>;
     act(() => { repair = result.current.reconnectAsset(missing, result.current.assets[0]); });
     unmount();
     await act(async () => { pending.resolve(scanResult); expect(await repair).toBe(false); });
@@ -2895,5 +2903,527 @@ describe("saved catalog at start-up", () => {
     await act(async () => { await result.current.activateLibrary("root2"); });
     await waitFor(() => expect(result.current.assets).toEqual(secondSaved.assets));
     expect(result.current.earlierRows?.kind).toBe("saved");
+  });
+});
+
+/** A refresh that reports `ms` once, then nothing waiting. */
+function waitingOnce(ms = 0, status: "unchanged" | "stale" = "unchanged") {
+  return vi.fn<LibraryClient["refresh"]>()
+    .mockResolvedValueOnce({ status, committed: false, result: null, reconcileInMs: ms })
+    .mockResolvedValue({ status: "unchanged", committed: false, result: null });
+}
+
+/** Lets the minimum gap between refreshes pass. */
+async function passGap(ticks: ReturnType<typeof manualClock>, ms = MIN_GAP_MS) {
+  await act(async () => { ticks.advance(ms); });
+}
+
+describe("reconcile: running the cleanup", () => {
+  const moved = () => reconciled({ moved: tally(1, "a.stl", "b.stl") });
+
+  it("runs when a refresh reports 0, with a run ID of its own, then refreshes once more", async () => {
+    const reconcileMissing = vi.fn(async () => moved());
+    const { api, ticks, result } = await setupRefresh({ refresh: waitingOnce(), reconcileMissing });
+    await startRefresh(result, ticks);
+    expect(reconcileMissing).toHaveBeenCalledOnce();
+    expect(reconcileMissing).toHaveBeenCalledWith("root1", expect.any(String));
+    expect(vi.mocked(reconcileMissing).mock.calls[0]).not.toContain(vi.mocked(api.refresh).mock.calls[0]![1]);
+    await passGap(ticks);
+    expect(api.refresh).toHaveBeenCalledTimes(2);
+    await passGap(ticks, MIN_GAP_MS * 4);
+    expect(api.refresh).toHaveBeenCalledTimes(2);
+    expect(reconcileMissing).toHaveBeenCalledOnce();
+    expect(api.trackUsage).not.toHaveBeenCalled();
+  });
+
+  it("does not run while the window is hidden, and runs once it is visible again", async () => {
+    const pending = deferred<RefreshOutcome>();
+    const refresh = vi.fn<LibraryClient["refresh"]>()
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValue({ status: "unchanged", committed: false, result: null, reconcileInMs: 0 });
+    const { api, ticks, result } = await setupRefresh({ refresh });
+    await startRefresh(result, ticks);
+    await act(async () => { result.current.setRefreshVisible(false); });
+    await act(async () => pending.resolve({ status: "unchanged", committed: false, result: null, reconcileInMs: 0 }));
+    await passGap(ticks);
+    expect(api.reconcileMissing).not.toHaveBeenCalled();
+    await act(async () => { result.current.setRefreshVisible(true); });
+    // The watch never arms here, so the refresh waits out its grace.
+    await passGap(ticks, 15_000);
+    expect(api.reconcileMissing).toHaveBeenCalledOnce();
+  });
+
+  it("waits for the moment a manual scan reports", async () => {
+    const { api, ticks } = await setupRefresh({ scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, reconcileInMs: 12_000 })) });
+    await passGap(ticks, 11_999);
+    expect(api.refresh).not.toHaveBeenCalled();
+    await passGap(ticks, 1);
+    expect(api.refresh).toHaveBeenCalledOnce();
+    expect(api.reconcileMissing).not.toHaveBeenCalled();
+  });
+
+  it("waits for the moment a refresh reports when it is above 0", async () => {
+    const { api, ticks, result } = await setupRefresh({ refresh: waitingOnce(8_000) });
+    await startRefresh(result, ticks);
+    await passGap(ticks, 7_999);
+    expect(api.refresh).toHaveBeenCalledOnce();
+    await passGap(ticks, 1);
+    expect(api.refresh).toHaveBeenCalledTimes(2);
+    expect(api.reconcileMissing).not.toHaveBeenCalled();
+  });
+
+  it("waits for the moment a stale-row recovery refresh reports", async () => {
+    const message = "Manifest changed since scan; rescan before editing";
+    const refresh = vi.fn<LibraryClient["refresh"]>()
+      .mockImplementationOnce(async (libraryId, scanId) => ({ status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, assets: [outsideRow] }, reconcileInMs: 8_000 }))
+      .mockResolvedValue({ status: "unchanged", committed: false, result: null });
+    const { api, ticks, result } = await setupRefresh({ refresh, editTags: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+    await act(async () => { await result.current.editTags(baseRow, ["x"], []); });
+    await passGap(ticks, 8_000);
+    expect(api.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not run while blocked, and runs once after unblocking", async () => {
+    const pending = deferred<RefreshOutcome>();
+    const refresh = vi.fn<LibraryClient["refresh"]>()
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValueOnce({ status: "unchanged", committed: false, result: null, reconcileInMs: 0 })
+      .mockResolvedValue({ status: "unchanged", committed: false, result: null });
+    const { api, ticks, result } = await setupRefresh({ refresh });
+    let blocked = false;
+    act(() => result.current.setGetRefreshBlocked(() => blocked));
+    await startRefresh(result, ticks);
+    blocked = true;
+    await act(async () => pending.resolve({ status: "unchanged", committed: false, result: null, reconcileInMs: 0 }));
+    await passGap(ticks);
+    expect(api.reconcileMissing).not.toHaveBeenCalled();
+    expect(api.refresh).toHaveBeenCalledOnce();
+    blocked = false;
+    await act(async () => { result.current.setRefreshBlocked(false); });
+    expect(api.refresh).toHaveBeenCalledTimes(2);
+    expect(api.reconcileMissing).toHaveBeenCalledOnce();
+  });
+
+  it("does not run for a refresh that started before an edit", async () => {
+    const pending = deferred<RefreshOutcome>();
+    const { api, ticks, result } = await setupRefresh({ refresh: vi.fn(() => pending.promise) });
+    await startRefresh(result, ticks);
+    await act(async () => { await result.current.editTags(baseRow, ["mine"], []); });
+    await act(async () => pending.resolve({ status: "unchanged", committed: false, result: null, reconcileInMs: 0 }));
+    expect(api.reconcileMissing).not.toHaveBeenCalled();
+    await passGap(ticks);
+    expect(api.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops the run on a library switch and drops its result", async () => {
+    const pending = deferred<ReconcileResult>();
+    const second = { id: "root2", name: "Second", rootPath: "/selected/second", assetCount: 0, lastScanAt: null };
+    const { api, ticks, result } = await setupRefresh({
+      refresh: waitingOnce(), reconcileMissing: vi.fn(() => pending.promise),
+      activate: vi.fn().mockResolvedValue({ libraries: [...registered.libraries, second], activeLibraryId: "root2" }),
+    });
+    await startRefresh(result, ticks);
+    const runId = vi.mocked(api.reconcileMissing).mock.calls[0]![1];
+    await act(async () => { await result.current.activateLibrary("root2"); });
+    expect(api.cancelScan).toHaveBeenCalledWith("root1", runId);
+    await act(async () => pending.resolve(reconciled({ status: "cancelled", moved: tally(1, "a.stl", "b.stl") })));
+    await passGap(ticks);
+    await passGap(ticks);
+    expect(api.refresh).toHaveBeenCalledOnce();
+    expect(result.current.cleanupNotice).toBeNull();
+  });
+
+  it("tries again once unblocked after a cancelled run", async () => {
+    const refresh = vi.fn<LibraryClient["refresh"]>().mockResolvedValue({ status: "unchanged", committed: false, result: null, reconcileInMs: 0 });
+    const pending = deferred<ReconcileResult>();
+    const reconcileMissing = vi.fn<LibraryClient["reconcileMissing"]>()
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValue(reconciled({ status: "nothing" }));
+    const { api, ticks, result } = await setupRefresh({ refresh, reconcileMissing });
+    await startRefresh(result, ticks);
+    const runId = vi.mocked(reconcileMissing).mock.calls[0]![1];
+    let blocked = true;
+    act(() => { result.current.setGetRefreshBlocked(() => blocked); result.current.setRefreshBlocked(true); });
+    expect(api.cancelScan).toHaveBeenCalledWith("root1", runId);
+    await act(async () => pending.resolve(reconciled({ status: "cancelled" })));
+    await passGap(ticks);
+    expect(refresh).toHaveBeenCalledOnce();
+    blocked = false;
+    await act(async () => { result.current.setRefreshBlocked(false); });
+    await passGap(ticks);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(reconcileMissing).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps what a run did when a dialog opened meanwhile", async () => {
+    const pending = deferred<ReconcileResult>();
+    const { api, ticks, result } = await setupRefresh({ refresh: waitingOnce(), reconcileMissing: vi.fn(() => pending.promise) });
+    await startRefresh(result, ticks);
+    act(() => result.current.setRefreshBlocked(true));
+    await act(async () => pending.resolve(moved()));
+    await act(async () => { result.current.setRefreshBlocked(false); });
+    await passGap(ticks);
+    expect(api.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the check's outcome when the run is rejected: no problem shown and no retry", async () => {
+    const { api, ticks, result } = await setupRefresh({ refresh: waitingOnce(), reconcileMissing: vi.fn().mockRejectedValue({ message: "Cleanup task failed", path: null, details: null }) });
+    await startRefresh(result, ticks);
+    expect(api.reconcileMissing).toHaveBeenCalledOnce();
+    expect(result.current.refreshProblem).toBeNull();
+    expect(result.current.error).toBeNull();
+    // Past the minimum gap and past the pause an error would cause, but short of the safety interval.
+    await passGap(ticks, MIN_GAP_MS);
+    await passGap(ticks, 60_000);
+    expect(api.refresh).toHaveBeenCalledOnce();
+    expect(api.reconcileMissing).toHaveBeenCalledOnce();
+  });
+
+  it("starts nothing when the run changed nothing, also after failures", async () => {
+    const { api, ticks, result } = await setupRefresh({ refresh: waitingOnce(), reconcileMissing: vi.fn(async () => reconciled({ status: "nothing", failedWrites: tally(1, "Figures") })) });
+    await startRefresh(result, ticks);
+    expect(api.reconcileMissing).toHaveBeenCalledOnce();
+    await passGap(ticks, 60_000);
+    expect(api.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("ignores what a stale refresh reply says", async () => {
+    const { api, ticks, result } = await setupRefresh({ refresh: waitingOnce(0, "stale") });
+    await startRefresh(result, ticks);
+    expect(api.reconcileMissing).not.toHaveBeenCalled();
+  });
+});
+
+const waiting = (ms?: number): RefreshOutcome => ({ status: "unchanged", committed: false, result: null, ...(ms === undefined ? {} : { reconcileInMs: ms }) });
+const movedRun = () => reconciled({ moved: tally(1, "a.stl", "b.stl") });
+const removedRun = () => reconciled({ removed: tally(1, "c.stl") });
+const writeFailedRun = () => reconciled({ status: "nothing", failedWrites: tally(1, ".") });
+const WRITE_FAILED = "Couldn't update tags in Library. Check that the folder can be written to.";
+const COPY_FAILED = "Couldn't save a copy of the tags on this computer, so those tags were not changed.";
+const MOVED = /^At \d\d:\d\d: Moved tags from a\.stl to b\.stl\.$/;
+const REMOVED = /^At \d\d:\d\d: Removed the entry for c\.stl\.$/;
+const missingRow: Asset = { ...baseRow, id: "path:gone.stl", name: "gone.stl", relativePath: "gone.stl", status: "missing", metadataState: "valid", metadataId: "uuid-gone", metadataRevision: "rev-gone", tags: ["kept"] };
+const ENTRY_CHANGED = "This entry has changed. The list is updated.";
+
+/** Every refresh answers with what `next` holds at the time; 0 makes the hook run the cleanup. */
+async function setupNotice(overrides: Partial<LibraryClient> = {}) {
+  const next = { reply: waiting(0) };
+  const setup = await setupRefresh({ refresh: vi.fn(async () => next.reply), ...overrides });
+  /** One check that reports cleanup due, and the run it starts. */
+  const check = async () => {
+    next.reply = waiting(0);
+    await startRefresh(setup.result, setup.ticks);
+    next.reply = waiting(300_000);
+  };
+  /** The one refresh that follows a run that changed something. */
+  const followUp = () => passGap(setup.ticks);
+  const texts = () => setup.result.current.cleanupNotice?.outcomes.map((outcome) => outcome.text) ?? [];
+  return { ...setup, next, check, followUp, texts };
+}
+
+function runs(...results: ReconcileResult[]) {
+  const mock = vi.fn<LibraryClient["reconcileMissing"]>().mockResolvedValue(reconciled({ status: "nothing" }));
+  for (const result of results) mock.mockResolvedValueOnce(result);
+  return mock;
+}
+
+describe("reconcile: status message", () => {
+  it("is held until the follow-up refresh has applied its rows", async () => {
+    const pending = deferred<RefreshOutcome>();
+    const { api, check, followUp, texts, result } = await setupNotice({ reconcileMissing: runs(movedRun()) });
+    await check();
+    expect(result.current.cleanupNotice).toBeNull();
+    vi.mocked(api.refresh).mockImplementationOnce(() => pending.promise);
+    await followUp();
+    expect(result.current.cleanupNotice).toBeNull();
+    const scanId = vi.mocked(api.refresh).mock.calls[1]![1];
+    await act(async () => pending.resolve({ status: "changed", committed: true, result: { ...scanResult, scanId, assets: [outsideRow], catalogToken: "token-moved" }, reconcileInMs: 300_000 }));
+    expect(result.current.assets).toEqual([outsideRow]);
+    expect(texts()).toEqual([expect.stringMatching(MOVED)]);
+  });
+
+  it("is stamped with the time of the run", async () => {
+    const { check, followUp, ticks, result } = await setupNotice({ reconcileMissing: runs(movedRun()) });
+    await check();
+    const ran = ticks.clock.now();
+    await followUp();
+    expect(result.current.cleanupNotice?.at).toBe(ran);
+  });
+
+  it.each([
+    ["failed", () => Promise.reject({ message: "Could not scan library", path: null, details: null })],
+    ["stale", () => Promise.resolve<RefreshOutcome>({ status: "stale", committed: false, result: null })],
+  ])("stays held after a %s follow-up refresh", async (_name, reply) => {
+    const { api, check, followUp, texts, ticks, result } = await setupNotice({ reconcileMissing: runs(movedRun()) });
+    await check();
+    vi.mocked(api.refresh).mockImplementationOnce(reply);
+    await followUp();
+    expect(result.current.cleanupNotice).toBeNull();
+    await passGap(ticks, 60_000);
+    await startRefresh(result, ticks);
+    expect(texts()).toEqual([expect.stringMatching(MOVED)]);
+  });
+
+  it("stays held when the follow-up result is dropped", async () => {
+    const pending = deferred<RefreshOutcome>();
+    const { api, check, followUp, result } = await setupNotice({ reconcileMissing: runs(movedRun()) });
+    await check();
+    vi.mocked(api.refresh).mockImplementationOnce(() => pending.promise);
+    await followUp();
+    act(() => result.current.setGetRefreshBlocked(() => true));
+    const scanId = vi.mocked(api.refresh).mock.calls[1]![1];
+    await act(async () => pending.resolve({ status: "changed", committed: true, result: { ...scanResult, scanId, assets: [outsideRow], catalogToken: "token-moved" } }));
+    expect(result.current.cleanupNotice).toBeNull();
+  });
+
+  it("is replaced by a later result with changes and left by one without", async () => {
+    const { check, followUp, texts } = await setupNotice({ reconcileMissing: runs(movedRun(), reconciled({ status: "nothing" }), removedRun()) });
+    await check();
+    await followUp();
+    await check();
+    expect(texts()).toEqual([expect.stringMatching(MOVED)]);
+    await check();
+    await followUp();
+    expect(texts()).toEqual([expect.stringMatching(REMOVED)]);
+  });
+
+  it("shows two identical results, each with its own time", async () => {
+    const { check, followUp, ticks, texts, result } = await setupNotice({ reconcileMissing: runs(movedRun(), reconciled({ status: "nothing" }), movedRun()) });
+    await check();
+    await followUp();
+    const first = result.current.cleanupNotice!.at;
+    await check();
+    await passGap(ticks, 60_000);
+    await check();
+    await followUp();
+    expect(result.current.cleanupNotice!.at).toBeGreaterThan(first);
+    expect(texts()).toEqual([expect.stringMatching(MOVED)]);
+  });
+
+  it("clears on a library switch", async () => {
+    const second = { id: "root2", name: "Second", rootPath: "/selected/second", assetCount: 0, lastScanAt: null };
+    const { check, followUp, result } = await setupNotice({
+      reconcileMissing: runs(movedRun()),
+      activate: vi.fn().mockResolvedValue({ libraries: [...registered.libraries, second], activeLibraryId: "root2" }),
+    });
+    await check();
+    await followUp();
+    await act(async () => { await result.current.activateLibrary("root2"); });
+    expect(result.current.cleanupNotice).toBeNull();
+  });
+
+  it.each(["shown", "held"])("clears a %s message on a manual scan", async (state) => {
+    const { check, followUp, ticks, result } = await setupNotice({ reconcileMissing: runs(movedRun()) });
+    await check();
+    if (state === "shown") await followUp();
+    await act(async () => { await result.current.rescan(); });
+    expect(result.current.cleanupNotice).toBeNull();
+    await passGap(ticks, 60_000);
+    await startRefresh(result, ticks);
+    expect(result.current.cleanupNotice).toBeNull();
+  });
+
+  const saved = { ...baseRow, tags: ["x"], metadataRevision: "rev2" };
+  it.each<[string, Partial<LibraryClient>, (hook: Hook) => Promise<unknown>]>([
+    ["tag edit", {}, (hook) => hook.editTags(baseRow, ["x"], [])],
+    ["notes edit", {}, (hook) => hook.editNotes(baseRow, "note")],
+    ["bulk edit", { bulkEditTags: vi.fn().mockResolvedValue({ assets: [saved], error: null }) }, (hook) => hook.bulkEditTags([baseRow], ["x"], [])],
+    ["reconnect", {}, (hook) => hook.reconnectAsset(missingRow, baseRow)],
+    ["entry removal", {}, (hook) => hook.removeMissingEntry(missingRow)],
+    ["Delete", {}, (hook) => hook.deleteAssets([baseRow])],
+  ])("clears on a saved %s", async (_name, overrides, act_) => {
+    const { check, followUp, result } = await setupNotice({ reconcileMissing: runs(movedRun()), ...overrides });
+    await check();
+    await followUp();
+    expect(result.current.cleanupNotice).not.toBeNull();
+    await act(async () => { await act_(result.current); });
+    expect(result.current.cleanupNotice).toBeNull();
+  });
+
+  it("clears on a saved tag rename", async () => {
+    const next = { reply: waiting(0) };
+    const ticks = manualClock();
+    const api = client({ load: vi.fn().mockResolvedValue(renameState), refresh: vi.fn(async () => next.reply), reconcileMissing: runs(movedRun()), previewTagRename: readyPreview(), applyTagRename: vi.fn(async () => applyResult()), watchLibrary: vi.fn(() => new Promise<WatchArm>(() => {})) });
+    const { result } = renderHook(() => useLibrary(api, ticks.clock));
+    await waitFor(() => expect(result.current.assets).toHaveLength(1));
+    await startRefresh(result, ticks);
+    next.reply = waiting(300_000);
+    await passGap(ticks);
+    expect(result.current.cleanupNotice).not.toBeNull();
+    expect((await previewNow(result)).status).toBe("ready");
+    expect(result.current.cleanupNotice).not.toBeNull();
+    await act(async () => { await result.current.applyTagRename("preview-1", queryBinding("old")); });
+    expect(result.current.cleanupNotice).toBeNull();
+  });
+
+  const diskFull = () => vi.fn().mockRejectedValue({ message: "Disk full", path: null, details: null });
+  it.each<[string, Partial<LibraryClient>, (hook: Hook) => Promise<unknown>]>([
+    ["tag edit", { editTags: diskFull() }, (hook) => hook.editTags(baseRow, ["x"], [])],
+    ["notes edit", { editNotes: diskFull() }, (hook) => hook.editNotes(baseRow, "note")],
+    ["bulk edit", { bulkEditTags: diskFull() }, (hook) => hook.bulkEditTags([baseRow], ["x"], [])],
+    ["Delete", { deleteAssets: diskFull() }, (hook) => hook.deleteAssets([baseRow])],
+  ])("stays when a %s fails", async (_name, overrides, act_) => {
+    const { check, followUp, result } = await setupNotice({ reconcileMissing: runs(movedRun()), ...overrides });
+    await check();
+    await followUp();
+    await act(async () => { await act_(result.current); });
+    expect(result.current.error?.message).toBe("Disk full");
+    expect(result.current.cleanupNotice).not.toBeNull();
+  });
+
+  it.each([
+    ["write", writeFailedRun(), WRITE_FAILED],
+    ["copy", reconciled({ status: "nothing", failedCopies: tally(1, "Figures") }), COPY_FAILED],
+  ])("shows a %s failure at once", async (_name, failed, text) => {
+    const { check, result } = await setupNotice({ reconcileMissing: runs(failed) });
+    await check();
+    expect(result.current.cleanupNotice?.outcomes).toEqual([{ failed: true, text }]);
+  });
+
+  it("shows an identical failure once, with its first time", async () => {
+    const { check, ticks, result } = await setupNotice({ reconcileMissing: runs(writeFailedRun(), writeFailedRun()) });
+    await check();
+    const shown = result.current.cleanupNotice;
+    await passGap(ticks, 60_000);
+    await check();
+    expect(result.current.cleanupNotice).toBe(shown);
+  });
+
+  it("does not bring back an unchanged failure after an edit cleared it", async () => {
+    const { check, result } = await setupNotice({ reconcileMissing: runs(writeFailedRun(), writeFailedRun()) });
+    await check();
+    await act(async () => { await result.current.editTags(baseRow, ["x"], []); });
+    await check();
+    expect(result.current.cleanupNotice).toBeNull();
+  });
+
+  it("clears a failure when a run reports none, and shows it again if it returns", async () => {
+    const { check, texts } = await setupNotice({ reconcileMissing: runs(writeFailedRun(), reconciled({ status: "nothing" }), writeFailedRun()) });
+    await check();
+    await check();
+    expect(texts()).toEqual([]);
+    await check();
+    expect(texts()).toEqual([WRITE_FAILED]);
+  });
+
+  it("clears a failure when a refresh has nothing waiting", async () => {
+    const { check, ticks, next, result } = await setupNotice({ reconcileMissing: runs(writeFailedRun()) });
+    await check();
+    next.reply = waiting();
+    await passGap(ticks);
+    await startRefresh(result, ticks);
+    expect(result.current.cleanupNotice).toBeNull();
+  });
+
+  it("keeps a waiting failure while another unit succeeds", async () => {
+    const both = reconciled({ removed: tally(1, "c.stl"), failedWrites: tally(1, ".") });
+    const { check, followUp, ticks, texts, result } = await setupNotice({ reconcileMissing: runs(writeFailedRun(), both) });
+    await check();
+    const failedAt = result.current.cleanupNotice!.at;
+    await passGap(ticks, 60_000);
+    await check();
+    expect(result.current.cleanupNotice?.at).toBe(failedAt);
+    await followUp();
+    expect(texts()).toEqual([WRITE_FAILED, expect.stringMatching(REMOVED)]);
+    expect(result.current.cleanupNotice!.at).toBeGreaterThan(failedAt);
+  });
+
+  it("shows a move and a new failure of one run together, after the follow-up", async () => {
+    const both = reconciled({ moved: tally(1, "a.stl", "b.stl"), failedWrites: tally(1, ".") });
+    const { check, followUp, texts, result } = await setupNotice({ reconcileMissing: runs(both) });
+    await check();
+    expect(result.current.cleanupNotice).toBeNull();
+    await followUp();
+    expect(texts()).toEqual([WRITE_FAILED, expect.stringMatching(MOVED)]);
+  });
+
+  it("shows what a cancelled run changed", async () => {
+    const { check, followUp, texts } = await setupNotice({ reconcileMissing: runs(reconciled({ status: "cancelled", moved: tally(1, "a.stl", "b.stl") })) });
+    await check();
+    await followUp();
+    expect(texts()).toEqual([expect.stringMatching(MOVED)]);
+  });
+
+  it.each<[string, Partial<LibraryClient>, (hook: Hook) => Promise<unknown>]>([
+    ["Reconnect targets", { getReconnectTargets: vi.fn().mockRejectedValue({ message: "Missing metadata changed; rescan before reconnecting", path: null, details: null }) }, (hook) => hook.getReconnectTargets(missingRow)],
+    ["Reconnect", { reconnectAsset: vi.fn().mockRejectedValue({ message: "Source exists again; rescan before reconnecting", path: null, details: null }) }, (hook) => hook.reconnectAsset(missingRow, baseRow)],
+    ["Remove missing entry", { removeMissingEntry: vi.fn().mockRejectedValue({ message: "Missing entry changed; rescan before removing it", path: null, details: null }) }, (hook) => hook.removeMissingEntry(missingRow)],
+  ])("keeps a deferred run's result when %s opened before it resolved", async (_name, overrides, open) => {
+    const pending = deferred<ReconcileResult>();
+    const { api, check, followUp, texts, result } = await setupNotice({ reconcileMissing: vi.fn(() => pending.promise), ...overrides });
+    await check();
+    // The recovery refresh sends no token, so native answers with the rows.
+    vi.mocked(api.refresh).mockImplementationOnce(changedReply([outsideRow]));
+    let outcome: unknown;
+    await act(async () => { outcome = await open(result.current); });
+    expect(outcome).toEqual({ status: "stale-refreshed" });
+    act(() => result.current.setRefreshBlocked(true));
+    await act(async () => pending.resolve(movedRun()));
+    await act(async () => { result.current.setRefreshBlocked(false); });
+    await followUp();
+    expect(texts()).toEqual([expect.stringMatching(MOVED)]);
+  });
+});
+
+describe("reconcile: recovery of a changed entry", () => {
+  const cases: [string, keyof LibraryClient, string, (hook: Hook) => Promise<unknown>, unknown][] = [
+    ["Reconnect targets", "getReconnectTargets", "Missing metadata revision changed; rescan before reconnecting", (hook) => hook.getReconnectTargets(missingRow), null],
+    ["Reconnect", "reconnectAsset", "Missing metadata changed or duplicate UUID found; rescan before reconnecting", (hook) => hook.reconnectAsset(missingRow, baseRow), false],
+    ["Remove missing entry", "removeMissingEntry", "Missing metadata changed; rescan before removing it", (hook) => hook.removeMissingEntry(missingRow), false],
+  ];
+
+  it.each(cases)("%s: refreshes once and says the entry changed", async (_name, method, message, run) => {
+    const { api, result } = await setupRefresh({ refresh: changedReply([outsideRow]), [method]: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+    let outcome: unknown;
+    await act(async () => { outcome = await run(result.current); });
+    expect(outcome).toEqual({ status: "stale-refreshed" });
+    expect(refreshCalls(api, null)).toHaveLength(1);
+    expect(result.current.assets).toEqual([outsideRow]);
+    expect(result.current.error).toEqual({ message: ENTRY_CHANGED, path: null, details: message });
+    expect(result.current.recoveryBusy).toBe(false);
+    expect(api.trackUsage).not.toHaveBeenCalled();
+  });
+
+  it.each(cases)("%s: keeps the original error when the recovery refresh fails", async (_name, method, message, run, failedOutcome) => {
+    const { result } = await setupRefresh({ refresh: vi.fn().mockRejectedValue({ message: "Could not scan library", path: null, details: null }), [method]: vi.fn().mockRejectedValue({ message, path: null, details: null }) });
+    let outcome: unknown;
+    await act(async () => { outcome = await run(result.current); });
+    expect(outcome).toEqual(failedOutcome);
+    expect(result.current.error).toEqual({ message, path: null, details: null });
+  });
+
+  it("does not refresh for another repair error", async () => {
+    const { api, result } = await setupRefresh({ removeMissingEntry: vi.fn().mockRejectedValue({ message: "Disk full", path: null, details: null }) });
+    await act(async () => { expect(await result.current.removeMissingEntry(missingRow)).toBe(false); });
+    expect(api.refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe("reconcile: Delete that leaves a tags entry", () => {
+  const rows = [baseRow, rowB, { ...baseRow, id: "path:c.stl", name: "c.stl", relativePath: "c.stl" }];
+  const scan = vi.fn(async (libraryId: string, scanId: string) => ({ ...scanResult, libraryId, scanId, assets: rows }));
+  const one = "The tags entry for a.stl couldn't be removed. If it still shows as Missing, use Remove missing entry.";
+
+  it.each([
+    ["one entry", ["path:a.stl"], `Moved to Trash / Recycle Bin. ${one}`],
+    ["several entries", rows.map((row) => row.id), "Moved to Trash / Recycle Bin. The tags entries for a.stl and 2 more couldn't be removed. If they still show as Missing, use Remove missing entry."],
+  ])("succeeds and names the first of %s", async (_name, metadataLeft, message) => {
+    const { result } = await setupRefresh({ scan, deleteAssets: vi.fn().mockResolvedValue({ completedIds: rows.map((row) => row.id), error: null, metadataLeft }) });
+    await act(async () => { expect(await result.current.deleteAssets(rows)).toBe(true); });
+    expect(result.current.assets).toEqual([]);
+    expect(result.current.error).toEqual({ message, path: null, details: null });
+  });
+
+  it.each([
+    ["other", "Could not move b.stl to Trash"],
+    ["stale", "Asset changed since scan; rescan before deleting"],
+  ])("shows it in one message with a %s error", async (kind, failure) => {
+    const { result } = await setupRefresh({
+      scan, refresh: changedReply([rowB]),
+      deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: { message: failure, path: null, details: null }, metadataLeft: ["path:a.stl"] }),
+    });
+    await act(async () => { await result.current.deleteAssets([baseRow, rowB]); });
+    const shown = kind === "stale" ? "Some items changed outside the app. The list is updated; try again." : failure;
+    expect(result.current.error?.message).toBe(`1 of 2 items moved to Trash / Recycle Bin. ${shown} ${one}`);
   });
 });

@@ -1,6 +1,6 @@
 # Directory metadata format
 
-Milestone 3 uses this version-1 sidecar format as canonical tag metadata. Scans read manifests without creating or repairing them; explicit single-item tag edits write only owning sidecar, and a confirmed tag rename rewrites matching tags only in the sidecars that own them. Original asset contents/paths remain unchanged. See progress log for implementation verification and platform limits.
+Milestone 3 uses this version-1 sidecar format as canonical tag metadata. Scans read manifests without creating, repairing or changing them; explicit single-item tag edits write only owning sidecar, a confirmed tag rename rewrites matching tags only in the sidecars that own them, a confirmed Delete removes the entries of the items it trashed, and automatic cleanup (below) moves, removes and restores entries after a scan. Original asset contents/paths remain unchanged. See progress log for implementation verification and platform limits.
 
 ## Location and scope
 
@@ -46,7 +46,7 @@ UTF-8 JSON object:
 | Field | Meaning |
 |---|---|
 | `schemaVersion` | Integer `1`; unsupported versions must be reported, not rewritten |
-| `updatedAt` | UTC timestamp of last successful app edit |
+| `updatedAt` | UTC timestamp of the last edit the user made through the app. Automatic cleanup leaves it unchanged; see "Automatic cleanup" |
 | `items` | Map from `.` or direct-child basename to metadata |
 | `id` | App-generated UUID, never reassigned or reused for another asset |
 | `tags` | Array of strings; trim whitespace, lowercase, deduplicate, sort deterministically on app writes |
@@ -58,7 +58,7 @@ Preserve separator conventions and tag prefixes, including `category:`, `style:`
 
 1. Authorize selected library root in Rust and validate requested directory against it. Reject traversal and symlink escapes; do not follow symlinked directories recursively by default.
 2. Read and validate existing manifest before mutation. If malformed or unsupported, show visible error with path and optional technical details. Preserve original bytes unchanged; never silently replace malformed JSON.
-3. Change only requested metadata. Keep unmodified entries, including stale references. Check for external manifest changes before replacement; concurrency/conflict handling needs explicit tests during implementation.
+3. Change only requested metadata, or, for automatic cleanup, only the entries its rules below cover. Keep every other entry, including stale references. Check for external manifest changes before replacement; concurrency/conflict handling needs explicit tests during implementation.
 4. Write complete new JSON to uniquely named app-private temporary file in the same directory. Flush and atomically replace destination using platform-correct semantics. Failure must preserve existing manifest and surface error. Rust write abstraction and Windows replacement behavior require tests before enabling edits.
 5. Never modify asset contents, embed tags in files, use filesystem metadata as canonical storage, or rename/move/delete/upload/duplicate assets.
 
@@ -68,13 +68,72 @@ Tags, notes and UUIDs persist in manifests; approved roots, UI preferences and s
 
 ## Missing references and reconciliation
 
-Scan marks a child entry `missing` when child no longer exists. Do not delete entry automatically. `missing` is derived scan state, not an extra stored flag. Show stale entries in Needs attention. Malformed manifests, unreadable directories, duplicate UUIDs and invalid tag types are validation issues. Detect likely OneDrive conflict copies when practical and report them; never merge or delete them automatically.
+Scan marks a child entry `missing` when child no longer exists. `missing` is derived scan state, not an extra stored flag. A scan writes nothing in the library. Show stale entries in Needs attention. Such an entry can later be moved or removed by automatic cleanup (below); whenever that cleanup is unsure, the entry stays `missing`. Malformed manifests, unreadable directories, duplicate UUIDs and invalid tag types are validation issues. Detect likely OneDrive conflict copies when practical and report them; never merge or delete them automatically. A duplicate UUID is changed automatically only in the one case under "Finishing an interrupted move".
 
-Initial reconciliation: user selects existing regular file in same directory, reviews confirmation, then app transfers missing entry's UUID, tags, notes and unknown fields to chosen basename. Preserve asset bytes/paths. Reject targets already owning metadata—even zero-tag identity—rather than replacing it. Fresh validation checks missing source, revision, duplicate UUIDs, malformed/unreadable manifests and path safety before single atomic sidecar edit. Source entry removed only as part of explicitly confirmed transfer; all unrelated stale entries preserved. No automatic matching or hashing.
+Initial reconciliation: user selects existing regular file in same directory, reviews confirmation, then app transfers missing entry's UUID, tags, notes and unknown fields to chosen basename. Preserve asset bytes/paths. Reject targets already owning metadata—even zero-tag identity—rather than replacing it. Fresh validation checks missing source, revision, duplicate UUIDs, malformed/unreadable manifests and path safety before single atomic sidecar edit. Reconnect removes the source entry only as part of the explicitly confirmed transfer and preserves all unrelated stale entries. Reconnect itself does no matching or hashing; automatic cleanup is a separate step with its own rules.
 
-Explicit removal: when the file was deleted on purpose, the user can remove one missing file entry after a confirmation that names its tags and notes. Fresh validation checks the row is still missing with the same revision, the file has not reappeared, and the owning manifest is valid and inside the root. Then a single atomic sidecar edit drops only that key; other entries, unknown fields, the sidecar file itself and all asset bytes are preserved. Scans still never remove entries. A refresh failure after the write returns committed rows with a visible "Missing entry removed; library refresh failed" issue.
+Explicit removal: when the file was deleted on purpose, the user can remove one missing file entry after a confirmation that names its tags and notes. Fresh validation checks the row is still missing with the same revision, the file has not reappeared, and the owning manifest is valid and inside the root. Then a single atomic sidecar edit drops only that key; other entries, unknown fields, the sidecar file itself and all asset bytes are preserved. Entries removed this way are not kept for restoring. A refresh failure after the write returns committed rows with a visible "Missing entry removed; library refresh failed" issue.
 
 After durable reconnect, fresh scan refreshes rows. If refresh fails, report committed transfer plus visible refresh issue rather than pretending nothing was saved. App-local settings persistence is not required after commit. Later Rescan rebuilds snapshot from filesystem/manifests.
+
+## Automatic cleanup of moved and deleted items
+
+The app remembers tagged items in its own app-data folder (`sightings/<sha256 of library id>.json`, never inside a library). This is a local memory, not a second source of tags: sidecars stay canonical, and losing the file only means nothing happens until items have been seen again. Scans write nothing in the library and file contents are never read or hashed (only relative paths are hashed, inside that local file). Writes happen in a separate step, `reconcile_missing`, which the app starts after a background refresh while the window is visible and nothing blocks it.
+
+### Terms
+
+- **Complete scan:** every folder was listed and every sidecar was read or found absent, and every name was valid Unicode. A sidecar that macOS 13 or older shows as `..asset-tags.json.icloud` is online only, not absent, so it makes the scan incomplete. The system folders `.Spotlight-V100`, `.Trashes`, `.fseventsd`, `.DocumentRevisions-V100`, `.TemporaryItems`, `System Volume Information` and `$RECYCLE.BIN` directly under the root don't count. All automatic actions need a complete scan, except a restore at the same path.
+- **Lasting file ID:** the macOS inode or Windows file ID, trusted only on a local `apfs` or `NTFS` volume with a volume identity, on the same volume as the library root, and outside untested sync folders. Untested means a Dropbox folder, a folder named `My Drive` or `Google Drive`, any `~/Library/CloudStorage` folder other than OneDrive, and on Windows the OneDrive, iCloud Drive, Dropbox and CloudMounter folders. Sync folders are recognized by folder name or location (and, on Windows, the OneDrive environment variables), so another sync client's folder on a local APFS or NTFS disk, such as a Syncthing folder or a renamed Google Drive folder, is treated like any local folder although it was not tested. Only OneDrive and iCloud Drive on macOS were tested for keeping IDs, and only for changes made on the same Mac. Stored IDs are dropped when the volume identity changes. An entry whose file is missing at that moment then stays `missing` until the file is seen at that place again, because its ID can't be learned again.
+- **Record:** what was last seen of one entry. An entry that was never seen together with its item on this computer gets no automatic action.
+- **New file:** an untagged file first seen after the app's first complete scan of that library.
+
+An entry whose UUID is in more than one place gets no automatic action, except "Finishing an interrupted move". Entries inside a path with a part that starts with a dot get no automatic action except a restore at the same path, and such a path is never a target. The same holds for paths with a part named `#recycle` or `@Recycle`, where network drives keep deleted files. A target never has metadata of its own, not even an entry without tags. If two actions want the same target, neither runs. All waits are counted on this computer's clock; a stored time later than the clock is set back to the clock.
+
+### Finding a target
+
+1. **Same ID:** exactly one path has the recorded ID. It must be the same kind, and a file must keep its extension (ignoring case). If the ID is found but the target does not qualify, the entry stays Missing.
+2. **Lookalike:** only if the ID is found nowhere. Exactly one new untagged file, first seen no earlier than 10 minutes before the entry was found missing, has the same non-zero size, the same extension and the same modification time to the second. Folders never match this way.
+
+### Moves
+
+An entry moves when it was seen at its place, its exact name is gone from its folder's listing (a change of letter case counts), and one target is found. Both the loss and the target must have been known for 5 seconds, or 60 seconds if the target folder has no sidecar yet. A folder's own `.` entry goes back into the target folder's sidecar.
+
+**Swapped and renumbered names.** When files in one folder took each other's names, the whole group moves in one write, after 5 seconds, only if every entry's ID is found at exactly one path in that folder, every file keeps its extension, and the last target is another member's name or has no metadata. Otherwise nothing in the group changes. An item is treated as displaced only when its name now holds an ID recorded for another entry; an unknown ID at a known name is an ordinary save by replacing, and the tags stay with the name.
+
+### Removals
+
+All of these must hold:
+
+1. The entry was seen with its file at its current place on this computer.
+2. It is a file. Folder entries are never removed by this rule.
+3. The path is really absent (another file under the same name is not a loss, and the wait starts when the name goes away): not listed, the system answers "not found" just before writing, and there is no `.<name>.icloud` stand-in.
+4. The ID is nowhere in the library and no lookalike exists, not even several. If Windows could not list the file IDs of a folder on the root's volume, an ID that was not found counts as unknown and nothing is moved or removed for it.
+5. No new untagged file with the same extension was first seen in that folder within 10 minutes of the loss.
+6. Two complete scans found it missing at least 60 seconds apart if its record has a file ID, otherwise at least 7 days apart.
+7. A copy of the entry was saved on this computer first. If it can't be saved, nothing is removed.
+
+If a tagged item's folder or sidecar disappears, the entry is not removed by these rules, because it is in no sidecar. If the folder is gone, or the sidecar is gone and the file is gone too, the app keeps a copy (it can be restored as below). If only the sidecar is gone and the file is still there, the app keeps the record for 30 days and never writes it back, unless the entry turns up in a sidecar again. In both cases another sidecar holding the UUID means the entry simply moved.
+
+### Restores
+
+Removed entries (by cleanup, by Delete, or because their folder or sidecar disappeared as above) are kept as copies for 30 days and come back with the same UUID, tags, notes and unknown fields, either to a target found by ID or lookalike, or to an item that appears again at the old path. The waits are the same as for a move, counted from both the removal and the first sighting of the target. No copy is restored while any sidecar that was read holds its UUID.
+
+A restore at the old path also works after an incomplete scan: the item's folder must have been listed, its sidecar read or absent, and the item must have no metadata and be of the same kind. A copy older than 30 days is deleted by the next scan of that library, complete or not, except while an item at its old path can take it (it is then restored) or while that folder or sidecar can't be read.
+
+### Finishing an interrupted move
+
+A move between folders writes the destination first. If the app stopped before writing the source, the source entry is removed only if the record points to the source and was seen there, both entries are equal, the source name is absent, neither path is inside a dot path, and the destination item matches the record by ID, or it is a lookalike and this app had noted that very move before writing the destination. A folder copied together with its sidecar looks like a stopped move, so a lookalike alone is not enough. A copy is saved first. Otherwise both stay and are reported as duplicates.
+
+### What an automatic write changes
+
+- `updatedAt` of an existing sidecar stays as it was, so two computers that apply the same change to the same bytes write the same bytes. A sidecar that has to be created takes the latest `updatedAt` among the entries written into it (the remembered `updatedAt` of the sidecar each entry came from).
+- All changes to one sidecar go into one atomic replacement, and all moves from one folder to another write each of the two sidecars once, under the same rules as other writes. An emptied sidecar is not deleted.
+- Every fact is read from disk again right before writing. An action that no longer agrees is skipped. A plan is used once, only from the newest scan and for less than 60 seconds.
+- A failed sidecar or copy write is reported and tried again after 5 minutes or when the sidecar's content changes.
+
+A confirmed **Delete** is not an automatic write. After an item reaches Trash, its entry in the parent folder's sidecar is removed, one write per sidecar, after a copy was saved, and `updatedAt` is set to the time of the Delete. A folder's own sidecar goes to Trash with the folder. If an entry can't be removed, the item stays trashed and the app says which entry is left.
+
+This cleanup was tested in the app on one Mac (local APFS, exFAT, OneDrive and iCloud Drive). The app on Windows, changes made on another computer, Dropbox and CloudMounter are untested.
 
 ## Fixture library
 
@@ -84,7 +143,7 @@ After durable reconnect, fresh scan refreshes rows. If refresh fails, report com
 
 [`src/types.ts`](../src/types.ts) mirrors native DTOs. `Asset.id` is path-derived UI row identity; `metadataId` is durable manifest UUID or null for never-tagged assets. `metadataState` distinguishes `none`, `valid`, `blocked`; `status` distinguishes ready/untagged/missing/warning. `metadataRevision` is opaque edit precondition based on target metadata and ownership state, not asset contents. Missing entries retain metadata UUID/tags/notes; kind may be unknown after deletion and is presented as file until reconnect/type recovery is implemented.
 
-`edit_tags` accepts approved library ID, row asset ID, expected revision and add/remove tags. UUID conflicts found by latest scan block involved rows on backend; newly introduced cross-directory duplicate IDs require Rescan to discover. No full-library filesystem scan is performed on every tag keystroke/edit. Rust re-reads manifest, rejects changed target/ownership, preserves latest unrelated entries, and compares exact source bytes again before replacement. This permits independent sibling edits without stale revision errors. Edit command also requires an editable row in latest successful native scan snapshot; blocked/missing/absent rows cannot bypass checks by crafting a revision. Snapshot is disposable app-memory authorization context, never authoritative tag storage. Revision is not authentication or filesystem sandbox. App serializes edits locally; OneDrive/external modifications still require manual Rescan when errors/conflicts occur. No asset hashing, automatic matching or automatic merging of conflict copies.
+`edit_tags` accepts approved library ID, row asset ID, expected revision and add/remove tags. UUID conflicts found by latest scan block involved rows on backend; newly introduced cross-directory duplicate IDs require Rescan to discover. No full-library filesystem scan is performed on every tag keystroke/edit. Rust re-reads manifest, rejects changed target/ownership, preserves latest unrelated entries, and compares exact source bytes again before replacement. This permits independent sibling edits without stale revision errors. Edit command also requires an editable row in latest successful native scan snapshot; blocked/missing/absent rows cannot bypass checks by crafting a revision. Snapshot is disposable app-memory authorization context, never authoritative tag storage. Revision is not authentication or filesystem sandbox. App serializes edits locally; OneDrive/external modifications still require manual Rescan when errors/conflicts occur. Edit commands hash no asset contents and do no matching; matching happens only in automatic cleanup (above). Conflict copies are never merged automatically.
 
 `bulk_edit_tags` accepts exact target IDs/revisions plus add/remove arrays after UI confirmation. Every target preflighted before first write; shared owner entries grouped into one sidecar replacement. Across directories there is no atomic transaction. Failure returns completed Asset DTOs plus AppError with completed/selected count, path and details; earlier saves remain durable. Unchanged rows may be included among completed targets. No automatic cross-directory rollback.
 

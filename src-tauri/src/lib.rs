@@ -2,9 +2,13 @@ mod app_updates;
 mod backend;
 mod catalog_cache;
 mod document_preview;
+mod file_id;
 mod manifest;
 mod media_stream;
 mod model_mesh;
+mod reconcile;
+mod reconcile_apply;
+mod sightings;
 mod step_helper;
 mod step_mesh;
 mod usage;
@@ -56,6 +60,7 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let backend = backend::BackendState::load(data_dir.join("settings.json"))?;
+            backend.sweep_sightings();
             let usage = usage::UsageState::for_app(backend.usage_stop_flag());
             let (consent, client_id) = backend.usage_settings();
             app.manage(backend);
@@ -76,6 +81,7 @@ pub fn run() {
             backend::load_saved_catalog,
             backend::cancel_scan,
             backend::refresh_library,
+            reconcile_apply::reconcile_missing,
             watch::watch_library,
             watch::unwatch_library,
             backend::delete_assets,

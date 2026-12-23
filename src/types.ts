@@ -118,6 +118,8 @@ export interface ExportResult {
 export interface TrashResult {
   completedIds: string[];
   error: AppError | null;
+  /** IDs of items now in the Trash whose tags entry could not be removed; absent when none. */
+  metadataLeft?: string[];
 }
 
 export interface PreviewResult {
@@ -142,6 +144,8 @@ export interface ScanResult {
   scannedAt: string;
   /** Native content hash of assets and issues; equal tokens mean an unchanged catalog. */
   catalogToken: string;
+  /** In how many milliseconds `reconcile_missing` has something to do; absent means nothing is waiting. */
+  reconcileInMs?: number;
 }
 
 /** The rows a library's last committed scan saved, shown read-only while the next scan runs (`load_saved_catalog`). */
@@ -160,6 +164,24 @@ export interface RefreshOutcome {
   status: "unchanged" | "changed" | "stale" | "cancelled";
   committed: boolean;
   result: ScanResult | null;
+  /** Like `ScanResult.reconcileInMs`; only a completed check (`changed` or `unchanged`) says anything with it. */
+  reconcileInMs?: number;
+}
+
+/** One thing a cleanup run did or failed to do; `first.path` is library-relative, `.` for the root. */
+export interface ReconcileTally {
+  count: number;
+  first: { path: string; to?: string } | null;
+}
+
+/** Reply to `reconcile_missing`. Failures count folders. A `cancelled` run may already have changed something. */
+export interface ReconcileResult {
+  status: "done" | "nothing" | "cancelled";
+  moved: ReconcileTally;
+  removed: ReconcileTally;
+  restored: ReconcileTally;
+  failedWrites: ReconcileTally;
+  failedCopies: ReconcileTally;
 }
 
 /** Signal pushed over the watch channel; `token` identifies the arm that produced it. */

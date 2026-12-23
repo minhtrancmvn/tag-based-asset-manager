@@ -42,3 +42,9 @@ This project is indexed by GitNexus as **tag-based-asset-manager** (4319 symbols
 | Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
+
+## Project rules
+
+`CLAUDE.md` holds the development commands, architecture and invariants; read it before changing code.
+
+Missing-entry cleanup, in short: `src-tauri/src/file_id.rs`, `sightings.rs`, `reconcile.rs` and `reconcile_apply.rs` move, remove and restore tag entries after scans. Lock order is sidecar write lock, then backend lock, and every sidecar writer takes the first one. Removing a library does not wait for a sidecar write already under way. Automatic writes leave `updatedAt` unchanged. Delete writes the parent sidecar to drop the trashed items' entries, after saving a copy.

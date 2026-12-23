@@ -686,7 +686,7 @@ pub(crate) fn volume_info(_root: &Path) -> Result<(String, bool), String> {
 /// `GetDriveTypeW` and `GetVolumeInformationW` want plain `D:\` or
 /// `\\server\share\` roots. Volume GUID paths stay as they are.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn win32_root(volume: &[u16]) -> Vec<u16> {
+pub(crate) fn win32_root(volume: &[u16]) -> Vec<u16> {
     let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
     let verbatim = wide(r"\\?\");
     let unc = wide(r"\\?\UNC\");

@@ -197,7 +197,7 @@ impl MissingRepair {
         }
     }
 
-    fn before(self) -> &'static str {
+    pub(super) fn before(self) -> &'static str {
         match self {
             Self::Reconnect => "reconnecting",
             Self::Remove => "removing it",
@@ -470,6 +470,7 @@ pub(super) fn reconnect_with_writer(
     target_asset_id: &str,
     writer: impl FnOnce(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
 ) -> CommandResult<ScanResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
     let mut inner = state
         .inner
         .lock()
@@ -585,6 +586,12 @@ pub(super) fn reconnect_with_writer(
     };
     record_edit_snapshot(&mut inner, &root, &result);
     inner.rename.note_mutation();
+    drop(inner);
+    // The entry now belongs to the file the user chose, so what is known about the old one must not move it again.
+    // The Reconnect itself is done, whatever happens here.
+    let _ = state
+        .sightings
+        .forget(library_id, &root.to_string_lossy(), &entry.id);
     Ok(result)
 }
 
@@ -594,13 +601,35 @@ pub(super) fn remove_missing_entry_domain(
     asset_id: &str,
     expected_revision: &str,
 ) -> CommandResult<ScanResult> {
-    remove_missing_with_writer(
+    // Read before the removal, because its new rows no longer hold the entry. The removal checks everything itself.
+    let known = state.inner.lock().ok().and_then(|inner| {
+        let snapshot = inner.scan_snapshots.get(library_id)?;
+        let uuid = snapshot.assets.get(asset_id)?.metadata_id.clone()?;
+        Some((snapshot.root.clone(), uuid))
+    });
+    let mut result = remove_missing_with_writer(
         state,
         library_id,
         asset_id,
         expected_revision,
         manifest::write_atomic,
-    )
+    )?;
+    // The user was told this is permanent, so cleanup must not bring the entry back.
+    if let Some((root, uuid)) = known {
+        let forgotten = state
+            .sightings
+            .forget(library_id, &root.to_string_lossy(), &uuid);
+        if let Err(details) = forgotten {
+            result.issues.push(ScanIssue {
+                message:
+                    "Entry removed, but what this computer remembers about it could not be deleted"
+                        .into(),
+                path: asset_id.trim_start_matches("path:").to_string(),
+                details,
+            });
+        }
+    }
+    Ok(result)
 }
 
 /// Removes one missing file's entry from its owning sidecar after explicit confirmation.
@@ -612,6 +641,7 @@ pub(super) fn remove_missing_with_writer(
     expected_revision: &str,
     writer: impl FnOnce(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
 ) -> CommandResult<ScanResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
     let mut inner = state
         .inner
         .lock()

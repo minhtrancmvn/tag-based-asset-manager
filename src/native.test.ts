@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AppError, Asset, RenameApplyResult, UsageConsentResult, UsageSummary, RenameCollision, RenameDiscardReason, RenameMapping, RenameOutcome, RenamePreview, RenamePreviewOutcome,
-  RefreshOutcome, RenamePreviewRequest, RenameSavedSearchReplacement, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters,
+  ReconcileResult, RefreshOutcome, RenamePreviewRequest, RenameSavedSearchReplacement, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters,
   WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -151,6 +151,13 @@ describe("native DTO bridge", () => {
       ["export_metadata", { libraryId: "root1" }],
     ]);
   });
+  it("runs reconcile with only the library and run IDs", async () => {
+    const tally = { count: 0, first: null };
+    const reply: ReconcileResult = { status: "done", moved: { count: 1, first: { path: "a.stl", to: "b.stl" } }, removed: tally, restored: tally, failedWrites: tally, failedCopies: tally };
+    mocks.invoke.mockResolvedValueOnce(reply);
+    expect(await nativeClient.reconcileMissing("root1", "run1")).toBe(reply);
+    expect(mocks.invoke.mock.calls).toEqual([["reconcile_missing", { libraryId: "root1", runId: "run1" }]]);
+  });
   it("binds reconnect to missing revision and explicit target ID", async () => {
     await nativeClient.getReconnectTargets("root1", "path:gone.stl", "rev1");
     await nativeClient.reconnectAsset("root1", "path:gone.stl", "rev1", "path:renamed.stl");
@@ -267,7 +274,7 @@ const requestShape: KeyShape<RenamePreviewRequest> = { libraryId: true, scanId: 
 // notes is omitted when absent; metadata fields are always serialized by the fixture's scan rows.
 const assetShape: KeyShape<Asset> = { id: true, name: true, relativePath: true, kind: true, extension: true, modifiedAt: true, sizeBytes: true, tags: true, status: true, notes: false, metadataId: true, metadataState: true, metadataRevision: true };
 const issueShape: KeyShape<ScanIssue> = { message: true, path: true, details: true };
-const scanShape: KeyShape<ScanResult> = { libraryId: true, scanId: true, assets: true, issues: true, scannedAt: true, catalogToken: true };
+const scanShape: KeyShape<ScanResult> = { libraryId: true, scanId: true, assets: true, issues: true, scannedAt: true, catalogToken: true, reconcileInMs: false };
 const targetShape: KeyShape<RenameTargetSummary> = { assetId: true, relativePath: true, kind: true, sidecarOwner: true, duplicatesCollapsed: true };
 const collisionShape: KeyShape<RenameCollision> = { from: true, to: true };
 const skippedShape: KeyShape<RenameSkippedRow> = { assetId: true, relativePath: true, kind: true, reason: true, message: true };
@@ -475,7 +482,7 @@ describe("usage consent result fixture", () => {
 });
 
 // Golden refresh and watch JSON, as serialized by the Rust commands.
-const refreshShape: KeyShape<RefreshOutcome> = { status: true, committed: true, result: true };
+const refreshShape: KeyShape<RefreshOutcome> = { status: true, committed: true, result: true, reconcileInMs: false };
 const watchArmShape: KeyShape<WatchArm> = { token: true, healthy: true, reason: true };
 const changedSignalShape: KeyShape<Extract<WatchSignal, { kind: "changed" }>> = { token: true, kind: true };
 const degradedSignalShape: KeyShape<Extract<WatchSignal, { kind: "degraded" }>> = { token: true, kind: true, reason: true };

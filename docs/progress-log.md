@@ -887,3 +887,145 @@ A OneDrive library of a few thousand files was slow to scan on Rescan and at sta
 - **Tests.** 7 cache tests (round trip, other library or root, damaged file, write order, removal, file naming, failed write) and 8 backend tests (saved after a committed refresh, not editable after a restart, moved root, removal, unchanged refresh writes nothing, parallel determinism, cancel, unreadable root); 8 hook tests and 5 App tests.
 - **Not verified:** OneDrive on macOS and Windows (SCAN-02 to 04), and how much parallel listing gains there.
 
+## Missing-entry cleanup: file ID checks (2026-12-23)
+
+Partial results for S1 in the [plan](design/missing-entry-cleanup-plan.md). Done before any app code. Tested on macOS (Apple Silicon) with six small files per service in a disposable `TAM-cleanup-check` folder, deleted afterwards.
+
+| Action on this Mac | OneDrive | iCloud Drive |
+|---|---|---|
+| Wait 60 s after creating the file | Same ID | Same ID |
+| Rename | Same ID | Same ID |
+| Move to another folder | Same ID | Same ID |
+| Remove the download | Same ID | Same ID |
+| Move and rename while online-only | Same ID, still online-only | Same ID, still online-only |
+| Download again | Same ID; modified time moved by less than 1 µs | Same ID; modified time moved by less than 1 µs |
+| Another program saves by replacing the file | New ID, same path | New ID, same path |
+
+- The small modified-time change supports comparing times to the whole second.
+- **exFAT** (20 MB disk image): IDs stayed the same through a rename, a move and a remount, and a new file did not reuse a removed file's ID. This one small test does not prove that IDs last, so exFAT stays on the no-lasting-ID side.
+- **Not tested:** any change made on another computer, Windows (the test PC was not reachable from this network), Dropbox and CloudMounter (not found on this Mac), and S2.
+
+## Missing-entry cleanup: Wave 1, foundations (2026-12-23)
+
+Tasks T1 to T4 of the [plan](design/missing-entry-cleanup-plan.md). Nothing uses the new parts yet, so the app behaves as before except that sidecar writers now wait for each other.
+
+- **T1, write lock.** Tags, notes, bulk edit, reconnect, manual removal, rename apply and Delete take one sidecar write lock before the backend lock. Installing an update tries it too.
+- **T2, file IDs.** `file_id.rs` reads the volume identity once per scan and judges each folder: lasting IDs only on local APFS or NTFS, on the library root's volume, and outside untested sync folders. On Windows, IDs come from one listing per folder.
+- **T3, scan observations.** `scan_tree_observed` also returns file IDs, exact names, sidecar states and whether the scan was complete. `scan_tree_cancellable` is a wrapper with the same signature, rows, issues and token.
+- **T4, sightings store.** One file per library in app data, with the rules for older scans, scans that overlap a write, copies and removed libraries. A file that exists but can't be read at that moment is an error instead of counting as empty, because replacing it would lose the saved copies.
+
+**S3 baseline.** `refresh_library_scan_cost_benchmark`, release build, local SSD, 50,000 files in 500 folders without sidecars:
+
+| Scan | Runs | Median |
+|---|---|---|
+| Before the scanner change (34aaac9) | 5 | 257.7 ms |
+| After, plain scan | 10 | 254.6 ms |
+| After, with observations | 10 | 254.4 ms |
+
+The stop check in T8 repeats this with tagged items, `observe`, `plan` and the save. Its limit is 283 ms, 10% above the baseline.
+
+**Checks.** Rust 582 + 2 tests, frontend 1481 tests, `tsc`, `pnpm build`, clippy and fmt clean. The T2 to T4 tests were written together with the code, not seen failing first. Instead, 19 rules were broken one at a time, and each break failed at least one test.
+
+**Not verified:** Windows. `file_id.rs` and its tests type-check for Windows in a separate small crate, but the Windows lines in `backend.rs` have not been compiled and nothing has run there (T4b).
+
+## Missing-entry cleanup: Wave 2, backend (2026-12-23)
+
+Tasks T4b to T9 of the [plan](design/missing-entry-cleanup-plan.md). The backend is complete, but the frontend doesn't call `reconcile_missing` yet, so outside changes are remembered and planned but not written. Delete in the app does drop entries already.
+
+- **T4b, Windows.** [Run 51285508780](https://github.com/minhtrancmvn/tag-based-asset-manager/actions/runs/51285508780) failed one test: Windows names a volume even for a folder that doesn't exist, so a missing root was trusted. After the fix, [run 51288563007](https://github.com/minhtrancmvn/tag-based-asset-manager/actions/runs/51288563007) at 7836c01 passed tests, Clippy and the installer build. T7 to T9 have not run on Windows.
+- **T5 and T6, planner.** `reconcile.rs` holds the rules as pure functions.
+- **T7, apply.** `reconcile_apply.rs` reads every fact again from disk before each unit's write. It is a file of its own instead of a part of `reconcile.rs`, which stays free of disk access.
+- **T8, scans.** `scan_library` and `refresh_library` record each finished scan and return `reconcileInMs`. `scan_library` returns a small wrapper around `ScanResult` with the same JSON the plan describes, so `ScanResult` itself (rated CRITICAL) did not change.
+- **T9, Delete.** Entries of trashed items are dropped with one write per sidecar and a saved copy. `metadataLeft` names items whose entry is still there.
+
+**Refinements to the design:**
+
+- `first_seen` tracks tagged paths too, as old ones.
+- A new file that takes the first name of a renumbered row doesn't stop the group, if the whole group can be followed.
+- When several copies share one old path, the ID decides, then the look, then the latest removal. A claim by path yields to a claim by ID or look.
+- An expired copy stays while its old folder or sidecar can't be read, unless the listing shows that the item is absent.
+- A name that isn't valid Unicode makes a scan incomplete.
+- Path hashes use FNV-1a, because hashing every path with SHA-256 took about 9 ms per scan.
+
+**S3 stop check.** 50,000 files, release build, 5,000 of them tagged, limit 283 ms:
+
+| Version | Median with `observe`, `plan` and save |
+|---|---|
+| First version | about 380 ms, over the limit |
+| After the lookup tables were built once and unchanged records left alone | 275 ms (20 runs) |
+
+That is about 15 to 20 ms on top of the same scan without cleanup. Untagged scans measured 244 ms in the last session, faster than the 257.7 ms baseline, so against that figure the increase is 13%. Most of the rest is reading 500 sidecars, which scans did before. The first scan of a library also writes the file and took about 300 ms. Not repeated on Windows.
+
+**Checks.** Rust 733 + 2 tests, frontend 1481 tests, `tsc`, `pnpm build`, Clippy and fmt clean. Tests were mostly written with the code, not seen failing first. Instead, single rules were broken on purpose:
+
+- Planner: 70 breaks of the first version, 65 caught. After the speed work the 63 that still matched were repeated and 58 were caught; 26 new or adjusted ones were added and 22 caught.
+- Apply, scans and Delete: 44 breaks, 40 caught.
+- Each one that was not caught has a second check behind it or can't change a result.
+
+**Not verified:** changes made on another computer, Dropbox, CloudMounter, Windows sync folders, S2, and the real Trash with this Delete (tests use a stand-in folder).
+
+## Missing-entry cleanup: Wave 3, frontend (2026-12-23)
+
+Tasks T10 to T12b of the [plan](design/missing-entry-cleanup-plan.md). Cleanup now runs after scans and background refreshes, and its result shows below the summary line. No real app has run it yet.
+
+- **Windows, Wave 2.** [Run 51300297899](https://github.com/minhtrancmvn/tag-based-asset-manager/actions/runs/51300297899) at 7807ea1 passed tests, Clippy and the installer build, so T7 to T9 pass there. Wave 3 has not run on Windows.
+- **T10 to T11c.** The scheduler has one timer for cleanup. The hook runs it under the rules of a background refresh, refreshes once after a change and then shows the message. Reconnect and Remove missing entry refresh once when the entry changed.
+- **T12a.** The status text has its own line with one line of reserved height. Focus moves to the nearest row or card when its item goes away.
+- **T12b.** Dialog texts as in the design.
+
+**Choices the design left open:**
+
+- Several removals or restores read "Removed the entries for 3 items, including c.stl." and "Restored tags for 3 items, including d.stl."
+- Failures come before successes in the two outcomes shown. The rest reads "1 more change." or "3 more changes."
+- A failure cleared by an edit or a manual scan doesn't come back while it is unchanged.
+- When several folders can't be written, only the first is named.
+- A partly failed Delete says "moved to Trash / Recycle Bin" once.
+- A long failure message can take two or three lines and then moves the list down.
+
+**Checks.** Rust 734 + 2 tests, frontend 1588 tests, `tsc`, `pnpm build`, Clippy and fmt clean. T11c fails when one ending is changed. Of 12 rules broken on purpose in the frontend, 9 were caught at first. Two showed missing tests, which were added and now catch them. The last one has a second check behind it.
+
+The status line was measured in WebKit with made-up data, at 820 and 1440 pixels wide, at normal size and at half those widths with double pixel density to stand in for 200% zoom, in Workshop and Midnight. Rescan never moved, one-line texts did not move the list, and failure texts were not cut off. That check also showed the line using only 413 pixels in a wide window, which is fixed. Below 720 pixels the page scrolls sideways, as before.
+
+**Not verified:** the real app window on macOS and Windows, and screen readers.
+
+## Missing-entry cleanup: documentation (T13, 2026-12-23)
+
+Updated `metadata-format.md` (automatic cleanup rules), `privacy-policy.md` (the local file and its fields, 30-day copies, automatic writes; effective date not changed, the owner sets it), `README.md`, `product-backlog.md`, `manual-test-plan.md` (CLEANUP rows, none run; TRASH-02, TRASH-04, M3-09 and M5-12a adjusted), `CLAUDE.md` and `AGENTS.md`.
+
+Where the code is more precise than the design, the documents follow the code: an expired copy is kept, and can still be restored, while an item at its old path can take it or that folder or sidecar can't be read; if only a sidecar disappears and the file stays, the remembered details are kept for 30 days but never written back; the local file holds a path hash for every file and folder outside dot paths, tagged ones included.
+
+No app code changed and no app tests were run for this task. The feature has still not run in the real app.
+
+## Missing-entry cleanup: reviews (T14, 2026-12-23)
+
+Three read-only reviews of 71ebd22 (concurrency, silent failures, production readiness) found no critical or high defect, no deadlock and no lock-order violation. Each finding was checked against the code before a fix.
+
+**Fixed, with a test that failed first unless noted:**
+
+- **A copied folder was taken for an interrupted move.** On drives without lasting IDs, renaming a file whose folder had been duplicated moved its tags to the duplicate at once, and nothing could bring them back. The app now notes a move before writing it, and without the file's ID it finishes only a noted move.
+- **Remove missing entry could be undone** by a copy from a failed cleanup write, or by the record if the folder went away before the next scan. It now drops both.
+- **A changed drive identity could turn "unsure" into a removal** after 7 days, because a missing file's ID can't be learned again. Such an entry now stays Missing until its file is seen.
+- **Removed libraries could leave data behind** if the file could not be deleted, or after a crash while saving. The app deletes such leftovers at its next start, unless its settings can't be read. The sweep is tested; its call at start is not.
+- **Moving many files between two folders** wrote both sidecars once per file. Now each is written once.
+- **An online-only sidecar on macOS 13 and older** counted as absent, so a restore could have created a second one.
+- **Mirrored Google Drive folders** named `My Drive` or `Google Drive` now count as untested, so removal waits 7 days. Other unrecognized sync folders on a local disk are still treated as local.
+- **NAS recycle folders** (`#recycle`, `@Recycle`) are no longer a target.
+- **Time under another file's name** no longer counts as time missing.
+- **A scan whose result can't be saved** keeps a failure message that is still true and asks again after 5 minutes.
+- **Cleanup no longer starts while the window is hidden.**
+- **Windows:** if a folder's file IDs can't be listed, an ID that was not found counts as unknown. The planner rule and a missing folder are tested, a listing that stops halfway is not.
+- **Saving the local file:** a file over 256 MiB is refused instead of written and then ignored. The replacement is flushed like a sidecar's, which has no test.
+
+**Not a defect:** Delete on an entry whose UUID exists twice would lose its copy, but the app does not offer Delete for such rows.
+
+**Checks.** Rust 747 + 2 tests, frontend 1589 tests, `tsc`, `pnpm build`, Clippy and fmt clean on macOS. The Windows code was not compiled here; "Windows checks" does that.
+
+## Missing-entry cleanup: app test on macOS (T15, 2026-12-23)
+
+"Windows checks" run 51312029049 passed at 7995c73: 725 + 2 Rust tests and the unsigned installer build. The app itself has not been run on Windows.
+
+The app built from 7995c73 ran on one Mac with disposable libraries on local APFS, exFAT, OneDrive and iCloud Drive. Results per row, and the rows not run, are in the [manual test plan](manual-test-plan.md#missing-entry-cleanup-acceptance). No tags, notes or asset contents were lost in any run. No app code changed.
+
+- **OneDrive can break a fast swap.** When two names are swapped at once, OneDrive renames one of the files to a conflict name, with or without the app. The app then writes nothing until the name is corrected.
+- **Delete within about a second of a restore leaves the entry behind.** The app's list does not show the restored tags yet, so Delete treats the item as untagged. Automatic cleanup removes the entry later and keeps a copy. Left as it is, because no tags are lost.
+- **Leftover files in app data were deleted at start.** Files of libraries no longer in the test app's settings were gone after the next start, which covers the call that T14 listed as untested.

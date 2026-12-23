@@ -50,3 +50,17 @@ describe("RecoveryDialog", () => {
     expect(screen.queryByRole("button", { name: /Confirm reconnect/ })).toBeNull();
   });
 });
+
+describe("reconcile: Reconnect dialog text", () => {
+  const advice = /If you already tagged the renamed file, it can't be chosen here\. Copy this entry's tags and notes to it by hand, then remove this entry\./;
+
+  it("reconcile: says what to do when there is no target", () => {
+    render(<RecoveryDialog source={source} targets={[]} busy={false} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    expect(screen.getByText(advice)).toBeTruthy();
+  });
+
+  it("reconcile: says nothing of it while there is a target", () => {
+    render(<RecoveryDialog source={source} targets={[target]} busy={false} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    expect(screen.queryByText(advice)).toBeNull();
+  });
+});

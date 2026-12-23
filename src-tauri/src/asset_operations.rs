@@ -1,11 +1,17 @@
+use super::checked_folder;
 use super::{
     approved_edit_root, reject_reparse_or_symlink, validate_inside_root, AppError, BackendState,
     BulkTagTarget, CommandResult,
 };
+use crate::file_id::{device_and_id, FileId, RootVolume};
+use crate::manifest::{self, ReadManifest};
+use crate::reconcile_apply::{SaveCopies, Write};
+use crate::sightings::{uuid_key, Record, SavedCopy, WriteGuard};
 use base64::Engine;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
@@ -19,6 +25,9 @@ const IMAGE_PREVIEW_LIMIT: u64 = 32 * 1024 * 1024;
 pub struct TrashResult {
     pub completed_ids: Vec<String>,
     pub error: Option<AppError>,
+    /// Items that are in the Trash but whose tags entry could not be removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metadata_left: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -38,10 +47,15 @@ struct PlannedTarget {
     kind: String,
     size_bytes: Option<u64>,
     modified_at: Option<String>,
+    /// The UUID of its entry, if that is in the parent folder's sidecar.
+    metadata_id: Option<String>,
+    /// Only where IDs last.
+    file_id: Option<FileId>,
 }
 
 /// Moves snapshot-authorized rows to system Trash. `expected_revision` is accepted because the
-/// frontend reuses `BulkTagTarget`, but is deliberately ignored: Trash does not edit metadata.
+/// frontend reuses `BulkTagTarget`, but is deliberately ignored: the entry is read again before it is
+/// dropped, whatever its tags are by then.
 /// Freshness binds each selected row to its scanned path, kind, size and modification time.
 pub(super) fn delete_assets_domain(
     state: &BackendState,
@@ -133,12 +147,32 @@ fn trash_with_fallback(
     })
 }
 
-fn delete_assets_with_dispatcher(
+pub(super) fn delete_assets_with_dispatcher(
+    state: &BackendState,
+    library_id: &str,
+    targets: &[BulkTagTarget],
+    dispatch: impl FnMut(&Path) -> Result<(), String>,
+) -> CommandResult<TrashResult> {
+    delete_assets_with(
+        state,
+        library_id,
+        targets,
+        dispatch,
+        &manifest::write_atomic,
+        &|guard, copies| guard.save_copies(copies),
+    )
+}
+
+/// Moves the items to Trash, then drops their entries from the sidecars that stay behind.
+pub(super) fn delete_assets_with(
     state: &BackendState,
     library_id: &str,
     targets: &[BulkTagTarget],
     mut dispatch: impl FnMut(&Path) -> Result<(), String>,
+    writer: &Write,
+    save: &SaveCopies,
 ) -> CommandResult<TrashResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
     if targets.is_empty() {
         return Err(AppError::from("Select at least one asset to move to Trash"));
     }
@@ -160,6 +194,7 @@ fn delete_assets_with_dispatcher(
         .get(library_id)
         .filter(|snapshot| snapshot.root == root)
         .ok_or_else(|| AppError::from("Scan library before moving assets to Trash"))?;
+    let volume = RootVolume::read(&root);
     let mut planned = Vec::with_capacity(targets.len());
     for target in targets {
         let asset = snapshot.assets.get(&target.asset_id).ok_or_else(|| {
@@ -205,10 +240,18 @@ fn delete_assets_with_dispatcher(
         planned.push(PlannedTarget {
             asset_id: target.asset_id.clone(),
             relative: relative.to_string(),
-            path,
             kind: asset.kind.clone(),
             size_bytes: asset.size_bytes,
             modified_at: asset.modified_at.clone(),
+            metadata_id: asset
+                .metadata_id
+                .clone()
+                .filter(|_| !holds_its_own_entry(&path)),
+            file_id: match (device_and_id(&current), path.parent()) {
+                ((device, id), Some(folder)) if volume.ids_are_lasting(folder, device) => id,
+                _ => None,
+            },
+            path,
         });
     }
     for target in &planned {
@@ -228,37 +271,23 @@ fn delete_assets_with_dispatcher(
         .map(|target| (target.asset_id.clone(), target.relative.clone()))
         .collect();
     let mut completed_ids = Vec::new();
+    let mut trashed = Vec::new();
+    let mut error = None;
     for target in planned {
-        if let Err(error) = validate_planned_target_freshness(&root, &target) {
-            invalidate_completed_snapshot_targets(
-                &mut inner,
-                library_id,
-                &completed_ids,
-                &completed_relatives,
-            );
-            return Ok(TrashResult {
-                completed_ids,
-                error: Some(error),
-            });
+        if let Err(changed) = validate_planned_target_freshness(&root, &target) {
+            error = Some(changed);
+            break;
         }
         if let Err(details) = dispatch(&target.path) {
-            invalidate_completed_snapshot_targets(
-                &mut inner,
-                library_id,
-                &completed_ids,
-                &completed_relatives,
-            );
-            return Ok(TrashResult {
-                completed_ids,
-                error: Some(AppError {
-                    message: "Could not move asset to Trash; later targets were not processed"
-                        .into(),
-                    path: target.path.to_str().map(str::to_string),
-                    details: Some(details),
-                }),
+            error = Some(AppError {
+                message: "Could not move asset to Trash; later targets were not processed".into(),
+                path: target.path.to_str().map(str::to_string),
+                details: Some(details),
             });
+            break;
         }
-        completed_ids.push(target.asset_id);
+        completed_ids.push(target.asset_id.clone());
+        trashed.push(target);
     }
     invalidate_completed_snapshot_targets(
         &mut inner,
@@ -266,10 +295,121 @@ fn delete_assets_with_dispatcher(
         &completed_ids,
         &completed_relatives,
     );
+    drop(inner);
+    let metadata_left = drop_entries(state, library_id, &root, &trashed, writer, save);
     Ok(TrashResult {
         completed_ids,
-        error: None,
+        error,
+        metadata_left,
     })
+}
+
+/// A folder's own sidecar goes to the Trash with it.
+fn holds_its_own_entry(path: &Path) -> bool {
+    path.is_dir()
+        && matches!(manifest::read(path), ReadManifest::Valid { manifest, .. }
+            if manifest.items.contains_key("."))
+}
+
+/// Drops the entries of trashed items, one write per sidecar, keeping a copy of each. Returns the row IDs of items
+/// whose entry is still there. The caller holds the sidecar write lock, but not the backend lock.
+fn drop_entries(
+    state: &BackendState,
+    library_id: &str,
+    root: &Path,
+    trashed: &[PlannedTarget],
+    writer: &Write,
+    save: &SaveCopies,
+) -> Vec<String> {
+    let mut folders: BTreeMap<&str, Vec<(&str, &str, &PlannedTarget)>> = BTreeMap::new();
+    for target in trashed {
+        if let Some(id) = &target.metadata_id {
+            let (folder, name) = target
+                .relative
+                .rsplit_once('/')
+                .unwrap_or((".", &target.relative));
+            folders.entry(folder).or_default().push((name, id, target));
+        }
+    }
+    if folders.is_empty() {
+        return Vec::new();
+    }
+    let guard = state
+        .sightings()
+        .begin_write(library_id, &root.to_string_lossy());
+    let mut left = Vec::new();
+    for (folder, targets) in folders {
+        let dropped = if state.has_library(library_id, root) {
+            drop_from_sidecar(root, folder, &targets, &guard, writer, save)
+        } else {
+            Err("Library is no longer in the app".into())
+        };
+        if dropped.is_err() {
+            left.extend(targets.iter().map(|(.., target)| target.asset_id.clone()));
+        }
+    }
+    // Before the write guard goes, so a refresh that overlapped the writes can't be applied.
+    state.note_sidecar_written();
+    left
+}
+
+fn drop_from_sidecar(
+    root: &Path,
+    folder: &str,
+    targets: &[(&str, &str, &PlannedTarget)],
+    guard: &WriteGuard,
+    writer: &Write,
+    save: &SaveCopies,
+) -> Result<(), String> {
+    let path = checked_folder(root, folder)?;
+    let (mut metadata, bytes) = match manifest::read(&path) {
+        ReadManifest::Valid { manifest, bytes } => (manifest, bytes),
+        ReadManifest::Missing => return Ok(()),
+        ReadManifest::Blocked { .. } => return Err("Metadata can't be read".into()),
+    };
+    let mut copies = Vec::new();
+    for (name, id, target) in targets {
+        let is_same = |entry: &manifest::Entry| uuid_key(&entry.id) == uuid_key(id);
+        if !metadata.items.get(*name).is_some_and(is_same) {
+            continue;
+        }
+        if let Some(entry) = metadata.items.remove(*name) {
+            copies.push(SavedCopy {
+                record: Record {
+                    folder: folder.to_string(),
+                    key: name.to_string(),
+                    kind: target.kind.clone(),
+                    size_bytes: target.size_bytes,
+                    modified_at: target.modified_at.clone().filter(|_| target.kind == "file"),
+                    file_id: target.file_id,
+                    entry,
+                    sidecar_updated_at: metadata.updated_at.clone(),
+                    missing_since: None,
+                    displaced_since: None,
+                    moving_to: None,
+                    seen_here: true,
+                    no_sidecar_since: None,
+                },
+                removed_at: Utc::now().timestamp_millis(),
+                back_since: None,
+            });
+        }
+    }
+    if copies.is_empty() {
+        return Ok(());
+    }
+    let gone = copies
+        .iter()
+        .map(|copy| (uuid_key(&copy.record.entry.id), None))
+        .collect();
+    save(guard, copies)?;
+    // The user asked for this, so unlike an automatic write it gets a new time.
+    metadata.updated_at = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let after = metadata.serialize()?;
+    writer(&path.join(manifest::MANIFEST_NAME), Some(&bytes), &after)?;
+    // If this can't be saved, the next scan marks the record as gone by itself.
+    let _ = guard.finish_unit(gone);
+    Ok(())
 }
 
 fn validate_planned_target_freshness(root: &Path, target: &PlannedTarget) -> CommandResult<()> {
@@ -1093,7 +1233,7 @@ mod tests {
     }
 
     #[test]
-    fn trash_dispatches_targets_and_preserves_sidecar_bytes_and_unselected_files() {
+    fn trash_dispatches_targets_and_drops_only_their_entries() {
         let (_dir, root, state) = tag_test_library();
         fs::write(root.join("remove.txt"), b"remove bytes").unwrap();
         fs::write(root.join("keep.txt"), b"keep bytes").unwrap();
@@ -1115,10 +1255,13 @@ mod tests {
         assert_eq!(*called.borrow(), vec![root.join("remove.txt")]);
         assert!(!root.join("remove.txt").exists());
         assert_eq!(fs::read(root.join("keep.txt")).unwrap(), b"keep bytes");
-        assert_eq!(
-            fs::read(root.join(crate::backend::manifest::MANIFEST_NAME)).unwrap(),
-            manifest_bytes
-        );
+        assert!(result.metadata_left.is_empty());
+        let ReadManifest::Valid { manifest, .. } = manifest::read(&root) else {
+            panic!("the sidecar stays readable");
+        };
+        let mut expected = crate::manifest::Manifest::parse(manifest_bytes).unwrap();
+        expected.items.remove("remove.txt");
+        assert_eq!(manifest.items, expected.items);
     }
 
     #[test]

@@ -1,0 +1,6 @@
+2026-12-23T06:25:53Z
+09477b3245757bf1ecc7884e6c05d5b0cbbcd5942c8e485b03b979f8e79e1edc  adr/missing-entry-cleanup.md
+38a25e85f835ccacf0787485b86efd66ae59a04661c39e7f6debfeeb79c45604  docs/design/missing-entry-cleanup.md
+285e20c908d6d54bbe8127715e368b421a0b16ee72a880fdfd9c809c672d5185  docs/design/missing-entry-cleanup-plan.md
+258465a7a0a06d590917fd1ca4be1436970614711d37b9b693bb03a78e88d6c1  CLAUDE.md
+b0fc2da7fa551ba1344e12a581a2992a5eaa83dd8945c2b3f3dbb40757bece47  docs/metadata-format.md

@@ -1,4 +1,6 @@
+use crate::file_id::{self, FileId, RootVolume};
 use crate::manifest;
+use crate::reconcile_apply::record_scan;
 use crate::usage::{self, UsageConsent};
 use crate::watch::WatchState;
 use chrono::{DateTime, Utc};
@@ -34,6 +36,14 @@ pub use tag_rename::{
 #[cfg(test)]
 #[path = "update_install_tests.rs"]
 mod update_install_tests;
+
+#[cfg(test)]
+#[path = "reconcile_apply_tests.rs"]
+mod reconcile_apply_tests;
+
+#[cfg(test)]
+#[path = "sidecar_lock_tests.rs"]
+mod sidecar_lock_tests;
 
 const SETTINGS_VERSION: u32 = 1;
 const PROGRESS_INTERVAL: usize = 128;
@@ -348,6 +358,10 @@ pub struct BackendState {
     inner: Arc<Mutex<Inner>>,
     /// Saved catalogs for the next start. Its own lock; never taken with `inner` held.
     catalogs: crate::catalog_cache::CatalogCache,
+    /// Held by every sidecar writer. Always taken before `inner`, never while `inner` is held.
+    sidecar_writes: Arc<Mutex<()>>,
+    /// What was last seen of each tagged item. Its own lock; never taken with `inner` held.
+    sightings: crate::sightings::SightingsStore,
 }
 struct Inner {
     settings_path: PathBuf,
@@ -445,11 +459,27 @@ pub(crate) fn approved_root(root_text: &str) -> Result<PathBuf, AppError> {
 }
 
 impl BackendState {
+    /// Waits for other sidecar writers. Take it before the backend lock. The lock protects no
+    /// data, so a writer that panicked doesn't block later ones.
+    pub(crate) fn sidecar_write_guard(&self) -> MutexGuard<'_, ()> {
+        self.sidecar_writes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn with_update_install_lock<T>(
         &self,
         install: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        // All native sidecar/settings writers use this mutex. Keep it through install/restart.
+        // Keep both locks through install/restart: the first covers every sidecar writer, the
+        // second settings writers.
+        let _sidecar_writes = match self.sidecar_writes.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                return Err("Finish pending library operations before updating".into())
+            }
+        };
         let inner = self
             .inner
             .try_lock()
@@ -538,11 +568,13 @@ impl BackendState {
                 })
             }
         }
-        let catalogs = crate::catalog_cache::CatalogCache::new(
-            settings_path.parent().unwrap_or_else(|| Path::new(".")),
-        );
+        let app_data = settings_path.parent().unwrap_or_else(|| Path::new("."));
+        let catalogs = crate::catalog_cache::CatalogCache::new(app_data);
+        let sightings = crate::sightings::SightingsStore::new(app_data);
         Ok(Self {
             catalogs,
+            sightings,
+            sidecar_writes: Arc::new(Mutex::new(())),
             inner: Arc::new(Mutex::new(Inner {
                 settings_path,
                 libraries,
@@ -1012,6 +1044,7 @@ fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResul
     })?;
     // After the backend lock is released: the saved catalog lives in app data, and goes with the registration.
     state.catalogs.remove(library_id);
+    state.sightings.delete(library_id);
     Ok(removed)
 }
 
@@ -1343,6 +1376,7 @@ fn edit_notes_domain(
     expected_revision: &str,
     notes: &str,
 ) -> CommandResult<Asset> {
+    let _sidecar_writes = state.sidecar_write_guard();
     let mut inner = state
         .inner
         .lock()
@@ -1410,6 +1444,7 @@ fn edit_tags_domain(
     add_tags: &[String],
     remove_tags: &[String],
 ) -> CommandResult<Asset> {
+    let _sidecar_writes = state.sidecar_write_guard();
     let mut inner = state
         .inner
         .lock()
@@ -1734,6 +1769,7 @@ fn bulk_edit_tags_with_writer(
     remove_tags: &[String],
     mut writer: impl FnMut(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
 ) -> CommandResult<BulkTagResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
     if targets.is_empty() {
         return Err(AppError::from("Select at least one asset"));
     }
@@ -1915,13 +1951,23 @@ pub(crate) fn load_saved_catalog_domain(
     Ok(state.catalogs.load(library_id, &root_text))
 }
 
+/// What `scan_library` returns: the scan, and in how many milliseconds `reconcile_missing` has something to do.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryScan {
+    #[serde(flatten)]
+    result: ScanResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reconcile_in_ms: Option<u64>,
+}
+
 #[tauri::command]
 pub async fn scan_library(
     library_id: String,
     scan_id: String,
     on_progress: Channel<ScanProgress>,
     state: State<'_, BackendState>,
-) -> CommandResult<Option<ScanResult>> {
+) -> CommandResult<Option<LibraryScan>> {
     let (root_text, cancellation) = {
         let mut inner = state
             .inner
@@ -1942,17 +1988,18 @@ pub async fn scan_library(
             .insert((library_id.clone(), scan_id.clone()), cancellation.clone());
         (root, cancellation)
     };
-    let catalogs = state.catalogs.clone();
+    let backend = state.inner().clone();
     let state = state.inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(root_text);
+        let sequence = backend.sightings.next_sequence();
+        let root = PathBuf::from(&root_text);
         let outcome = (|| {
             let canonical = validate_root(&root).map_err(|error| AppError::scan(&root, error))?;
             if canonical != root {
                 return Err(AppError::scan(&root, "Approved library root path changed"));
             }
             let progress_channel = on_progress.clone();
-            let result = scan_tree_cancellable(
+            let result = scan_tree_observed(
                 &canonical,
                 &library_id,
                 &scan_id,
@@ -1961,7 +2008,7 @@ pub async fn scan_library(
                 },
                 || cancellation.load(Ordering::Relaxed),
             );
-            let result = match result {
+            let (result, seen) = match result {
                 Ok(result) => result,
                 Err(error) if error == "SCAN_CANCELLED" => return Ok(None),
                 Err(error) => return Err(AppError::scan(&root, error)),
@@ -1972,12 +2019,21 @@ pub async fn scan_library(
             if cancellation.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            if commit_scan(&mut inner, &library_id, &root, &result)? {
-                let sequence = inner.catalog_sequence;
-                drop(inner);
-                catalogs.save_in_background(sequence, &root.to_string_lossy(), &result);
+            let committed = commit_scan(&mut inner, &library_id, &root, &result)?;
+            let catalog_sequence = inner.catalog_sequence;
+            drop(inner);
+            let mut reconcile_in_ms = None;
+            if committed {
+                backend
+                    .catalogs
+                    .save_in_background(catalog_sequence, &root_text, &result);
+                let now = Utc::now().timestamp_millis();
+                reconcile_in_ms = record_scan(&backend, &root_text, sequence, &result, &seen, now);
             }
-            Ok(Some(result))
+            Ok(Some(LibraryScan {
+                result,
+                reconcile_in_ms,
+            }))
         })();
         if let Ok(mut inner) = state.lock() {
             if inner
@@ -2056,6 +2112,9 @@ pub struct RefreshOutcome {
     pub status: &'static str,
     pub committed: bool,
     pub result: Option<ScanResult>,
+    /// In how many milliseconds `reconcile_missing` has something to do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconcile_in_ms: Option<u64>,
 }
 
 impl RefreshOutcome {
@@ -2064,6 +2123,7 @@ impl RefreshOutcome {
             status,
             committed: false,
             result: None,
+            reconcile_in_ms: None,
         }
     }
 }
@@ -2104,7 +2164,30 @@ pub(crate) fn refresh_blocking(
     before_validate: impl FnOnce(),
     after_scan: impl FnOnce(),
 ) -> Result<RefreshOutcome, AppError> {
+    let clock = || Utc::now().timestamp_millis();
+    refresh_blocking_at(
+        state,
+        library_id,
+        scan_id,
+        known_token,
+        &clock,
+        before_validate,
+        after_scan,
+    )
+}
+
+/// `refresh_blocking` with a clock for tests.
+fn refresh_blocking_at(
+    state: &BackendState,
+    library_id: &str,
+    scan_id: &str,
+    known_token: Option<&str>,
+    clock: &dyn Fn() -> crate::sightings::Millis,
+    before_validate: impl FnOnce(),
+    after_scan: impl FnOnce(),
+) -> Result<RefreshOutcome, AppError> {
     note_refresh_start();
+    let sequence = state.sightings.next_sequence();
     let key = (library_id.to_owned(), scan_id.to_owned());
     let (root_text, generation, flag) = {
         let mut inner = state
@@ -2136,7 +2219,7 @@ pub(crate) fn refresh_blocking(
     if canonical != root {
         return Err(AppError::scan(&root, "Approved library root path changed"));
     }
-    let result = match scan_tree_cancellable(
+    let (result, seen) = match scan_tree_observed(
         &canonical,
         library_id,
         scan_id,
@@ -2181,23 +2264,160 @@ pub(crate) fn refresh_blocking(
         if !commit_scan(&mut inner, library_id, &root, &result)? {
             return Ok(RefreshOutcome::bare("stale"));
         }
-        let sequence = inner.catalog_sequence;
+        let catalog_sequence = inner.catalog_sequence;
         drop(inner);
         state
             .catalogs
-            .save_in_background(sequence, &root_text, &result);
+            .save_in_background(catalog_sequence, &root_text, &result);
+    } else {
+        drop(inner);
     }
+    // Also when nothing changed: a wait may be over by now.
+    let reconcile_in_ms = record_scan(state, &root_text, sequence, &result, &seen, clock());
     if known_token == Some(result.catalog_token.as_str()) {
         return Ok(RefreshOutcome {
             status: "unchanged",
             committed,
             result: None,
+            reconcile_in_ms,
         });
     }
     Ok(RefreshOutcome {
         status: "changed",
         committed,
         result: Some(result),
+        reconcile_in_ms,
+    })
+}
+
+/// A cleanup run that `cancel_scan` can stop. It is unregistered when dropped.
+pub(crate) struct CleanupRun {
+    pub(crate) root: PathBuf,
+    flag: Arc<AtomicBool>,
+    _registration: RefreshRegistration,
+}
+
+impl CleanupRun {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::Relaxed)
+    }
+}
+
+/// For `reconcile_apply`: short looks at the backend state. None makes a library-volume call under the lock.
+impl BackendState {
+    pub(crate) fn sightings(&self) -> &crate::sightings::SightingsStore {
+        &self.sightings
+    }
+
+    pub(crate) fn begin_cleanup(
+        &self,
+        library_id: &str,
+        run_id: &str,
+    ) -> CommandResult<CleanupRun> {
+        let key = (library_id.to_owned(), run_id.to_owned());
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        if let Some(issue) = &inner.startup_issue {
+            return Err(issue.clone());
+        }
+        let root = inner
+            .libraries
+            .iter()
+            .find(|library| library.id == library_id)
+            .map(|library| PathBuf::from(&library.root_path))
+            .ok_or_else(|| AppError::from("Unknown library ID"))?;
+        inner.scan_cancellations.insert(key.clone(), flag.clone());
+        drop(inner);
+        Ok(CleanupRun {
+            root,
+            flag: flag.clone(),
+            _registration: RefreshRegistration {
+                inner: self.inner.clone(),
+                key,
+                flag,
+            },
+        })
+    }
+
+    /// Whether the library is still approved at this root.
+    pub(crate) fn has_library(&self, library_id: &str, root: &Path) -> bool {
+        self.inner.lock().is_ok_and(|inner| {
+            inner
+                .libraries
+                .iter()
+                .any(|library| library.id == library_id && Path::new(&library.root_path) == root)
+        })
+    }
+
+    /// Deletes leftovers of libraries that are no longer in the app. Call it once, at the start. Without readable
+    /// settings nobody knows which libraries those are, so nothing is deleted.
+    pub(crate) fn sweep_sightings(&self) {
+        let library_ids: Vec<String> = {
+            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if inner.startup_issue.is_some() {
+                return;
+            }
+            let libraries = inner.libraries.iter();
+            libraries.map(|library| library.id.clone()).collect()
+        };
+        self.sightings.sweep(&library_ids);
+    }
+
+    /// Voids rename previews and scans that started before a sidecar was written.
+    pub(crate) fn note_sidecar_written(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.rename.note_mutation();
+    }
+}
+
+/// One folder as it is on disk now, listed the way a scan does.
+pub(crate) struct FreshFolder {
+    pub(crate) path: PathBuf,
+    /// Exact names, also of entries a scan skips.
+    pub(crate) names: HashSet<String>,
+    /// Files and folders by name.
+    pub(crate) items: HashMap<String, (Asset, Option<FileId>)>,
+}
+
+/// Checks that `folder` (relative, `.` for the root) is still a real folder inside the approved root.
+pub(crate) fn checked_folder(root: &Path, folder: &str) -> Result<PathBuf, String> {
+    if validate_root(root)? != root {
+        return Err("Approved library root path changed".into());
+    }
+    let path = if folder == "." {
+        root.to_path_buf()
+    } else {
+        root.join(folder)
+    };
+    validate_inside_root(root, &path)?;
+    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err("Folder is not a directory".into());
+    }
+    Ok(path)
+}
+
+/// An error if anything in the folder could not be read.
+pub(crate) fn fresh_folder(
+    root: &Path,
+    folder: &str,
+    volume: &RootVolume,
+) -> Result<FreshFolder, String> {
+    let path = checked_folder(root, folder)?;
+    let listing = list_directory(root, &path, Path::new(folder), &|| false, Some(volume));
+    if listing.incomplete || listing.root_error.is_some() {
+        return Err("Folder could not be listed".into());
+    }
+    let items = listing.entries.into_iter().filter_map(|entry| match entry {
+        ListedEntry::Row { asset, file_id, .. } => Some((asset.name.clone(), (*asset, file_id))),
+        ListedEntry::Issue(_) => None,
+    });
+    Ok(FreshFolder {
+        path,
+        names: listing.names,
+        items: items.collect(),
     })
 }
 
@@ -2500,6 +2720,14 @@ struct DirListing {
     /// The library root itself could not be read, which fails the whole scan.
     root_error: Option<String>,
     cancelled: bool,
+    /// Something in this folder could not be read, so its rows may not be everything in it.
+    incomplete: bool,
+    /// Every Unicode name the folder listed, also of entries without a row. Only when observing.
+    names: HashSet<String>,
+    /// Only when observing.
+    ids_are_lasting: bool,
+    /// Windows could not list this folder's file IDs, or not all of them.
+    ids_missing: bool,
 }
 
 impl DirListing {
@@ -2509,6 +2737,10 @@ impl DirListing {
             entries: Vec::new(),
             root_error: None,
             cancelled: false,
+            incomplete: false,
+            names: HashSet::new(),
+            ids_are_lasting: false,
+            ids_missing: false,
         }
     }
 
@@ -2519,9 +2751,11 @@ impl DirListing {
         }
     }
 
+    /// The folder was not listed.
     fn with_issue(issue: ScanIssue) -> Self {
         Self {
             issues: vec![issue],
+            incomplete: true,
             ..Self::empty()
         }
     }
@@ -2534,18 +2768,71 @@ enum ListedEntry {
         relative: PathBuf,
         /// Set for a folder: what to list next.
         folder: Option<(PathBuf, PathBuf)>,
+        /// Only when observing, and only on the library root's volume.
+        file_id: Option<FileId>,
     },
+}
+
+/// What a scan saw besides rows and issues, for telling a renamed file from a deleted one. Never sent to the
+/// frontend and no part of the catalog token.
+pub(crate) struct ScanObservations {
+    /// Every folder was listed and every sidecar was read or found absent. System folders directly under the
+    /// library root don't count.
+    pub(crate) complete: bool,
+    /// Some file IDs could not be listed, so an ID that is nowhere may still exist.
+    pub(crate) ids_missing: bool,
+    /// Identity of the library root's volume.
+    pub(crate) volume: Option<String>,
+    /// By relative path, for rows on that volume. They last only in folders with `ids_are_lasting`.
+    pub(crate) file_ids: HashMap<String, FileId>,
+    /// By relative path, `.` for the root.
+    pub(crate) folders: HashMap<String, FolderObservation>,
+}
+
+pub(crate) struct FolderObservation {
+    /// All its entries were listed and inspected.
+    pub(crate) listed: bool,
+    pub(crate) sidecar: SidecarObservation,
+    /// The exact names listed, also those without a row. Empty if the folder has no sidecar.
+    pub(crate) names: HashSet<String>,
+    pub(crate) ids_are_lasting: bool,
+}
+
+pub(crate) enum SidecarObservation {
+    Valid(manifest::Manifest),
+    Absent,
+    Blocked,
+    /// The folder changed between its listing and the read.
+    NotRead,
+}
+
+/// Folders the system keeps at the top of a volume and users usually can't open.
+const SYSTEM_FOLDERS: [&str; 7] = [
+    ".Spotlight-V100",
+    ".Trashes",
+    ".fseventsd",
+    ".DocumentRevisions-V100",
+    ".TemporaryItems",
+    "System Volume Information",
+    "$RECYCLE.BIN",
+];
+
+/// Whether `folder` is one of them directly under the library root, or inside one.
+fn in_system_folder(folder: &str) -> bool {
+    let top = folder.split('/').next().unwrap_or_default();
+    SYSTEM_FOLDERS.contains(&top)
 }
 
 /// Lists one folder the way a scan does. `dir` is checked again here, right before it is read. Each entry is
 /// inspected without following links: symlinks, reparse points and other special entries are reported and skipped.
 /// An entry's own path needs no further check, because its folder was just verified and a listed name never holds
-/// a separator or `..`.
+/// a separator or `..`. `observe` also collects names and file IDs.
 fn list_directory(
     root: &Path,
     dir: &Path,
     relative_dir: &Path,
     stopped: &dyn Fn() -> bool,
+    observe: Option<&RootVolume>,
 ) -> DirListing {
     let metadata = match fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
@@ -2586,6 +2873,17 @@ fn list_directory(
         }
     };
     let mut listing = DirListing::empty();
+    let device = file_id::device_and_id(&metadata).0;
+    let on_root_volume = observe.is_some_and(|volume| volume.contains(device));
+    listing.ids_are_lasting = observe.is_some_and(|volume| volume.ids_are_lasting(dir, device));
+    #[cfg(windows)]
+    let listed_ids = if on_root_volume {
+        let (ids, all) = file_id::ids_in_folder(dir);
+        listing.ids_missing = !all;
+        ids
+    } else {
+        HashMap::new()
+    };
     for entry in read {
         if stopped() {
             return DirListing::cancelled();
@@ -2593,6 +2891,7 @@ fn list_directory(
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
+                listing.incomplete = true;
                 listing.entries.push(ListedEntry::Issue(issue(
                     "Could not read directory entry",
                     relative_dir,
@@ -2603,12 +2902,16 @@ fn list_directory(
         };
         let name_os = entry.file_name();
         let Some(name) = name_os.to_str() else {
+            listing.incomplete = true;
             listing.entries.push(ListedEntry::Issue(issue_text(
                 "Skipped entry with non-Unicode name",
                 relative_dir,
             )));
             continue;
         };
+        if observe.is_some() {
+            listing.names.insert(name.to_string());
+        }
         let child_relative = if relative_dir == Path::new(".") {
             PathBuf::from(name)
         } else {
@@ -2630,6 +2933,7 @@ fn list_directory(
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {
+                listing.incomplete = true;
                 listing.entries.push(ListedEntry::Issue(issue(
                     "Could not inspect entry",
                     &child_relative,
@@ -2682,10 +2986,19 @@ fn list_directory(
             )),
         };
         let folder = ty.is_dir().then(|| (path, child_relative.clone()));
+        #[cfg(not(windows))]
+        let file_id = {
+            let (entry_device, id) = file_id::device_and_id(&metadata);
+            // A folder that is a mount point has its ID on the other volume.
+            id.filter(|_| on_root_volume && entry_device == device)
+        };
+        #[cfg(windows)]
+        let file_id = listed_ids.get(&name_os).copied();
         listing.entries.push(ListedEntry::Row {
             asset: Box::new(asset),
             relative: child_relative,
             folder,
+            file_id,
         });
     }
     listing
@@ -2704,9 +3017,43 @@ fn scan_tree_cancellable(
     root: &Path,
     library_id: &str,
     scan_id: &str,
-    mut progress: impl FnMut(ScanProgress),
+    progress: impl FnMut(ScanProgress),
     is_cancelled: impl Fn() -> bool + Sync,
 ) -> Result<ScanResult, String> {
+    scan_tree_with(root, library_id, scan_id, progress, is_cancelled, None)
+        .map(|(result, _)| result)
+}
+
+/// `scan_tree_cancellable` that also returns what it saw. Rows, issues and the token are the same.
+fn scan_tree_observed(
+    root: &Path,
+    library_id: &str,
+    scan_id: &str,
+    progress: impl FnMut(ScanProgress),
+    is_cancelled: impl Fn() -> bool + Sync,
+) -> Result<(ScanResult, ScanObservations), String> {
+    let volume = RootVolume::read(root);
+    let (result, observations) = scan_tree_with(
+        root,
+        library_id,
+        scan_id,
+        progress,
+        is_cancelled,
+        Some(&volume),
+    )?;
+    let observations = observations.ok_or("Scanner stopped unexpectedly")?;
+    Ok((result, observations))
+}
+
+/// Observations are collected only when `observe` holds the root's volume.
+fn scan_tree_with(
+    root: &Path,
+    library_id: &str,
+    scan_id: &str,
+    mut progress: impl FnMut(ScanProgress),
+    is_cancelled: impl Fn() -> bool + Sync,
+    observe: Option<&RootVolume>,
+) -> Result<(ScanResult, Option<ScanObservations>), String> {
     let root_meta =
         fs::symlink_metadata(root).map_err(|e| format!("Library root unavailable: {e}"))?;
     reject_reparse_or_symlink(&root_meta)
@@ -2718,6 +3065,9 @@ fn scan_tree_cancellable(
     let mut issues = Vec::new();
     let mut visited = 0usize;
     let mut seen = HashSet::new();
+    let mut file_ids = HashMap::new();
+    let mut ids_missing = false;
+    let mut folders: HashMap<String, FolderObservation> = HashMap::new();
     // Folders are listed on worker threads, because on a cloud or network volume each listing can wait on the
     // network. This thread alone counts entries, reports progress and decides what to list next, so progress and
     // cancellation behave as in a one-thread walk. The order folders finish in doesn't matter: rows are sorted
@@ -2726,7 +3076,7 @@ fn scan_tree_cancellable(
     let stopped = || stop.load(Ordering::Relaxed) || is_cancelled();
     let (job_sender, job_receiver) = std::sync::mpsc::channel::<(PathBuf, PathBuf)>();
     let job_receiver = Mutex::new(job_receiver);
-    let (listing_sender, listings) = std::sync::mpsc::channel::<DirListing>();
+    let (listing_sender, listings) = std::sync::mpsc::channel::<(PathBuf, DirListing)>();
     let outcome = std::thread::scope(|scope| -> Result<(), String> {
         for _ in 0..SCAN_THREADS {
             let job_receiver = &job_receiver;
@@ -2741,9 +3091,9 @@ fn scan_tree_cancellable(
                 let listing = if stopped() {
                     DirListing::cancelled()
                 } else {
-                    list_directory(root, &dir, &relative_dir, stopped)
+                    list_directory(root, &dir, &relative_dir, stopped, observe)
                 };
-                if listing_sender.send(listing).is_err() {
+                if listing_sender.send((relative_dir, listing)).is_err() {
                     break;
                 }
             });
@@ -2756,7 +3106,7 @@ fn scan_tree_cancellable(
                 .map_err(|_| unexpected())?;
             let mut outstanding = 1usize;
             while outstanding > 0 {
-                let listing = listings.recv().map_err(|_| unexpected())?;
+                let (relative_dir, listing) = listings.recv().map_err(|_| unexpected())?;
                 outstanding -= 1;
                 if listing.cancelled || is_cancelled() {
                     return Err("SCAN_CANCELLED".to_string());
@@ -2765,6 +3115,21 @@ fn scan_tree_cancellable(
                     return Err(error);
                 }
                 issues.extend(listing.issues);
+                ids_missing |= listing.ids_missing;
+                if observe.is_some() {
+                    let folder = path_string(&relative_dir)
+                        .filter(|path| !path.is_empty())
+                        .unwrap_or_else(|| ".".into());
+                    folders.insert(
+                        folder,
+                        FolderObservation {
+                            listed: !listing.incomplete,
+                            sidecar: SidecarObservation::NotRead,
+                            names: listing.names,
+                            ids_are_lasting: listing.ids_are_lasting,
+                        },
+                    );
+                }
                 for entry in listing.entries {
                     if is_cancelled() {
                         return Err("SCAN_CANCELLED".to_string());
@@ -2775,9 +3140,13 @@ fn scan_tree_cancellable(
                             asset,
                             relative,
                             folder,
+                            file_id,
                         } => {
                             if !seen.insert(relative) {
                                 continue;
+                            }
+                            if let Some(id) = file_id {
+                                file_ids.insert(asset.relative_path.clone(), id);
                             }
                             assets.push(*asset);
                             if let Some(job) = folder {
@@ -2829,7 +3198,8 @@ fn scan_tree_cancellable(
         metadata_state: "none".into(),
         metadata_revision: manifest::revision(&(None::<String>, ".", "none")),
     });
-    merge_manifest_metadata_cancellable(root, &mut assets, &mut issues, &is_cancelled)?;
+    let manifests =
+        merge_manifest_metadata_cancellable(root, &mut assets, &mut issues, &is_cancelled)?;
     if is_cancelled() {
         return Err("SCAN_CANCELLED".into());
     }
@@ -2847,14 +3217,61 @@ fn scan_tree_cancellable(
     issues
         .sort_by(|a, b| (&a.path, &a.message, &a.details).cmp(&(&b.path, &b.message, &b.details)));
     let catalog_token = catalog_token(&assets, &issues);
-    Ok(ScanResult {
+    let observations =
+        observe.map(|volume| scan_observations(volume, file_ids, ids_missing, folders, manifests));
+    let result = ScanResult {
         library_id: library_id.into(),
         scan_id: scan_id.into(),
         assets,
         issues,
         scanned_at,
         catalog_token,
-    })
+    };
+    Ok((result, observations))
+}
+
+/// Joins each listed folder with its sidecar. A folder without one in `manifests` failed its check right before
+/// the read and stays `NotRead`.
+fn scan_observations(
+    volume: &RootVolume,
+    file_ids: HashMap<String, FileId>,
+    ids_missing: bool,
+    mut folders: HashMap<String, FolderObservation>,
+    manifests: HashMap<String, manifest::ReadManifest>,
+) -> ScanObservations {
+    use manifest::ReadManifest;
+    for (path, state) in manifests {
+        let Some(folder) = folders.get_mut(&path) else {
+            continue;
+        };
+        folder.sidecar = match state {
+            ReadManifest::Valid { manifest, .. } => SidecarObservation::Valid(manifest),
+            ReadManifest::Blocked { .. } => SidecarObservation::Blocked,
+            // It exists, but only online.
+            ReadManifest::Missing if folder.names.contains(manifest::MANIFEST_STAND_IN) => {
+                SidecarObservation::Blocked
+            }
+            ReadManifest::Missing => {
+                folder.names = HashSet::new();
+                SidecarObservation::Absent
+            }
+        };
+    }
+    let complete = folders.iter().all(|(path, folder)| {
+        in_system_folder(path)
+            || (folder.listed
+                && matches!(
+                    folder.sidecar,
+                    SidecarObservation::Valid(_) | SidecarObservation::Absent
+                ))
+    });
+    ScanObservations {
+        complete,
+        ids_missing,
+        volume: volume.identity.clone(),
+        file_ids,
+        folders,
+    }
 }
 
 /// `f` applied to every item on up to `threads` threads, with the results in item order.
@@ -2900,12 +3317,13 @@ fn merge_manifest_metadata(root: &Path, assets: &mut Vec<Asset>, issues: &mut Ve
         .expect("uncancelled metadata merge");
 }
 
+/// Returns the sidecar state of every folder that could still be checked right before the read.
 fn merge_manifest_metadata_cancellable(
     root: &Path,
     assets: &mut Vec<Asset>,
     issues: &mut Vec<ScanIssue>,
     is_cancelled: &(impl Fn() -> bool + Sync),
-) -> Result<(), String> {
+) -> Result<HashMap<String, manifest::ReadManifest>, String> {
     use manifest::ReadManifest;
     let mut dirs: Vec<String> = assets
         .iter()
@@ -3211,7 +3629,7 @@ fn merge_manifest_metadata_cancellable(
             }
         }
     }
-    Ok(())
+    Ok(manifests)
 }
 
 fn metadata_display_path(directory: &str, key: &str) -> String {
@@ -3315,6 +3733,10 @@ mod refresh_tests;
 #[cfg(test)]
 #[path = "saved_catalog_tests.rs"]
 mod saved_catalog_tests;
+
+#[cfg(test)]
+#[path = "scan_observation_tests.rs"]
+mod scan_observation_tests;
 
 #[cfg(test)]
 #[path = "tag_rename_tests.rs"]
@@ -4978,6 +5400,41 @@ mod tests {
                 result.assets.len(),
                 root.display()
             );
+
+            // The same library with 10 of every 100 files tagged, as a scan command handles it.
+            for (index, folder) in (0..size.div_ceil(100))
+                .map(|index| (index, root.join(format!("folder-{index:04}"))))
+            {
+                let items: serde_json::Map<_, _> = (index * 100..(index * 100 + 10).min(size))
+                    .map(|index| {
+                        let entry = serde_json::json!({"id": Uuid::new_v4(), "tags": ["bench"]});
+                        (format!("asset-{index:06}.stl"), entry)
+                    })
+                    .collect();
+                let sidecar = serde_json::json!({
+                    "schemaVersion": 1, "updatedAt": "2026-12-01T00:00:00Z", "items": items,
+                });
+                fs::write(folder.join(manifest::MANIFEST_NAME), sidecar.to_string()).unwrap();
+            }
+            let app = tempdir().unwrap();
+            let state = BackendState::load(app.path().join("settings.json")).unwrap();
+            let root_text = root.to_str().unwrap();
+            for round in 0..10 {
+                let start = std::time::Instant::now();
+                scan_tree(&root, "bench", "bench", |_| {}).unwrap();
+                let plain = start.elapsed();
+                let start = std::time::Instant::now();
+                let sequence = state.sightings().next_sequence();
+                let (result, seen) =
+                    scan_tree_observed(&root, "bench", "bench", |_| {}, || false).unwrap();
+                let scanned = start.elapsed();
+                let due = record_scan(&state, root_text, sequence, &result, &seen, round);
+                assert_eq!(due, None);
+                eprintln!(
+                    "bench tagged files={size} round={round} plain={plain:?} observed={scanned:?} with_cleanup={:?}",
+                    start.elapsed()
+                );
+            }
         }
     }
 
