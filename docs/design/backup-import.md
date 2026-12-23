@@ -1,6 +1,6 @@
 # Metadata backup import
 
-Status: Design, awaiting the owner's approval (2026-12-23). No code has been written. The owner asked for the design and left the open questions to the recommendations below.
+Status: Approved by the owner on 2026-12-23. No code has been written. The [plan](backup-import-plan.md) awaits approval and proposes three changes of detail. The owner left the open questions to the recommendations below.
 
 ## Problem
 
