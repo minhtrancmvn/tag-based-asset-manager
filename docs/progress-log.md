@@ -889,7 +889,7 @@ A OneDrive library of a few thousand files was slow to scan on Rescan and at sta
 
 ## Missing-entry cleanup: file ID checks (2026-12-23)
 
-Partial results for S1 in the [plan](design/missing-entry-cleanup-plan.md). No app code exists yet. Tested on macOS (Apple Silicon) with six small files per service in a disposable `TAM-cleanup-check` folder, deleted afterwards.
+Partial results for S1 in the [plan](design/missing-entry-cleanup-plan.md). Done before any app code. Tested on macOS (Apple Silicon) with six small files per service in a disposable `TAM-cleanup-check` folder, deleted afterwards.
 
 | Action on this Mac | OneDrive | iCloud Drive |
 |---|---|---|
@@ -904,3 +904,26 @@ Partial results for S1 in the [plan](design/missing-entry-cleanup-plan.md). No a
 - The small modified-time change supports comparing times to the whole second.
 - **exFAT** (20 MB disk image): IDs stayed the same through a rename, a move and a remount, and a new file did not reuse a removed file's ID. This one small test does not prove that IDs last, so exFAT stays on the no-lasting-ID side.
 - **Not tested:** any change made on another computer, Windows (the test PC was not reachable from this network), Dropbox and CloudMounter (not found on this Mac), and S2.
+
+## Missing-entry cleanup: Wave 1, foundations (2026-12-23)
+
+Tasks T1 to T4 of the [plan](design/missing-entry-cleanup-plan.md). Nothing uses the new parts yet, so the app behaves as before except that sidecar writers now wait for each other.
+
+- **T1, write lock.** Tags, notes, bulk edit, reconnect, manual removal, rename apply and Delete take one sidecar write lock before the backend lock. Installing an update tries it too.
+- **T2, file IDs.** `file_id.rs` reads the volume identity once per scan and judges each folder: lasting IDs only on local APFS or NTFS, on the library root's volume, and outside untested sync folders. On Windows, IDs come from one listing per folder.
+- **T3, scan observations.** `scan_tree_observed` also returns file IDs, exact names, sidecar states and whether the scan was complete. `scan_tree_cancellable` is a wrapper with the same signature, rows, issues and token.
+- **T4, sightings store.** One file per library in app data, with the rules for older scans, scans that overlap a write, copies and removed libraries. A file that exists but can't be read at that moment is an error instead of counting as empty, because replacing it would lose the saved copies.
+
+**S3 baseline.** `refresh_library_scan_cost_benchmark`, release build, local SSD, 50,000 files in 500 folders without sidecars:
+
+| Scan | Runs | Median |
+|---|---|---|
+| Before the scanner change (34aaac9) | 5 | 257.7 ms |
+| After, plain scan | 10 | 254.6 ms |
+| After, with observations | 10 | 254.4 ms |
+
+The stop check in T8 repeats this with tagged items, `observe`, `plan` and the save. Its limit is 283 ms, 10% above the baseline.
+
+**Checks.** Rust 582 + 2 tests, frontend 1481 tests, `tsc`, `pnpm build`, clippy and fmt clean. The T2 to T4 tests were written together with the code, not seen failing first. Instead, 19 rules were broken one at a time, and each break failed at least one test.
+
+**Not verified:** Windows. `file_id.rs` and its tests type-check for Windows in a separate small crate, but the Windows lines in `backend.rs` have not been compiled and nothing has run there (T4b).
