@@ -4989,6 +4989,17 @@ describe("preview window", () => {
     expect(actions.previewAsset).not.toHaveBeenCalledWith(clip);
   });
 
+  it("closes on Escape when the player keeps the key press to itself, as WebKit does once a video has played", async () => {
+    actions.previewVideo.mockResolvedValue({ kind: "playable", url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4" });
+    render(<App />);
+    fireEvent.keyDown(row("Clip.mp4"), { key: " " });
+    const dialog = await screen.findByRole("dialog", { name: "Clip.mp4" });
+    const video = await within(dialog).findByLabelText("Video Clip.mp4");
+    video.addEventListener("keydown", (event) => event.stopPropagation());
+    fireEvent.keyDown(video, { key: "Escape" });
+    expect(previewWindow()).toBeNull();
+  });
+
   it("says why a video that can't play can't, in the window and the panel", async () => {
     actions.previewVideo.mockResolvedValue({ kind: "unsupported", message: "This video format (.mkv) can't be played here." });
     render(<App />);
