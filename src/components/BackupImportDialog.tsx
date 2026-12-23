@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { X } from "lucide-react";
 import { PagedList } from "./PagedList";
 import type { BackupImportApplyResult, BackupImportPreviewResult } from "../useLibrary";
@@ -39,9 +39,10 @@ const skipText: Record<BackupImportSkipReason, string> = {
   duplicateInLibrary: "More than one item in this library has the same ID",
   duplicateInBackup: "The same ID more than once in the backup",
   kindChanged: "A file where the backup has a folder, or the other way round",
+  folderNotRead: "Not found, but a folder on its path couldn't be read completely",
   blocked: "The item's metadata in this library can't be read or edited",
   sameTarget: "Another entry of the backup goes to the same item",
-  unreadableInBackup: "Metadata that can't be read in the backup",
+  unreadableInBackup: "Whole metadata files that can't be read in the backup, with all their entries",
 };
 
 function plural(count: number, one: string, many = `${one}s`): string {
@@ -180,8 +181,8 @@ export function BackupImportDialog({ progress, error, exportedTo, onPreview, onC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Focus follows the work, so Escape and Tab never leave the dialog.
-  useEffect(() => {
+  // Focus follows the work, so Escape and Tab never leave the dialog. Before paint, or it could undo a quick Tab.
+  useLayoutEffect(() => {
     if (stage.kind === "reading") cancelRef.current?.focus();
     else if (stage.kind === "applying") busyRef.current?.focus();
     else if (stage.kind === "problem") againRef.current?.focus();
@@ -295,6 +296,17 @@ function Review({ preview, mode, modeName, headingRef, exportRef, busy, error, e
     <section className="rename-review">
       <p>Backup of <strong>{preview.backupName}</strong>, exported {exportDate(preview.exportedAt)}<span className="rename-native-detail">{preview.backupRoot}</span></p>
       {preview.otherLibrary && <div className="bulk-warning"><span>This backup is of another library. Entries are matched by ID, then by path inside the library.</span></div>}
+      {preview.unreadFolders.length > 0 && (
+        <div className="bulk-warning">
+          <span>Some folders of this library couldn't be read completely. An item that moved there isn't recognized, so its entry may go to another item at its old path.</span>
+          <details className="import-list">
+            <summary>Folders not read completely ({preview.unreadFolders.length})</summary>
+            <PagedList label="Folders not read completely" noun="folders" items={preview.unreadFolders} render={(folder) => (
+              <li key={folder}><span className="rename-path">{folder === "." ? "Library folder" : folder}</span></li>
+            )} />
+          </details>
+        </div>
+      )}
       <fieldset className="import-modes" disabled={busy}>
         <legend>When an item already has tags or notes</legend>
         <label><input type="radio" name={modeName} checked={mode === "keep"} onChange={() => onMode("keep")} />
@@ -350,7 +362,7 @@ function Confirm({ preview, mode, headingRef, onBack, onConfirm }: ConfirmProps)
       {added > 0 && <p>{plural(added, "item")} without an entry {added === 1 ? "gets" : "get"} the one from the backup.</p>}
       {replaces
         ? <div className="bulk-warning"><span>This replaces the tags and notes of {plural(changed, "item")} with those in the backup. There is no undo. To go back later, export the current metadata first. Entries added by this import would stay.</span></div>
-        : <p>{changed > 0 && `${plural(changed, "item")} ${changed === 1 ? "gets" : "get"} tags or notes added. `}No tag or note is removed. There is no undo.</p>}
+        : <p>{changed > 0 && `${plural(changed, "item")} ${changed === 1 ? "gets" : "get"} information added from the backup. `}No tag or note is removed. There is no undo.</p>}
     </section>
     <div className="dialog-actions">
       <button className="secondary-button" type="button" onClick={onBack}>Back</button>

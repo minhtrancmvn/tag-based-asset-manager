@@ -49,7 +49,7 @@ The preview starts with a fresh read-only scan of the library. For each entry in
 3. If the UUID is nowhere, the item at the same path is the target. Names are compared exactly, including case and Unicode form.
 4. The kind must be the same: a file entry never goes to a folder. A folder's tags may come from its own `.` entry or from its parent, and go where the current ownership rules put them.
 
-An item with a blocked sidecar is skipped. If two backup entries want the same item, the one matched by UUID gets it and the other is skipped. If that doesn't decide it, both are skipped. A UUID that appears twice in the backup is skipped.
+An item with a blocked sidecar is skipped. If two backup entries want the same item, the one matched by UUID gets it and the other is skipped. If that doesn't decide it, both are skipped. A UUID that appears twice in the backup is skipped. This also affects folders that were copied outside the app, because the copy has the same UUIDs.
 
 ### Combining
 

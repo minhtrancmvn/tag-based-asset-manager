@@ -1039,3 +1039,19 @@ The v0.20.0 tests of PREVIEW-11 to 16 and PIN-01 to 08 on one Mac found three bu
 - **No message when a renamed category's pin could not be moved.** The message went to the catalog's error panel, which is hidden while the rename dialog is open and cleared when it closes. The dialog now shows it with the result.
 
 **Not run:** Windows, where CJK text needs fonts that are installed on that computer.
+
+## Metadata backup import (2026-12-23 and 24)
+
+Built on `feature/backup-import` after the owner approved the [design](design/backup-import.md) and [plan](design/backup-import-plan.md). The rules are in the [metadata format](metadata-format.md#importing-a-backup).
+
+**Proof that the tests catch the rules.** Nineteen rules in the native module were broken one at a time in a copy of the code. Three breaks went unnoticed at first: the check for any change since the preview, using a refused preview again, and a sidecar changed between the scan and the preview's own read. Each now has a test, and all nineteen are caught.
+
+**Review.** Three review agents read the whole change: silent failures, concurrency and production readiness. None found a critical or high problem, and the concurrency review found nothing. Fixed, each with a test unless noted:
+
+- **Items in a folder that can't be read** were listed as not in the library. They now have their own reason, and the preview names every folder it could not read completely.
+- **Importing into many folders read the parent's sidecar once per folder** while the app was locked. Measured in a debug build with 1,500 folders: 27 s before, 9.6 s after, which is mostly one flushed write per sidecar. The measurement is not kept as a test.
+- **A file renamed only in upper or lower case after the preview** got its entry under the old name on drives where case doesn't matter. The import now refuses and asks for a new preview.
+- **Unknown fields of a lost sidecar itself**, not of its entries, were not restored.
+- **Three texts:** a cut-off backup was called a file of another kind, one line did not say that a whole metadata file is skipped, and a change to other fields was called an added tag.
+
+**Left as it is.** After all sidecars are lost, a folder that was copied outside the app can't be restored, in either copy, because both have the same UUIDs. This follows the approved rule for duplicates; the entries are listed.

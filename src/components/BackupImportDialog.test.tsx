@@ -88,6 +88,18 @@ describe("backup import dialog", () => {
     expect(dialog().textContent).toContain("last week");
   });
 
+  it("names the library's folders that could not be read, and says nothing when all were", async () => {
+    setup({}, { unreadFolders: [".", "models/locked"] });
+    await reviewed();
+    const list = screen.getByRole("region", { name: "Folders not read completely", hidden: true });
+    expect(list.textContent).toContain("Library folder");
+    expect(list.textContent).toContain("models/locked");
+    cleanup();
+    setup();
+    await reviewed();
+    expect(dialog().textContent).not.toContain("couldn't be read completely");
+  });
+
   it("starts with Keep and add, and switches the mode without another preview", async () => {
     const { props } = setup();
     await reviewed();
@@ -122,9 +134,10 @@ describe("backup import dialog", () => {
     ["duplicateInLibrary", /More than one item in this library has the same ID/],
     ["duplicateInBackup", /same ID more than once in the backup/],
     ["kindChanged", /file where the backup has a folder, or the other way round/],
+    ["folderNotRead", /a folder on its path couldn't be read completely/],
     ["blocked", /metadata in this library can't be read or edited/],
     ["sameTarget", /Another entry of the backup goes to the same item/],
-    ["unreadableInBackup", /can't be read in the backup/],
+    ["unreadableInBackup", /Whole metadata files that can't be read in the backup/],
   ])("names the reason for entries skipped as %s", async (reason, text) => {
     setup({}, { skipped: [{ path: "x/y.stl", reason, details: "because" }, { path: "z.stl", reason, details: null }] });
     await reviewed();
@@ -198,6 +211,7 @@ describe("backup import dialog", () => {
     await user.click(screen.getByRole("button", { name: "Import" }));
     expect(dialog().textContent).not.toContain("This replaces");
     expect(dialog().textContent).toContain("No tag or note is removed");
+    expect(dialog().textContent).not.toContain("tags or notes added");
     await user.click(screen.getByRole("button", { name: "Back" }));
     await reviewed();
     await user.click(screen.getByRole("button", { name: "Import" }));

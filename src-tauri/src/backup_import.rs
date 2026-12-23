@@ -72,7 +72,12 @@ pub(super) struct BackupFile {
     pub entries: Vec<BackupEntry>,
     /// Folders whose metadata could not be read, with the reason.
     pub unreadable: Vec<(String, String)>,
+    /// Unknown fields of the sidecars themselves, by folder.
+    pub extras: BTreeMap<String, ExtraFields>,
 }
+
+/// Unknown fields beside `items` in a sidecar.
+type ExtraFields = BTreeMap<String, serde_json::Value>;
 
 /// Stops with an error once `is_cancelled`, or once more than `left` bytes were read.
 struct BoundedReader<'a, R> {
@@ -158,7 +163,11 @@ pub(super) fn read_backup(
             if let Ok(version) = parse_backup::<RawVersion>(&file, limit, is_cancelled) {
                 check_version(version.backup_version).map_err(fail)?;
             }
-            let mut refused = fail("This file is not a metadata backup from this app".into());
+            let mut refused = fail(if error.is_eof() && metadata.len() > 0 {
+                "The backup is incomplete: the file ends too early".into()
+            } else {
+                "This file is not a metadata backup from this app".into()
+            });
             refused.details = Some(error.to_string());
             return Err(refused);
         }
@@ -173,6 +182,7 @@ pub(super) fn read_backup(
     let mut folders = HashSet::new();
     let mut entries = Vec::new();
     let mut unreadable = Vec::new();
+    let mut extras = BTreeMap::new();
     for source in raw.manifests {
         let folder = manifest_folder(&source.path)
             .filter(|folder| folders.insert(folder.clone()))
@@ -188,15 +198,20 @@ pub(super) fn read_backup(
                 .unwrap_or_else(|| "No metadata in the backup".into())),
         };
         match parsed {
-            Ok(parsed) => entries.extend(parsed.items.into_iter().map(|(key, entry)| {
-                let path = item_path(&folder, &key);
-                let kind = if key == "." {
-                    Some(FOLDER.into())
-                } else {
-                    kinds.get(&path).cloned()
-                };
-                BackupEntry { path, kind, entry }
-            })),
+            Ok(parsed) => {
+                entries.extend(parsed.items.into_iter().map(|(key, entry)| {
+                    let path = item_path(&folder, &key);
+                    let kind = if key == "." {
+                        Some(FOLDER.into())
+                    } else {
+                        kinds.get(&path).cloned()
+                    };
+                    BackupEntry { path, kind, entry }
+                }));
+                if !parsed.extra.is_empty() {
+                    extras.insert(folder, parsed.extra);
+                }
+            }
             Err(error) => unreadable.push((folder, error)),
         }
     }
@@ -207,6 +222,7 @@ pub(super) fn read_backup(
         exported_at: raw.exported_at,
         entries,
         unreadable,
+        extras,
     })
 }
 
@@ -232,6 +248,8 @@ pub(super) enum SkipReason {
     DuplicateInBackup,
     /// A file where the backup had a folder, or the other way round.
     KindChanged,
+    /// It was not found, but a folder on its path could not be listed completely.
+    FolderNotRead,
     /// The library's metadata for the item can't be read or is in conflict.
     Blocked,
     /// Another entry of the backup fits the same item better or equally well.
@@ -259,6 +277,10 @@ pub(super) struct LibraryView<'a> {
     /// Item paths by UUID, from every readable sidecar.
     by_id: HashMap<Uuid, Vec<String>>,
     sidecars: HashMap<&'a str, &'a manifest::Manifest>,
+    /// Folders whose list of files is incomplete.
+    unlisted: HashSet<&'a str>,
+    /// Folders whose sidecar could not be read.
+    unread: HashSet<&'a str>,
 }
 
 /// Folder that holds a path, `.` for the root's children.
@@ -270,7 +292,11 @@ impl<'a> LibraryView<'a> {
     pub(super) fn new(scan: &'a ScanResult, observed: &'a ScanObservations) -> Self {
         let mut sidecars = HashMap::new();
         let mut unread = HashSet::new();
+        let mut unlisted = HashSet::new();
         for (folder, observation) in &observed.folders {
+            if !observation.listed {
+                unlisted.insert(folder.as_str());
+            }
             match &observation.sidecar {
                 SidecarObservation::Valid(manifest) => {
                     sidecars.insert(folder.as_str(), manifest);
@@ -308,7 +334,28 @@ impl<'a> LibraryView<'a> {
             items,
             by_id,
             sidecars,
+            unlisted,
+            unread,
         }
+    }
+
+    /// The closest folder above a path that could not be listed completely.
+    fn unlisted_above(&self, path: &str) -> Option<&str> {
+        let mut path = path;
+        while path != "." {
+            path = parent_of(path).0;
+            if let Some(folder) = self.unlisted.get(path) {
+                return Some(folder);
+            }
+        }
+        None
+    }
+
+    /// Folders that may hold items or IDs this view doesn't know.
+    fn unread_folders(&self) -> Vec<String> {
+        let folders: std::collections::BTreeSet<&str> =
+            self.unlisted.union(&self.unread).copied().collect();
+        folders.into_iter().map(str::to_string).collect()
     }
 
     fn entry(&self, folder: &str, key: &str) -> Option<&manifest::Entry> {
@@ -364,7 +411,7 @@ pub(super) fn match_entries(
             details: Some(error.clone()),
         })
         .collect();
-    let mut skip = |item: &BackupEntry, reason| {
+    let skip = |skipped: &mut Vec<SkippedEntry>, item: &BackupEntry, reason| {
         skipped.push(SkippedEntry {
             path: item.path.clone(),
             reason,
@@ -375,22 +422,29 @@ pub(super) fn match_entries(
         let id = id_of(&item.entry);
         let (path, by_id, absent) = match library.by_id.get(&id).map(Vec::as_slice) {
             _ if uses[&id] > 1 => {
-                skip(item, SkipReason::DuplicateInBackup);
+                skip(&mut skipped, item, SkipReason::DuplicateInBackup);
                 continue;
             }
             Some([path]) => (path, true, SkipReason::Missing),
             Some(_) => {
-                skip(item, SkipReason::DuplicateInLibrary);
+                skip(&mut skipped, item, SkipReason::DuplicateInLibrary);
                 continue;
             }
             None => (&item.path, false, SkipReason::NotFound),
         };
         match library.items.get(path.as_str()) {
-            None => skip(item, absent),
+            None => match library.unlisted_above(path) {
+                Some(folder) => skipped.push(SkippedEntry {
+                    path: item.path.clone(),
+                    reason: SkipReason::FolderNotRead,
+                    details: Some(folder.into()),
+                }),
+                None => skip(&mut skipped, item, absent),
+            },
             Some(found) if item.kind.as_ref().is_some_and(|kind| *kind != found.kind) => {
-                skip(item, SkipReason::KindChanged)
+                skip(&mut skipped, item, SkipReason::KindChanged)
             }
-            Some(found) if found.blocked => skip(item, SkipReason::Blocked),
+            Some(found) if found.blocked => skip(&mut skipped, item, SkipReason::Blocked),
             Some(_) => wanted.entry(path.clone()).or_default().push((item, by_id)),
         }
     }
@@ -404,7 +458,7 @@ pub(super) fn match_entries(
         };
         for (index, (item, _)) in entries.iter().enumerate() {
             if Some(index) != chosen {
-                skip(item, SkipReason::SameTarget);
+                skip(&mut skipped, item, SkipReason::SameTarget);
                 continue;
             }
             let kind = library.items[path.as_str()].kind.clone();
@@ -529,6 +583,8 @@ pub struct ImportPreview {
     pub keep: ModePreview,
     pub replace: ModePreview,
     pub skipped: Vec<SkippedEntry>,
+    /// Folders of the library that could not be read completely, so an item that moved there is not recognized.
+    pub unread_folders: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -571,6 +627,8 @@ struct PendingImport {
     targets: Vec<Target>,
     /// SHA-256 of each sidecar that either mode writes, by folder. `None` when there is none yet.
     sources: BTreeMap<String, Option<[u8; 32]>>,
+    /// Unknown fields for the sidecars that the import creates.
+    extras: BTreeMap<String, ExtraFields>,
 }
 
 /// The one preview waiting to be applied. Its lock is never held together with the backend lock.
@@ -754,6 +812,8 @@ pub(super) fn preview_backup_import_domain(
             return discarded;
         }
     }
+    let mut extras = backup.extras;
+    extras.retain(|folder, _| sources.get(folder) == Some(&None));
     let preview = ImportPreview {
         library_id: library_id.into(),
         scan_id: scan_id.into(),
@@ -765,6 +825,7 @@ pub(super) fn preview_backup_import_domain(
         keep,
         replace,
         skipped,
+        unread_folders: library.unread_folders(),
     };
     imports.set(Some(PendingImport {
         keep_id: preview.keep.preview_id.clone(),
@@ -774,6 +835,7 @@ pub(super) fn preview_backup_import_domain(
         generation,
         targets,
         sources,
+        extras,
     }));
     Ok(Some(ImportPreviewOutcome::Ready {
         preview: Box::new(preview),
@@ -847,12 +909,21 @@ fn prepare_import(
                 .push((target, next));
         }
     }
+    let mut check = TargetCheck {
+        root,
+        sidecars: HashMap::new(),
+        names: HashMap::new(),
+    };
     let mut prepared = Vec::with_capacity(by_folder.len());
     for (folder, changes) in by_folder {
         let directory = folder_path(root, folder);
         validate_inside_root(root, &directory).map_err(stale)?;
         let (mut metadata, original) = match manifest::read(&directory) {
-            manifest::ReadManifest::Missing => (manifest::Manifest::empty(), None),
+            manifest::ReadManifest::Missing => {
+                let mut created = manifest::Manifest::empty();
+                created.extra = pending.extras.get(folder).cloned().unwrap_or_default();
+                (created, None)
+            }
             manifest::ReadManifest::Valid { manifest, bytes } => (manifest, Some(bytes)),
             manifest::ReadManifest::Blocked { error, .. } => return Err(stale(error)),
         };
@@ -862,7 +933,7 @@ fn prepare_import(
         }
         let mut items = Vec::with_capacity(changes.len());
         for (target, next) in changes {
-            check_target(root, target)?;
+            check.target(target)?;
             metadata.items.insert(target.key.clone(), next);
             items.push(ImportedItem {
                 path: target.path.clone(),
@@ -880,41 +951,66 @@ fn prepare_import(
     Ok(prepared)
 }
 
-/// The item is still there with the same kind, and its entry still belongs in the same sidecar.
-fn check_target(root: &Path, target: &Target) -> CommandResult<()> {
-    if target.path == "." {
-        return Ok(());
-    }
-    let path = root.join(&target.path);
-    let present = fs::symlink_metadata(&path).is_ok_and(|metadata| {
-        reject_reparse_or_symlink(&metadata).is_ok()
-            && if target.kind == FOLDER {
-                metadata.is_dir()
-            } else {
-                metadata.is_file()
-            }
-    });
-    if !present {
-        return Err(stale(format!("{} is not there any more", target.path)));
-    }
-    if target.kind == FOLDER {
-        let (parent, name) = parent_of(&target.path);
-        let (folder, key) = if target.key == "." {
-            (parent, name)
-        } else {
-            (target.path.as_str(), ".")
-        };
-        // The other place that could describe this folder must still not do so.
-        let free = match manifest::read(&folder_path(root, folder)) {
-            manifest::ReadManifest::Missing => true,
-            manifest::ReadManifest::Valid { manifest, .. } => !manifest.items.contains_key(key),
-            manifest::ReadManifest::Blocked { .. } => false,
-        };
-        if !free {
-            return Err(stale(format!("Metadata changed for {}", target.path)));
+/// Reads each folder and sidecar once, however many targets share it. Nothing is written meanwhile.
+struct TargetCheck<'a> {
+    root: &'a Path,
+    sidecars: HashMap<&'a str, manifest::ReadManifest>,
+    /// The names in a folder as the disk spells them.
+    names: HashMap<&'a str, HashSet<std::ffi::OsString>>,
+}
+
+impl<'a> TargetCheck<'a> {
+    /// The item is still there with the same name and kind, and its entry still belongs in the same sidecar.
+    fn target(&mut self, target: &'a Target) -> CommandResult<()> {
+        if target.path == "." {
+            return Ok(());
         }
+        let root = self.root;
+        let (parent, name) = parent_of(&target.path);
+        // Where case doesn't matter, the old name still opens a file that was renamed from "a" to "A".
+        let named = self
+            .names
+            .entry(parent)
+            .or_insert_with(|| {
+                fs::read_dir(folder_path(root, parent))
+                    .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+                    .unwrap_or_default()
+            })
+            .contains(std::ffi::OsStr::new(name));
+        let present = named
+            && fs::symlink_metadata(root.join(&target.path)).is_ok_and(|metadata| {
+                reject_reparse_or_symlink(&metadata).is_ok()
+                    && if target.kind == FOLDER {
+                        metadata.is_dir()
+                    } else {
+                        metadata.is_file()
+                    }
+            });
+        if !present {
+            return Err(stale(format!("{} is not there any more", target.path)));
+        }
+        if target.kind == FOLDER {
+            let (folder, key) = if target.key == "." {
+                (parent, name)
+            } else {
+                (target.path.as_str(), ".")
+            };
+            // The other place that could describe this folder must still not do so.
+            let other = self
+                .sidecars
+                .entry(folder)
+                .or_insert_with(|| manifest::read(&folder_path(root, folder)));
+            let free = match other {
+                manifest::ReadManifest::Missing => true,
+                manifest::ReadManifest::Valid { manifest, .. } => !manifest.items.contains_key(key),
+                manifest::ReadManifest::Blocked { .. } => false,
+            };
+            if !free {
+                return Err(stale(format!("Metadata changed for {}", target.path)));
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Writes the previewed import. `Err` means nothing was written. After the first write the answer is always a result

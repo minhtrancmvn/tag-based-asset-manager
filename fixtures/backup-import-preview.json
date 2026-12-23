@@ -24,6 +24,7 @@
       "upToDate": 4,
       "sidecarCount": 2
     },
-    "skipped": [{ "path": "b.stl", "reason": "missing", "details": null }]
+    "skipped": [{ "path": "b.stl", "reason": "missing", "details": null }],
+    "unreadFolders": []
   }
 }

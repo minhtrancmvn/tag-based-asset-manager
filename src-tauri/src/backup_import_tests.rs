@@ -369,6 +369,7 @@ fn backup_of(entries: &[(&str, Option<&str>, manifest::Entry)]) -> BackupFile {
             })
             .collect(),
         unreadable: Vec::new(),
+        extras: BTreeMap::new(),
     }
 }
 
@@ -598,11 +599,75 @@ fn backup_plan_skips_blocked_metadata() {
 fn backup_plan_skips_items_whose_sidecar_is_online_only() {
     let library = library(&["cloud/a.stl"]);
     fs::write(library.root.join("cloud/..asset-tags.json.icloud"), b"").unwrap();
-    let backup = backup_of(&[("cloud/a.stl", FILE, entry(1, &["t"], None))]);
+    let backup = backup_of(&[
+        ("cloud", FOLDER, entry(2, &["t"], None)),
+        ("cloud/a.stl", FILE, entry(1, &["t"], None)),
+    ]);
     assert_eq!(
         library.skips(&backup),
-        [("cloud/a.stl".into(), SkipReason::Blocked)]
+        [
+            ("cloud".into(), SkipReason::Blocked),
+            ("cloud/a.stl".into(), SkipReason::Blocked)
+        ]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn backup_plan_does_not_call_items_of_an_unreadable_folder_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let library = library(&["locked/deep/a.stl", "a.stl"]);
+    let backup = backup_of(&[
+        ("locked/deep/a.stl", FILE, entry(1, &["t"], None)),
+        ("gone.stl", FILE, entry(2, &["t"], None)),
+    ]);
+    let locked = library.root.join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let (_, skipped) = library.plan(&backup);
+    let preview = library.preview(
+        &ImportState::default(),
+        &library.file(&backup_json(json!([])).to_string()),
+    );
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(skipped[0].path, "gone.stl");
+    assert_eq!(skipped[0].reason, SkipReason::NotFound);
+    assert_eq!(skipped[1].path, "locked/deep/a.stl");
+    assert_eq!(skipped[1].reason, SkipReason::FolderNotRead);
+    assert_eq!(skipped[1].details.as_deref(), Some("locked"));
+    assert_eq!(preview.unread_folders, ["locked"]);
+}
+
+#[test]
+fn backup_apply_preview_names_folders_whose_metadata_it_could_not_read() {
+    let library = library(&["bad/a.stl", "good/b.stl"]);
+    fs::write(library.sidecar("bad"), b"{").unwrap();
+    library.write("good", &[]);
+    let backup = library.file(&backup_json(json!([])).to_string());
+    let preview = library.preview(&ImportState::default(), &backup);
+    assert_eq!(preview.unread_folders, ["bad"]);
+}
+
+#[test]
+fn backup_apply_brings_back_unknown_fields_of_a_lost_sidecar_itself() {
+    let library = filled();
+    let backup = library.export();
+    fs::remove_file(library.sidecar("sub/deep")).unwrap();
+    library.import(&backup, ImportMode::Keep);
+    let manifest::ReadManifest::Valid { manifest, .. } =
+        manifest::read(&library.root.join("sub/deep"))
+    else {
+        panic!("not written");
+    };
+    assert_eq!(manifest.extra["unknown"], json!(42));
+}
+
+#[test]
+fn backup_read_says_when_a_backup_is_cut_off() {
+    let library = library(&["a.stl"]);
+    library.write(".", &[("a.stl", entry(1, &["t"], None))]);
+    let whole = fs::read_to_string(library.export()).unwrap();
+    let error = read(&library.file(&whole[..whole.len() / 2])).unwrap_err();
+    assert!(error.message.contains("incomplete"), "{}", error.message);
 }
 
 #[test]
@@ -1168,6 +1233,30 @@ fn backup_apply_refuses_a_folder_entry_that_appeared_in_the_parent() {
             .collect();
         library.write("sub", &items);
     });
+}
+
+#[test]
+fn backup_apply_refuses_when_only_the_case_of_a_name_changed() {
+    refused_after(|library| {
+        fs::rename(library.root.join("a.stl"), library.root.join("A.stl")).unwrap();
+    });
+}
+
+/// `sub` is described by its parent in this library. Its own entry appears after the preview.
+#[test]
+fn backup_apply_refuses_a_folder_whose_own_entry_appeared() {
+    let library = filled();
+    let backup = library.export();
+    library.tag("sub", "mine");
+    let imports = ImportState::default();
+    let preview = library.preview(&imports, &backup);
+    library.write("sub", &[(".", entry(60, &["own"], None))]);
+    let files = library.files();
+    let error = library
+        .apply(&imports, &preview.replace.preview_id)
+        .unwrap_err();
+    assert!(error.message.contains("Preview the backup again"));
+    assert_eq!(library.files(), files);
 }
 
 #[test]

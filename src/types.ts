@@ -303,7 +303,7 @@ export interface BackupImportModePreview {
 }
 
 export type BackupImportSkipReason =
-  | "notFound" | "missing" | "duplicateInLibrary" | "duplicateInBackup" | "kindChanged" | "blocked" | "sameTarget" | "unreadableInBackup";
+  | "notFound" | "missing" | "duplicateInLibrary" | "duplicateInBackup" | "kindChanged" | "folderNotRead" | "blocked" | "sameTarget" | "unreadableInBackup";
 
 export interface BackupImportSkippedEntry { path: string; reason: BackupImportSkipReason; details: string | null }
 
@@ -319,6 +319,8 @@ export interface BackupImportPreview {
   keep: BackupImportModePreview;
   replace: BackupImportModePreview;
   skipped: BackupImportSkippedEntry[];
+  /** Folders of the library that native could not read completely. Items that moved there are not recognized. */
+  unreadFolders: string[];
 }
 
 export type BackupImportPreviewOutcome =
