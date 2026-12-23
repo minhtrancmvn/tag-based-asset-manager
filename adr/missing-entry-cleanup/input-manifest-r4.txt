@@ -1,0 +1,4 @@
+d7288581c40948906aaf92ed7eaf4075592b9a7d8eb81fb71833a9e6286af739  /Users/coffeemug/Programming/tag-based-asset-manager/.feature/worktrees/missing-entry-cleanup/adr/missing-entry-cleanup.md
+1c1e41bcb13a45b1ccf0a13df3ff07f3cb72baf369523589f768bd8d37be1d09  /Users/coffeemug/Programming/tag-based-asset-manager/.feature/worktrees/missing-entry-cleanup/docs/design/missing-entry-cleanup.md
+74c2b2e7ea048610134d85c993639793278ae8734cacdfae52e7ba2c902244b3  /Users/coffeemug/Programming/tag-based-asset-manager/.feature/worktrees/missing-entry-cleanup/docs/design/missing-entry-cleanup-plan.md
+258465a7a0a06d590917fd1ca4be1436970614711d37b9b693bb03a78e88d6c1  /Users/coffeemug/Programming/tag-based-asset-manager/.feature/worktrees/missing-entry-cleanup/CLAUDE.md

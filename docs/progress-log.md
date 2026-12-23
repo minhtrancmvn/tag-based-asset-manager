@@ -887,3 +887,20 @@ A OneDrive library of a few thousand files was slow to scan on Rescan and at sta
 - **Tests.** 7 cache tests (round trip, other library or root, damaged file, write order, removal, file naming, failed write) and 8 backend tests (saved after a committed refresh, not editable after a restart, moved root, removal, unchanged refresh writes nothing, parallel determinism, cancel, unreadable root); 8 hook tests and 5 App tests.
 - **Not verified:** OneDrive on macOS and Windows (SCAN-02 to 04), and how much parallel listing gains there.
 
+## Missing-entry cleanup: file ID checks (2026-12-23)
+
+Partial results for S1 in the [plan](design/missing-entry-cleanup-plan.md). No app code exists yet. Tested on macOS (Apple Silicon) with six small files per service in a disposable `TAM-cleanup-check` folder, deleted afterwards.
+
+| Action on this Mac | OneDrive | iCloud Drive |
+|---|---|---|
+| Wait 60 s after creating the file | Same ID | Same ID |
+| Rename | Same ID | Same ID |
+| Move to another folder | Same ID | Same ID |
+| Remove the download | Same ID | Same ID |
+| Move and rename while online-only | Same ID, still online-only | Same ID, still online-only |
+| Download again | Same ID; modified time moved by less than 1 µs | Same ID; modified time moved by less than 1 µs |
+| Another program saves by replacing the file | New ID, same path | New ID, same path |
+
+- The small modified-time change supports comparing times to the whole second.
+- **exFAT** (20 MB disk image): IDs stayed the same through a rename, a move and a remount, and a new file did not reuse a removed file's ID. This one small test does not prove that IDs last, so exFAT stays on the no-lasting-ID side.
+- **Not tested:** any change made on another computer, Windows (the test PC was not reachable from this network), Dropbox and CloudMounter (not found on this Mac), and S2.
