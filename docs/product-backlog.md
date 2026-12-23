@@ -253,6 +253,8 @@ Decided in the implementation, open to change:
 
 Requested on 2026-11-18: Delete in the app also removes the tags entry, files deleted outside the app lose their entries automatically, and renames and moves keep tags where possible. Hiding missing rows and bulk removal of all missing entries were declined. No on/off setting and no list of removed entries were requested.
 
+**Before release:** set the effective date in [privacy-policy.md](privacy-policy.md) to the release date of the version that includes this feature (owner decision, 2026-12-23).
+
 ## Broader deferred capabilities
 
 - Metadata backup import: requires explicit overwrite/conflict/recovery design.
