@@ -470,6 +470,7 @@ pub(super) fn reconnect_with_writer(
     target_asset_id: &str,
     writer: impl FnOnce(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
 ) -> CommandResult<ScanResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
     let mut inner = state
         .inner
         .lock()
@@ -612,6 +613,7 @@ pub(super) fn remove_missing_with_writer(
     expected_revision: &str,
     writer: impl FnOnce(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
 ) -> CommandResult<ScanResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
     let mut inner = state
         .inner
         .lock()

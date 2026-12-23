@@ -35,6 +35,10 @@ pub use tag_rename::{
 #[path = "update_install_tests.rs"]
 mod update_install_tests;
 
+#[cfg(test)]
+#[path = "sidecar_lock_tests.rs"]
+mod sidecar_lock_tests;
+
 const SETTINGS_VERSION: u32 = 1;
 const PROGRESS_INTERVAL: usize = 128;
 
@@ -348,6 +352,8 @@ pub struct BackendState {
     inner: Arc<Mutex<Inner>>,
     /// Saved catalogs for the next start. Its own lock; never taken with `inner` held.
     catalogs: crate::catalog_cache::CatalogCache,
+    /// Held by every sidecar writer. Always taken before `inner`, never while `inner` is held.
+    sidecar_writes: Arc<Mutex<()>>,
 }
 struct Inner {
     settings_path: PathBuf,
@@ -445,11 +451,27 @@ pub(crate) fn approved_root(root_text: &str) -> Result<PathBuf, AppError> {
 }
 
 impl BackendState {
+    /// Waits for other sidecar writers. Take it before the backend lock. The lock protects no
+    /// data, so a writer that panicked doesn't block later ones.
+    fn sidecar_write_guard(&self) -> MutexGuard<'_, ()> {
+        self.sidecar_writes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn with_update_install_lock<T>(
         &self,
         install: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        // All native sidecar/settings writers use this mutex. Keep it through install/restart.
+        // Keep both locks through install/restart: the first covers every sidecar writer, the
+        // second settings writers.
+        let _sidecar_writes = match self.sidecar_writes.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                return Err("Finish pending library operations before updating".into())
+            }
+        };
         let inner = self
             .inner
             .try_lock()
@@ -543,6 +565,7 @@ impl BackendState {
         );
         Ok(Self {
             catalogs,
+            sidecar_writes: Arc::new(Mutex::new(())),
             inner: Arc::new(Mutex::new(Inner {
                 settings_path,
                 libraries,
@@ -1343,6 +1366,7 @@ fn edit_notes_domain(
     expected_revision: &str,
     notes: &str,
 ) -> CommandResult<Asset> {
+    let _sidecar_writes = state.sidecar_write_guard();
     let mut inner = state
         .inner
         .lock()
@@ -1410,6 +1434,7 @@ fn edit_tags_domain(
     add_tags: &[String],
     remove_tags: &[String],
 ) -> CommandResult<Asset> {
+    let _sidecar_writes = state.sidecar_write_guard();
     let mut inner = state
         .inner
         .lock()
@@ -1734,6 +1759,7 @@ fn bulk_edit_tags_with_writer(
     remove_tags: &[String],
     mut writer: impl FnMut(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
 ) -> CommandResult<BulkTagResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
     if targets.is_empty() {
         return Err(AppError::from("Select at least one asset"));
     }

@@ -133,12 +133,13 @@ fn trash_with_fallback(
     })
 }
 
-fn delete_assets_with_dispatcher(
+pub(super) fn delete_assets_with_dispatcher(
     state: &BackendState,
     library_id: &str,
     targets: &[BulkTagTarget],
     mut dispatch: impl FnMut(&Path) -> Result<(), String>,
 ) -> CommandResult<TrashResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
     if targets.is_empty() {
         return Err(AppError::from("Select at least one asset to move to Trash"));
     }
