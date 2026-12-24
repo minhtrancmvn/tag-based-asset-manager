@@ -269,4 +269,4 @@ The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left
 
 ## Broader deferred capabilities
 
-- Asset rename and moves inside a library: [design](design/rename-move.md) drafted on 2026-12-24, waiting for approval.
+- Asset rename and moves inside a library: [design](design/rename-move.md) approved on 2026-12-24; the [plan](design/rename-move-plan.md) is waiting for approval.

@@ -1,6 +1,6 @@
 # Rename and move files
 
-Status: Draft of 2026-12-24, waiting for the owner's approval. No code is written yet.
+Status: Approved by the owner on 2026-12-24. The [plan](rename-move-plan.md) is waiting for approval. No code is written yet.
 
 ## Problem
 
@@ -18,9 +18,9 @@ This is the first feature that changes the names and places of the user's files.
 
 ## Decisions
 
-These are recommendations for the owner to confirm or change.
+The owner confirmed these on 2026-12-24.
 
-| Question | Recommendation | Reason |
+| Question | Decision | Reason |
 |---|---|---|
 | How many at once | Rename one item at a time. Move any selection to one folder | Renaming many files needs name patterns and a preview list, which is a feature of its own |
 | The name is already taken | Refuse and say so | Replacing could destroy a file. Adding a number would give a name the user didn't choose |
@@ -78,7 +78,7 @@ The check in step 3 is not enough, because another program can create the name r
 
 - **Windows:** `MoveFileExW` without the replace flag refuses an existing name.
 - **macOS on APFS:** `renamex_np` with `RENAME_EXCL` refuses an existing name. Tested on 2026-12-24 for files and folders; it also allows a change of case only.
-- **macOS on exFAT and FAT32:** the same call answers "Operation not supported" (tested on 2026-12-24), and an ordinary rename replaces an existing file without a word. There the app first creates an empty file or folder under the new name, which fails if the name exists, and then renames over its own empty item. If the app stops between the two, an empty item stays behind. The plan has to test this on real exFAT and FAT32 disks before anything is built on it. A change of case only uses an ordinary rename there, after checking that both names are the same item.
+- **macOS on exFAT and FAT32:** the same call answers "Operation not supported" (tested on 2026-12-24), and an ordinary rename replaces an existing file without a word. There the app first creates an empty file or folder under the new name, which fails if the name exists, and then renames over its own empty item. If the app stops between the two, an empty item stays behind. This was tested on exFAT and FAT32 test disks on 2026-12-24: an existing name is refused, a folder with something in it is never replaced, and the moved file keeps its size and date. A change of case only uses an ordinary rename there, after checking that both names are the same item.
 - **Network drives** that refuse the call use the same way as exFAT.
 
 ### Order of the writes
@@ -98,7 +98,7 @@ A rename inside one folder needs one sidecar write instead of two. Items without
 | What happens | Result |
 |---|---|
 | An item can't be moved, for example because another program has it open on Windows | It stays where it was. Items moved before it keep their new place, with their tags |
-| Step 3 fails | The items of this group are put back, also without overwriting. If one can't be put back, the result names its old and new place. Its entry is still in the old folder as a Missing row |
+| Step 3 fails | The items of this group are put back, also without overwriting. The note from step 1 is cleared. If one can't be put back, the result names its old and new place. Its entry is still in the old folder as a Missing row |
 | Step 4 fails | The items are in their new place with their tags. The old entries remain, so the UUIDs show as duplicates until automatic cleanup finishes the move by its existing rules |
 | The app stops during step 2 or before step 3 | The old entries show as Missing. Automatic cleanup moves them by file ID or, for files, by size and time. If it can't, the entry stays Missing with its tags |
 | The app stops between steps 3 and 4 | As when step 4 fails |
@@ -129,4 +129,4 @@ No change to the content security policy, to the frontend's permissions or to th
 
 ## Open questions
 
-None beyond confirming the decisions table.
+None.
