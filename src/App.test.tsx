@@ -1278,6 +1278,20 @@ describe("scanned library UI", () => {
       expect(rowIds().sort()).toEqual(["petg", "pla"]);
     });
 
+    it("filters by the whole tag when it holds a space and another tag is its first word", () => {
+      setLibraryResult({ assets: [{ ...pla, tags: ["households:desk clamp"] }, { ...petg, tags: ["households:desk"] }] });
+      render(<App />);
+      fireEvent.click(tag("desk clamp1"));
+      expect(tag("desk clamp1").getAttribute("aria-pressed")).toBe("true");
+      expect(tag("desk1").getAttribute("aria-pressed")).toBe("false");
+      expect(rowIds()).toEqual(["pla"]);
+      exclude("desk clamp1", "households:desk clamp");
+      expect(rowIds()).toEqual(["petg"]);
+      fireEvent.click(tag("desk clamp1"));
+      expect(rowIds()).toEqual(["pla"]);
+      expect(search().value).toBe("");
+    });
+
     it("shows a saved search's tags as on, and turning one off keeps the rest of the search", () => {
       const saved: import("./types").SavedSearch = { id: "pla-favorites", libraryId: library.id, name: "Pla favourites", filters: { query: 'Material:PLA favorite "Pla"', view: "all", matchMode: "all", kind: "all" } };
       setLibraryResult({ assets: [pla, petg], savedSearches: [saved] });

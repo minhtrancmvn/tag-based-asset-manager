@@ -1,4 +1,4 @@
-import { parseQuery, queryTokenTagValue, tokenizeQuery } from "./catalog";
+import { escapeTag, parseQuery, queryTokenTagValue, tokenizeQuery } from "./catalog";
 import type { QueryToken } from "./catalog";
 import type { SavedSearch, SearchFilters } from "./types";
 
@@ -93,7 +93,7 @@ export function renameEntryTags(tags: readonly string[], mapping: RenameMapping)
   return { target: true, output, duplicatesCollapsed: distinctInput.size - output.length };
 }
 
-export type RewriteFailureReason = "whitespace" | "quote-leading" | "leading-minus" | "role-change";
+export type RewriteFailureReason = "quote-leading" | "leading-minus" | "role-change";
 
 export type RewriteQueryResult =
   | { ok: true; query: string; changed: boolean }
@@ -110,7 +110,8 @@ type DetailedRewriteResult =
   | { ok: false; reason: RewriteFailureReason; token: string; destination: string };
 
 function replacementText(replacement: TagReplacement): string {
-  return replacement.token.role === "excluded" ? `-${replacement.mapped}` : replacement.mapped;
+  const text = escapeTag(replacement.mapped);
+  return replacement.token.role === "excluded" ? `-${text}` : text;
 }
 
 function applyReplacements(query: string, replacements: readonly TagReplacement[]): string {
@@ -148,9 +149,8 @@ function isRepresentable(query: string, replacements: readonly TagReplacement[])
     sameList(rewritten.text, original.text);
 }
 
-// Precedence: whitespace, quote-leading, leading-minus (required tokens only), role-change.
+// Precedence: quote-leading, leading-minus (required tokens only), role-change.
 function failureReason(replacement: TagReplacement): RewriteFailureReason {
-  if (/\s/.test(replacement.mapped)) return "whitespace";
   if (/^["“]/.test(replacement.mapped)) return "quote-leading";
   if (replacement.token.role === "required" && replacement.mapped.startsWith("-")) return "leading-minus";
   return "role-change";

@@ -846,11 +846,11 @@ describe("tag rename preview", () => {
   it("rejects invalid mappings and unrepresentable query migrations without a native request", async () => {
     const { api, result } = await setupRename();
     expect(await previewNow(result, { mode: "exact", source: "old", destination: " OLD ", activeFilters: searchFilters("old") })).toEqual({ status: "invalid", error: "unchanged" });
-    const blocked = await previewNow(result, { mode: "exact", source: "old", destination: "new tag", activeFilters: searchFilters("old") });
+    const blocked = await previewNow(result, { mode: "exact", source: "old", destination: "-new tag", activeFilters: searchFilters("old") });
     expect(blocked.status).toBe("blocked");
     if (blocked.status === "blocked") {
       expect(blocked.blockers.map((blocker) => blocker.source.kind)).toEqual(["active", "saved"]);
-      expect(blocked.blockers[0]).toMatchObject({ reason: "whitespace", token: "old", destination: "new tag" });
+      expect(blocked.blockers[0]).toMatchObject({ reason: "leading-minus", token: "old", destination: "-new tag" });
     }
     expect(api.previewTagRename).not.toHaveBeenCalled();
     expect(result.current.renamePreviewing).toBe(false);

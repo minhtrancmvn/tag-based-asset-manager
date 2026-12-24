@@ -12,7 +12,7 @@ export function tagGroup(tag: string): string {
 
 export type QueryTokenRole = "required" | "excluded" | "phrase" | "negative-text";
 
-/** One whitespace-delimited (or quote-delimited) query token with its exact source span. */
+/** One token, delimited by whitespace that no backslash escapes (or by quotes), with its exact source span. */
 export interface QueryToken {
   /** Index of the first character in the input. */
   start: number;
@@ -32,19 +32,32 @@ function classifyToken(token: string): QueryTokenRole {
 }
 
 /**
+ * A tag as a query token spells it: a backslash goes before every whitespace character, so a tag with spaces stays one
+ * token, and before every backslash, so one of the tag's own is never read as such a mark.
+ */
+export function escapeTag(tag: string): string {
+  return tag.replace(/[\s\\]/g, "\\$&");
+}
+
+/** Tag token text without those marks. A backslash before any other character is an ordinary part of the tag. */
+export function unescapeTag(text: string): string {
+  return text.replace(/\\([\s\\])/g, "$1");
+}
+
+/**
  * Tag value the parser derives from a required or excluded token (without the exclusion sign),
  * or null for quoted tokens. An excluded token that is only "-" yields an empty string.
  */
 export function queryTokenTagValue(token: QueryToken): string | null {
-  if (token.role === "required") return token.text.trim().toLowerCase();
-  if (token.role === "excluded") return token.text.slice(1).trim().toLowerCase();
+  if (token.role === "required") return unescapeTag(token.text).trim().toLowerCase();
+  if (token.role === "excluded") return unescapeTag(token.text.slice(1)).trim().toLowerCase();
   return null;
 }
 
 /** Splits a query into ordered tokens with source spans; the gaps between tokens are whitespace only. */
 export function tokenizeQuery(input: string): QueryToken[] {
   const tokens: QueryToken[] = [];
-  const words = /\S+/g;
+  const words = /(?:\\[\s\\]|\S)+/g;
   const lastQuoteEnd = Math.max(input.lastIndexOf('"'), input.lastIndexOf("”"));
   let word: RegExpExecArray | null;
   while ((word = words.exec(input))) {
@@ -103,14 +116,12 @@ export function parseQuery(input: string): CatalogQuery {
       case "negative-text":
         result.text.push(token.text.toLowerCase());
         break;
-      case "excluded": {
+      case "excluded":
+      case "required": {
         const tag = queryTokenTagValue(token);
-        if (tag) result.excludedTags.push(tag);
+        if (tag) (token.role === "required" ? result.requiredTags : result.excludedTags).push(tag);
         break;
       }
-      case "required":
-        result.requiredTags.push(token.text.trim().toLowerCase());
-        break;
     }
   }
   return result;
@@ -128,7 +139,7 @@ export function addRequiredTag(input: string, tag: string): string {
   if (tokens.some((token) => token.role === "required" && queryTokenTagValue(token) === value)) return input;
   const kept = tokens.filter((token) => !(token.role === "excluded" && queryTokenTagValue(token) === value));
   const base = kept.length === tokens.length ? input.trim() : kept.map((token) => token.text).join(" ");
-  return `${base} ${value}`.trim();
+  return `${base} ${escapeTag(value)}`.trim();
 }
 
 /**
@@ -154,7 +165,7 @@ export function addExcludedTag(input: string, tag: string): string {
   if (tokens.some((token) => token.role === "excluded" && queryTokenTagValue(token) === value)) return input;
   const kept = tokens.filter((token) => !(token.role === "required" && queryTokenTagValue(token) === value));
   const base = kept.length === tokens.length ? input.trim() : kept.map((token) => token.text).join(" ");
-  return `${base} -${value}`.trim();
+  return `${base} -${escapeTag(value)}`.trim();
 }
 
 /** Query after a tag stops being excluded: its exclusions are dropped and the rest keep their order. */
@@ -166,10 +177,10 @@ export function removeExcludedTag(input: string, tag: string): string {
   return kept.length === tokens.length ? input : kept.map((token) => token.text).join(" ");
 }
 
-/** Whether a tag fits in one query token, so the sidebar can turn it into a filter or an exclusion. */
+/** Whether a query token can hold the tag, so the sidebar can turn it into an exclusion. */
 export function isQueryTag(tag: string): boolean {
   const value = tag.trim();
-  return value.length > 0 && !/\s/.test(value) && !/^[-"“”]/.test(value);
+  return value.length > 0 && !/^[-"“”]/.test(value);
 }
 
 const isTextToken = (token: QueryToken): boolean => token.role === "phrase" || token.role === "negative-text";

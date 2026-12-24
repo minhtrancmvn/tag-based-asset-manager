@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
 import { PagedList } from "./PagedList";
-import { queryTokenTagValue, tokenizeQuery } from "../catalog";
+import { queryTokenTagValue, tokenizeQuery, unescapeTag } from "../catalog";
 import { deriveRenameMigration, mapTag, normalizeRenameMapping } from "../tagRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration, RewriteFailureReason } from "../tagRename";
 import type { RenameApplyHookResult, RenamePreviewInput, RenamePreviewResult } from "../useLibrary";
@@ -80,7 +80,6 @@ const mappingErrorText: Record<RenameMappingError, string> = {
 };
 
 const reasonText: Record<RewriteFailureReason, string> = {
-  whitespace: "A name with spaces would split into several query terms.",
   "quote-leading": "A name starting with a quotation mark would be read as name search text.",
   "leading-minus": "A name starting with a minus sign would be read as an exclusion.",
   "role-change": "The rewritten query would change meaning.",
@@ -435,7 +434,7 @@ export function TagRenameDialog({
                   <ul>
                     {blockers.map((blocker, index) => (
                       <li key={`${blockerWho(blocker)}-${blocker.token}-${index}`}>
-                        {blockerWho(blocker)}: the token "{blocker.token}" cannot become "{blocker.destination}". {reasonText[blocker.reason]}
+                        {blockerWho(blocker)}: the token "{unescapeTag(blocker.token)}" cannot become "{blocker.destination}". {reasonText[blocker.reason]}
                       </li>
                     ))}
                   </ul>
@@ -522,7 +521,7 @@ function firstMappedTerm(queries: readonly string[], mapping: RenameMapping, rol
       if (token.role !== role) continue;
       const value = queryTokenTagValue(token);
       const mapped = value === null ? null : mapTag(value, mapping);
-      if (mapped !== null) return { before: token.text, after: role === "excluded" ? `-${mapped}` : mapped, tag: mapped };
+      if (mapped !== null) return { before: unescapeTag(token.text), after: role === "excluded" ? `-${mapped}` : mapped, tag: mapped };
     }
   }
   return null;

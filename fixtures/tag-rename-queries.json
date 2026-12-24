@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "TypeScript-only tag-rename query rewrite cases (mappings are already normalized). Tokenization and roles follow parseQuery in src/catalog.ts: only unquoted tag tokens are replaced (required token value = token.trim().toLowerCase(); excluded token keeps its leading '-'); quoted phrases, negative quoted text and every other byte stay unchanged. Exact mapping replaces a value equal to source; prefix mapping replaces a value starting with source+':'. The mapped value (lowercase) replaces the whole token. A rewrite is valid only if parseQuery(rewritten) deep-equals parseQuery(original) with requiredTags/excludedTags passed through the mapping and text unchanged; otherwise expected.error gives the first input token whose individual rewrite fails and a reason (precedence: whitespace /\\s/, quote-leading, leading-minus for required tokens, role-change). U+FEFF is a query separator (JS \\s) but U+0085 is not.",
+  "description": "TypeScript-only tag-rename query rewrite cases (mappings are already normalized). Tokenization and roles follow parseQuery in src/catalog.ts: only unquoted tag tokens are replaced (required token value = token.trim().toLowerCase(); excluded token keeps its leading '-'); quoted phrases, negative quoted text and every other byte stay unchanged. Exact mapping replaces a value equal to source; prefix mapping replaces a value starting with source+':'. The mapped value (lowercase) replaces the whole token, with a backslash before every whitespace character and every backslash in it, which the tokenizer reads back as part of the tag. A rewrite is valid only if parseQuery(rewritten) deep-equals parseQuery(original) with requiredTags/excludedTags passed through the mapping and text unchanged; otherwise expected.error gives the first input token whose individual rewrite fails and a reason (precedence: quote-leading, leading-minus for required tokens, role-change). U+FEFF is a query separator (JS \\s) but U+0085 is not.",
   "cases": [
     {
       "id": "prefix-basic",
@@ -510,7 +510,7 @@
       }
     },
     {
-      "id": "error-whitespace-space-destination",
+      "id": "space-destination-escaped",
       "query": "color:red status:x",
       "mapping": {
         "mode": "prefix",
@@ -518,14 +518,12 @@
         "destination": "my state"
       },
       "expected": {
-        "error": {
-          "reason": "whitespace",
-          "token": "status:x"
-        }
+        "query": "color:red my\\ state:x",
+        "changed": true
       }
     },
     {
-      "id": "error-whitespace-nbsp-destination",
+      "id": "nbsp-destination-escaped",
       "query": "favorite",
       "mapping": {
         "mode": "exact",
@@ -533,14 +531,12 @@
         "destination": "a\u00a0b"
       },
       "expected": {
-        "error": {
-          "reason": "whitespace",
-          "token": "favorite"
-        }
+        "query": "a\\\u00a0b",
+        "changed": true
       }
     },
     {
-      "id": "error-whitespace-feff-destination",
+      "id": "feff-destination-escaped",
       "query": "color:red favorite",
       "mapping": {
         "mode": "exact",
@@ -548,14 +544,12 @@
         "destination": "a\ufeffb"
       },
       "expected": {
-        "error": {
-          "reason": "whitespace",
-          "token": "favorite"
-        }
+        "query": "color:red a\\\ufeffb",
+        "changed": true
       }
     },
     {
-      "id": "error-whitespace-tab-destination-excluded-token",
+      "id": "tab-destination-escaped-in-excluded-token",
       "query": "-favorite",
       "mapping": {
         "mode": "exact",
@@ -563,15 +557,13 @@
         "destination": "a\tb"
       },
       "expected": {
-        "error": {
-          "reason": "whitespace",
-          "token": "-favorite"
-        }
+        "query": "-a\\\tb",
+        "changed": true
       }
     },
     {
-      "id": "error-whitespace-wins-over-quote-leading",
-      "query": "favorite",
+      "id": "error-quote-leading-with-space",
+      "query": "favorite \"x\"",
       "mapping": {
         "mode": "exact",
         "source": "favorite",
@@ -579,7 +571,7 @@
       },
       "expected": {
         "error": {
-          "reason": "whitespace",
+          "reason": "quote-leading",
           "token": "favorite"
         }
       }

@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { addExcludedTag, addRequiredTag, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
 import type { CatalogQuery, QueryToken } from "./catalog";
+import type { Asset } from "./types";
 import { mockAssets } from "./data/mockAssets";
 
 describe("adding a tag filter", () => {
@@ -102,12 +103,13 @@ interface QueryFixtureCase {
 const queryFixture = JSON.parse(readFileSync(resolve(import.meta.dirname, "../fixtures/tag-rename-queries.json"), "utf8")) as { cases: QueryFixtureCase[] };
 
 // Independent of catalog.ts: rebuild a CatalogQuery purely from token roles and text.
+const plain = (text: string): string => text.replace(/\\([\s\\])/g, "$1").trim().toLowerCase();
 function queryFromTokens(tokens: QueryToken[]): CatalogQuery {
   const query: CatalogQuery = { requiredTags: [], excludedTags: [], text: [] };
   for (const token of tokens) {
-    if (token.role === "required") query.requiredTags.push(token.text.trim().toLowerCase());
+    if (token.role === "required") query.requiredTags.push(plain(token.text));
     else if (token.role === "excluded") {
-      const tag = token.text.slice(1).trim().toLowerCase();
+      const tag = plain(token.text.slice(1));
       if (tag) query.excludedTags.push(tag);
     } else if (token.role === "phrase") {
       const phrase = token.text.slice(1, -1).trim().toLowerCase();
@@ -147,6 +149,7 @@ const spanInputs: string[] = [
   '-"',
   " \t\n\u00a0\ufeff status:a\u2028-status:b\u3000",
   "status:a\u0085status:b",
+  "households:desk\\ clamp -a\\ b \\ \\",
   ...queryFixture.cases.map((fixtureCase) => fixtureCase.query),
 ];
 
@@ -277,6 +280,42 @@ describe("sorting and formatting", () => {
   });
 });
 
+describe("tags with spaces", () => {
+  const spaced = "households:desk clamp";
+  const row = (tags: string[]): Asset => ({ ...mockAssets[0]!, tags });
+
+  it("requires the whole tag, not its first word", () => {
+    const query = parseQuery(addRequiredTag("", spaced));
+    expect(query).toEqual({ requiredTags: [spaced], excludedTags: [], text: [] });
+    expect(matchesAsset(row([spaced]), query, "all")).toBe(true);
+    expect(matchesAsset(row(["households:desk"]), query, "all")).toBe(false);
+  });
+  it("excludes the whole tag", () => {
+    expect(parseQuery(addExcludedTag("favorite", spaced))).toEqual({ requiredTags: ["favorite"], excludedTags: [spaced], text: [] });
+  });
+  it("switches between requiring, excluding and neither", () => {
+    const required = addRequiredTag("favorite", "Desk Clamp");
+    expect(addRequiredTag(required, "desk clamp")).toBe(required);
+    const excluded = addExcludedTag(required, "desk clamp");
+    expect(parseQuery(excluded)).toEqual({ requiredTags: ["favorite"], excludedTags: ["desk clamp"], text: [] });
+    expect(removeExcludedTag(excluded, "desk clamp")).toBe("favorite");
+    expect(removeRequiredTag(required, "desk clamp")).toBe("favorite");
+  });
+  it("keeps the tag beside name text", () => {
+    const query = withNameText(addRequiredTag("", spaced), "big clamp");
+    expect(parseQuery(query)).toEqual({ requiredTags: [spaced], excludedTags: [], text: ["big clamp"] });
+    expect(queryNameText(query)).toBe("big clamp");
+  });
+  it.each(["a b", "a  b", "a\u00a0b", "a\tb", "a\\b", "a\\", "a\\ b", "a \\b", "a\\\\ b", 'a "b"', "a -b"])("round trips %j between other tags", (tag) => {
+    expect(parseQuery(addRequiredTag(addRequiredTag("", tag), "last")).requiredTags).toEqual([tag, "last"]);
+    expect(parseQuery(`${addExcludedTag("", tag)} last`)).toEqual({ requiredTags: ["last"], excludedTags: [tag], text: [] });
+  });
+  it("reads a backslash inside a word as before", () => {
+    expect(parseQuery("a\\b -c\\d")).toEqual({ requiredTags: ["a\\b"], excludedTags: ["c\\d"], text: [] });
+    expect(parseQuery('"C:\\ x" tag')).toEqual({ requiredTags: ["tag"], excludedTags: [], text: ["c:\\ x"] });
+  });
+});
+
 describe("removeRequiredTag", () => {
   it("removes the required tag and keeps the other tokens in order", () => {
     expect(removeRequiredTag("material:pla favorite status:printed", "favorite")).toBe("material:pla status:printed");
@@ -363,9 +402,9 @@ describe("tag exclusion", () => {
     expect(removeExcludedTag("material:pla", "favorite")).toBe("material:pla");
   });
 
-  it("offers exclusion only for tags that fit in one query token", () => {
+  it("offers exclusion for every tag the query can hold", () => {
     expect(isQueryTag("status:printed")).toBe(true);
-    expect(isQueryTag("two words")).toBe(false);
+    expect(isQueryTag("two words")).toBe(true);
     expect(isQueryTag("-dash")).toBe(false);
     expect(isQueryTag('"quoted')).toBe(false);
     expect(isQueryTag("  ")).toBe(false);
