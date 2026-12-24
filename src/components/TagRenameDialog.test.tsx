@@ -161,7 +161,6 @@ describe("TagRenameDialog draft", () => {
 
 describe("TagRenameDialog pre-preview blockers", () => {
   const reasons = [
-    { label: "whitespace", destination: "state printed", phrase: /spaces would split into several query terms/ },
     { label: "quote-leading", destination: '"state', phrase: /quotation mark would be read as name search text/ },
     { label: "leading-minus", destination: "-state", phrase: /minus sign would be read as an exclusion/ },
   ] as const;
@@ -201,7 +200,7 @@ describe("TagRenameDialog pre-preview blockers", () => {
 
   it("states the three remedies and that the draft is preserved only while the dialog stays open", () => {
     renderDialog({ activeFilters: filters("status:printed") });
-    typeDestination("state printed");
+    typeDestination("-state printed");
     const alert = screen.getByRole("alert");
     expect(within(alert).getAllByRole("listitem").map((item) => item.textContent).filter((text) => /Choose a different new name|edit the active query|edit or delete the saved search/.test(text ?? ""))).toHaveLength(3);
     expect(alert.textContent).toMatch(/draft is preserved while this dialog stays open/);
@@ -209,9 +208,23 @@ describe("TagRenameDialog pre-preview blockers", () => {
     expect(alert.textContent).toMatch(/Nothing has been changed/);
   });
 
+  it("accepts a new name with a space when the active query and a saved search use the tag", async () => {
+    const { props } = renderDialog({ activeFilters: filters("status:printed"), savedSearches: [savedSearch("s1", "Printed models", "-status:printed")] });
+    typeDestination("status:printed twice");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await click("Preview");
+    expect(props.onPreview).toHaveBeenCalledOnce();
+  });
+
+  it("shows a tag with a space as it is spelled, not as the query stores it", () => {
+    renderDialog({ source: "desk clamp", activeFilters: filters("desk\\ clamp") });
+    typeDestination("-x");
+    expect(screen.getByRole("alert").textContent).toContain('"desk clamp"');
+  });
+
   it("clears the blocker when the draft is edited to a representable name", () => {
     renderDialog({ activeFilters: filters("status:printed") });
-    typeDestination("state printed");
+    typeDestination("-state printed");
     expect((screen.getByRole("button", { name: "Preview" }) as HTMLButtonElement).disabled).toBe(true);
     typeDestination("state:printed");
     expect(screen.queryByRole("alert")).toBeNull();
@@ -221,12 +234,12 @@ describe("TagRenameDialog pre-preview blockers", () => {
 
   it("agrees with the shared derivation so the dialog never invents its own blockers", () => {
     const active = filters("status:printed");
-    const mapping = normalizeRenameMapping("exact", "status:printed", "state printed");
+    const mapping = normalizeRenameMapping("exact", "status:printed", "-state printed");
     if (!mapping.ok) throw new Error("mapping");
     const expected = deriveRenameMigration({ libraryId: "lib-1", activeFilters: active, savedSearches: [], mapping: mapping.mapping }).blockers;
     expect(expected).toHaveLength(1);
     renderDialog({ activeFilters: active });
-    typeDestination("state printed");
+    typeDestination("-state printed");
     expect(screen.getByRole("alert").textContent).toContain(expected[0]?.token ?? "missing");
   });
 });

@@ -133,6 +133,10 @@ describe("rewriteQuery fixtures", () => {
 });
 
 describe("rewriteQuery behavior beyond the fixtures", () => {
+  it("renames a tag with a space without touching a tag that is only its first word", () => {
+    const mapping: RenameMapping = { mode: "exact", source: "households:desk clamp", destination: "households:clamp" };
+    expect(rewriteQuery("households:desk\\ clamp -households:desk", mapping)).toEqual({ ok: true, query: "households:clamp -households:desk", changed: true });
+  });
   const prefix: RenameMapping = { mode: "prefix", source: "status", destination: "state" };
   it("reports a combination-only failure on the first token that triggers it", () => {
     // Each token alone is representable; together the two leading quotes pair up into one phrase.
@@ -181,7 +185,7 @@ describe("deriveRenameMigration", () => {
       search("other-blocked", "lib-b", "status:a", { view: "untagged" }),
       search("mine", "lib-a", "status:a"),
     ];
-    const migration = deriveRenameMigration({ libraryId: "lib-a", activeFilters: filters(""), savedSearches, mapping: { mode: "prefix", source: "status", destination: "my state" } });
+    const migration = deriveRenameMigration({ libraryId: "lib-a", activeFilters: filters(""), savedSearches, mapping: { mode: "prefix", source: "status", destination: "-my state" } });
     expect(migration.replacements).toEqual([]);
     expect(migration.blockers.map((blocker) => blocker.source)).toEqual([{ kind: "saved", searchId: "mine", name: "name-mine" }]);
     const clean = deriveRenameMigration({ libraryId: "lib-a", activeFilters: filters(""), savedSearches, mapping: prefix });
@@ -224,10 +228,10 @@ describe("deriveRenameMigration", () => {
   });
 
   it("reports an active-query blocker and leaves the active query unchanged", () => {
-    const migration = deriveRenameMigration({ libraryId: "lib-a", activeFilters: filters("color:red status:x"), savedSearches: [], mapping: { mode: "prefix", source: "status", destination: "my state" } });
+    const migration = deriveRenameMigration({ libraryId: "lib-a", activeFilters: filters("color:red status:x"), savedSearches: [], mapping: { mode: "prefix", source: "status", destination: "-my state" } });
     expect(migration.activeQuery).toEqual({ before: "color:red status:x", after: "color:red status:x", changed: false });
     expect(migration.replacements).toEqual([]);
-    expect(migration.blockers).toEqual([{ source: { kind: "active" }, token: "status:x", reason: "whitespace", destination: "my state:x" }]);
+    expect(migration.blockers).toEqual([{ source: { kind: "active" }, token: "status:x", reason: "leading-minus", destination: "-my state:x" }]);
   });
 
   it("collects every blocker with its source in deterministic order and still derives replacements for representable searches", () => {

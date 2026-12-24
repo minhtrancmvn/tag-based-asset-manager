@@ -56,11 +56,12 @@ Rust `src-tauri/src/main.rs` delegates to `src-tauri/src/lib.rs`, which register
 
 - Unquoted tokens require exact tags, including plain tags without `:`. Matching trims whitespace and ignores case on both sides; `Favorite` requires tag `favorite`, not a filename substring.
 - `-status:printed` excludes that exact tag.
+- In a tag token a backslash before a whitespace character or a backslash makes it part of the tag (`households:desk\ clamp`); before anything else it is an ordinary character. Write tags into a query only through `escapeTag`, and read them only through `queryTokenTagValue` or `parseQuery`.
 - Quoted phrases such as `"Flexi Dragon"` match item names only: every whitespace-separated word must appear in `asset.name`, case-insensitively and in any order. Folder path text is ignored. Negative text (`-"…"`) is not part of the language and stays literal text.
 
 Saved searches whose quoted text holds `/` or `\` (`hasPathText` in `src/savedSearches.ts`) prompt a sidebar offer to keep only each phrase's last path segment (`migratePathText`); updates go through `saveSearch` one at a time, and "Not now" lasts for the session per library.
 
-Rename rewrites queries only in `src/tagRename.ts` with this tokenizer: required and excluded tag tokens whose value maps are replaced in place, quoted name text and whitespace never change, and a destination that alters the parse (whitespace, leading quote or minus, role change) blocks the rename before preview. Merging into an existing tag changes what migrated searches match (an excluded term also excludes rows that already had the destination). Native never parses or rewrites queries; do not add a Rust port. Keep these semantics distinct when changing query handling. `src/catalog.test.ts` covers parser/filter/sort helpers; `src/App.test.tsx` covers UI interaction; `src/fixtures.test.ts` covers repository fixture consistency.
+Rename rewrites queries only in `src/tagRename.ts` with this tokenizer: required and excluded tag tokens whose value maps are replaced in place, quoted name text and whitespace never change, and a destination that alters the parse (leading quote or minus, role change) blocks the rename before preview. Merging into an existing tag changes what migrated searches match (an excluded term also excludes rows that already had the destination). Native never parses or rewrites queries; do not add a Rust port. Keep these semantics distinct when changing query handling. `src/catalog.test.ts` covers parser/filter/sort helpers; `src/App.test.tsx` covers UI interaction; `src/fixtures.test.ts` covers repository fixture consistency.
 
 ## Metadata persistence
 
