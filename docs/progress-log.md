@@ -1081,7 +1081,7 @@ On macOS, an item with an accented name on an exFAT or FAT drive could not be ta
 - Cause: macOS lists these names decomposed but resolves a path to the stored form, and the path check compares the two exactly.
 - Fix: the scan and the backup import's last check take the stored form when a listed name is decomposed (`stored_name`). The path check itself is unchanged.
 - Checked on exFAT and FAT32 disk images with two tests that failed without the fix. They need such a drive, so they are ignored by default: `TAM_OTHER_VOLUME=/Volumes/X cargo test --lib exfat_drive -- --ignored`. In the app on exFAT, tagging an accented file, a folder and a file inside it works.
-- Found, not fixed: exporting a metadata backup onto an exFAT or FAT drive fails with "Could not publish new backup: Operation not supported".
+- Found here and fixed separately: exporting a metadata backup onto an exFAT or FAT drive failed with "Could not publish new backup: Operation not supported", because the last step used a hard link, which these drives don't have. It now uses the same never-replace rename as Rename and move.
 
 ## Rename and move files (2026-12-24)
 
