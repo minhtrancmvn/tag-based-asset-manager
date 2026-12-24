@@ -16,6 +16,10 @@ struct Library {
 fn library(items: &[&str]) -> Library {
     let temporary = tempdir().unwrap();
     let root = temporary.path().join("library");
+    library_at(temporary, root, items)
+}
+
+fn library_at(temporary: TempDir, root: PathBuf, items: &[&str]) -> Library {
     fs::create_dir(&root).unwrap();
     let root = fs::canonicalize(root).unwrap();
     for item in items {
@@ -659,6 +663,25 @@ fn backup_apply_brings_back_unknown_fields_of_a_lost_sidecar_itself() {
         panic!("not written");
     };
     assert_eq!(manifest.extra["unknown"], json!(42));
+}
+
+/// Run like `accented_names_on_an_exfat_drive_are_scanned_and_edited`.
+#[test]
+#[ignore = "needs an exFAT or FAT drive"]
+fn backup_apply_finds_accented_names_on_an_exfat_drive() {
+    let volume = std::env::var("TAM_OTHER_VOLUME").unwrap();
+    let drive = tempfile::tempdir_in(volume).unwrap();
+    let (folder, file) = ("r\u{1ed3}ng", "r\u{1ed3}ng/th\u{1ebf}.stl");
+    let library = library_at(tempdir().unwrap(), drive.path().join("library"), &[file]);
+    library.write(folder, &[("th\u{1ebf}.stl", entry(1, &["t"], Some("n")))]);
+    let backup = library.export();
+    fs::remove_file(library.sidecar(folder)).unwrap();
+    library.import(&backup, ImportMode::Keep);
+    let manifest::ReadManifest::Valid { manifest, .. } = manifest::read(&library.root.join(folder))
+    else {
+        panic!("not written");
+    };
+    assert_eq!(manifest.items["th\u{1ebf}.stl"].tags, ["t"]);
 }
 
 #[test]

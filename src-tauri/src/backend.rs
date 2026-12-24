@@ -20,6 +20,7 @@ use std::{
 };
 use tauri::{ipc::Channel, State};
 use tauri_plugin_dialog::DialogExt;
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 #[path = "milestone5.rs"]
@@ -2864,6 +2865,23 @@ fn in_system_folder(folder: &str) -> bool {
     SYSTEM_FOLDERS.contains(&top)
 }
 
+/// The name of an entry as the drive stores it. macOS lists the names on exFAT and FAT drives decomposed (`o` and
+/// two accents) whatever is stored, but resolves a path to the stored spelling, which other computers and sidecars
+/// use too. Any other answer, such as the target of a link, leaves the listed name.
+pub(crate) fn stored_name(dir: &Path, listed: &str) -> String {
+    if !cfg!(target_os = "macos") || unicode_normalization::is_nfc(listed) {
+        return listed.to_string();
+    }
+    stored_spelling(dir, listed, fs::canonicalize(dir.join(listed)).ok())
+        .unwrap_or_else(|| listed.to_string())
+}
+
+fn stored_spelling(dir: &Path, listed: &str, resolved: Option<PathBuf>) -> Option<String> {
+    let resolved = resolved?;
+    let name = resolved.file_name()?.to_str()?;
+    (resolved.parent() == Some(dir) && name.nfc().eq(listed.nfc())).then(|| name.to_string())
+}
+
 /// Lists one folder the way a scan does. `dir` is checked again here, right before it is read. Each entry is
 /// inspected without following links: symlinks, reparse points and other special entries are reported and skipped.
 /// An entry's own path needs no further check, because its folder was just verified and a listed name never holds
@@ -2950,6 +2968,8 @@ fn list_directory(
             )));
             continue;
         };
+        let name = stored_name(dir, name);
+        let name = name.as_str();
         if observe.is_some() {
             listing.names.insert(name.to_string());
         }
@@ -2970,7 +2990,7 @@ fn list_directory(
         if ignored(name) {
             continue;
         }
-        let path = entry.path();
+        let path = dir.join(name);
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {
@@ -3841,6 +3861,91 @@ mod tests {
                 .map(|tag| tag.to_string())
                 .collect::<Vec<_>>(),
         )
+    }
+
+    #[test]
+    fn a_stored_name_differs_from_the_listed_one_only_in_its_unicode_form() {
+        let dir = Path::new("/library");
+        let listed = "ro\u{302}\u{300}ng.stl";
+        let spelled = |resolved: &str| stored_spelling(dir, listed, Some(resolved.into()));
+        assert_eq!(
+            spelled("/library/r\u{1ed3}ng.stl").as_deref(),
+            Some("r\u{1ed3}ng.stl")
+        );
+        assert_eq!(
+            spelled("/library/ro\u{302}\u{300}ng.stl").as_deref(),
+            Some(listed)
+        );
+        for elsewhere in [
+            "/library/rong.stl",
+            "/library/R\u{1ed3}ng.stl",
+            "/library/sub/r\u{1ed3}ng.stl",
+            "/outside/r\u{1ed3}ng.stl",
+            "/",
+        ] {
+            assert_eq!(spelled(elsewhere), None, "{elsewhere}");
+        }
+        assert_eq!(stored_spelling(dir, listed, None), None);
+    }
+
+    /// Needs a drive whose names macOS lists decomposed: `TAM_OTHER_VOLUME=/Volumes/X cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs an exFAT or FAT drive"]
+    fn accented_names_on_an_exfat_drive_are_scanned_and_edited() {
+        let volume = std::env::var("TAM_OTHER_VOLUME").unwrap();
+        for form in ["r\u{1ed3}ng", "ro\u{302}\u{300}ng"] {
+            let folder = tempfile::tempdir_in(&volume).unwrap();
+            let root = fs::canonicalize(folder.path()).unwrap();
+            let (_dir, _, state) = tag_test_library();
+            state
+                .mutate(|inner| {
+                    inner.libraries[0].root_path = root.to_str().unwrap().into();
+                    Ok(())
+                })
+                .unwrap();
+            fs::create_dir(root.join(form)).unwrap();
+            fs::write(root.join(form).join("in.txt"), b"inside").unwrap();
+            let file = format!("{form}.txt");
+            fs::write(root.join(&file), b"text").unwrap();
+            let id = "76bfd01c-2055-43b1-996a-c3f9f4ab8f7e";
+            fs::write(
+                root.join(manifest::MANIFEST_NAME),
+                format!(r#"{{"schemaVersion":1,"updatedAt":"2026-12-01T00:00:00.000Z","items":{{"{file}":{{"id":"{id}","tags":["old"]}}}}}}"#),
+            )
+            .unwrap();
+
+            let result = scan_tree(&root, "library", "scan", |_| {}).unwrap();
+            assert!(result.issues.is_empty(), "{:?}", result.issues);
+            let mut paths: Vec<_> = result
+                .assets
+                .iter()
+                .filter(|asset| !asset.name.starts_with("._"))
+                .map(|asset| (asset.relative_path.clone(), asset.status.clone()))
+                .collect();
+            paths.sort();
+            let mut expected = vec![
+                (".".to_string(), "untagged".to_string()),
+                (form.to_string(), "untagged".into()),
+                (format!("{form}/in.txt"), "untagged".into()),
+                (file.clone(), "ready".into()),
+            ];
+            expected.sort();
+            assert_eq!(paths, expected);
+
+            for path in [file.clone(), form.to_string(), format!("{form}/in.txt")] {
+                let asset = scanned_asset(&root, &state, &path);
+                let edited = edit_scanned(&state, &asset, &["new"], &[]).unwrap();
+                assert!(edited.tags.contains(&"new".to_string()));
+                assert!(scanned_asset(&root, &state, &path)
+                    .tags
+                    .contains(&"new".to_string()));
+            }
+            let kept = scanned_asset(&root, &state, &file);
+            assert_eq!(kept.tags, ["new", "old"]);
+            assert_eq!(kept.metadata_id.as_deref(), Some(id));
+            let preview = asset_operations::preview_asset_domain(&state, "library", &kept.id);
+            assert_eq!(preview.unwrap().content.as_deref(), Some("text"));
+        }
     }
 
     #[test]
