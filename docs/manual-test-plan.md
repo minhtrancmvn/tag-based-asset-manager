@@ -356,7 +356,7 @@ Status: **run on one Mac, not run on Windows.** 2026-12-24, macOS 27.2.1 (Apple 
 | IMPORT-07, 08, 09, 10 | Pass on local APFS |
 | Extra checks | Tab order, arrow keys, the export inside the dialog and the warning for another library pass. Screen reader not run |
 
-On exFAT macOS lists names with accents in another Unicode form than most programs type. An entry whose name is stored in the other form is listed as not found, as designed. Names tagged in the app match.
+On exFAT and FAT drives macOS lists names with accents in another Unicode form than the one stored on the drive. The app reads the stored form since 2026-12-24. Before that it refused to edit such items, did not scan such folders, and showed entries written on another computer as missing.
 
 Use a disposable library with tagged files in two folders, a tagged folder, notes, an unknown field in one entry, a Unicode name and an untagged file. Record a hash of every asset and sidecar before each row.
 

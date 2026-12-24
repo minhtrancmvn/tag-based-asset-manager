@@ -64,6 +64,8 @@ Preserve separator conventions and tag prefixes, including `category:`, `style:`
 
 Manifest symlinks/reparse points are blocked before reads/writes; Unix hardlinks also blocked. Windows hardlink-specific validation is not implemented. Path-based validation is not race-free sandboxing: hostile process can replace components between OS calls, and cloud/external writer can change metadata after final byte check. No distributed lock or automatic conflict merge is claimed. Untouched entries keep original tag spelling in JSON; display is normalized and targeted tag edits serialize normalized/sorted values. A semantic no-op writes nothing.
 
+Entry names are compared exactly, in the Unicode form the drive stores. macOS lists names on exFAT and FAT drives decomposed whatever is stored, so a scan takes the stored form for them.
+
 Tags, notes and UUIDs persist in manifests; approved roots, UI preferences and saved searches belong in local app-data. No global path-only catalog or authoritative database.
 
 ## Missing references and reconciliation

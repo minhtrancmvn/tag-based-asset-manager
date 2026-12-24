@@ -53,6 +53,8 @@ monstertruck-core = "=0.4.3"
 image = { version = "0.25.10", default-features = false, features = ["png", "tiff"] }
 # Old `.doc` and `.ppt` previews: the OLE container only, the same version calamine uses for `.xls`.
 cfb = "0.17.0"
+# Compares file names without their Unicode form
+unicode-normalization = "0.1.26"
 calamine = { version = "=0.40.0", default-features = false, features = ["dates"] }
 
 [features]

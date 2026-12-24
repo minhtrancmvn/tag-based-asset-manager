@@ -1073,3 +1073,12 @@ Built on `feature/preview-and-layout` after the owner approved the [design](desi
 **App test on macOS.** Most of PREVIEW-17 to 24 and LAYOUT-01 to 03 pass in a debug build with a disposable library; the [manual test plan](manual-test-plan.md#more-previews-acceptance) lists what was not run. One problem was found and fixed, with a test that failed first: after a refused PDF password the field had lost focus.
 
 **Not run.** Windows, and a real `.ppt` file.
+
+## Accented names on exFAT and FAT drives (2026-12-24)
+
+On macOS, an item with an accented name on an exFAT or FAT drive could not be tagged ("Path component changed or escaped approved library"), a folder with such a name was not scanned ("Directory path changed; not scanned"), and tags saved under that name elsewhere did not match.
+
+- Cause: macOS lists these names decomposed but resolves a path to the stored form, and the path check compares the two exactly.
+- Fix: the scan and the backup import's last check take the stored form when a listed name is decomposed (`stored_name`). The path check itself is unchanged.
+- Checked on exFAT and FAT32 disk images with two tests that failed without the fix. They need such a drive, so they are ignored by default: `TAM_OTHER_VOLUME=/Volumes/X cargo test --lib exfat_drive -- --ignored`. In the app on exFAT, tagging an accented file, a folder and a file inside it works.
+- Found, not fixed: exporting a metadata backup onto an exFAT or FAT drive fails with "Could not publish new backup: Operation not supported".

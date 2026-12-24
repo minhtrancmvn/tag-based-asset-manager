@@ -956,7 +956,7 @@ struct TargetCheck<'a> {
     root: &'a Path,
     sidecars: HashMap<&'a str, manifest::ReadManifest>,
     /// The names in a folder as the disk spells them.
-    names: HashMap<&'a str, HashSet<std::ffi::OsString>>,
+    names: HashMap<&'a str, HashSet<String>>,
 }
 
 impl<'a> TargetCheck<'a> {
@@ -972,11 +972,16 @@ impl<'a> TargetCheck<'a> {
             .names
             .entry(parent)
             .or_insert_with(|| {
-                fs::read_dir(folder_path(root, parent))
-                    .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+                let folder = folder_path(root, parent);
+                let stored = |entry: fs::DirEntry| {
+                    let listed = entry.file_name().into_string().ok()?;
+                    Some(stored_name(&folder, &listed))
+                };
+                fs::read_dir(&folder)
+                    .map(|entries| entries.flatten().filter_map(stored).collect())
                     .unwrap_or_default()
             })
-            .contains(std::ffi::OsStr::new(name));
+            .contains(name);
         let present = named
             && fs::symlink_metadata(root.join(&target.path)).is_ok_and(|metadata| {
                 reject_reparse_or_symlink(&metadata).is_ok()
