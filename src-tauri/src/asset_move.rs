@@ -130,6 +130,14 @@ impl RenameError {
         }
     }
 
+    pub(crate) fn into_text(self) -> String {
+        match self {
+            Self::AlreadyExists => "This name is already used in the folder".into(),
+            Self::OtherVolume => "The folder is on another drive".into(),
+            Self::InUse(details) | Self::Other(details) => details,
+        }
+    }
+
     #[cfg(not(windows))]
     fn from_io(error: &io::Error) -> Self {
         match error.kind() {

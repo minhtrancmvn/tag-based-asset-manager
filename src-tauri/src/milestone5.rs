@@ -1,3 +1,4 @@
+use super::asset_move::{rename_new, RenameError};
 use super::*;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
@@ -958,7 +959,7 @@ pub(super) fn write_backup_with_publish(
         })?;
         drop(file);
         approved_backup_destination(&destination)?;
-        // hard_link is create-only publication: destination appears complete or fails without replacing anything.
+        // Publication is create-only: a name that appeared meanwhile makes it fail, and nothing is replaced.
         publish(&temp, &destination).map_err(|error| {
             AppError::at_path(
                 format!("Could not publish new backup: {error}"),
@@ -970,7 +971,11 @@ pub(super) fn write_backup_with_publish(
         }
         Ok(())
     })();
-    let cleanup = fs::remove_file(&temp);
+    // Once published, the temporary file has its final name.
+    let cleanup = fs::remove_file(&temp).or_else(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(error),
+    });
     match (result, cleanup) {
         (Ok(()), Err(error)) => Err(AppError::at_path(
             format!("Backup saved, but private temporary file cleanup failed: {error}"),
@@ -1028,7 +1033,7 @@ pub(super) fn export_with_picker(
     let bytes = serde_json::to_vec_pretty(&backup)
         .map_err(|error| AppError::from(format!("Could not serialize metadata backup: {error}")))?;
     write_backup_with_publish(&destination, &bytes, |temp, destination| {
-        fs::hard_link(temp, destination).map_err(|error| error.to_string())
+        rename_new(temp, destination).map_err(RenameError::into_text)
     })?;
     Ok(Some(ExportResult {
         path: destination
