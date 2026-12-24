@@ -496,4 +496,4 @@ Results: **run in part on one Mac (macOS 27.2.1) on 2026-12-24, in a debug build
 | LAYOUT-02 | Pass |
 | LAYOUT-03 | Pass for a build with the commit set: `Version 0.21.0 (504b575)` |
 
-Found, not caused by this change: an ordinary MP4 has a black picture on its card. The window was in the background during the run.
+Found, not caused by this change: an ordinary MP4 has a black picture on its card. The window was in the background during the run. Fixed on 2026-12-24: WebKit ends the seek before the frame can be drawn, so the thumbnail now waits for the frame. Checked by running the app's thumbnail code in a macOS web view outside the app, with MP4, MOV (H.265) and WebM and the window in front, behind and hidden; not yet repeated in the app itself.

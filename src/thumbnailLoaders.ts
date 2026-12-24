@@ -10,6 +10,11 @@ export type ThumbnailClient = Pick<LibraryClient, "previewAsset" | "previewPdf" 
 const JPEG_QUALITY = 0.82;
 /** A video that hasn't produced a frame by then gets the icon. */
 const VIDEO_TIMEOUT_MS = 10_000;
+/** How long to wait for the web view to report the frame it sought. WebKit never does for a WebM. */
+const FRAME_WAIT_MS = 500;
+/** How often a black frame is drawn, and how long to wait in between, before it counts as the video's own. */
+const BLACK_FRAME_TRIES = 3;
+const BLACK_FRAME_WAIT_MS = 200;
 /** The same neutral grey the 3D viewer uses. */
 const MODEL_COLOR = "#9aa1a8";
 
@@ -55,13 +60,17 @@ export function containRect(width: number, height: number): { dx: number; dy: nu
 }
 
 function drawCover(source: CanvasImageSource, width: number, height: number): string | null {
+  return coverCanvas(source, width, height)?.toDataURL("image/jpeg", JPEG_QUALITY) ?? null;
+}
+
+function coverCanvas(source: CanvasImageSource, width: number, height: number): HTMLCanvasElement | null {
   if (width <= 0 || height <= 0) return null;
   const canvas = newCanvas();
   const context = canvas.getContext("2d");
   if (!context) return null;
   const { sx, sy, sw, sh } = coverRect(width, height);
   context.drawImage(source, sx, sy, sw, sh, 0, 0, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT);
-  return canvas.toDataURL("image/jpeg", JPEG_QUALITY);
+  return canvas;
 }
 
 function decodeImage(url: string): Promise<HTMLImageElement> {
@@ -137,6 +146,35 @@ async function pdfThumbnail(client: ThumbnailClient, libraryId: string, asset: A
   }
 }
 
+const pause = (ms: number) => new Promise<void>((resolve) => { window.setTimeout(resolve, ms); });
+
+/** Resolves once the web view has a frame to draw, or after `FRAME_WAIT_MS` when it doesn't say. */
+function frameShown(video: HTMLVideoElement): Promise<void> {
+  const reported = new Promise<void>((resolve) => { video.requestVideoFrameCallback?.(() => resolve()); });
+  return Promise.race([reported, pause(FRAME_WAIT_MS)]);
+}
+
+function isBlack(canvas: HTMLCanvasElement): boolean {
+  const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+  if (!data) return false;
+  for (let index = 0; index < data.length; index += 4) if (data[index] || data[index + 1] || data[index + 2]) return false;
+  return true;
+}
+
+/**
+ * Draws the frame the video was sent to. WebKit ends a seek in an MP4 or MOV before its first frame can be drawn, and
+ * draws black until then, so this waits for the frame and draws a black one again.
+ */
+async function drawVideoFrame(video: HTMLVideoElement): Promise<string | null> {
+  await frameShown(video);
+  let canvas = coverCanvas(video, video.videoWidth, video.videoHeight);
+  for (let tries = 1; canvas && isBlack(canvas) && tries < BLACK_FRAME_TRIES; tries += 1) {
+    await pause(BLACK_FRAME_WAIT_MS);
+    canvas = coverCanvas(video, video.videoWidth, video.videoHeight);
+  }
+  return canvas?.toDataURL("image/jpeg", JPEG_QUALITY) ?? null;
+}
+
 async function videoThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
   const source = await client.prepareVideoThumbnail(libraryId, asset.id);
   if (source.kind !== "playable") return null;
@@ -164,11 +202,8 @@ async function videoThumbnail(client: ThumbnailClient, libraryId: string, asset:
       video.currentTime = duration > 0 ? Math.min(1, duration / 2) : 0;
     };
     video.onseeked = () => {
-      try {
-        finish(drawCover(video, video.videoWidth, video.videoHeight));
-      } catch {
-        finish(null);
-      }
+      video.onseeked = null;
+      drawVideoFrame(video).then(finish, () => finish(null));
     };
     video.src = source.url;
   });
