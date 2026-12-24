@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
 import type { Asset } from "../types";
+import { TagInput } from "./TagInput";
 
 interface BulkTagDialogProps {
   assets: Asset[];
@@ -55,13 +56,6 @@ export function BulkTagDialog({ assets, availableTags, busy, onCancel, onConfirm
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
   }
 
-  function handleTagKeyDown(event: KeyboardEvent<HTMLInputElement>, mode: "add" | "remove"): void {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      addTag(event.currentTarget.value, mode);
-    }
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (busy || blocked.length || overlapping.length || (!additions.length && !removals.length)) return;
@@ -76,11 +70,9 @@ export function BulkTagDialog({ assets, availableTags, busy, onCancel, onConfirm
         <div className="workflow-dialog-heading"><div><h2 id={titleId}>Review tag changes</h2></div><button className="icon-button" type="button" aria-label="Cancel bulk edit" onClick={onCancel} disabled={busy}><X size={17} /></button></div>
         <form onSubmit={(event) => void submit(event)}>
           <p className="bulk-target-summary"><strong>{assets.length} selected assets</strong><span>Exact target snapshot is fixed until this dialog closes.</span></p>
-          <label className="dialog-field">Add tags <input aria-label="Add tags" list={`${titleId}-add`} value={addValue} onChange={(event) => setAddValue(event.target.value)} onKeyDown={(event) => handleTagKeyDown(event, "add")} placeholder="Type tag and press Enter" disabled={busy} /></label>
-          <datalist id={`${titleId}-add`}>{availableTags.filter((tag) => !addDraft.includes(tag.toLowerCase())).map((tag) => <option key={tag} value={tag} />)}</datalist>
+          <label className="dialog-field">Add tags <TagInput label="Add tags" value={addValue} onValueChange={setAddValue} availableTags={availableTags} exclude={addDraft} onSubmit={(tag) => addTag(tag, "add")} placeholder="Type tag and press Enter" disabled={busy} /></label>
           <div className="bulk-tag-drafts" aria-label="Tags to add">{additions.map((tag) => <button type="button" key={tag} disabled={busy} onClick={() => setAddDraft((current) => current.filter((item) => item !== tag))}>{tag} <span aria-hidden="true">×</span><span className="sr-only">Remove from add list</span></button>)}</div>
-          <label className="dialog-field">Remove tags <input aria-label="Remove tags" list={`${titleId}-remove`} value={removeValue} onChange={(event) => setRemoveValue(event.target.value)} onKeyDown={(event) => handleTagKeyDown(event, "remove")} placeholder="Type tag and press Enter" disabled={busy} /></label>
-          <datalist id={`${titleId}-remove`}>{availableTags.filter((tag) => !removeDraft.includes(tag.toLowerCase())).map((tag) => <option key={tag} value={tag} />)}</datalist>
+          <label className="dialog-field">Remove tags <TagInput label="Remove tags" value={removeValue} onValueChange={setRemoveValue} availableTags={availableTags} exclude={removeDraft} onSubmit={(tag) => addTag(tag, "remove")} placeholder="Type tag and press Enter" disabled={busy} /></label>
           <div className="bulk-tag-drafts" aria-label="Tags to remove">{removals.map((tag) => <button type="button" key={tag} disabled={busy} onClick={() => setRemoveDraft((current) => current.filter((item) => item !== tag))}>{tag} <span aria-hidden="true">×</span><span className="sr-only">Remove from remove list</span></button>)}</div>
           <p className="dialog-hint">Pick existing tags or type a tag and press Enter. No changes write until Confirm changes.</p>
           <div className="bulk-review" aria-live="polite"><strong>Change summary</strong><div><span>Adding</span><p>{additions.length ? additions.join(", ") : "No tags"}</p></div><div><span>Removing</span><p>{removals.length ? removals.join(", ") : "No tags"}</p></div></div>

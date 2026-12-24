@@ -1,5 +1,6 @@
-import { useId, useMemo, useRef, type KeyboardEvent, type MouseEvent } from "react";
+import { useId, useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { Plus, X } from "lucide-react";
+import { TagInput } from "./TagInput";
 
 interface TagEditorProps {
   tags: string[];
@@ -22,10 +23,6 @@ function stopRowEvent(event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement
 export function TagEditor({ tags, availableTags, disabled = false, busy = false, compact = false, onFilter, onAdd, onRemove, value, onValueChange }: TagEditorProps) {
   const inputId = useId();
   const addPending = useRef(false);
-  const normalizedValue = value.trim().toLowerCase();
-  const suggestions = useMemo(() => normalizedValue ? availableTags
-    .filter((tag) => tag.toLowerCase().startsWith(normalizedValue) && !tags.some((current) => current.toLowerCase() === tag.toLowerCase()))
-    .slice(0, 6) : [], [availableTags, normalizedValue, tags]);
 
   async function addTag(rawTag: string): Promise<void> {
     const tag = rawTag.trim().toLowerCase();
@@ -44,12 +41,12 @@ export function TagEditor({ tags, availableTags, disabled = false, busy = false,
     if (!disabled && !busy) await onRemove(tag);
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
-    stopRowEvent(event);
-    if (event.key === "Enter") {
-      event.preventDefault();
-      void addTag(value);
-    }
+  /** Gives up the typed text and goes back to the row. */
+  function cancel(input: HTMLInputElement): void {
+    onValueChange("");
+    const row = input.closest<HTMLElement>("[data-asset-id]");
+    if (row) row.focus({ preventScroll: true });
+    else input.blur();
   }
 
   return (
@@ -65,22 +62,20 @@ export function TagEditor({ tags, availableTags, disabled = false, busy = false,
         ))}
         <div className="tag-add-wrap">
           <label className="sr-only" htmlFor={`tag-input-${inputId}`}>Add tag</label>
-          <input
+          <TagInput
             id={`tag-input-${inputId}`}
             className="tag-add-input"
+            label="Add tag"
             value={value}
+            onValueChange={onValueChange}
+            availableTags={availableTags}
+            exclude={tags}
+            onSubmit={(tag) => void addTag(tag)}
+            onEscape={cancel}
             placeholder={tags.length ? "Add tag" : "Add a tag"}
             disabled={disabled || busy}
-            aria-label="Add tag"
-            list={`tag-options-${inputId}`}
-            onChange={(event) => onValueChange(event.target.value)}
-            onKeyDown={handleKeyDown}
-            onClick={stopRowEvent}
           />
           {busy ? <span className="tag-busy" role="status">Saving…</span> : <Plus size={12} className="tag-add-icon" aria-hidden="true" />}
-          <datalist id={`tag-options-${inputId}`}>
-            {suggestions.map((tag) => <option key={tag} value={tag} />)}
-          </datalist>
         </div>
       </div>
     </div>

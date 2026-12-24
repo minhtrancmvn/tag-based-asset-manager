@@ -245,6 +245,7 @@ function App() {
   const [tableHeight, setTableHeight] = useState(520);
   const [contextTarget, setContextTarget] = useState<{ asset: Asset; x: number; y: number } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [tagMenu, setTagMenu] = useState<TagMenuState | null>(null);
   const tagMenuRef = useRef<HTMLDivElement>(null);
   const [tagRenameRequest, setTagRenameRequest] = useState<TagRenameRequest | null>(null);
@@ -816,6 +817,8 @@ function App() {
     if (event.target !== event.currentTarget) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
+      // Holding Space must not open the window that the first press just closed.
+      if (event.repeat) return;
       setSelectedIds([asset.id]);
       setAnchorId(asset.id);
       // Space also opens the preview window, like Quick Look, for any file the details panel can preview.
@@ -1253,6 +1256,54 @@ function App() {
     }
   }
 
+  const handleShortcut = useRef<(event: globalThis.KeyboardEvent) => void>(() => {});
+  handleShortcut.current = (event) => {
+    if (event.defaultPrevented || event.isComposing) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const nothingFocused = target === null || target === document.body || target === document.documentElement;
+    const modals = document.querySelectorAll<HTMLElement>("[role='dialog'][aria-modal='true']");
+    const modal = modals[modals.length - 1];
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
+      // Always, so the web view's own find bar never opens. The PDF search in the preview window has its own handler.
+      event.preventDefault();
+      if (modal || installingUpdate) return;
+      setContextTarget(null);
+      setTagMenu(null);
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (event.key === "Escape" && modal && nothingFocused) {
+      // A click on an empty spot of a dialog takes the focus out of it. The dialog still decides what Escape does.
+      event.preventDefault();
+      modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      return;
+    }
+    if (event.key === "Escape" && !modal && columnMenuOpen) {
+      event.preventDefault();
+      setColumnMenuOpen(false);
+      return;
+    }
+    if (event.key !== " ") return;
+    if (previewTarget) {
+      if (!nothingFocused) return;
+      event.preventDefault();
+      if (!event.repeat) setPreviewTargetId(null);
+      return;
+    }
+    // Space belongs to whatever control has the focus; rows and cards have their own handler.
+    if (modal || contextTarget || tagMenu || installingUpdate || target?.closest("button, input, textarea, select, a[href], video, canvas, summary, [role], [data-asset-id]")) return;
+    if (!selected || previewKind(selected) === null) return;
+    event.preventDefault();
+    if (!event.repeat) setPreviewTargetId(selected.id);
+  };
+  useEffect(() => {
+    const listener = (event: globalThis.KeyboardEvent) => handleShortcut.current(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
   const column = (key: SortKey, label: string, width: number) => (
     <th key={key} scope="col" aria-label={label} aria-sort={sortKey === key ? (sortDirection === "asc" ? "ascending" : "descending") : "none"} style={{ width, minWidth: width }}>
       <button className="sort-button" onClick={() => changeSort(key)} type="button">
@@ -1376,7 +1427,7 @@ function App() {
               <div className="toolbar-title">{library && <button type="button" className="folder-up icon-button" onClick={navigateUp} disabled={!currentFolder || browseBlocked} aria-label="Go up one folder" title="Go up one folder"><ArrowUp size={16} /></button>}{library && <nav className="folder-breadcrumbs" aria-label="Folder path"><button type="button" onClick={() => navigateFolder("")} aria-current={!currentFolder ? "location" : undefined}>Library</button>{breadcrumbs.map((crumb) => <span key={crumb.path} className="breadcrumb-segment"><span aria-hidden="true">/</span><button type="button" onClick={() => navigateFolder(crumb.path)} aria-current={crumb.path === currentFolder ? "location" : undefined}>{crumb.name}</button></span>)}</nav>}</div>
               <div className="toolbar-actions">{library && <div className="view-toggle" role="group" aria-label="Catalog layout"><button type="button" className="view-toggle-button" aria-pressed={layout === "list"} onClick={() => setLayout("list")} aria-label="List" title="Show as a list"><List size={15} aria-hidden="true" /></button><button type="button" className="view-toggle-button" aria-pressed={layout === "cards"} onClick={() => setLayout("cards")} aria-label="Cards" title="Show as cards with thumbnails"><LayoutGrid size={15} aria-hidden="true" /></button></div>}{library && layout === "cards" && <div className="card-sort"><SelectMenu className="filter-menu" label="Sort by" listLabel="Sort order" options={SORT_OPTIONS} value={sortKey} onChange={(value) => { setSortKey(value as SortKey); trackUsage({ name: "sort_change" }); }} disabled={busy} /><button type="button" className="quiet-button icon-button" onClick={() => { setSortDirection((current) => current === "asc" ? "desc" : "asc"); trackUsage({ name: "sort_change" }); }} aria-label={sortDirection === "asc" ? "Sorted ascending, switch to descending" : "Sorted descending, switch to ascending"} title={sortDirection === "asc" ? "Ascending" : "Descending"}>{sortDirection === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}</button></div>}{layout === "list" && <div className="column-menu-wrap"><button className="quiet-button icon-button" type="button" onClick={() => setColumnMenuOpen(!columnMenuOpen)} aria-expanded={columnMenuOpen} aria-label="Choose visible columns" title="Choose visible columns"><Columns3 size={16} aria-hidden="true" /></button>{columnMenuOpen && <div className="column-menu"><strong>Visible columns</strong><p>Name and Tags stay visible.</p>{(["path", "modified", "size", "status"] as const).map((key) => <label key={key}><input type="checkbox" checked={visibleColumns[key]} onChange={() => setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))} /> {key[0].toUpperCase() + key.slice(1)}</label>)}</div>}</div>}</div>
             </div>
-            <div className="filter-bar"><label className="search-field"><Search size={18} aria-hidden="true" /><span className="sr-only">Search names</span><input value={nameText} onChange={(event) => changeSearchText(event.target.value)} placeholder="Search names" disabled={!library} />{nameText && <button className="clear-search" type="button" onClick={() => changeSearchText("")} aria-label="Clear search"><X size={15} /></button>}</label>{queryTags.required.size >= 2 && <div className="filter-selector"><span>Match</span><SelectMenu className="filter-menu" label="Required tag match" listLabel="Required tag matching" options={[{ value: "all", label: "All tags" }, { value: "any", label: "Any tag" }]} value={matchMode} onChange={(value) => { setMatchMode(value as TagMatchMode); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>}<div className="filter-selector"><span>Kind</span><SelectMenu className="filter-menu" label="Asset kind" listLabel="Asset kinds" options={[{ value: "all", label: "Files & folders" }, { value: "file", label: "Files" }, { value: "folder", label: "Folders" }]} value={kindFilter} onChange={(value) => { setKindFilter(value as KindFilter); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>{(query || matchMode !== "all" || kindFilter !== "all") && <button className="quiet-button clear-filters-button" type="button" onClick={clearFilters}>Clear filters</button>}</div>
+            <div className="filter-bar"><label className="search-field"><Search size={18} aria-hidden="true" /><span className="sr-only">Search names</span><input ref={searchInputRef} title="Search names (⌘F or Ctrl+F)" value={nameText} onChange={(event) => changeSearchText(event.target.value)} onKeyDown={(event) => { if (event.key !== "Escape" || event.nativeEvent.isComposing) return; event.preventDefault(); if (nameText) changeSearchText(""); else event.currentTarget.blur(); }} placeholder="Search names" disabled={!library} />{nameText && <button className="clear-search" type="button" onClick={() => changeSearchText("")} aria-label="Clear search"><X size={15} /></button>}</label>{queryTags.required.size >= 2 && <div className="filter-selector"><span>Match</span><SelectMenu className="filter-menu" label="Required tag match" listLabel="Required tag matching" options={[{ value: "all", label: "All tags" }, { value: "any", label: "Any tag" }]} value={matchMode} onChange={(value) => { setMatchMode(value as TagMatchMode); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>}<div className="filter-selector"><span>Kind</span><SelectMenu className="filter-menu" label="Asset kind" listLabel="Asset kinds" options={[{ value: "all", label: "Files & folders" }, { value: "file", label: "Files" }, { value: "folder", label: "Folders" }]} value={kindFilter} onChange={(value) => { setKindFilter(value as KindFilter); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>{(query || matchMode !== "all" || kindFilter !== "all") && <button className="quiet-button clear-filters-button" type="button" onClick={clearFilters}>Clear filters</button>}</div>
             {renameNotices.length > 0 && !tagRenameRequest && <section className="rename-pending" aria-label="Unfinished tag renames">{renameNotices.map((notice) => {
               const { from, to } = renameNames(notice.report);
               return <div className="rename-pending-item" key={notice.key}>
