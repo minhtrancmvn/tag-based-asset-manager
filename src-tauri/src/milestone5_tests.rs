@@ -718,11 +718,44 @@ fn export_create_only_publication_rejects_concurrent_existing_destination() {
     let result =
         super::milestone5::write_backup_with_publish(&destination, b"{}", |temp, destination| {
             fs::write(destination, b"concurrent asset").unwrap();
-            fs::hard_link(temp, destination).map_err(|error| error.to_string())
+            super::asset_move::rename_new(temp, destination)
+                .map_err(super::asset_move::RenameError::into_text)
         });
     assert!(result.is_err());
     assert_eq!(fs::read(&destination).unwrap(), b"concurrent asset");
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+}
+
+fn export_twice_into(directory: &Path) {
+    let (_temporary, root, state) = library();
+    missing_setup(&root, &state);
+    let directory = fs::canonicalize(directory).unwrap();
+    let destination = directory.join("backup.json");
+    let export = || export_with_picker(&state, "library", || Ok(Some(destination.clone())));
+    export().unwrap();
+    let written = fs::read(&destination).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&written).unwrap();
+    assert!(export().is_err());
+    assert_eq!(fs::read(&destination).unwrap(), written);
+    let names: Vec<_> = fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.starts_with("._"))
+        .collect();
+    assert_eq!(names, ["backup.json"]);
+}
+
+#[test]
+fn export_leaves_one_file_and_never_replaces_it() {
+    export_twice_into(tempdir().unwrap().path());
+}
+
+/// For drives without hard links: `TAM_OTHER_VOLUME=/Volumes/X cargo test --lib exfat_drive -- --ignored`.
+#[test]
+#[ignore = "needs an exFAT or FAT drive"]
+fn export_to_an_exfat_drive() {
+    let volume = std::env::var("TAM_OTHER_VOLUME").unwrap();
+    export_twice_into(tempfile::tempdir_in(volume).unwrap().path());
 }
 
 #[cfg(unix)]
