@@ -70,7 +70,7 @@ Add preview support for pdf, doc, docx, xls, xlsx, ppt and pptx files. Then: add
 ### Decisions (owner, 2026-12-14)
 
 - The same on every platform and no Office installation needed: PDF pages are drawn with pdf.js (first 50 pages, Previous and Next); Word, Excel and PowerPoint files are shown as text, not as laid-out pages. Fonts, images, colours and formatting are not shown; a PDF page has no selectable text.
-- `.doc` and `.ppt` (the old binary formats) show a message to save as `.docx` or `.pptx`. `.xls` works because `calamine` reads it.
+- `.doc` and `.ppt` (the old binary formats) show a message to save as `.docx` or `.pptx` (changed by PREVIEW-EXT, which reads them). `.xls` works because `calamine` reads it.
 - Limits: files up to 32 MiB; text up to 100,000 characters; up to 5 sheets of 200 rows and 50 columns; up to 200 slides.
 - Shown in the details panel on selection and larger in the Space window, with no warning screen, like models.
 - Images (owner, 2026-12-14): BMP, ICO, AVIF and SVG added to PNG, JPEG, GIF and WebP; limit raised from 8 MiB to 32 MiB; SVG only as a picture. HEIC and TIFF were left out because they would behave differently per platform.
@@ -79,7 +79,7 @@ Add preview support for pdf, doc, docx, xls, xlsx, ppt and pptx files. Then: add
 ### Not done
 
 - Real page rendering of Office files (macOS Quick Look would give it there; Windows has no equivalent without Office).
-- Transcoding or playing MKV, AVI and the like; HEIC and TIFF images; subtitles, thumbnails or a poster frame for videos; text selection, search and links in PDFs; embedded images in Office files; `.doc` and `.ppt` parsing; password entry.
+- Playing AVI and other older video formats, which would need conversion. The rest of the original list was built later, see PREVIEW-EXT.
 
 ## APP-VERSION — Display app build version number
 
@@ -102,9 +102,9 @@ The version is declared in `package.json`, `src-tauri/tauri.conf.json`, `src-tau
 - No settings, library, sidecar or network access is needed to show it.
 - Tests cover the displayed value and the development fallback.
 
-### Deferred
+### Added later
 
-- Source commit (short SHA) alongside the semantic version.
+- Source commit (short SHA) alongside the semantic version, on 2026-12-24 in release and Store builds.
 
 ## APP-UPDATES — New-release notification and click-to-install updates
 
@@ -261,7 +261,12 @@ The effective date in [privacy-policy.md](privacy-policy.md) is the release date
 
 The owner left the open questions (conflicts, matching, missing files, other libraries, undo) to recommendations and approved the design and plan on 2026-12-23. Not included: restoring selected items only, an undo command, and saved searches, pinned categories or settings, which the backup doesn't hold.
 
+## PREVIEW-EXT — More preview formats and remembered layout
+
+**Status:** Implemented on 2026-12-24 (pull request #41). Automated tests, and most of the manual checks in the app on one Mac; the test plan names what was not run. Not run on Windows. See the [design](design/preview-extensions.md) and [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left out. Not included: subtitles and other sound tracks stored inside a video, thumbnails for MKV on the cards, pictures in `.doc` and `.ppt` files, charts and Windows metafile pictures.
+
 ## Broader deferred capabilities
 
 - Asset rename/arbitrary moves: requires filesystem authorization, sidecar ownership and recovery design.
-- Durable layout preferences: potential later work; priority not established.

@@ -3,16 +3,22 @@ mod backend;
 mod catalog_cache;
 mod document_preview;
 mod file_id;
+mod layout_prefs;
+mod legacy_office;
 mod manifest;
 mod media_stream;
+mod mkv_index;
 mod model_mesh;
 mod reconcile;
 mod reconcile_apply;
 mod sightings;
 mod step_helper;
 mod step_mesh;
+mod subtitles;
+mod tiff_picture;
 mod usage;
 mod watch;
+mod web_link;
 
 use tauri::Manager;
 
@@ -65,6 +71,7 @@ pub fn run() {
             let (consent, client_id) = backend.usage_settings();
             app.manage(backend);
             app.manage(backend::ImportState::default());
+            app.manage(layout_prefs::LayoutStore::new(&data_dir));
             // A stored opt-in resumes sending and records `app_open`.
             usage.restore(consent, client_id);
             app.manage(usage);
@@ -75,6 +82,8 @@ pub fn run() {
             app_updates::install_update,
             backend::library_state,
             backend::set_app_theme,
+            layout_prefs::load_layout,
+            layout_prefs::save_layout,
             backend::choose_library,
             backend::activate_library,
             backend::remove_library,
@@ -85,6 +94,7 @@ pub fn run() {
             reconcile_apply::reconcile_missing,
             watch::watch_library,
             watch::unwatch_library,
+            web_link::open_web_link,
             backend::delete_assets,
             backend::preview_asset,
             backend::preview_model,
@@ -93,6 +103,7 @@ pub fn run() {
             backend::preview_pdf,
             backend::prepare_video,
             backend::prepare_video_thumbnail,
+            backend::load_subtitles,
             backend::edit_tags,
             backend::edit_notes,
             backend::bulk_edit_tags,

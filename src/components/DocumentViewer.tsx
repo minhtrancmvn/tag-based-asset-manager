@@ -3,25 +3,25 @@ import type { DocumentPreview } from "../documentPreview";
 
 interface DocumentViewerProps {
   preview: DocumentPreview;
-  /** Called once the preview is on screen; not for the "can't be previewed" message. */
+  /** Called once the preview is on screen. */
   onShown?: () => void;
   large?: boolean;
 }
 
 const HEADING_TAGS = ["h3", "h3", "h4", "h5", "h6", "h6", "h6"] as const;
 
-/** Text of an Office file: headings and paragraphs, a table per sheet, or the text of each slide. Never HTML. */
+/** Says how many pictures of the file aren't in the preview, so their absence is never silent. */
+function PicturesNote({ count }: { count: number }) {
+  return count > 0 ? <p className="document-note">{count === 1 ? "1 picture isn't shown." : `${count.toLocaleString("en-US")} pictures aren't shown.`}</p> : null;
+}
+
+/** An Office file's text with its pictures: headings and paragraphs, a table per sheet, or each slide. Never HTML. */
 export function DocumentViewer({ preview, onShown, large = false }: DocumentViewerProps) {
   const onShownRef = useRef(onShown);
   onShownRef.current = onShown;
-  const shown = preview.kind !== "unsupported";
-  useEffect(() => {
-    if (shown) onShownRef.current?.();
-  }, [shown]);
+  useEffect(() => { onShownRef.current?.(); }, []);
   const className = `document-viewer${large ? " document-viewer-large" : ""}`;
   switch (preview.kind) {
-    case "unsupported":
-      return <p>{preview.message}</p>;
     case "text":
       return (
         <div className={className}>
@@ -32,10 +32,12 @@ export function DocumentViewer({ preview, onShown, large = false }: DocumentView
                 const Heading = HEADING_TAGS[Math.min(Math.max(block.level, 1), 6)];
                 return <Heading key={index} className="document-heading">{block.text}</Heading>;
               }
+              if (block.style === "picture") return block.picture ? <img key={index} className="document-picture" src={block.picture} alt="Picture in the document" /> : null;
               return <p key={index} className={block.style === "row" ? "document-row" : undefined}>{block.text}</p>;
             })}
           </div>
           {preview.truncated && <p className="document-note">Showing the first 100,000 characters.</p>}
+          <PicturesNote count={preview.picturesLeftOut} />
         </div>
       );
     case "slides":
@@ -46,13 +48,15 @@ export function DocumentViewer({ preview, onShown, large = false }: DocumentView
             {preview.slides.map((slide) => (
               <section key={slide.number} className="document-slide" aria-label={`Slide ${slide.number}`}>
                 <h4 className="document-slide-number">Slide {slide.number}</h4>
-                {slide.paragraphs.length === 0 ? <p className="document-note">No text on this slide.</p> : slide.paragraphs.map((text, index) => <p key={index}>{text}</p>)}
+                {slide.paragraphs.length === 0 && slide.pictures.length === 0 ? <p className="document-note">No text on this slide.</p> : slide.paragraphs.map((text, index) => <p key={index}>{text}</p>)}
+                {slide.pictures.map((picture, index) => <img key={index} className="document-picture" src={picture} alt={`Picture on slide ${slide.number}`} />)}
               </section>
             ))}
           </div>
           {(preview.truncated || preview.totalSlides > preview.slides.length) && (
             <p className="document-note">Showing the text of {preview.slides.length} of {preview.totalSlides} slides.</p>
           )}
+          <PicturesNote count={preview.picturesLeftOut} />
         </div>
       );
     case "sheets":

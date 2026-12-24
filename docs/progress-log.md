@@ -1059,3 +1059,17 @@ Built on `feature/backup-import` after the owner approved the [design](design/ba
 **Checks at e1fa4c0.** Rust 815 + 2 tests, frontend 1649 tests, `tsc`, `pnpm build`, Clippy and fmt clean on macOS. The Windows code was not compiled here; "Windows checks" does that.
 
 **App test on macOS.** IMPORT-01 to 10 pass with disposable libraries, apart from the parts listed as not run in the [manual test plan](manual-test-plan.md#backup-import-acceptance). Asset hashes were equal at the end of the runs that compared them. No app code changed after the test.
+
+## More previews and remembered layout (2026-12-24)
+
+Built on `feature/preview-and-layout` after the owner approved the [design](design/preview-extensions.md). Each part is its own commit.
+
+**Checks outside the test suites.**
+
+- The PDF viewer ran in a macOS web view and in Chrome under the app's own security policy: search, selection, links and passwords worked.
+- MKV samples made with FFmpeg (H.264 with AAC and MP3, H.265 with AC-3, one without sound) were indexed. FFmpeg decoded the same pictures, bit for bit, from the MKV and from the index plus file, and the sound packets were identical. All four played, sought and showed added subtitles in a macOS web view.
+- That run found that macOS plays no MP3 sound from an MP4 with the usual label, which the index now avoids.
+
+**App test on macOS.** Most of PREVIEW-17 to 24 and LAYOUT-01 to 03 pass in a debug build with a disposable library; the [manual test plan](manual-test-plan.md#more-previews-acceptance) lists what was not run. One problem was found and fixed, with a test that failed first: after a refused PDF password the field had lost focus.
+
+**Not run.** Windows, and a real `.ppt` file.

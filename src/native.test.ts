@@ -138,8 +138,8 @@ describe("native DTO bridge", () => {
     mocks.invoke.mockResolvedValueOnce({ kind: "unsupported", message: "This video format (.mkv) can't be played here." });
     expect(await nativeClient.prepareVideo("root1", "path:Old.mkv")).toEqual({ kind: "unsupported", message: "This video format (.mkv) can't be played here." });
     expect(mocks.invoke.mock.calls).toEqual([
-      ["prepare_video", { libraryId: "root1", assetId: "path:Clip.mp4" }],
-      ["prepare_video", { libraryId: "root1", assetId: "path:Old.mkv" }],
+      ["prepare_video", { libraryId: "root1", assetId: "path:Clip.mp4", readAll: false }],
+      ["prepare_video", { libraryId: "root1", assetId: "path:Old.mkv", readAll: false }],
     ]);
   });
   it("uses ID-only native file actions and picker-only export destination", async () => {

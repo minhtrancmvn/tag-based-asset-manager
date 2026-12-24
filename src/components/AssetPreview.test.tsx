@@ -11,7 +11,7 @@ vi.mock("../modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi
 // jsdom has no canvas; PDF pages are drawn by this stand-in.
 vi.mock("../pdfPages", () => {
   class PdfPasswordError extends Error {}
-  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
+  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, text: vi.fn(async () => []), textLayer: vi.fn(async () => ({ elements: [] })), links: vi.fn(async () => []), render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
 });
 
 afterEach(cleanup);
@@ -25,6 +25,13 @@ describe("AssetPreview", () => {
     expect(screen.getByText("Showing first 64 KiB.")).toBeTruthy();
     expect(screen.getByLabelText("Asset preview").querySelector("script")).toBeNull();
   });
+  it("says when only the first page of a picture is shown", async () => {
+    const load = vi.fn(async (): Promise<PreviewResult> => ({ kind: "image", content: "data:image/png;base64,iVBORw0KGgo=", mimeType: "image/png", truncated: true, message: "Only the first page is shown." }));
+    render(<AssetPreview asset={{ ...asset, name: "scan.tif", extension: "tif" }} libraryId="library-1" disabled={false} load={load} />);
+    expect(await screen.findByRole("img")).toBeTruthy();
+    expect(screen.getByText("Only the first page is shown.")).toBeTruthy();
+  });
+
   it("renders a raster image", async () => {
     const image: PreviewResult = { kind: "image", content: "data:image/png;base64,iVBORw0KGgo=", mimeType: "image/png", truncated: false, message: null };
     render(<AssetPreview asset={{ ...asset, name: "photo.png" }} libraryId="lib" disabled={false} load={vi.fn().mockResolvedValue(image)} />);
@@ -137,7 +144,7 @@ describe("PDF and document previews", () => {
 
   const pdf: Asset = { ...asset, id: "path:Spec.pdf", name: "Spec.pdf", relativePath: "Spec.pdf", extension: "pdf", modifiedAt: "2026-12-01T00:00:00Z", sizeBytes: 900 };
   const docx: Asset = { ...asset, id: "path:Brief.docx", name: "Brief.docx", relativePath: "Brief.docx", extension: "docx", modifiedAt: "2026-12-01T00:00:00Z", sizeBytes: 900 };
-  const text = { kind: "text" as const, truncated: false, blocks: [{ style: "heading" as const, level: 1, text: "Quarterly report" }, { style: "paragraph" as const, level: 0, text: "Sales rose." }] };
+  const text = { kind: "text" as const, truncated: false, picturesLeftOut: 0, blocks: [{ style: "heading" as const, level: 1, text: "Quarterly report" }, { style: "paragraph" as const, level: 0, text: "Sales rose." }] };
 
   it("shows a PDF page with page controls and reports it shown", async () => {
     const onShown = vi.fn();
@@ -160,12 +167,12 @@ describe("PDF and document previews", () => {
     expect(loadDocument).toHaveBeenCalledWith(docx);
   });
 
-  it("shows the older-format message without reporting a preview", async () => {
+  it("shows an older Word file like any other document", async () => {
     const onShown = vi.fn();
     const old = { ...docx, name: "Old.doc", relativePath: "Old.doc", extension: "doc" };
-    render(<AssetPreview asset={old} libraryId="lib" disabled={false} load={vi.fn()} onShown={onShown} loadDocument={vi.fn().mockResolvedValue({ kind: "unsupported", message: "Older Word files (.doc) can't be previewed." })} />);
-    expect(await screen.findByText("Older Word files (.doc) can't be previewed.")).toBeTruthy();
-    expect(onShown).not.toHaveBeenCalled();
+    render(<AssetPreview asset={old} libraryId="lib" disabled={false} load={vi.fn()} onShown={onShown} loadDocument={vi.fn().mockResolvedValue(text)} />);
+    expect(await screen.findByText("Sales rose.")).toBeTruthy();
+    expect(onShown).toHaveBeenCalledWith("document");
   });
 
   it("shows the native reason a file can't be previewed", async () => {
@@ -226,6 +233,18 @@ describe("video previews", () => {
     expect(await screen.findByText("This video format (.mkv) can't be played here.")).toBeTruthy();
     expect(screen.queryByLabelText("Video Old.mkv")).toBeNull();
     expect(onShown).not.toHaveBeenCalled();
+  });
+
+  it("asks before reading a very large MKV and then plays it", async () => {
+    const film = { ...clip, name: "Film.mkv", relativePath: "Film.mkv", extension: "mkv" };
+    const loadVideo = vi.fn(async (_: Asset, readAll?: boolean) => readAll ? playable : { kind: "needsFullRead" as const, bytes: 5 * 1024 ** 3 });
+    render(<AssetPreview asset={film} libraryId="lib" disabled={false} load={vi.fn()} loadVideo={loadVideo} />);
+    expect((await screen.findByText(/has to read the whole file once/)).textContent).toContain("5");
+    expect(loadVideo).toHaveBeenCalledExactlyOnceWith(film);
+    fireEvent.click(screen.getByRole("button", { name: "Read and play" }));
+    expect(screen.getByRole("status").textContent).toBe("Reading the whole video once…");
+    expect(await screen.findByLabelText("Video Film.mkv")).toBeTruthy();
+    expect(loadVideo).toHaveBeenLastCalledWith(film, true);
   });
 
   it("shows the native reason a video can't be prepared, waits for an operation, and reads a changed file again", async () => {

@@ -46,8 +46,9 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewPdf: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
-    previewDocument: vi.fn().mockResolvedValue({ kind: "text", blocks: [], truncated: false }),
+    previewDocument: vi.fn().mockResolvedValue({ kind: "text", blocks: [], truncated: false, picturesLeftOut: 0 }),
     prepareVideo: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/abc", mimeType: "video/mp4" }),
+    loadSubtitles: vi.fn().mockResolvedValue({ tracks: [], failed: [] }),
     prepareVideoThumbnail: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/thumb", mimeType: "video/mp4" }),
     previewTagRename: vi.fn().mockResolvedValue({ status: "cancelled" } satisfies RenamePreviewOutcome),
     applyTagRename: vi.fn().mockResolvedValue({
@@ -2693,7 +2694,7 @@ describe("pinned categories", () => {
 
 describe.each([
   ["PDF", "previewPdf" as const, () => new ArrayBuffer(16), (value: unknown) => (value as ArrayBuffer).byteLength === 16],
-  ["document", "previewDocument" as const, () => ({ kind: "text" as const, blocks: [], truncated: false }), (value: unknown) => (value as { kind: string }).kind === "text"],
+  ["document", "previewDocument" as const, () => ({ kind: "text" as const, blocks: [], truncated: false, picturesLeftOut: 0 }), (value: unknown) => (value as { kind: string }).kind === "text"],
 ])("%s preview", (_name, method, reply, isReply) => {
   it("shares one request and keeps the last result, so the panel and the window read a file once", async () => {
     const pending = deferred<unknown>();
@@ -2755,7 +2756,7 @@ describe("video preparation", () => {
     const row = result.current.assets[0]!;
     const first = result.current.previewVideo(row);
     const second = result.current.previewVideo(row);
-    expect(api.prepareVideo).toHaveBeenCalledExactlyOnceWith("root1", row.id);
+    expect(api.prepareVideo).toHaveBeenCalledExactlyOnceWith("root1", row.id, false);
     await act(async () => pending.resolve(playable));
     expect(await first).toBe(playable);
     expect(await second).toBe(playable);
@@ -2764,6 +2765,17 @@ describe("video preparation", () => {
     // A changed file is a new video, with its own token.
     vi.mocked(api.prepareVideo).mockResolvedValue({ ...playable, url: `${playable.url}x` });
     expect(((await result.current.previewVideo({ ...row, sizeBytes: (row.sizeBytes ?? 0) + 1 })) as typeof playable).url).toBe(`${playable.url}x`);
+    expect(api.prepareVideo).toHaveBeenCalledTimes(2);
+  });
+
+  it("puts the answer in place of the question once a very large video may be read", async () => {
+    const api = client({ prepareVideo: vi.fn(async (_: string, __: string, readAll?: boolean) => readAll ? playable : { kind: "needsFullRead" as const, bytes: 2 ** 32 }) });
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    expect((await result.current.previewVideo(row))?.kind).toBe("needsFullRead");
+    expect(await result.current.previewVideo(row, true)).toBe(playable);
+    // The preview window now gets the prepared video, not the question again.
+    expect(await result.current.previewVideo(row)).toBe(playable);
     expect(api.prepareVideo).toHaveBeenCalledTimes(2);
   });
 
@@ -3577,10 +3589,11 @@ describe("backup import", () => {
     refresh.mockRejectedValueOnce({ message: "Folder is offline", path: null, details: null });
     await act(async () => { expect(await result.current.applyBackupImport("keep-id")).toEqual({ status: "applied", result: imported() }); });
     expect(result.current.error).toBeNull();
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    // The follow-up refresh comes MIN_GAP_MS (5 s) after the failed one, so the wait must be longer than that.
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2), { timeout: 15_000 });
     expect(refresh.mock.calls[1]![2]).toBeNull();
     await waitFor(() => expect(result.current.assets).toEqual([tagged]));
-  }, 10_000);
+  }, 20_000);
 
   it("shows why native refused and applies nothing", async () => {
     const refused = { message: "The library changed since the preview. Preview the backup again.", path: null, details: "a.stl" };

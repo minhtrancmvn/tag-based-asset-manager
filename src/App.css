@@ -850,6 +850,32 @@ button.tag-chip:hover { filter: brightness(.96); }
 .pdf-viewer-buttons .quiet-button { height: 24px; padding: 0 6px; }
 .pdf-viewer-large .pdf-viewer-frame { height: min(68vh, 680px); }
 .pdf-viewer-large .pdf-viewer-meta { font-size: var(--fs-small); }
+.pdf-page { position: relative; flex: 0 0 auto; }
+.pdf-text-holder, .pdf-marks { position: absolute; inset: 0; }
+.pdf-marks { pointer-events: none; }
+.pdf-mark { position: absolute; background: rgb(255 214 0 / 0.4); border-radius: 2px; mix-blend-mode: multiply; }
+.pdf-mark-current { background: rgb(255 128 0 / 0.6); }
+/* The variables and transform below are the ones pdf.js's TextLayer sets on this element and its spans. */
+.pdf-text { position: absolute; inset: 0; overflow: clip; line-height: 1; letter-spacing: normal; word-spacing: normal; text-align: initial; text-size-adjust: none; -webkit-text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --scale-round-x: 1px; --scale-round-y: 1px; --min-font-size: 1; }
+.pdf-text :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0% 0%; -webkit-user-select: text; user-select: text; }
+.pdf-text > span { --font-height: 0; --scale-x: 1; --rotate: 0deg; font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(calc(1 / var(--min-font-size))); }
+.pdf-text ::selection { background: rgb(0 100 255 / 0.3); color: transparent; }
+.pdf-link { position: absolute; padding: 0; border: 0; border-radius: 2px; background: transparent; cursor: pointer; }
+.pdf-link:hover { background: rgb(0 100 255 / 0.12); }
+.pdf-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pdf-link-question { position: absolute; right: 8px; bottom: 8px; left: 8px; display: grid; gap: 6px; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel); color: var(--ink); font-size: var(--fs-small); box-shadow: 0 2px 10px rgb(0 0 0 / 0.2); }
+.pdf-link-question p { margin: 0; }
+.pdf-link-question > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.pdf-link-address { max-height: 6em; overflow: auto; overflow-wrap: anywhere; font-family: var(--mono, monospace); -webkit-user-select: text; user-select: text; }
+.pdf-search { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: var(--fs-small); }
+.pdf-search input { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel); color: var(--ink); font: inherit; }
+.pdf-search input:focus-visible, .pdf-password input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pdf-search .quiet-button { height: 28px; padding: 0 6px; }
+.pdf-search-status { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.pdf-password { display: grid; gap: 8px; justify-items: center; padding: 12px; color: var(--ink); font-size: var(--fs-small); text-align: center; }
+.pdf-password label { display: grid; gap: 8px; }
+.pdf-password input { height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel); color: var(--ink); font: inherit; }
+.pdf-password p { margin: 0; }
 
 .video-player { display: grid; gap: 6px; min-width: 0; }
 .video-player video { display: block; width: 100%; max-height: 260px; border-radius: var(--radius-control); background: #000; }
@@ -857,6 +883,10 @@ button.tag-chip:hover { filter: brightness(.96); }
 .video-player-large video { max-height: min(68vh, 680px); }
 .video-player-meta { display: flex; flex-wrap: wrap; min-width: 0; column-gap: 10px; color: var(--muted); font-size: var(--fs-micro); }
 .video-player-large .video-player-meta { font-size: var(--fs-small); }
+.video-ask { display: grid; justify-items: start; gap: 8px; }
+.video-player-subtitles { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: var(--fs-small); }
+.video-player-subtitles select { min-width: 0; max-width: 220px; height: 24px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--paper); color: var(--ink); font: inherit; }
+.video-player-subtitles select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .asset-preview .video-player-status, .video-player-status { margin: 0; color: var(--muted); font-size: var(--fs-small); }
 
 .document-viewer { display: grid; gap: 6px; min-width: 0; }
@@ -867,6 +897,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .document-scroll { max-height: 280px; overflow: auto; padding: 10px; border-radius: var(--radius-control); background: var(--paper); color: var(--ink); font-size: var(--fs-micro); line-height: 1.55; overflow-wrap: anywhere; }
 .asset-preview .document-scroll p, .document-scroll p { margin: 0 0 8px; color: var(--ink); font-size: var(--fs-micro); line-height: 1.55; }
 .document-scroll .document-row { padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); }
+.document-scroll img.document-picture { display: block; width: auto; max-width: 100%; max-height: 320px; margin: 0 0 10px; border-radius: 2px; background: #fff; }
 .document-heading { margin: 10px 0 4px; color: var(--ink); font-size: var(--fs-small); font-weight: 600; line-height: 1.35; }
 .document-heading:first-child { margin-top: 0; }
 h3.document-heading { font-size: calc(var(--fs-small) + 2px); }

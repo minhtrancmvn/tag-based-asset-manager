@@ -130,9 +130,9 @@ Native debug reconnect UI was exercised on synthetic assets on 2026-10-07: eligi
 | PREVIEW-08 | Midnight theme, VoiceOver/Narrator, a machine without WebGL | The 3D view and window follow the theme; the canvas and Close preview are announced; without WebGL the panel says the 3D view isn't available |
 | PREVIEW-11 | Select a PDF (several pages, one with a large page size, one with embedded and one with non-embedded fonts, one with CJK text, a scanned one), then press Space | The details panel and the window show page 1 whole, fitted to the frame; Previous and Next move between pages and stop at the ends; "First 50 of N pages" shows for a longer file; a password-protected or damaged PDF names the problem; no network request, no console error; a PDF over 32 MiB says so |
 | PREVIEW-12 | Select a .docx with headings and a table, a .xlsx with dates, formulas and a hidden sheet, a .xls, a .pptx whose slides were reordered, then press Space on each | docx shows headings, paragraphs and table rows as text; xlsx and xls show tabs for visible sheets, dates as dates and a "Showing the first … rows" note when cut; pptx lists slides in deck order; none shows formatting or images |
-| PREVIEW-13 | Select an old .doc and .ppt, a password-protected .docx and .xlsx, a damaged .pptx, an Office file over 32 MiB, and a .docx with a table nested in a cell | Old formats say to save as .docx or .pptx; protected files say so; damaged and oversize files name the reason; the nested table reads as text of its cell; the app stays responsive while a large workbook is read |
+| PREVIEW-13 | Select a password-protected .docx and .xlsx, a damaged .pptx, an Office file over 32 MiB, and a .docx with a table nested in a cell | Protected files say so; damaged and oversize files name the reason; the nested table reads as text of its cell; the app stays responsive while a large workbook is read |
 | PREVIEW-14 | Select and press Space on an MP4 (H.264/AAC) with its index at the start, one with it at the end, a long (over 1 GB) MP4, a MOV and a WebM; play, pause with Space on the player, drag the seek bar to the end and back, close with Escape | Each shows its length and size without playing; nothing starts by itself; playback, pausing and seeking work and start quickly even on the large file; Space on the player does not close the window, Escape does and the sound stops; Activity Monitor or Task Manager shows the app reading only what is played, never the whole file |
-| PREVIEW-15 | Select an MKV, an AVI, an empty .mp4, a video whose codec the web view lacks (HEVC on Windows without the extension, ProRes), and a video that is replaced or deleted while it plays | Each says why it can't be played; a replaced or deleted video stops with an error and the list refreshes; no other preview is affected |
+| PREVIEW-15 | Select an AVI, an empty .mp4, a video whose codec the web view lacks (HEVC on Windows without the extension, ProRes), and a video that is replaced or deleted while it plays | Each says why it can't be played; a replaced or deleted video stops with an error and the list refreshes; no other preview is affected |
 | PREVIEW-16 | Select a BMP, ICO, AVIF and SVG image (an SVG containing a script and an external link), and a PNG near 32 MiB | Each is drawn; the SVG's script never runs and its link isn't followed; the large PNG draws without freezing the app; an image over 32 MiB says so. Then, in the dev tools or by watching the console, confirm no Content-Security-Policy error appears for any preview (video, PDF, image) |
 | CARDS-01 | In a library with photos, PDFs, MP4/MOV/WebM videos, STL/3MF/OBJ models, STEP, Office files, text and folders, switch from List to Cards, then scroll the whole folder | Photos, PDF first pages, a video frame and models appear as thumbnails; STEP, Office, text, zip and unplayable video keep the default icon; the selection, the sort and the folder stay the same when switching back to List; nothing freezes while scrolling; List is the layout again after restarting the app |
 | CARDS-02 | In Cards, open a folder holding images and models; open one holding only text files; an empty one | The first folder shows a collage of up to four of its files with a small folder mark; the other two show the folder icon |
@@ -454,3 +454,46 @@ Initial automated folder/bulk Trash attempt was blocked at picker authorization.
 ## Automation boundary
 
 Frontend suites cover parser/catalog, UI, fixture consistency, typed invoke bridge and async lifecycle/stale results. Rust tests cover scanner/root/settings plus manifest parsing, mutation/identity preservation and atomic-write failure behavior. Tag rename adds interface tests in jsdom and Rust tests on disposable fixtures; one Rust test reads `src/components/TagRenameDialog.tsx` to pin the native rejection wording the dialog depends on. jsdom keeps the browser's synchronous `window.confirm`, but in the desktop app the dialog plugin replaces it with an async stub that never asks; `src/nativeDialogs.test.ts` therefore fails if app source calls `window.confirm`, `alert` or `prompt`. UI mocks and browser screenshots do not prove native picker or platform permission behavior. Native platform manual matrix still needed before distributing.
+
+## Remembered layout and source commit acceptance
+
+Run in part on macOS on 2026-12-24; the results are under [More previews acceptance](#more-previews-acceptance).
+
+| ID | Steps | Expected |
+|----|-------|----------|
+| LAYOUT-01 | Switch to Cards, sort by Modified descending, collapse the sidebar, close Details, hide Path and widen Name. Quit and open the app again. | Everything comes back the same. |
+| LAYOUT-02 | Quit, replace `layout.json` in the app's data folder with `{`, and open the app. | The default arrangement shows, with no error, and the next change is remembered. |
+| LAYOUT-03 | Look at the version in a release build and in a local build. | The release build shows the version and a short commit; the local build shows the version alone. |
+
+## More previews acceptance
+
+Results: **run in part on one Mac (macOS 27.2.1) on 2026-12-24, in a debug build with its own identifier and a disposable library. Not run on Windows.** The library files were unchanged at the end.
+
+| ID | Steps | Expected |
+|----|-------|----------|
+| PREVIEW-17 | Open a PDF with text and links in the Space window. Select and copy text, search for a word on several pages, press a link inside the document and a web link. | Text is copied; the number of matches shows and Next and Previous move between them; the inside link goes to its page; the web link shows its address and opens the browser only after you agree. |
+| PREVIEW-18 | Select a password-protected PDF; give a wrong password, then the right one; select another file and come back. | The wrong password is refused with a message, the right one shows the pages, and it is asked for again after coming back. |
+| PREVIEW-19 | Select a TIFF with one page, one with several pages, a palette TIFF from a scanner, and a HEIC photo. | macOS shows all four and says when only the first page is shown. Windows shows the first two and a message for a TIFF it can't read and for HEIC. |
+| PREVIEW-20 | Select a .doc and a .ppt written by Word and PowerPoint, and a password-protected one of each. | The text shows as paragraphs and as slides; protected files say so. |
+| PREVIEW-21 | Select a .docx and a .pptx with pictures, one of them with more than 20 pictures or an EMF drawing. | Pictures show at their place in the text and on their slide; the number of pictures left out shows. |
+| PREVIEW-22 | Put `film.srt`, `film.en.srt` and a damaged `film.de.srt` beside `film.mp4`, Rescan, and play the video. | The player offers Off, Subtitles and English, off at first; the chosen text shows at the right time; the damaged file is named. |
+| PREVIEW-23 | Play an MKV with H.264 and AAC, one with H.265 and AC-3, one with MP3 sound and one with VP9; seek to the middle and the end. | The first three play with picture and sound in step and seek at once; on macOS the last says VP9 can't be played here. On Windows AC-3 may have no sound. |
+| PREVIEW-24 | macOS: select an MKV over 1 GiB, then press Read and play; select another video while it reads. | Nothing is read until you agree; the text says the whole file is read once; choosing another video stops it. |
+| PREVIEW-25 | Replace or delete an MKV while it plays. | Playback stops or the new file loads; no part of another file is ever shown. |
+
+| ID | Result on macOS |
+|----|-----------------|
+| PREVIEW-17 | Pass for search, Next and Previous, and the web link question with Cancel. Not run in the app: copying text, a link inside the document, and Open in browser |
+| PREVIEW-18 | Pass after a fix: a refused password left the field without focus, so it could not be typed over |
+| PREVIEW-19 | Pass for a one-page TIFF and a HEIC picture, in the panel and on the cards. The several-page and palette files were not run |
+| PREVIEW-20 | Pass for a .doc written by macOS. No .ppt and no protected file was at hand |
+| PREVIEW-21 | Pass for one picture in a .docx. A .pptx, more than 20 pictures and an EMF drawing were not run |
+| PREVIEW-22 | Pass with an MKV, an English .srt, a Vietnamese .vtt and a damaged .srt |
+| PREVIEW-23 | The H.264 and AAC film plays; the H.265 and AC-3 one and the MP3 one open with the right length and size, and played in a macOS web view outside the app. VP9 is named. Seeking was only run outside the app, and nobody listened to the sound |
+| PREVIEW-24 | Pass for the question. The large file was empty, so it was then reported as damaged; stopping a long read was not run |
+| PREVIEW-25 | Not run |
+| LAYOUT-01 | Pass for Cards, the sidebar and Details. Sort order, columns and widths are written to the file but were not changed in this run |
+| LAYOUT-02 | Pass |
+| LAYOUT-03 | Pass for a build with the commit set: `Version 0.21.0 (504b575)` |
+
+Found, not caused by this change: an ordinary MP4 has a black picture on its card. The window was in the background during the run.

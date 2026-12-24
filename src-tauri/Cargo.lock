@@ -4462,7 +4462,9 @@ version = "0.21.0"
 dependencies = [
  "base64 0.22.1",
  "calamine",
+ "cfb 0.17.0",
  "chrono",
+ "image",
  "libc",
  "monstertruck-assembly",
  "monstertruck-core",

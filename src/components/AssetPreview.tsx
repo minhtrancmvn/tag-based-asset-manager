@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Maximize2 } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
 import type { VideoSource } from "../videoSource";
+import type { Subtitles } from "../subtitles";
 import { previewKind } from "../previewKinds";
 import { toAppError } from "../native";
+import { formatSize } from "../catalog";
 import { ModelViewer } from "./ModelViewer";
 import { PdfViewer } from "./PdfViewer";
 import { DocumentViewer } from "./DocumentViewer";
@@ -25,7 +27,9 @@ interface PreviewBodyProps {
   /** Reads the text of a Word, Excel or PowerPoint file. Without it, those files fall back to `load`. */
   loadDocument?: (asset: Asset) => Promise<DocumentPreview | null>;
   /** Prepares a video for playback. Without it, videos fall back to `load` like any other file. */
-  loadVideo?: (asset: Asset) => Promise<VideoSource | null>;
+  loadVideo?: (asset: Asset, readAll?: boolean) => Promise<VideoSource | null>;
+  /** Reads the subtitle files beside a video. */
+  loadSubtitles?: (asset: Asset) => Promise<Subtitles | null>;
   /** Called when an image has loaded, text has rendered, a model, PDF page or document was drawn; never on error or for unsupported previews. */
   onShown?: (kind: ShownPreview) => void;
   /** The larger layout of the preview window. */
@@ -64,10 +68,8 @@ export function PreviewBody(props: PreviewBodyProps) {
       render={(preview) => <DocumentViewer preview={preview} large={large} onShown={() => onShown?.("document")} />} />;
   }
   if (props.loadVideo && kind === "video") {
-    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo} loading="Preparing video…"
-      render={(source) => source.kind === "playable"
-        ? <VideoPlayer url={source.url} label={asset.name} large={large} onShown={() => onShown?.("video")} />
-        : <p>{source.message}</p>} />;
+    return <VideoPreviewBody key={`${libraryId}\u0000${asset.id}`} asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo}
+      render={(url) => <VideoPlayer url={url} label={asset.name} large={large} loadSubtitles={props.loadSubtitles && (() => props.loadSubtitles!(asset))} onShown={() => onShown?.("video")} />} />;
   }
   return <FilePreviewBody {...props} />;
 }
@@ -108,6 +110,26 @@ function LoadedPreviewBody<T>({ asset, libraryId, disabled, load, loading, rende
   return <p role="status">{loading}</p>;
 }
 
+/** A video, after asking when playing it means reading a very large file first. */
+function VideoPreviewBody({ asset, libraryId, disabled, load, render }: {
+  asset: Asset;
+  libraryId: string;
+  disabled: boolean;
+  load: (asset: Asset, readAll?: boolean) => Promise<VideoSource | null>;
+  render: (url: string) => ReactNode;
+}) {
+  const [readAll, setReadAll] = useState(false);
+  const loadAll = useCallback((file: Asset) => load(file, true), [load]);
+  return <LoadedPreviewBody key={String(readAll)} asset={asset} libraryId={libraryId} disabled={disabled} load={readAll ? loadAll : load}
+    loading={readAll ? "Reading the whole video once…" : "Preparing video…"}
+    render={(source) => source.kind === "playable" ? render(source.url)
+      : source.kind === "unsupported" ? <p>{source.message}</p>
+        : <div className="video-ask">
+          <p>{`To play this MKV, the app has to read the whole file once (${formatSize(source.bytes)}). If the file is in a cloud folder, that downloads it.`}</p>
+          <button type="button" className="secondary-button" onClick={() => setReadAll(true)}>Read and play</button>
+        </div>} />;
+}
+
 function FilePreviewBody({ asset, libraryId, disabled, load, onShown }: PreviewBodyProps) {
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -143,7 +165,7 @@ function FilePreviewBody({ asset, libraryId, disabled, load, onShown }: PreviewB
       : disabled ? <p>Preview unavailable while another operation is running.</p>
         : loading ? <p role="status">Loading preview…</p>
           : error ? <p role="alert">{error}</p>
-            : preview?.kind === "image" && preview.content ? <img src={preview.content} alt={`Preview of ${asset.name}`} onLoad={() => onShownRef.current?.("image")} onError={() => setError("Image could not be decoded.")} />
+            : preview?.kind === "image" && preview.content ? <><img src={preview.content} alt={`Preview of ${asset.name}`} onLoad={() => onShownRef.current?.("image")} onError={() => setError("Image could not be decoded.")} />{preview.truncated && preview.message && <p>{preview.message}</p>}</>
               : preview?.kind === "text" && preview.content !== null ? <><pre>{preview.content || "Empty file."}</pre>{preview.truncated && <p>Showing first 64 KiB.</p>}</>
                 : <p>{preview?.message ?? "No preview available for this file."}</p>;
 }

@@ -534,16 +534,9 @@ pub(super) fn preview_asset_domain(
         if bytes.len() as u64 > IMAGE_PREVIEW_LIMIT {
             return Ok(unsupported("Image exceeds 32 MiB preview limit"));
         }
-        return Ok(PreviewResult {
-            kind: "image".into(),
-            content: Some(format!(
-                "data:{mime_type};base64,{}",
-                base64::engine::general_purpose::STANDARD.encode(bytes)
-            )),
-            mime_type: Some(mime_type.into()),
-            truncated: false,
-            message: None,
-        });
+        // Nothing below needs the library; decoding must not hold up other work.
+        drop(inner);
+        return Ok(picture_result(mime_type, bytes));
     }
     if !is_text_candidate(&path) {
         return Ok(unsupported("Preview unavailable for this file type"));
@@ -576,6 +569,35 @@ pub(super) fn preview_asset_domain(
         truncated,
         message: truncated.then(|| "Preview truncated to 64 KiB".into()),
     })
+}
+
+/// A picture the webview can show: a TIFF as PNG, anything else as it is.
+fn picture_result(mime_type: &str, bytes: Vec<u8>) -> PreviewResult {
+    if mime_type == HEIC_MIME && !HEIC_SHOWN {
+        return unsupported("HEIC pictures can only be previewed on a Mac.");
+    }
+    let (mime_type, bytes, truncated) = if mime_type == TIFF_MIME {
+        match crate::tiff_picture::first_page(&bytes) {
+            Ok(picture) => ("image/png", picture.png, picture.more_pages),
+            // Palettes and a few other layouts: WebKit reads TIFF through macOS, so let it try the file itself.
+            Err(crate::tiff_picture::TiffError::Unreadable) if cfg!(target_os = "macos") => {
+                (mime_type, bytes, false)
+            }
+            Err(error) => return unsupported(error.message()),
+        }
+    } else {
+        (mime_type, bytes, false)
+    };
+    PreviewResult {
+        kind: "image".into(),
+        content: Some(format!(
+            "data:{mime_type};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )),
+        mime_type: Some(mime_type.into()),
+        truncated,
+        message: truncated.then(|| "Only the first page is shown.".into()),
+    }
 }
 
 /// Shown when a previewed file no longer matches the scan. Background refresh updates the row, and the preview reloads.
@@ -722,73 +744,190 @@ pub(super) fn preview_model_domain(
 }
 
 /// Prepares one scanned video for playback: checks the file like any other preview and remembers it under a token the
-/// webview plays from `media_stream::SCHEME`. Formats the webviews can't play return a message.
+/// webview plays from `media_stream::SCHEME`. Formats the webviews can't play return a message. Where the webview can't
+/// open MKV, the file is read once for its MP4 index; above `MAX_UNASKED_READ` only with `read_all`.
 pub(super) fn prepare_video_domain(
     state: &BackendState,
     registry: &crate::media_stream::MediaRegistry,
     library_id: &str,
     asset_id: &str,
+    read_all: bool,
+    cancelled: &dyn Fn() -> bool,
 ) -> CommandResult<crate::media_stream::VideoSource> {
-    prepare_video_in(state, registry, library_id, asset_id, false)
+    use crate::media_stream::{is_mkv, VideoSource, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
+    let scanned = open_scanned_video(state, library_id, asset_id)?;
+    let mut prefix = Vec::new();
+    if MKV_NEEDS_INDEX && is_mkv(&scanned.extension) && scanned.length > 0 {
+        if scanned.length > MAX_UNASKED_READ && !read_all {
+            return Ok(VideoSource::NeedsFullRead {
+                bytes: scanned.length,
+            });
+        }
+        match crate::mkv_index::mp4_prefix(&scanned.file, scanned.length, cancelled) {
+            Ok(index) => prefix = index,
+            Err(error) => {
+                return Ok(VideoSource::Unsupported {
+                    message: error.message(),
+                })
+            }
+        }
+    }
+    Ok(playable_source(library_id, scanned, prefix, |entry| {
+        registry.register(entry)
+    }))
 }
 
 /// Like `prepare_video_domain`, for a card thumbnail: the token goes in the registry's thumbnail list, so it can't push
-/// out the video being played.
+/// out the video being played. Never reads a whole file, so an MKV that needs an index gives none.
 pub(super) fn prepare_video_thumbnail_domain(
     state: &BackendState,
     registry: &crate::media_stream::MediaRegistry,
     library_id: &str,
     asset_id: &str,
 ) -> CommandResult<crate::media_stream::VideoSource> {
-    prepare_video_in(state, registry, library_id, asset_id, true)
+    use crate::media_stream::{is_mkv, VideoSource, MKV_NEEDS_INDEX};
+    let scanned = open_scanned_video(state, library_id, asset_id)?;
+    if MKV_NEEDS_INDEX && is_mkv(&scanned.extension) {
+        return Ok(VideoSource::Unsupported {
+            message: "MKV files have no thumbnail here.".into(),
+        });
+    }
+    Ok(playable_source(library_id, scanned, Vec::new(), |entry| {
+        registry.register_thumbnail(entry)
+    }))
 }
 
-fn prepare_video_in(
+fn open_scanned_video(
     state: &BackendState,
-    registry: &crate::media_stream::MediaRegistry,
     library_id: &str,
     asset_id: &str,
-    thumbnail: bool,
-) -> CommandResult<crate::media_stream::VideoSource> {
-    use crate::media_stream::{is_video_extension, playable_mime, MediaEntry, VideoSource};
-    let scanned = open_scanned_preview_file(
+) -> CommandResult<ScannedFile> {
+    use crate::media_stream::is_video_extension;
+    open_scanned_preview_file(
         state,
         library_id,
         asset_id,
         is_video_extension,
         u64::MAX,
         "",
-    )?;
+    )
+}
+
+fn playable_source(
+    library_id: &str,
+    scanned: ScannedFile,
+    prefix: Vec<u8>,
+    register: impl FnOnce(crate::media_stream::MediaEntry) -> String,
+) -> crate::media_stream::VideoSource {
+    use crate::media_stream::{playable_mime, MediaEntry, VideoSource};
     let Some(mime) = playable_mime(&scanned.extension) else {
-        return Ok(VideoSource::Unsupported {
+        return VideoSource::Unsupported {
             message: format!(
-                "This video format (.{}) can't be played here. MP4, M4V, MOV and WebM files play; convert other videos to one of those to preview them.",
+                "This video format (.{}) can't be played here. MP4, M4V, MOV, MKV and WebM files play; convert other videos to one of those to preview them.",
                 scanned.extension
             ),
-        });
+        };
     };
     if scanned.length == 0 {
-        return Ok(VideoSource::Unsupported {
+        return VideoSource::Unsupported {
             message: "This video file is empty.".into(),
-        });
+        };
     }
-    let entry = MediaEntry {
-        library_id: library_id.to_string(),
-        root: scanned.root,
-        path: scanned.path,
-        length: scanned.length,
-        modified: scanned.modified,
-        mime,
-    };
-    let token = if thumbnail {
-        registry.register_thumbnail(entry)
-    } else {
-        registry.register(entry)
-    };
-    Ok(VideoSource::Playable {
-        token,
+    VideoSource::Playable {
+        token: register(MediaEntry {
+            library_id: library_id.to_string(),
+            root: scanned.root,
+            path: scanned.path,
+            length: scanned.length,
+            modified: scanned.modified,
+            mime,
+            prefix: std::sync::Arc::new(prefix),
+        }),
         mime_type: mime.to_string(),
-    })
+    }
+}
+
+/// Reads the `.srt` and `.vtt` files the scan saw beside one video, under its name. Only scanned rows are considered,
+/// and each file is opened with the same checks as any preview. A file that can't be read is named, not fatal.
+pub(super) fn load_subtitles_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+) -> CommandResult<crate::subtitles::Subtitles> {
+    use crate::subtitles::{
+        is_subtitle_extension, label_for, parse, Subtitles, Track, MAX_FILE_BYTES, MAX_TRACKS,
+    };
+    let mut found: Vec<(String, String, String)> = {
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        let root = approved_edit_root(&inner, library_id)?;
+        let snapshot = inner
+            .scan_snapshots
+            .get(library_id)
+            .filter(|snapshot| snapshot.root == root)
+            .ok_or_else(|| AppError::from("Scan library before previewing assets"))?;
+        let video = snapshot.assets.get(asset_id).ok_or_else(|| {
+            AppError::from("Asset was absent during scan; rescan before previewing")
+        })?;
+        let folder = Path::new(&video.relative_path).parent();
+        let siblings = || {
+            snapshot.assets.values().filter(|asset| {
+                asset.kind == "file"
+                    && asset.status != "missing"
+                    && Path::new(&asset.relative_path).parent() == folder
+            })
+        };
+        let other_videos: Vec<&str> = siblings()
+            .filter(|asset| {
+                asset.id != video.id
+                    && Path::new(&asset.name)
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(crate::media_stream::is_video_extension)
+            })
+            .map(|asset| asset.name.as_str())
+            .collect();
+        siblings()
+            .filter_map(|asset| {
+                let label = label_for(&video.name, &asset.name)?;
+                // `film.part2.srt` belongs to `film.part2.mp4` when that is there, not to `film.mp4`.
+                let closer = other_videos.iter().any(|other| {
+                    label_for(other, &asset.name).is_some_and(|theirs| theirs.len() < label.len())
+                });
+                (!closer).then(|| (label, asset.name.clone(), asset.id.clone()))
+            })
+            .collect()
+    };
+    found.sort();
+    found.truncate(MAX_TRACKS);
+    let mut subtitles = Subtitles::default();
+    for (label, name, id) in found {
+        let cues = open_scanned_preview_file(
+            state,
+            library_id,
+            &id,
+            is_subtitle_extension,
+            MAX_FILE_BYTES,
+            "",
+        )
+        .ok()
+        .and_then(|scanned| {
+            let mut bytes = Vec::with_capacity(scanned.length as usize);
+            scanned
+                .file
+                .take(MAX_FILE_BYTES)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            parse(&bytes, &scanned.extension)
+        });
+        match cues {
+            Some(cues) => subtitles.tracks.push(Track { label, cues }),
+            None => subtitles.failed.push(name),
+        }
+    }
+    Ok(subtitles)
 }
 
 /// Answers one request from the webview's video player. `token` names a video `prepare_video_domain` registered; the
@@ -917,6 +1056,11 @@ fn open_checked_file(root: &Path, path: &Path, expected_size: u64) -> CommandRes
     Ok(file)
 }
 
+const TIFF_MIME: &str = "image/tiff";
+const HEIC_MIME: &str = "image/heic";
+/// WebKit decodes HEIC through macOS; WebView2 has no decoder for it.
+const HEIC_SHOWN: bool = cfg!(target_os = "macos");
+
 fn image_mime(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
@@ -926,6 +1070,8 @@ fn image_mime(path: &Path) -> Option<&'static str> {
         "bmp" => Some("image/bmp"),
         "ico" => Some("image/x-icon"),
         "avif" => Some("image/avif"),
+        "heic" | "heif" => Some(HEIC_MIME),
+        "tif" | "tiff" => Some(TIFF_MIME),
         // Shown only as a picture (an `<img>` runs no script in an SVG), never as a document.
         "svg" => Some("image/svg+xml"),
         _ => None,
@@ -1630,8 +1776,8 @@ mod tests {
         );
         let mut every: Vec<&str> = kinds.values().flatten().map(String::as_str).collect();
         every.extend([
-            "iges", "igs", "zip", "html", "odt", "rtf", "xlsm", "docm", "heic", "tiff", "psd",
-            "mp3", "ogv", "svgz",
+            "iges", "igs", "zip", "html", "odt", "rtf", "xlsm", "docm", "jxl", "psd", "mp3", "ogv",
+            "svgz",
         ]);
         for kind in kinds.keys() {
             for extension in &every {
@@ -1939,8 +2085,9 @@ mod tests {
                 "Spec.pdf",
             ],
         );
-        let DocumentPreview::Text { blocks, truncated } =
-            preview_document_domain(&state, "library", "path:Brief.DOCX", &never).unwrap()
+        let DocumentPreview::Text {
+            blocks, truncated, ..
+        } = preview_document_domain(&state, "library", "path:Brief.DOCX", &never).unwrap()
         else {
             panic!("expected a text preview");
         };
@@ -1952,21 +2099,17 @@ mod tests {
             vec!["Hello & goodbye"]
         );
         assert!(!truncated);
-        let DocumentPreview::Unsupported { message } =
-            preview_document_domain(&state, "library", "path:old.doc", &never).unwrap()
-        else {
-            panic!("expected the legacy message");
-        };
-        assert!(message.contains(".doc"), "{message}");
         let error = |id: &str| {
             preview_document_domain(&state, "library", id, &never)
                 .unwrap_err()
                 .message
         };
-        assert_eq!(
-            error("path:broken.docx"),
-            crate::document_preview::DocumentError::Damaged.message()
-        );
+        for damaged in ["path:broken.docx", "path:old.doc"] {
+            assert_eq!(
+                error(damaged),
+                crate::document_preview::DocumentError::Damaged.message()
+            );
+        }
         for other in ["path:notes.txt", "path:Spec.pdf"] {
             assert_eq!(error(other), "Preview unavailable for this file type");
         }
@@ -2039,9 +2182,12 @@ mod tests {
             ("b.ico", b"\0\0\x01\0"),
             ("c.avif", b"ftypavif"),
             ("d.svg", svg),
+            ("photo.heic", b"ftypheic"),
+            ("odd.tiff", b"II*\0"),
         ] {
             fs::write(root.join(name), bytes).unwrap();
         }
+        fs::write(root.join("scan.TIF"), crate::tiff_picture::tests::sample()).unwrap();
         let big = fs::File::create(root.join("big.png")).unwrap();
         big.set_len(IMAGE_PREVIEW_LIMIT + 1).unwrap();
         let fits = fs::File::create(root.join("fits.png")).unwrap();
@@ -2049,7 +2195,17 @@ mod tests {
         let _ = targets_for(
             &state,
             &root,
-            &["a.BMP", "b.ico", "c.avif", "d.svg", "big.png", "fits.png"],
+            &[
+                "a.BMP",
+                "b.ico",
+                "c.avif",
+                "d.svg",
+                "photo.heic",
+                "odd.tiff",
+                "scan.TIF",
+                "big.png",
+                "fits.png",
+            ],
         );
         for (id, mime) in [
             ("path:a.BMP", "image/bmp"),
@@ -2069,6 +2225,28 @@ mod tests {
                     .starts_with(&format!("data:{mime};base64,")),
                 "{id}"
             );
+        }
+        // A TIFF arrives as PNG; HEIC is passed on where the webview can show it.
+        let scan = preview_asset_domain(&state, "library", "path:scan.TIF").unwrap();
+        assert_eq!(scan.mime_type.as_deref(), Some("image/png"));
+        assert!(scan
+            .content
+            .unwrap()
+            .starts_with("data:image/png;base64,iVBORw0KGgo"));
+        let photo = preview_asset_domain(&state, "library", "path:photo.heic").unwrap();
+        let odd = preview_asset_domain(&state, "library", "path:odd.tiff").unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(photo.mime_type.as_deref(), Some("image/heic"));
+            assert_eq!(odd.mime_type.as_deref(), Some("image/tiff"));
+        } else {
+            assert_eq!(
+                photo.message.as_deref(),
+                Some("HEIC pictures can only be previewed on a Mac.")
+            );
+            assert!(odd
+                .message
+                .unwrap()
+                .starts_with("This TIFF can't be shown."));
         }
         let too_large = preview_asset_domain(&state, "library", "path:big.png").unwrap();
         assert_eq!(too_large.kind, "unsupported");
@@ -2099,7 +2277,15 @@ mod tests {
         all.push("playing.mp4");
         let _ = targets_for(&state, &root, &all);
         let played = token_of(
-            prepare_video_domain(&state, &registry, "library", "path:playing.mp4").unwrap(),
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:playing.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
         );
         let thumbs: Vec<String> = names
             .iter()
@@ -2120,11 +2306,48 @@ mod tests {
     }
 
     #[test]
+    fn subtitles_beside_a_video_are_read_and_the_rest_is_left_alone() {
+        let (_dir, root, state) = tag_test_library();
+        let cue = "1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+        fs::create_dir(root.join("Sub")).unwrap();
+        let names = [
+            "film.mp4",
+            "film.part2.mp4",
+            "film.srt",
+            "Film.en.srt",
+            "film.vi.srt",
+            "film.de.srt",
+            "film.part2.srt",
+            "film.part2.fr.srt",
+            "other.srt",
+            "Sub/film.srt",
+        ];
+        for name in names {
+            fs::write(root.join(name), cue).unwrap();
+        }
+        fs::write(root.join("film.de.srt"), "no times in here").unwrap();
+        let _ = targets_for(&state, &root, &names);
+        // Changed after the scan, so it is not the file the scan saw.
+        fs::write(root.join("film.vi.srt"), format!("{cue}more")).unwrap();
+        let read = |id: &str| load_subtitles_domain(&state, "library", id).unwrap();
+        let labels = |found: &crate::subtitles::Subtitles| -> Vec<String> {
+            found.tracks.iter().map(|t| t.label.clone()).collect()
+        };
+        let film = read("path:film.mp4");
+        assert_eq!(labels(&film), ["", "en"]);
+        assert_eq!(film.tracks[0].cues[0].text, "Hello");
+        assert_eq!(film.failed, ["film.de.srt", "film.vi.srt"]);
+        assert_eq!(labels(&read("path:film.part2.mp4")), ["", "fr"]);
+        assert!(load_subtitles_domain(&state, "library", "path:gone.mp4").is_err());
+        assert!(load_subtitles_domain(&state, "unknown", "path:film.mp4").is_err());
+    }
+
+    #[test]
     fn video_preparation_registers_playable_files_and_explains_the_rest() {
         use crate::media_stream::{MediaRegistry, VideoSource};
         let (_dir, root, state) = tag_test_library();
         let registry = MediaRegistry::default();
-        for name in ["clip.MP4", "talk.webm", "home.mov", "old.mkv", "tiny.avi"] {
+        for name in ["clip.MP4", "talk.webm", "home.mov", "old.wmv", "tiny.avi"] {
             fs::write(root.join(name), vec![5u8; 64]).unwrap();
         }
         fs::write(root.join("empty.mp4"), b"").unwrap();
@@ -2137,14 +2360,15 @@ mod tests {
                 "clip.MP4",
                 "talk.webm",
                 "home.mov",
-                "old.mkv",
+                "old.wmv",
                 "tiny.avi",
                 "empty.mp4",
                 "notes.txt",
                 "Folder",
             ],
         );
-        let prepare = |id: &str| prepare_video_domain(&state, &registry, "library", id);
+        let prepare =
+            |id: &str| prepare_video_domain(&state, &registry, "library", id, false, &|| false);
         for (id, mime) in [
             ("path:clip.MP4", "video/mp4"),
             ("path:talk.webm", "video/webm"),
@@ -2157,12 +2381,12 @@ mod tests {
             assert!(crate::media_stream::is_token(&token), "{token}");
             assert!(!token.contains("clip"));
         }
-        for (id, ext) in [("path:old.mkv", ".mkv"), ("path:tiny.avi", ".avi")] {
+        for (id, ext) in [("path:old.wmv", ".wmv"), ("path:tiny.avi", ".avi")] {
             let VideoSource::Unsupported { message } = prepare(id).unwrap() else {
                 panic!("{id} should not play");
             };
             assert!(
-                message.contains(ext) && message.contains("MP4, M4V, MOV and WebM"),
+                message.contains(ext) && message.contains("MP4, M4V, MOV, MKV and WebM"),
                 "{message}"
             );
         }
@@ -2190,14 +2414,70 @@ mod tests {
     }
 
     #[test]
+    fn an_mkv_is_served_so_that_this_systems_web_view_can_play_it() {
+        use crate::media_stream::{MediaRegistry, VideoSource, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
+        let sample = include_bytes!("../tests/fixtures/sample.mkv");
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("film.mkv"), sample).unwrap();
+        fs::write(root.join("broken.mkv"), b"not a video").unwrap();
+        let long = fs::File::create(root.join("long.mkv")).unwrap();
+        long.set_len(MAX_UNASKED_READ + 1).unwrap();
+        let _ = targets_for(&state, &root, &["film.mkv", "broken.mkv", "long.mkv"]);
+        let registry = MediaRegistry::default();
+        let prepare = |id: &str, read_all: bool| {
+            prepare_video_domain(&state, &registry, "library", id, read_all, &|| false).unwrap()
+        };
+        let VideoSource::Playable { token, mime_type } = prepare("path:film.mkv", false) else {
+            panic!("film.mkv should play");
+        };
+        let served = serve_media_domain(&state, &registry, &token, None, false).body;
+        assert!(served.ends_with(sample));
+        let thumbnail =
+            prepare_video_thumbnail_domain(&state, &registry, "library", "path:film.mkv").unwrap();
+        if MKV_NEEDS_INDEX {
+            assert_eq!(mime_type, "video/mp4");
+            assert_eq!(&served[4..8], b"ftyp");
+            assert!(matches!(thumbnail, VideoSource::Unsupported { .. }));
+            assert_eq!(
+                prepare("path:long.mkv", false),
+                VideoSource::NeedsFullRead {
+                    bytes: MAX_UNASKED_READ + 1
+                }
+            );
+            for id in ["path:long.mkv", "path:broken.mkv"] {
+                let VideoSource::Unsupported { message } = prepare(id, true) else {
+                    panic!("{id} is not a video");
+                };
+                assert!(message.contains("damaged"), "{message}");
+            }
+        } else {
+            assert_eq!(mime_type, "video/x-matroska");
+            assert_eq!(served.len(), sample.len());
+        }
+        // Changed since: the index no longer fits, so nothing is served.
+        fs::write(root.join("film.mkv"), [&sample[..], b"x"].concat()).unwrap();
+        let gone = serve_media_domain(&state, &registry, &token, None, false);
+        assert_eq!(gone.status, 410);
+    }
+
+    #[test]
     fn a_video_larger_than_any_preview_limit_is_still_prepared_because_it_is_streamed() {
         let (_dir, root, state) = tag_test_library();
         let big = fs::File::create(root.join("long.mp4")).unwrap();
         big.set_len(5 * 1024 * 1024 * 1024).unwrap();
         let _ = targets_for(&state, &root, &["long.mp4"]);
         let registry = crate::media_stream::MediaRegistry::default();
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:long.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:long.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         let response = serve_media_domain(
             &state,
             &registry,
@@ -2221,8 +2501,17 @@ mod tests {
         let content: Vec<u8> = (0..200u8).collect();
         fs::write(root.join("clip.mp4"), &content).unwrap();
         let _ = targets_for(&state, &root, &["clip.mp4"]);
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:clip.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         let get = |range: Option<&str>| serve_media_domain(&state, &registry, &token, range, false);
         let part = get(Some("bytes=10-19"));
         assert_eq!((part.status, part.body.as_slice()), (206, &content[10..20]));
@@ -2269,8 +2558,17 @@ mod tests {
         let registry = crate::media_stream::MediaRegistry::default();
         fs::write(root.join("clip.mp4"), vec![3u8; 200]).unwrap();
         let _ = targets_for(&state, &root, &["clip.mp4"]);
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:clip.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         let original = fs::metadata(root.join("clip.mp4"))
             .unwrap()
             .modified()
@@ -2295,10 +2593,28 @@ mod tests {
         fs::write(root.join("clip.mp4"), vec![9u8; 64]).unwrap();
         fs::write(root.join("other.mp4"), vec![9u8; 64]).unwrap();
         let _ = targets_for(&state, &root, &["clip.mp4", "other.mp4"]);
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
-        let other =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:other.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:clip.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
+        let other = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:other.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         assert_eq!(
             serve_media_domain(&state, &registry, &token, None, false).status,
             206
@@ -2324,8 +2640,17 @@ mod tests {
         // Removing the library stops whatever it had prepared.
         fs::write(root.join("clip.mp4"), vec![9u8; 64]).unwrap();
         let _ = targets_for(&state, &root, &["clip.mp4"]);
-        let token =
-            token_of(prepare_video_domain(&state, &registry, "library", "path:clip.mp4").unwrap());
+        let token = token_of(
+            prepare_video_domain(
+                &state,
+                &registry,
+                "library",
+                "path:clip.mp4",
+                false,
+                &|| false,
+            )
+            .unwrap(),
+        );
         assert_eq!(
             serve_media_domain(&state, &registry, &token, None, false).status,
             206

@@ -1,0 +1,358 @@
+use super::*;
+use std::io::Cursor;
+
+const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/sample.mkv");
+
+fn prefix(file: &[u8]) -> Result<Vec<u8>, MkvError> {
+    mp4_prefix(Cursor::new(file), file.len() as u64, &|| false)
+}
+
+fn element(id: u32, body: &[u8]) -> Vec<u8> {
+    let id = id.to_be_bytes();
+    let from = id.iter().position(|byte| *byte != 0).unwrap();
+    let mut out = id[from..].to_vec();
+    out.push(0x01);
+    out.extend(&(body.len() as u64).to_be_bytes()[1..]);
+    out.extend(body);
+    out
+}
+
+fn number(id: u32, value: u64) -> Vec<u8> {
+    element(id, &value.to_be_bytes())
+}
+
+fn video(codec: &str, extra: &[u8]) -> Vec<u8> {
+    let size = [number(0xB0, 720), number(0xBA, 576), extra.to_vec()].concat();
+    let parts = [
+        number(0xD7, 1),
+        number(0x83, 1),
+        element(0x86, codec.as_bytes()),
+        element(0x63A2, &[1; 12]),
+        element(0xE0, &size),
+    ];
+    element(0xAE, &parts.concat())
+}
+
+fn sound(track: u64, codec: &str, extra: &[u8]) -> Vec<u8> {
+    let rate = element(0xB5, &48_000f64.to_be_bytes());
+    let parts = [
+        number(0xD7, track),
+        number(0x83, 2),
+        element(0x86, codec.as_bytes()),
+        element(0x63A2, &[0x11, 0x90]),
+        element(0xE1, &[rate, number(0x9F, 2)].concat()),
+        extra.to_vec(),
+    ];
+    element(0xAE, &parts.concat())
+}
+
+/// A block of `track` at `time`; `flags` holds the key and lacing bits.
+fn block(id: u32, track: u8, time: i16, flags: u8, body: &[u8]) -> Vec<u8> {
+    let head = [&[0x80 | track], &time.to_be_bytes()[..], &[flags]].concat();
+    element(id, &[&head, body].concat())
+}
+
+fn mkv(tracks: &[Vec<u8>], blocks: &[Vec<u8>]) -> Vec<u8> {
+    let cluster = [vec![number(0xE7, 0)], blocks.to_vec()].concat().concat();
+    let segment = [
+        element(0x1549_A966, &number(0x2AD7B1, 1_000_000)),
+        element(0x1654_AE6B, &tracks.concat()),
+        element(0x1F43_B675, &cluster),
+    ];
+    [
+        element(0x1A45_DFA3, &[]),
+        element(0x1853_8067, &segment.concat()),
+    ]
+    .concat()
+}
+
+/// The content of every box named `kind`, in file order.
+fn boxes(bytes: &[u8], kind: &[u8; 4]) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + 8 <= bytes.len() {
+        let size = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let name = &bytes[at + 4..at + 8];
+        if size < 8 || at + size > bytes.len() {
+            break;
+        }
+        let body = &bytes[at + 8..at + size];
+        if name == kind {
+            found.push(body.to_vec());
+        }
+        if [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"edts"]
+            .contains(&name.try_into().unwrap())
+        {
+            found.extend(boxes(body, kind));
+        }
+        at += size;
+    }
+    found
+}
+
+fn numbers(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| u32::from_be_bytes(*word))
+        .collect()
+}
+
+/// Every frame of each track, cut out of the served bytes the way a player does it.
+fn frames(file: &[u8]) -> Vec<Vec<Vec<u8>>> {
+    let index = prefix(file).unwrap();
+    let served = [&index[..], file].concat();
+    let sizes = boxes(&index, b"stsz");
+    let places = boxes(&index, b"co64");
+    sizes
+        .iter()
+        .zip(&places)
+        .map(|(sizes, places)| {
+            let sizes = &numbers(sizes)[3..];
+            let places = places[8..].as_chunks::<8>().0;
+            assert_eq!(sizes.len(), places.len());
+            sizes
+                .iter()
+                .zip(places)
+                .map(|(size, at)| {
+                    let at = u64::from_be_bytes(*at) as usize;
+                    served[at..at + *size as usize].to_vec()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+const H264: &str = "V_MPEG4/ISO/AVC";
+
+#[test]
+fn a_real_file_gets_an_index_that_covers_the_whole_file() {
+    let index = prefix(SAMPLE).unwrap();
+    assert_eq!(&index[4..8], b"ftyp");
+    // The media data starts with the MKV file itself and is as long.
+    let head = &index[index.len() - 16..];
+    assert_eq!(&head[..8], b"\0\0\0\x01mdat");
+    assert_eq!(head[8..], (SAMPLE.len() as u64 + 16).to_be_bytes());
+    let found = frames(SAMPLE);
+    assert_eq!(found[0].len(), 10);
+    assert!((46..=50).contains(&found[1].len()));
+    // Each H.264 frame is a run of length-prefixed parts that fills it exactly.
+    for frame in &found[0] {
+        let mut at = 0;
+        while at < frame.len() {
+            at += 4 + u32::from_be_bytes(frame[at..at + 4].try_into().unwrap()) as usize;
+        }
+        assert_eq!(at, frame.len());
+    }
+    let first = numbers(&boxes(&index, b"stss")[0]);
+    assert_eq!(first[2], 1);
+}
+
+#[test]
+fn frames_are_shown_in_order_when_they_are_stored_out_of_order() {
+    // Stored I P B B, shown I B B P.
+    let blocks = [(0, 0x80), (120, 0), (40, 0), (80, 0)]
+        .map(|(time, flags)| block(0xA3, 1, time, flags, b"xx"));
+    let index = prefix(&mkv(&[video(H264, &[])], &blocks)).unwrap();
+    let pairs = |kind| numbers(&boxes(&index, kind)[0])[2..].to_vec();
+    assert_eq!(&pairs(b"stts")[..2], [3, 3600]);
+    // Shown minus decoded, plus a shift of 40 ms that the edit list takes off again.
+    assert_eq!(pairs(b"ctts"), [1, 3600, 1, 10_800, 2, 0]);
+    assert_eq!(pairs(b"elst")[1], 3600);
+    assert_eq!(pairs(b"stss"), [1]);
+}
+
+#[test]
+fn packed_frames_are_taken_apart() {
+    let long = vec![7u8; 300];
+    let xiph = [&[2, 1, 255, 45][..], b"a", &long, b"ccc"].concat();
+    // Sizes 2, then +1 (0x40 is the zero point of one byte: 0xBF), then the rest.
+    let ebml = [&[2, 0x82, 0xC0][..], b"dd", b"eee", b"f"].concat();
+    let fixed = [&[1][..], b"gghh"].concat();
+    let file = mkv(
+        &[video(H264, &[]), sound(2, "A_AAC", &[])],
+        &[
+            block(0xA3, 1, 0, 0x80, b"picture"),
+            block(0xA3, 2, 0, 0x82, &xiph),
+            block(0xA3, 2, 64, 0x86, &ebml),
+            block(0xA3, 2, 128, 0x84, &fixed),
+        ],
+    );
+    let found = frames(&file);
+    let expected: [&[u8]; 8] = [b"a", &long, b"ccc", b"dd", b"eee", b"f", b"gg", b"hh"];
+    assert_eq!(found[1], expected);
+    // Rounded timestamps don't disturb the steady 1024 samples of each frame.
+    let index = prefix(&file).unwrap();
+    assert_eq!(numbers(&boxes(&index, b"stts")[1])[1..], [1, 8, 1024]);
+}
+
+#[test]
+fn a_gap_in_the_sound_and_a_late_start_are_kept() {
+    let file = mkv(
+        &[video(H264, &[]), sound(2, "A_AAC", &[])],
+        &[
+            block(0xA3, 1, 0, 0x80, b"p"),
+            block(0xA3, 2, 500, 0x80, b"s"),
+            block(0xA3, 2, 1500, 0x80, b"s"),
+        ],
+    );
+    let index = prefix(&file).unwrap();
+    assert_eq!(
+        numbers(&boxes(&index, b"stts")[1])[1..],
+        [2, 1, 48_000, 1, 1024]
+    );
+    let edits = numbers(&boxes(&index, b"elst")[1]);
+    assert_eq!(edits[1..5], [2, 500, u32::MAX, 0x1_0000]);
+}
+
+#[test]
+fn block_groups_know_which_frames_a_player_can_start_from() {
+    let group = |time, refers: bool| {
+        let mut body = block(0xA1, 1, time, 0, b"f");
+        if refers {
+            body.extend(element(0xFB, &[0xD8]));
+        }
+        element(0xA0, &body)
+    };
+    let blocks = [group(0, false), group(40, true), group(80, false)];
+    let index = prefix(&mkv(&[video(H264, &[])], &blocks)).unwrap();
+    assert_eq!(numbers(&boxes(&index, b"stss")[0])[2..], [1, 3]);
+}
+
+#[test]
+fn a_recording_that_was_cut_off_plays_up_to_there() {
+    let blocks: Vec<_> = (0..5)
+        .map(|n| block(0xA3, 1, n * 40, 0x80, b"frame"))
+        .collect();
+    let mut file = mkv(&[video(H264, &[])], &blocks);
+    // Unknown sizes for the segment and the cluster, as a recorder leaves them.
+    for id in [0x1853_8067u32, 0x1F43_B675] {
+        let at = file
+            .windows(4)
+            .position(|part| part == id.to_be_bytes())
+            .unwrap();
+        file[at + 4..at + 12].copy_from_slice(&[0x01, 255, 255, 255, 255, 255, 255, 255]);
+    }
+    assert_eq!(frames(&file)[0].len(), 5);
+    file.truncate(file.len() - 3);
+    assert_eq!(frames(&file)[0].len(), 4);
+}
+
+#[test]
+fn the_shape_of_pixels_is_kept() {
+    let wide = [number(0x54B0, 1024), number(0x54BA, 576)].concat();
+    let one = [block(0xA3, 1, 0, 0x80, b"f")];
+    let index = prefix(&mkv(&[video(H264, &wide)], &one)).unwrap();
+    let entry = boxes(&index, b"stsd").remove(0);
+    let at = entry.windows(4).position(|part| part == b"pasp").unwrap();
+    assert_eq!(numbers(&entry[at + 4..at + 12]), [64, 45]);
+    let index = prefix(&mkv(&[video(H264, &[])], &one)).unwrap();
+    assert!(!index.windows(4).any(|part| part == b"pasp"));
+}
+
+#[test]
+fn ac3_setup_comes_from_its_first_frame() {
+    // 48 kHz, 448 kbit/s (code 30), bsid 8, main service, 3/2 channels with low frequency effects.
+    let first = [0x0B, 0x77, 0, 0, 30, 8 << 3, 0b1110_0001, 0];
+    let track = Track {
+        codec: "A_AC3".into(),
+        channels: 6,
+        ..Track::default()
+    };
+    let made = sound_entry(&track, &first).unwrap();
+    assert_eq!((made.rate, made.samples), (48_000, 1536));
+    // The bytes FFmpeg writes for the same stream.
+    assert_eq!(made.entry[made.entry.len() - 7..], *b"dac3\x10\x3D\xE0");
+    assert!(sound_entry(&track, b"not ac-3").is_err());
+}
+
+#[test]
+fn what_cant_be_played_is_named() {
+    let one = [
+        block(0xA3, 1, 0, 0x80, b"f"),
+        block(0xA3, 2, 0, 0x80, b"s"),
+        block(0xA3, 3, 0, 0x80, b"t"),
+    ];
+    let refused = |tracks: &[Vec<u8>]| match prefix(&mkv(tracks, &one)) {
+        Err(MkvError::Unsupported(what)) => what,
+        other => panic!("{other:?}"),
+    };
+    let h264 = video(H264, &[]);
+    assert_eq!(refused(&[video("V_VP9", &[])]), "VP9 video");
+    assert_eq!(
+        refused(&[h264.clone(), sound(2, "A_DTS", &[])]),
+        "DTS sound"
+    );
+    assert_eq!(refused(&[sound(2, "A_AAC", &[])]), "no video");
+    let packed = element(0x6D80, &[]);
+    assert_eq!(
+        refused(&[h264.clone(), sound(2, "A_AAC", &packed)]),
+        "AAC sound stored compressed or encrypted"
+    );
+    // Another sound track that plays is used instead.
+    let both = [h264, sound(2, "A_DTS", &[]), sound(3, "A_AAC", &[])];
+    assert_eq!(frames(&mkv(&both, &one))[1], [b"t"]);
+}
+
+#[test]
+fn damaged_files_are_refused_or_played_in_part_without_a_panic() {
+    for bad in [&b""[..], b"not an mkv file", &SAMPLE[..60]] {
+        assert_eq!(prefix(bad), Err(MkvError::Damaged));
+    }
+    // The headers byte by byte, the rest in steps.
+    let places = (0..700).chain((700..SAMPLE.len()).step_by(13));
+    for at in places {
+        for value in [0x00, 0x01, 0x7F, 0xFF, SAMPLE[at] ^ 0x10] {
+            let mut file = SAMPLE.to_vec();
+            file[at] = value;
+            if let Ok(index) = prefix(&file) {
+                let end = (index.len() + file.len()) as u64;
+                for (sizes, places) in boxes(&index, b"stsz").iter().zip(boxes(&index, b"co64")) {
+                    let places = places[8..].as_chunks::<8>().0;
+                    for (size, at) in numbers(sizes)[3..].iter().zip(places) {
+                        assert!(u64::from_be_bytes(*at) + u64::from(*size) <= end);
+                    }
+                }
+            }
+        }
+        let _ = prefix(&SAMPLE[..at]);
+    }
+}
+
+#[test]
+fn a_newer_request_stops_the_read() {
+    let blocks: Vec<_> = (0..2000).map(|_| block(0xA3, 1, 0, 0x80, b"f")).collect();
+    let file = mkv(&[video(H264, &[])], &blocks);
+    let stopped = mp4_prefix(Cursor::new(&file), file.len() as u64, &|| true);
+    assert_eq!(stopped, Err(MkvError::Cancelled));
+}
+
+/// Writes `<name>.mp4` (index and file joined) beside each MKV in the folder `TAM_MKV_SAMPLES`, for a look with other
+/// players: `TAM_MKV_SAMPLES=/folder cargo test --lib -- --ignored mkv_samples --nocapture`.
+#[test]
+#[ignore]
+fn mkv_samples() {
+    let folder = std::env::var("TAM_MKV_SAMPLES").unwrap();
+    for path in std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+    {
+        if path.extension().is_none_or(|extension| extension != "mkv") {
+            continue;
+        }
+        let file = std::fs::File::open(&path).unwrap();
+        let length = file.metadata().unwrap().len();
+        let started = std::time::Instant::now();
+        match mp4_prefix(file, length, &|| false) {
+            Ok(index) => {
+                println!("{path:?}: {} bytes, {:?}", index.len(), started.elapsed());
+                if length < 100_000_000 {
+                    let whole = [index, std::fs::read(&path).unwrap()].concat();
+                    std::fs::write(path.with_extension("mp4"), whole).unwrap();
+                }
+            }
+            Err(error) => println!("{path:?}: {}", error.message()),
+        }
+    }
+}

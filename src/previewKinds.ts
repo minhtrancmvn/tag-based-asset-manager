@@ -5,14 +5,14 @@ import type { Asset } from "./types";
  * and that fixture to the native readers (`image_mime`, `is_text_candidate`, `ModelFormat`) by an asset_operations test.
  */
 export const PREVIEW_EXTENSIONS = {
-  /** SVG is shown as a picture only: it is loaded as an image, so no script in it runs. */
-  image: ["avif", "bmp", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"],
+  /** SVG is shown as a picture only: it is loaded as an image, so no script in it runs. TIFF arrives as PNG; HEIC shows on macOS only. */
+  image: ["avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"],
   text: ["cfg", "csv", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
   model: ["3mf", "obj", "step", "stl", "stp"],
   pdf: ["pdf"],
-  /** Word, Excel and PowerPoint, read as text. `doc` and `ppt` only get a message saying to save as docx or pptx. */
+  /** Word, Excel and PowerPoint, read as text, with the pictures in docx and pptx files. */
   document: ["doc", "docx", "ppt", "pptx", "xls", "xlsx"],
-  /** Only mp4, m4v, mov and webm play; the others get a message saying so. */
+  /** Only mp4, m4v, mov, mkv and webm play; the others get a message saying so. */
   video: ["3gp", "avi", "flv", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "webm", "wmv"],
 } as const satisfies Record<string, readonly string[]>;
 

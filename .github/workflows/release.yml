@@ -83,6 +83,8 @@ jobs:
       TAG_ASSET_MANAGER_USAGE_ENDPOINT: ${{ vars.USAGE_ENDPOINT }}
       # macOS watcher kill switch; unset or empty means on, `off` turns it off.
       TAG_ASSET_MANAGER_MAC_WATCHER: ${{ vars.MAC_WATCHER }}
+      # Shown beside the version in the app; the commit checked out below.
+      VITE_SOURCE_COMMIT: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

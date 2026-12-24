@@ -49,6 +49,10 @@ monstertruck-io = { version = "=0.4.3", default-features = false, features = ["s
 monstertruck-meshing = "=0.4.3"
 monstertruck-assembly = "=0.4.3"
 monstertruck-core = "=0.4.3"
+# TIFF preview: decoded here and shown as PNG. The same version the clipboard plugin already locks, two formats only.
+image = { version = "0.25.10", default-features = false, features = ["png", "tiff"] }
+# Old `.doc` and `.ppt` previews: the OLE container only, the same version calamine uses for `.xls`.
+cfb = "0.17.0"
 calamine = { version = "=0.40.0", default-features = false, features = ["dates"] }
 
 [features]

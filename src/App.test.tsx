@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import App from "./App";
 import * as appUpdatesModule from "./appUpdates";
 import { DEVELOPMENT_VERSION, getAppVersion } from "./appVersion";
+import { useRememberedLayout } from "./layoutPrefs";
 import { useLibrary } from "./useLibrary";
 import { watchWindowVisibility } from "./windowVisibility";
 import { deriveRenameMigration } from "./tagRename";
@@ -23,12 +24,13 @@ vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
 vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
 vi.mock("./pdfPages", () => {
   class PdfPasswordError extends Error {}
-  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
+  return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, text: vi.fn(async () => []), textLayer: vi.fn(async () => ({ elements: [] })), links: vi.fn(async () => []), render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
 });
 vi.mock("./windowVisibility", async (importActual) => {
   const actual = await importActual<typeof import("./windowVisibility")>();
   return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
 });
+vi.mock("./layoutPrefs", () => ({ useRememberedLayout: vi.fn() }));
 vi.mock("./appVersion", () => ({ DEVELOPMENT_VERSION: "Development build · version unavailable", getAppVersion: vi.fn() }));
 vi.mock("./appUpdates", () => ({
   checkForUpdates: vi.fn(),
@@ -85,6 +87,7 @@ const actions = {
   previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
   previewDocument: vi.fn<(_: Asset) => Promise<import("./documentPreview").DocumentPreview | null>>(),
   previewVideo: vi.fn<(_: Asset) => Promise<import("./videoSource").VideoSource | null>>(),
+  previewSubtitles: vi.fn(async () => null),
   previewTagRename: vi.fn<(_: import("./useLibrary").RenamePreviewInput) => Promise<import("./useLibrary").RenamePreviewResult>>(),
   cancelTagRenamePreview: vi.fn<() => Promise<boolean>>(),
   previewBackupImport: vi.fn<() => Promise<import("./useLibrary").BackupImportPreviewResult>>(),
@@ -176,6 +179,7 @@ function setLibraryResult(overrides: Partial<{
     previewPdf: actions.previewPdf,
     previewDocument: actions.previewDocument,
     previewVideo: actions.previewVideo,
+    previewSubtitles: actions.previewSubtitles,
     thumbnails: thumbnailApi,
     theme: "workshop",
     savingTheme: false,
@@ -239,6 +243,18 @@ describe("scanned library UI", () => {
     expect(await screen.findByText("Version 0.2.0")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
     expect(screen.getByText("Version 0.2.0")).toBeTruthy();
+  });
+
+  it("restores a remembered arrangement and reports the current one for saving", async () => {
+    render(<App />);
+    const saved = JSON.parse(readFileSync(resolve("fixtures/layout-prefs.json"), "utf8"));
+    await act(async () => { vi.mocked(useRememberedLayout).mock.lastCall![1](saved); });
+    expect(vi.mocked(useRememberedLayout).mock.lastCall![0]).toEqual(saved);
+    expect(screen.getByRole("button", { name: "Cards" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(vi.mocked(useRememberedLayout).mock.lastCall![0]).toEqual({ ...saved, layout: "list" });
+    expect(screen.queryByRole("columnheader", { name: "Path" })).toBeNull();
   });
 
   it("shows the development fallback in browser preview", async () => {
@@ -4928,7 +4944,7 @@ describe("preview window", () => {
     actions.previewAsset.mockResolvedValue({ kind: "text", content: "print at 0.2 mm", mimeType: "text/plain", truncated: false, message: null });
     actions.previewModel.mockResolvedValue(mesh());
     // Reset by the global `vi.clearAllMocks()`, so it is set here for every test of this block.
-    vi.mocked(openPdf).mockImplementation(async () => ({ pageCount: 3, render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() }));
+    vi.mocked(openPdf).mockImplementation(async () => ({ pageCount: 3, text: vi.fn(async () => []), textLayer: vi.fn(async () => ({ elements: [] })), links: vi.fn(async () => []), render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() }));
   });
 
   it("opens with Space on a previewable row, selecting it first; Enter only selects", async () => {
@@ -4961,7 +4977,7 @@ describe("preview window", () => {
   });
 
   it("opens a Word file's text with Space and shows it in the details panel on selection", async () => {
-    actions.previewDocument.mockResolvedValue({ kind: "text", truncated: false, blocks: [{ style: "heading", level: 1, text: "Quarterly report" }] });
+    actions.previewDocument.mockResolvedValue({ kind: "text", truncated: false, picturesLeftOut: 0, blocks: [{ style: "heading", level: 1, text: "Quarterly report" }] });
     render(<App />);
     fireEvent.click(row("Brief.docx"));
     const details = screen.getByRole("complementary", { name: "Asset details" });

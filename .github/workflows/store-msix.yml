@@ -62,6 +62,8 @@ jobs:
       - name: Build Store executable
         env:
           TAG_ASSET_MANAGER_STORE_BUILD: '1'
+          # Shown beside the version in the app.
+          VITE_SOURCE_COMMIT: ${{ github.sha }}
           TAG_ASSET_MANAGER_USAGE_ENDPOINT: ${{ vars.USAGE_ENDPOINT }}
         run: |
           if ($env:TAURI_UPDATER_PUBLIC_KEY) { throw 'The Store build must not embed the GitHub updater key' }

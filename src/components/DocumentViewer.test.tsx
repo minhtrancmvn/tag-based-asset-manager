@@ -9,7 +9,7 @@ afterEach(cleanup);
 describe("DocumentViewer", () => {
   it("shows headings, paragraphs and table rows as plain text, never as HTML", () => {
     const preview: DocumentPreview = {
-      kind: "text", truncated: false,
+      kind: "text", truncated: false, picturesLeftOut: 0,
       blocks: [
         { style: "heading", level: 1, text: "Report" },
         { style: "paragraph", level: 0, text: "<img src=x onerror=alert(1)> & more" },
@@ -27,16 +27,16 @@ describe("DocumentViewer", () => {
   });
 
   it("says when the text was cut and when there is none", () => {
-    const { rerender } = render(<DocumentViewer preview={{ kind: "text", truncated: true, blocks: [{ style: "paragraph", level: 0, text: "x" }] }} />);
+    const { rerender } = render(<DocumentViewer preview={{ kind: "text", truncated: true, picturesLeftOut: 0, blocks: [{ style: "paragraph", level: 0, text: "x" }] }} />);
     expect(screen.getByText("Showing the first 100,000 characters.")).toBeTruthy();
-    rerender(<DocumentViewer preview={{ kind: "text", truncated: false, blocks: [] }} />);
+    rerender(<DocumentViewer preview={{ kind: "text", truncated: false, picturesLeftOut: 0, blocks: [] }} />);
     expect(screen.getByText("This document has no text.")).toBeTruthy();
   });
 
   it("lists slides in order with their text and says what was left out", () => {
     const preview: DocumentPreview = {
-      kind: "slides", totalSlides: 40, truncated: true,
-      slides: [{ number: 1, paragraphs: ["Opening", "Agenda"] }, { number: 2, paragraphs: [] }],
+      kind: "slides", totalSlides: 40, truncated: true, picturesLeftOut: 0,
+      slides: [{ number: 1, paragraphs: ["Opening", "Agenda"], pictures: [] }, { number: 2, paragraphs: [], pictures: [] }],
     };
     render(<DocumentViewer preview={preview} />);
     const first = screen.getByRole("region", { name: "Slide 1" });
@@ -74,25 +74,38 @@ describe("DocumentViewer", () => {
     expect(screen.getByText("Showing the first 1 of 9 sheets.")).toBeTruthy();
   });
 
-  it("handles an empty sheet, a workbook with no visible sheets and the older-format message", () => {
+  it("handles an empty sheet, and a workbook with no visible sheets", () => {
     const { rerender } = render(<DocumentViewer preview={{ kind: "sheets", totalSheets: 1, sheets: [{ name: "Empty", rows: [], totalRows: 0, totalColumns: 0 }] }} />);
     expect(screen.getByText("This sheet is empty.")).toBeTruthy();
     rerender(<DocumentViewer preview={{ kind: "sheets", totalSheets: 0, sheets: [] }} />);
     expect(screen.getByText("This workbook has no visible sheets.")).toBeTruthy();
-    rerender(<DocumentViewer preview={{ kind: "unsupported", message: "Older Word files (.doc) can't be previewed." }} />);
-    expect(screen.getByText("Older Word files (.doc) can't be previewed.")).toBeTruthy();
   });
 
-  it("reports itself shown for content, not for the older-format message", () => {
+  it("reports itself shown once", () => {
     const onShown = vi.fn();
-    const { rerender } = render(<DocumentViewer preview={{ kind: "unsupported", message: "m" }} onShown={onShown} />);
-    expect(onShown).not.toHaveBeenCalled();
-    rerender(<DocumentViewer preview={{ kind: "text", truncated: false, blocks: [] }} onShown={onShown} />);
+    const { rerender } = render(<DocumentViewer preview={{ kind: "text", truncated: false, picturesLeftOut: 0, blocks: [] }} onShown={onShown} />);
+    rerender(<DocumentViewer preview={{ kind: "text", truncated: true, picturesLeftOut: 0, blocks: [] }} onShown={onShown} />);
     expect(onShown).toHaveBeenCalledOnce();
   });
 
+  it("draws pictures where they belong and says how many are missing", () => {
+    const { rerender } = render(<DocumentViewer preview={{
+      kind: "text", truncated: false, picturesLeftOut: 1,
+      blocks: [{ style: "paragraph", level: 0, text: "Before" }, { style: "picture", level: 0, text: "", picture: "data:image/png;base64,AA==" }, { style: "paragraph", level: 0, text: "After" }],
+    }} />);
+    const picture = screen.getByRole("img", { name: "Picture in the document" });
+    expect(picture.getAttribute("src")).toBe("data:image/png;base64,AA==");
+    expect(picture.previousElementSibling?.textContent).toBe("Before");
+    expect(picture.nextElementSibling?.textContent).toBe("After");
+    expect(screen.getByText("1 picture isn't shown.")).toBeTruthy();
+    rerender(<DocumentViewer preview={{ kind: "slides", totalSlides: 1, truncated: false, picturesLeftOut: 3, slides: [{ number: 1, paragraphs: [], pictures: ["data:image/png;base64,AA=="] }] }} />);
+    expect(within(screen.getByRole("region", { name: "Slide 1" })).getByRole("img", { name: "Picture on slide 1" })).toBeTruthy();
+    expect(screen.queryByText("No text on this slide.")).toBeNull();
+    expect(screen.getByText("3 pictures aren't shown.")).toBeTruthy();
+  });
+
   it("lets the keyboard scroll the text", () => {
-    render(<DocumentViewer preview={{ kind: "text", truncated: false, blocks: [{ style: "paragraph", level: 0, text: "x" }] }} />);
+    render(<DocumentViewer preview={{ kind: "text", truncated: false, picturesLeftOut: 0, blocks: [{ style: "paragraph", level: 0, text: "x" }] }} />);
     expect(screen.getByLabelText("Document text").getAttribute("tabindex")).toBe("0");
   });
 });
