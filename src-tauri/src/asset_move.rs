@@ -1,0 +1,883 @@
+//! Renames and moves files and folders inside a library, together with their tags. Rules: "Rename and move" in
+//! `docs/metadata-format.md`.
+//!
+//! The file goes first and its metadata after it, so a stop in between leaves the old entry as a Missing row that the
+//! automatic cleanup can follow. Nothing here ever replaces an existing file, folder or entry.
+//!
+//! Locks: the sidecar write lock is held throughout, the backend lock only for short looks, never while the lock of
+//! the local records (`sightings`) is taken.
+
+use super::asset_operations::invalidate_completed_snapshot_targets;
+use super::{
+    approved_edit_root, checked_folder, fresh_folder, reject_reparse_or_symlink,
+    validate_inside_root, AppError, Asset, BackendState, CommandResult,
+};
+use crate::file_id::{device_and_id, RootVolume};
+use crate::manifest::{self, Entry};
+use crate::reconcile::{item_path, parent};
+use crate::reconcile_apply::{read_sidecar, Sidecar, Write};
+use crate::sightings::{uuid_key, Record, WriteGuard};
+use chrono::Utc;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use tauri::State;
+
+/// The longest name most file systems store.
+const MAX_NAME_BYTES: usize = 255;
+
+const CHANGED: &str = "Asset changed since scan; rescan before renaming or moving";
+const ABSENT: &str = "Asset was absent during scan; rescan before renaming or moving";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum NameProblem {
+    Empty,
+    Character,
+    LeadingDot,
+    TrailingDotOrSpace,
+    Reserved,
+    TooLong,
+}
+
+impl NameProblem {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Empty => "Enter a name",
+            Self::Character => "A name can't contain / \\ : * ? \" < > | or control characters",
+            Self::LeadingDot => "A name can't start with a dot",
+            Self::TrailingDotOrSpace => "A name can't end with a dot or a space",
+            Self::Reserved => "Windows reserves this name",
+            Self::TooLong => "This name is too long",
+        }
+    }
+}
+
+/// The same rules on every system, because a library can be used on macOS and Windows. Pinned to
+/// `fixtures/asset-names.json`, like its copy in `src/assetName.ts`.
+pub(crate) fn check_name(name: &str) -> Result<(), NameProblem> {
+    if name.is_empty() {
+        return Err(NameProblem::Empty);
+    }
+    if name
+        .chars()
+        .any(|character| character.is_control() || "/\\:*?\"<>|".contains(character))
+    {
+        return Err(NameProblem::Character);
+    }
+    if name.starts_with('.') {
+        return Err(NameProblem::LeadingDot);
+    }
+    if name.ends_with(['.', ' ']) {
+        return Err(NameProblem::TrailingDotOrSpace);
+    }
+    let stem = name.split('.').next().unwrap_or_default();
+    if is_reserved(stem.trim_end_matches(' ')) {
+        return Err(NameProblem::Reserved);
+    }
+    if name.len() > MAX_NAME_BYTES {
+        return Err(NameProblem::TooLong);
+    }
+    Ok(())
+}
+
+fn is_reserved(stem: &str) -> bool {
+    let stem = stem.to_uppercase();
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) {
+        return true;
+    }
+    ["COM", "LPT"].iter().any(|port| {
+        stem.strip_prefix(port).is_some_and(|number| {
+            let mut digits = number.chars();
+            matches!(digits.next(), Some('1'..='9' | '¹' | '²' | '³')) && digits.next().is_none()
+        })
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RenameError {
+    AlreadyExists,
+    OtherVolume,
+    /// Only Windows says so.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    InUse(String),
+    Other(String),
+}
+
+impl RenameError {
+    fn into_app_error(self, path: &Path) -> AppError {
+        let (message, details) = match self {
+            Self::AlreadyExists => ("This name is already used in the folder", None),
+            Self::OtherVolume => ("Items can't be moved to another drive", None),
+            Self::InUse(details) => (
+                "The item is open in another program, or access to it is denied",
+                Some(details),
+            ),
+            Self::Other(details) => ("The item could not be renamed or moved", Some(details)),
+        };
+        AppError {
+            details,
+            ..AppError::at_path(message, path)
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn from_io(error: &io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::AlreadyExists => Self::AlreadyExists,
+            io::ErrorKind::CrossesDevices => Self::OtherVolume,
+            _ => Self::Other(error.to_string()),
+        }
+    }
+}
+
+/// Renames a file or folder. The system itself refuses an existing name, so none is replaced even if it appears at
+/// the last moment.
+#[cfg(target_os = "macos")]
+pub(crate) fn rename_new(from: &Path, to: &Path) -> Result<(), RenameError> {
+    use std::os::unix::ffi::OsStrExt;
+    let text = |path: &Path| {
+        std::ffi::CString::new(path.as_os_str().as_bytes())
+            .map_err(|error| RenameError::Other(error.to_string()))
+    };
+    let (source, target) = (text(from)?, text(to)?);
+    // SAFETY: both are valid strings that end in a zero byte and outlive the call.
+    let answer = unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) };
+    if answer == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    // exFAT, FAT32 and some network drives can't refuse an existing name.
+    if error.raw_os_error() == Some(libc::ENOTSUP) {
+        return rename_over_placeholder(from, to, &|from, to| fs::rename(from, to));
+    }
+    Err(RenameError::from_io(&error))
+}
+
+#[cfg(windows)]
+pub(crate) fn rename_new(from: &Path, to: &Path) -> Result<(), RenameError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_LOCK_VIOLATION,
+        ERROR_NOT_SAME_DEVICE, ERROR_SHARING_VIOLATION,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+    let text =
+        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let (source, target) = (text(from), text(to));
+    // Without the replace and copy flags: an existing name and another drive are refused.
+    // SAFETY: both are valid strings that end in a zero and outlive the call.
+    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    Err(match error.raw_os_error().map(|code| code as u32) {
+        Some(ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS) => RenameError::AlreadyExists,
+        Some(ERROR_NOT_SAME_DEVICE) => RenameError::OtherVolume,
+        Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION | ERROR_ACCESS_DENIED) => {
+            RenameError::InUse(error.to_string())
+        }
+        _ => RenameError::Other(error.to_string()),
+    })
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(crate) fn rename_new(from: &Path, to: &Path) -> Result<(), RenameError> {
+    rename_over_placeholder(from, to, &|from, to| fs::rename(from, to))
+}
+
+/// For drives that can't refuse an existing name: creates an empty item under the new name, which fails if the name
+/// is taken, and renames over that. A folder that got something in it meanwhile is refused by the system.
+#[cfg_attr(windows, allow(dead_code))]
+#[cfg(any(not(windows), test))]
+pub(crate) fn rename_over_placeholder(
+    from: &Path,
+    to: &Path,
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<(), RenameError> {
+    let other = |error: io::Error| RenameError::Other(error.to_string());
+    let source = fs::symlink_metadata(from).map_err(other)?;
+    if is_change_of_case(from, to)
+        && fs::symlink_metadata(to).is_ok_and(|to| same_item(&source, &to))
+    {
+        return rename(from, to).map_err(other);
+    }
+    let created = if source.is_dir() {
+        fs::create_dir(to)
+    } else {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(to)
+            .map(drop)
+    };
+    created.map_err(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => RenameError::AlreadyExists,
+        _ => other(error),
+    })?;
+    rename(from, to).map_err(|error| {
+        // Only what is still empty is this app's. A folder with something in it can't be removed this way.
+        if source.is_dir() {
+            let _ = fs::remove_dir(to);
+        } else if fs::symlink_metadata(to).is_ok_and(|item| item.is_file() && item.len() == 0) {
+            let _ = fs::remove_file(to);
+        }
+        match error.kind() {
+            io::ErrorKind::DirectoryNotEmpty => RenameError::AlreadyExists,
+            io::ErrorKind::CrossesDevices => RenameError::OtherVolume,
+            _ => other(error),
+        }
+    })
+}
+
+fn is_change_of_case(from: &Path, to: &Path) -> bool {
+    let name = |path: &Path| path.file_name().and_then(|name| name.to_str()).map(fold);
+    from.parent() == to.parent() && name(from).is_some() && name(from) == name(to)
+}
+
+fn same_item(one: &fs::Metadata, two: &fs::Metadata) -> bool {
+    let (one, two) = (device_and_id(one), device_and_id(two));
+    one.1.is_some() && one == two
+}
+
+/// Names that differ only in case are the same on most drives.
+fn fold(name: &str) -> String {
+    name.to_lowercase()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedItem {
+    pub asset_id: String,
+    pub from: String,
+    pub to: String,
+    /// The row ID it has from now on.
+    pub new_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovePaths {
+    pub from: String,
+    pub to: String,
+}
+
+/// What a rename or move did. Shape pinned by `fixtures/asset-move-result.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveResult {
+    /// At their new place, with their tags.
+    pub moved: Vec<MovedItem>,
+    /// Row IDs of items that are where they were.
+    pub not_moved: Vec<String>,
+    /// At their new place without their tags, because they could not be put back.
+    pub left_elsewhere: Vec<MovePaths>,
+    /// The tags are at the new place, but the old folder's sidecar still holds them too.
+    pub old_entries_left: bool,
+    pub error: Option<AppError>,
+}
+
+/// One item, where it goes and the entry that goes with it.
+#[derive(Clone)]
+struct Planned {
+    asset: Asset,
+    from: PathBuf,
+    /// Relative to the root.
+    folder: String,
+    to_folder: String,
+    to_name: String,
+    /// The entry in the sidecar of the folder it is in. A folder's own `.` entry travels inside it.
+    entry: Option<Entry>,
+}
+
+impl Planned {
+    fn to_relative(&self) -> String {
+        item_path(&self.to_folder, &self.to_name)
+    }
+}
+
+/// Changes on disk, replaced in tests.
+pub(crate) struct MoveTools<'t> {
+    pub(crate) rename: &'t dyn Fn(&Path, &Path) -> Result<(), RenameError>,
+    pub(crate) write: &'t Write<'t>,
+}
+
+/// What the caller wants: a row, the folder it goes to and its name there.
+struct Request {
+    asset: Asset,
+    to_folder: String,
+    to_name: String,
+}
+
+pub(crate) fn rename_asset_with(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    new_name: &str,
+    tools: &MoveTools,
+) -> CommandResult<MoveResult> {
+    run(state, library_id, tools, |assets| {
+        let asset = find(assets, asset_id)?;
+        let extension = Path::new(&asset.name)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .filter(|_| asset.kind == "file");
+        let to_name = match extension {
+            Some(extension) if !new_name.is_empty() => format!("{new_name}.{extension}"),
+            _ => new_name.to_string(),
+        };
+        check_name(&to_name).map_err(|problem| AppError::from(problem.message()))?;
+        if to_name == asset.name {
+            return Err(AppError::from("This is already the item's name"));
+        }
+        Ok(vec![Request {
+            to_folder: parent(&asset.relative_path).to_string(),
+            to_name,
+            asset,
+        }])
+    })
+}
+
+pub(crate) fn move_assets_with(
+    state: &BackendState,
+    library_id: &str,
+    asset_ids: &[String],
+    folder_id: &str,
+    tools: &MoveTools,
+) -> CommandResult<MoveResult> {
+    run(state, library_id, tools, |assets| {
+        if asset_ids.is_empty() {
+            return Err(AppError::from("Select at least one item to move"));
+        }
+        let folder = find(assets, folder_id)?;
+        if folder.kind != "folder" {
+            return Err(AppError::from("Choose a folder to move the items to"));
+        }
+        asset_ids
+            .iter()
+            .map(|id| {
+                let asset = find(assets, id)?;
+                if parent(&asset.relative_path) == folder.relative_path {
+                    return Err(refusal(&asset, "is already in this folder"));
+                }
+                Ok(Request {
+                    to_folder: folder.relative_path.clone(),
+                    to_name: asset.name.clone(),
+                    asset,
+                })
+            })
+            .collect()
+    })
+}
+
+fn find(assets: &HashMap<String, Asset>, id: &str) -> CommandResult<Asset> {
+    let asset = assets.get(id).ok_or_else(|| AppError::from(ABSENT))?;
+    if asset.status == "missing" {
+        return Err(refusal(asset, "is missing"));
+    }
+    Ok(asset.clone())
+}
+
+fn refusal(asset: &Asset, why: &str) -> AppError {
+    AppError {
+        path: Some(asset.relative_path.clone()),
+        ..AppError::from(format!("“{}” {why}", asset.name))
+    }
+}
+
+fn run(
+    state: &BackendState,
+    library_id: &str,
+    tools: &MoveTools,
+    requests: impl FnOnce(&HashMap<String, Asset>) -> CommandResult<Vec<Request>>,
+) -> CommandResult<MoveResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
+    let (root, requests) = {
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        let root = approved_edit_root(&inner, library_id)?;
+        let snapshot = inner
+            .scan_snapshots
+            .get(library_id)
+            .filter(|snapshot| snapshot.root == root)
+            .ok_or_else(|| AppError::from("Scan library before renaming or moving items"))?;
+        let requests = requests(&snapshot.assets)?;
+        (root, requests)
+    };
+    let volume = RootVolume::read(&root);
+    let planned = check(&root, &volume, requests)?;
+
+    let mut job = Job {
+        state,
+        library_id,
+        root: &root,
+        volume,
+        tools,
+        result: MoveResult::default(),
+        touched: Vec::new(),
+    };
+    let guard = state
+        .sightings()
+        .begin_write(library_id, &root.to_string_lossy());
+    let mut groups = planned.chunk_by(|one, two| one.folder == two.folder);
+    for group in groups.by_ref() {
+        job.group(group, &guard);
+        if job.result.error.is_some() {
+            break;
+        }
+    }
+    job.result
+        .not_moved
+        .extend(groups.flatten().map(|item: &Planned| item.asset.id.clone()));
+    let Job {
+        result, touched, ..
+    } = job;
+    if !touched.is_empty() {
+        // Before the write guard goes, so a refresh that overlapped the changes can't be applied.
+        let mut inner = state
+            .inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let ids: Vec<String> = touched.iter().map(|(id, _)| id.clone()).collect();
+        let relatives = touched.into_iter().collect();
+        invalidate_completed_snapshot_targets(&mut inner, library_id, &ids, &relatives);
+    }
+    drop(guard);
+    Ok(result)
+}
+
+/// Everything that can be known before anything changes. Items come back grouped by the folder they are in.
+fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandResult<Vec<Planned>> {
+    let mut seen = HashSet::new();
+    let mut targets = HashSet::new();
+    let paths: Vec<String> = requests
+        .iter()
+        .map(|request| request.asset.relative_path.clone())
+        .collect();
+    let mut sidecars: HashMap<String, Sidecar> = HashMap::new();
+    let mut names: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut planned = Vec::with_capacity(requests.len());
+    for Request {
+        asset,
+        to_folder,
+        to_name,
+    } in requests
+    {
+        let relative = asset.relative_path.clone();
+        if relative == "." {
+            return Err(AppError::from(
+                "The library folder itself can't be changed here",
+            ));
+        }
+        if !seen.insert(asset.id.clone()) {
+            return Err(refusal(&asset, "is selected twice"));
+        }
+        let inside = |path: &str| path.starts_with(&format!("{relative}/"));
+        if paths.iter().any(|path| inside(path)) {
+            return Err(AppError::from(
+                "Select either a folder or its contents, not both",
+            ));
+        }
+        if to_folder == relative || inside(&to_folder) {
+            return Err(refusal(&asset, "can't be moved into itself"));
+        }
+        if asset.metadata_state == "blocked" {
+            return Err(refusal(
+                &asset,
+                "has a metadata problem. Fix it first, so that its tags can move with it",
+            ));
+        }
+        if manifest::validate_key(&to_name).is_err() {
+            return Err(refusal(&asset, "has a name that can't be moved"));
+        }
+        if !targets.insert((to_folder.clone(), fold(&to_name))) {
+            return Err(refusal(
+                &asset,
+                "has the same name as another selected item",
+            ));
+        }
+        let from = checked_item(root, &asset)?;
+        let folder = parent(&relative).to_string();
+        let to_dir = checked_folder(root, &to_folder)
+            .map_err(|error| AppError::from(format!("The folder can't be used: {error}")))?;
+        let device = |path: &Path| {
+            fs::symlink_metadata(path)
+                .ok()
+                .map(|item| device_and_id(&item).0)
+        };
+        if device(&from) != device(&to_dir) {
+            return Err(RenameError::OtherVolume.into_app_error(&from));
+        }
+        if !names.contains_key(&to_folder) {
+            let fresh = fresh_folder(root, &to_folder, volume)
+                .map_err(|error| AppError::at_path(error, &to_dir))?;
+            names.insert(to_folder.clone(), fresh.names);
+        }
+        let is_own = |name: &str| to_folder == folder && name == asset.name;
+        let is_taken = |name: &String| fold(name) == fold(&to_name) && !is_own(name);
+        let on_disk = to_dir.join(&to_name);
+        // A drive can treat two spellings as one name in more ways than case.
+        let is_other_item = fs::symlink_metadata(&on_disk).is_ok_and(|item| {
+            let itself = to_folder == folder
+                && (fold(&to_name) == fold(&asset.name)
+                    || fs::symlink_metadata(&from).is_ok_and(|from| same_item(&from, &item)));
+            !itself
+        });
+        if names[&to_folder].iter().any(is_taken) || is_other_item {
+            return Err(AppError {
+                details: Some(format!("“{to_name}”")),
+                ..RenameError::AlreadyExists.into_app_error(&on_disk)
+            });
+        }
+        for sidecar in [&folder, &to_folder] {
+            if !sidecars.contains_key(sidecar) {
+                let read = read_sidecar(root, sidecar).map_err(|error| AppError {
+                    details: Some(error),
+                    ..AppError::from(
+                        "The folder's metadata can't be read, so tags can't move safely",
+                    )
+                })?;
+                sidecars.insert(sidecar.clone(), read);
+            }
+        }
+        if holds_other_entry(
+            &sidecars[&to_folder],
+            &folder,
+            &to_folder,
+            &asset.name,
+            &to_name,
+        ) {
+            return Err(refusal_of_entry(&to_name));
+        }
+        let entry = sidecars[&folder].manifest.items.get(&asset.name).cloned();
+        planned.push(Planned {
+            asset,
+            from,
+            folder,
+            to_folder,
+            to_name,
+            entry,
+        });
+    }
+    // Stable, so items keep their order inside a folder.
+    planned.sort_by(|one, two| one.folder.cmp(&two.folder));
+    Ok(planned)
+}
+
+/// Whether the destination's sidecar has an entry under the new name that isn't the item's own.
+fn holds_other_entry(
+    sidecar: &Sidecar,
+    folder: &str,
+    to_folder: &str,
+    name: &str,
+    to_name: &str,
+) -> bool {
+    sidecar
+        .manifest
+        .items
+        .keys()
+        .any(|key| fold(key) == fold(to_name) && !(folder == to_folder && key == name))
+}
+
+fn refusal_of_entry(name: &str) -> AppError {
+    AppError::from(format!(
+        "The folder still holds the tags of a missing item named “{name}”. Reconnect or remove that entry first"
+    ))
+}
+
+/// The item is still where and what the scan saw.
+fn checked_item(root: &Path, asset: &Asset) -> CommandResult<PathBuf> {
+    let relative = Path::new(&asset.relative_path);
+    if !relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(AppError::from("Invalid asset ID path"));
+    }
+    let path = root.join(relative);
+    let changed = || AppError::at_path(CHANGED, &path);
+    let metadata = fs::symlink_metadata(&path).map_err(|_| changed())?;
+    if reject_reparse_or_symlink(&metadata).is_err() || !(metadata.is_file() || metadata.is_dir()) {
+        return Err(AppError::at_path(
+            "Only regular files and folders can be renamed or moved",
+            &path,
+        ));
+    }
+    validate_inside_root(root, &path).map_err(|error| AppError::at_path(error, &path))?;
+    let kind = if metadata.is_dir() { "folder" } else { "file" };
+    // A folder's own time changes with every file in it.
+    let same = asset.kind == kind
+        && (metadata.is_dir()
+            || (asset.size_bytes == Some(metadata.len())
+                && asset.modified_at
+                    == metadata.modified().ok().and_then(super::system_time_string)));
+    if same {
+        Ok(path)
+    } else {
+        Err(changed())
+    }
+}
+
+struct Job<'a> {
+    state: &'a BackendState,
+    library_id: &'a str,
+    root: &'a Path,
+    volume: RootVolume,
+    tools: &'a MoveTools<'a>,
+    result: MoveResult,
+    /// Row ID and old path of everything that may no longer be at its old place.
+    touched: Vec<(String, String)>,
+}
+
+impl Job<'_> {
+    /// Items from one folder to one other, or renamed inside one.
+    fn group(&mut self, items: &[Planned], guard: &WriteGuard) {
+        let Some(first) = items.first() else { return };
+        let (folder, to_folder) = (first.folder.clone(), first.to_folder.clone());
+        let (mut source, mut destination) = match self.prepare(items, &folder, &to_folder) {
+            Ok(sidecars) => sidecars,
+            Err(error) => return self.stop(items, error),
+        };
+        let between = folder != to_folder;
+        let noted: Vec<_> = items
+            .iter()
+            .filter(|_| between)
+            .filter_map(|item| Some((item, uuid_key(&item.entry.as_ref()?.id))))
+            .collect();
+        let cancel = |items: &[(&Planned, String)]| {
+            let uuids: Vec<String> = items.iter().map(|(_, uuid)| uuid.clone()).collect();
+            // A note that stays is harmless: cleanup also asks for the entry at the new place.
+            let _ = guard.cancel_moves(&uuids);
+        };
+        if !noted.is_empty() {
+            let moves = noted
+                .iter()
+                .map(|(item, uuid)| (uuid.clone(), (to_folder.clone(), item.to_name.clone())))
+                .collect();
+            // Without the note, cleanup could not finish a move that stops halfway on every drive.
+            if let Err(details) = guard.begin_moves(moves) {
+                let error = AppError {
+                    details: Some(details),
+                    ..AppError::from("The app could not save its notes, so nothing was moved")
+                };
+                return self.stop(items, error);
+            }
+        }
+
+        let mut done = 0;
+        for item in items {
+            if let Err(error) = self.rename(item) {
+                self.result.error = Some(error);
+                break;
+            }
+            self.touched
+                .push((item.asset.id.clone(), item.asset.relative_path.clone()));
+            done += 1;
+        }
+        let (moved, rest) = items.split_at(done);
+        self.result
+            .not_moved
+            .extend(rest.iter().map(|item| item.asset.id.clone()));
+        cancel(
+            &noted
+                .iter()
+                .filter(|(item, _)| rest.iter().any(|left| left.asset.id == item.asset.id))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+
+        let tagged: Vec<&Planned> = moved.iter().filter(|item| item.entry.is_some()).collect();
+        if !tagged.is_empty() {
+            let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            for item in &tagged {
+                source.manifest.items.remove(&item.asset.name);
+            }
+            source.manifest.updated_at.clone_from(&now);
+            let target = destination.as_mut().unwrap_or(&mut source);
+            for item in &tagged {
+                if let Some(entry) = &item.entry {
+                    target
+                        .manifest
+                        .items
+                        .insert(item.to_name.clone(), entry.clone());
+                }
+            }
+            target.manifest.updated_at.clone_from(&now);
+            if let Err(details) = self.write(&to_folder, target) {
+                let error = write_error(&to_folder, details);
+                // The first error is the one that explains what the user sees.
+                self.result.error.get_or_insert(error);
+                self.put_back(moved);
+                cancel(&noted);
+                return;
+            }
+            if between {
+                if let Err(details) = self.write(&folder, &source) {
+                    self.result.old_entries_left = true;
+                    self.result
+                        .error
+                        .get_or_insert(write_error(&folder, details));
+                }
+            }
+            if !self.result.old_entries_left {
+                // If this can't be saved, the next scan finds the entries at their new places by itself.
+                let _ = guard.finish_unit(self.records(&tagged, &now));
+            }
+        }
+        for item in moved {
+            let to = item.to_relative();
+            self.result.moved.push(MovedItem {
+                asset_id: item.asset.id.clone(),
+                from: item.asset.relative_path.clone(),
+                new_id: format!("path:{to}"),
+                to,
+            });
+        }
+    }
+
+    /// Reads both sidecars again: an earlier group may have changed one, or another program.
+    fn prepare(
+        &self,
+        items: &[Planned],
+        folder: &str,
+        to_folder: &str,
+    ) -> CommandResult<(Sidecar, Option<Sidecar>)> {
+        if !self.state.has_library(self.library_id, self.root) {
+            return Err(AppError::from("Library is no longer in the app"));
+        }
+        let read = |folder: &str| {
+            read_sidecar(self.root, folder).map_err(|details| AppError {
+                details: Some(details),
+                ..AppError::from("The folder's metadata can't be read, so tags can't move safely")
+            })
+        };
+        let source = read(folder)?;
+        let destination = (folder != to_folder).then(|| read(to_folder)).transpose()?;
+        let target = destination.as_ref().unwrap_or(&source);
+        for item in items {
+            if source.manifest.items.get(&item.asset.name) != item.entry.as_ref() {
+                return Err(AppError::at_path(CHANGED, &item.from));
+            }
+            if holds_other_entry(target, folder, to_folder, &item.asset.name, &item.to_name) {
+                return Err(refusal_of_entry(&item.to_name));
+            }
+        }
+        Ok((source, destination))
+    }
+
+    fn rename(&self, item: &Planned) -> CommandResult<()> {
+        let from = checked_item(self.root, &item.asset)?;
+        let to = checked_folder(self.root, &item.to_folder)?.join(&item.to_name);
+        (self.tools.rename)(&from, &to).map_err(|error| error.into_app_error(&from))
+    }
+
+    fn write(&self, folder: &str, sidecar: &Sidecar) -> Result<(), String> {
+        let path = checked_folder(self.root, folder)?;
+        let bytes = sidecar.manifest.serialize()?;
+        (self.tools.write)(
+            &path.join(manifest::MANIFEST_NAME),
+            sidecar.bytes.as_deref(),
+            &bytes,
+        )
+    }
+
+    /// The last one first, so each finds the names as it left them.
+    fn put_back(&mut self, moved: &[Planned]) {
+        for item in moved.iter().rev() {
+            let to = item.to_relative();
+            if (self.tools.rename)(&self.root.join(&to), &item.from).is_ok() {
+                self.result.not_moved.push(item.asset.id.clone());
+            } else {
+                self.result.left_elsewhere.push(MovePaths {
+                    from: item.asset.relative_path.clone(),
+                    to,
+                });
+            }
+        }
+    }
+
+    fn stop(&mut self, items: &[Planned], error: AppError) {
+        self.result.error = Some(error);
+        self.result
+            .not_moved
+            .extend(items.iter().map(|item| item.asset.id.clone()));
+    }
+
+    fn records(&self, tagged: &[&Planned], updated_at: &str) -> BTreeMap<String, Option<Record>> {
+        let record = |item: &&Planned| {
+            let entry = item.entry.clone()?;
+            let is_file = item.asset.kind == "file";
+            let path = self.root.join(item.to_relative());
+            let (device, id) = fs::symlink_metadata(&path)
+                .map(|metadata| device_and_id(&metadata))
+                .unwrap_or_default();
+            let folder = path.parent()?;
+            let record = Record {
+                folder: item.to_folder.clone(),
+                key: item.to_name.clone(),
+                kind: item.asset.kind.clone(),
+                size_bytes: item.asset.size_bytes,
+                modified_at: item.asset.modified_at.clone().filter(|_| is_file),
+                file_id: id.filter(|_| self.volume.ids_are_lasting(folder, device)),
+                entry,
+                sidecar_updated_at: updated_at.to_string(),
+                missing_since: None,
+                displaced_since: None,
+                moving_to: None,
+                seen_here: true,
+                no_sidecar_since: None,
+            };
+            Some((uuid_key(&record.entry.id), Some(record)))
+        };
+        tagged.iter().filter_map(record).collect()
+    }
+}
+
+fn write_error(folder: &str, details: String) -> AppError {
+    AppError {
+        message: "The folder's tags could not be saved".into(),
+        path: Some(item_path(folder, manifest::MANIFEST_NAME)),
+        details: Some(details),
+    }
+}
+
+const DISK: MoveTools<'static> = MoveTools {
+    rename: &rename_new,
+    write: &manifest::write_atomic,
+};
+
+/// Renames one file or folder. A file keeps its extension, so `new_name` comes without it.
+#[tauri::command]
+pub async fn rename_asset(
+    library_id: String,
+    asset_id: String,
+    new_name: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<MoveResult> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        rename_asset_with(&state, &library_id, &asset_id, &new_name, &DISK)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Rename task failed: {error}")))?
+}
+
+/// Moves files and folders to another folder of the same library.
+#[tauri::command]
+pub async fn move_assets(
+    library_id: String,
+    asset_ids: Vec<String>,
+    folder_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<MoveResult> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        move_assets_with(&state, &library_id, &asset_ids, &folder_id, &DISK)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Move task failed: {error}")))?
+}

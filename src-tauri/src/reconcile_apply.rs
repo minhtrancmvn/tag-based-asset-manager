@@ -213,10 +213,28 @@ enum Done {
 }
 
 /// A sidecar as it is on disk, and as it should become.
-struct Sidecar {
-    bytes: Option<Vec<u8>>,
-    manifest: Manifest,
+pub(crate) struct Sidecar {
+    pub(crate) bytes: Option<Vec<u8>>,
+    pub(crate) manifest: Manifest,
     changed: bool,
+}
+
+/// An absent sidecar counts as an empty one, but not if it may exist only online.
+pub(crate) fn read_sidecar(root: &Path, folder: &str) -> Result<Sidecar, String> {
+    let path = checked_folder(root, folder)?;
+    let (bytes, manifest) = match manifest::read(&path) {
+        ReadManifest::Valid { manifest, bytes } => (Some(bytes), manifest),
+        ReadManifest::Missing if !is_not_there(&path.join(manifest::MANIFEST_STAND_IN)) => {
+            return Err("The metadata file is only online".into())
+        }
+        ReadManifest::Missing => (None, Manifest::empty()),
+        ReadManifest::Blocked { .. } => return Err("Metadata can't be read".into()),
+    };
+    Ok(Sidecar {
+        bytes,
+        manifest,
+        changed: false,
+    })
 }
 
 /// What one unit reads and changes. A folder that can't be read stops the action that needs it.
@@ -238,21 +256,7 @@ impl Fresh<'_> {
 
     fn sidecar(&mut self, folder: &str) -> Option<&mut Sidecar> {
         if !self.sidecars.contains_key(folder) {
-            let path = checked_folder(self.root, folder).ok()?;
-            let (bytes, manifest) = match manifest::read(&path) {
-                ReadManifest::Valid { manifest, bytes } => (Some(bytes), manifest),
-                // It may exist, but only online.
-                ReadManifest::Missing if !is_not_there(&path.join(manifest::MANIFEST_STAND_IN)) => {
-                    return None
-                }
-                ReadManifest::Missing => (None, Manifest::empty()),
-                ReadManifest::Blocked { .. } => return None,
-            };
-            let sidecar = Sidecar {
-                bytes,
-                manifest,
-                changed: false,
-            };
+            let sidecar = read_sidecar(self.root, folder).ok()?;
             self.sidecars.insert(folder.to_string(), sidecar);
         }
         self.sidecars.get_mut(folder)

@@ -1,0 +1,740 @@
+use super::*;
+use crate::backend::asset_move::{
+    check_name, move_assets_with, rename_asset_with, rename_new, rename_over_placeholder,
+    MovePaths, MoveResult, MoveTools, MovedItem, RenameError,
+};
+use std::collections::BTreeMap;
+use std::io;
+
+// Names
+
+#[test]
+fn move_name_rules_match_the_fixture() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../fixtures/asset-names.json")).unwrap();
+    for name in fixture["allowed"].as_array().unwrap() {
+        let name = name.as_str().unwrap();
+        assert_eq!(check_name(name), Ok(()), "{name:?}");
+        assert!(manifest::validate_key(name).is_ok(), "{name:?}");
+    }
+    for (problem, names) in fixture["refused"].as_object().unwrap() {
+        for name in names.as_array().unwrap() {
+            let name = name.as_str().unwrap();
+            let found = serde_json::to_value(check_name(name).unwrap_err()).unwrap();
+            assert_eq!(found, *problem, "{name:?}");
+        }
+    }
+    let most = usize::try_from(fixture["maxBytes"].as_u64().unwrap()).unwrap();
+    assert!(check_name(&"n".repeat(most)).is_ok());
+    assert!(check_name(&"n".repeat(most + 1)).is_err());
+    assert!(
+        check_name(&"ồ".repeat(most / 3 + 1)).is_err(),
+        "bytes count"
+    );
+}
+
+// The rename on disk
+
+type Rename = fn(&Path, &Path) -> Result<(), RenameError>;
+
+fn over_placeholder(from: &Path, to: &Path) -> Result<(), RenameError> {
+    rename_over_placeholder(from, to, &|from, to| fs::rename(from, to))
+}
+
+/// Every case for one way to rename, in an empty folder.
+fn check_rename(dir: &Path, rename: Rename) {
+    let path = |name: &str| dir.join(name);
+    fs::write(path("a.stl"), b"dragon").unwrap();
+    let before = fs::metadata(path("a.stl")).unwrap().modified().unwrap();
+    rename(&path("a.stl"), &path("b.stl")).unwrap();
+    assert!(!path("a.stl").exists());
+    assert_eq!(fs::read(path("b.stl")).unwrap(), b"dragon");
+    let after = fs::metadata(path("b.stl")).unwrap().modified().unwrap();
+    assert_eq!(after, before);
+
+    fs::write(path("taken.stl"), b"other").unwrap();
+    fs::write(path("empty.stl"), b"").unwrap();
+    fs::create_dir(path("folder")).unwrap();
+    fs::write(path("folder/in.stl"), b"in").unwrap();
+    fs::create_dir(path("empty folder")).unwrap();
+    for (from, to) in [
+        ("b.stl", "taken.stl"),
+        ("b.stl", "empty.stl"),
+        ("empty.stl", "taken.stl"),
+        ("b.stl", "empty folder"),
+        ("folder", "empty folder"),
+        ("empty folder", "folder"),
+        ("folder", "taken.stl"),
+    ] {
+        let answer = rename(&path(from), &path(to));
+        assert_eq!(answer, Err(RenameError::AlreadyExists), "{from} to {to}");
+    }
+    assert_eq!(fs::read(path("taken.stl")).unwrap(), b"other");
+    assert_eq!(fs::read(path("b.stl")).unwrap(), b"dragon");
+    assert_eq!(fs::read(path("empty.stl")).unwrap(), b"");
+
+    rename(&path("folder"), &path("renamed")).unwrap();
+    assert_eq!(fs::read(path("renamed/in.stl")).unwrap(), b"in");
+    rename(&path("b.stl"), &path("renamed/b.stl")).unwrap();
+    assert_eq!(fs::read(path("renamed/b.stl")).unwrap(), b"dragon");
+
+    let names = || -> Vec<String> {
+        let entries = fs::read_dir(dir).unwrap();
+        entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect()
+    };
+    if cfg!(any(target_os = "macos", windows)) {
+        rename(&path("taken.stl"), &path("Taken.stl")).unwrap();
+        rename(&path("renamed"), &path("Renamed")).unwrap();
+        assert!(names().contains(&"Taken.stl".to_string()));
+        assert!(names().contains(&"Renamed".to_string()));
+        assert_eq!(fs::read(path("Taken.stl")).unwrap(), b"other");
+    }
+    assert!(matches!(
+        rename(&path("gone.stl"), &path("new.stl")),
+        Err(RenameError::Other(_))
+    ));
+    assert!(!path("new.stl").exists());
+}
+
+#[test]
+fn move_disk_never_replaces() {
+    check_rename(tempfile::tempdir().unwrap().path(), rename_new);
+}
+
+// Windows itself refuses an existing name, and there this way is never used.
+#[cfg(unix)]
+#[test]
+fn move_disk_over_a_placeholder_never_replaces() {
+    check_rename(tempfile::tempdir().unwrap().path(), over_placeholder);
+}
+
+/// For other drives: `TAM_MOVE_TEST_DIR=/Volumes/X/empty cargo test move_disk_other_drive -- --ignored`.
+#[test]
+#[ignore = "needs a folder on another drive"]
+fn move_disk_other_drive() {
+    let dir = PathBuf::from(std::env::var_os("TAM_MOVE_TEST_DIR").unwrap());
+    check_rename(&dir, rename_new);
+    let here = tempfile::tempdir().unwrap();
+    fs::write(here.path().join("x.stl"), b"x").unwrap();
+    let answer = rename_new(&here.path().join("x.stl"), &dir.join("x.stl"));
+    assert_eq!(answer, Err(RenameError::OtherVolume));
+}
+
+#[cfg(unix)]
+#[test]
+fn move_disk_a_failed_rename_leaves_no_placeholder() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    fs::write(path("a.stl"), b"dragon").unwrap();
+    fs::create_dir(path("folder")).unwrap();
+    let fail = |_: &Path, _: &Path| Err(io::Error::other("disk gone"));
+    for (from, to) in [("a.stl", "b.stl"), ("folder", "other")] {
+        let answer = rename_over_placeholder(&path(from), &path(to), &fail);
+        assert!(matches!(answer, Err(RenameError::Other(_))));
+        assert!(!path(to).exists());
+    }
+    // Another program wrote into the placeholders: its work stays.
+    let write_first = |_: &Path, to: &Path| {
+        let target = if to.is_dir() { to.join("x") } else { to.into() };
+        fs::write(target, b"theirs")?;
+        Err(io::Error::other("disk gone"))
+    };
+    for (from, to) in [("a.stl", "b.stl"), ("folder", "other")] {
+        assert!(rename_over_placeholder(&path(from), &path(to), &write_first).is_err());
+        assert!(path(to).exists());
+    }
+    assert_eq!(fs::read(path("a.stl")).unwrap(), b"dragon");
+}
+
+// The commands
+
+impl Library {
+    /// Every file with its content, sidecars included, and every folder.
+    fn everything(&self) -> BTreeMap<String, Vec<u8>> {
+        fn walk(dir: &Path, root: &Path, found: &mut BTreeMap<String, Vec<u8>>) {
+            for item in fs::read_dir(dir).unwrap() {
+                let path = item.unwrap().path();
+                let name = path.strip_prefix(root).unwrap().to_str().unwrap();
+                let name = name.replace('\\', "/");
+                if path.is_dir() {
+                    found.insert(name, Vec::new());
+                    walk(&path, root, found);
+                } else {
+                    found.insert(name, fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut found = BTreeMap::new();
+        walk(&self.root, &self.root, &mut found);
+        found
+    }
+
+    /// Scans, so that the commands know the rows.
+    fn snapshot(&self) {
+        let scan = scan_tree(&self.root, "library", "move", |_| {}).unwrap();
+        record_edit_snapshot(&mut self.state.inner.lock().unwrap(), &self.root, &scan);
+    }
+
+    fn move_with(&self, paths: &[&str], to: &str, tools: &MoveTools) -> CommandResult<MoveResult> {
+        self.snapshot();
+        let ids: Vec<String> = paths.iter().map(|path| format!("path:{path}")).collect();
+        move_assets_with(&self.state, "library", &ids, &format!("path:{to}"), tools)
+    }
+
+    fn move_to(&self, paths: &[&str], to: &str) -> CommandResult<MoveResult> {
+        self.move_with(paths, to, &DISK)
+    }
+
+    fn rename_with(&self, path: &str, name: &str, tools: &MoveTools) -> CommandResult<MoveResult> {
+        self.snapshot();
+        rename_asset_with(&self.state, "library", &format!("path:{path}"), name, tools)
+    }
+
+    fn rename_in_app(&self, path: &str, name: &str) -> CommandResult<MoveResult> {
+        self.rename_with(path, name, &DISK)
+    }
+
+    /// The app is started again: only what is on disk is left.
+    fn restart(&mut self) {
+        self.state = BackendState::load(self.dir.path().join("app/settings.json")).unwrap();
+    }
+
+    fn refuses(
+        &self,
+        answer: CommandResult<MoveResult>,
+        before: &BTreeMap<String, Vec<u8>>,
+        why: &str,
+    ) {
+        let error = answer.unwrap_err();
+        assert!(error.message.contains(why), "{error:?}");
+        assert_eq!(self.everything(), *before, "nothing changes: {why}");
+    }
+}
+
+const DISK: MoveTools<'static> = MoveTools {
+    rename: &rename_new,
+    write: &manifest::write_atomic,
+};
+
+fn all_moved(result: &MoveResult) -> Vec<(&str, &str)> {
+    assert!(result.error.is_none(), "{result:?}");
+    assert!(result.not_moved.is_empty() && result.left_elsewhere.is_empty());
+    assert!(!result.old_entries_left);
+    let paths = |item: &'_ MovedItem| (item.from.clone(), item.to.clone());
+    for item in &result.moved {
+        let (from, to) = paths(item);
+        assert_eq!(item.asset_id, format!("path:{from}"));
+        assert_eq!(item.new_id, format!("path:{to}"));
+    }
+    result
+        .moved
+        .iter()
+        .map(|item| (item.from.as_str(), item.to.as_str()))
+        .collect()
+}
+
+/// `F` with entries 1 and 2, `G` with entry 3, all seen.
+fn two() -> Library {
+    let library = one();
+    library.file("G/other.stl");
+    library.sidecar("G", &[("other.stl", 3)]);
+    library.scan();
+    library
+}
+
+#[test]
+fn move_apply_rename_keeps_tags_and_content_with_one_write() {
+    let library = one();
+    let writes = Cell::new(0);
+    let result = library
+        .rename_with(
+            "F/a.stl",
+            "Rồng nhỏ",
+            &MoveTools {
+                rename: &rename_new,
+                write: &|path, expected, bytes| {
+                    writes.set(writes.get() + 1);
+                    manifest::write_atomic(path, expected, bytes)
+                },
+            },
+        )
+        .unwrap();
+    assert_eq!(all_moved(&result), [("F/a.stl", "F/Rồng nhỏ.stl")]);
+    assert_eq!(writes.get(), 1);
+    let expected = [("Rồng nhỏ.stl", 1), ("keep.stl", 2)];
+    assert_eq!(library.entries("F"), keys(&expected));
+    let content = fs::read(library.root.join("F/Rồng nhỏ.stl")).unwrap();
+    assert_eq!(content, b"content of F/a.stl");
+    let text = String::from_utf8(library.bytes("F").unwrap()).unwrap();
+    assert!(text.contains("futureTop") && !text.contains(OLD));
+    assert_eq!(library.settle(), None, "nothing to clean up");
+}
+
+#[test]
+fn move_apply_between_folders_writes_the_destination_first() {
+    let library = two();
+    let writes = RefCell::new(Vec::new());
+    let result = library
+        .move_with(
+            &["F/a.stl", "F/keep.stl"],
+            "G",
+            &MoveTools {
+                rename: &rename_new,
+                write: &|path, expected, bytes| {
+                    let folder = path.parent().unwrap().file_name().unwrap();
+                    writes
+                        .borrow_mut()
+                        .push(folder.to_str().unwrap().to_string());
+                    manifest::write_atomic(path, expected, bytes)
+                },
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        all_moved(&result),
+        [("F/a.stl", "G/a.stl"), ("F/keep.stl", "G/keep.stl")]
+    );
+    assert_eq!(*writes.borrow(), ["G", "F"]);
+    assert!(library.entries("F").is_empty());
+    let expected = [("a.stl", 1), ("keep.stl", 2), ("other.stl", 3)];
+    assert_eq!(library.entries("G"), keys(&expected));
+    assert_eq!(library.settle(), None);
+}
+
+#[test]
+fn move_apply_to_the_library_folder_and_back() {
+    let library = one();
+    let result = library.move_to(&["F/a.stl"], ".").unwrap();
+    assert_eq!(all_moved(&result), [("F/a.stl", "a.stl")]);
+    assert_eq!(library.entries("."), keys(&[("a.stl", 1)]));
+    let result = library.move_to(&["a.stl"], "F").unwrap();
+    assert_eq!(all_moved(&result), [("a.stl", "F/a.stl")]);
+    assert_eq!(library.entries("F"), keys(&[("a.stl", 1), ("keep.stl", 2)]));
+    assert_eq!(library.settle(), None);
+}
+
+#[test]
+fn move_apply_untagged_items_write_no_sidecar() {
+    let library = Library::new();
+    library.file("F/a.stl");
+    library.file("G/b.stl");
+    let result = library.move_to(&["F/a.stl"], "G").unwrap();
+    assert_eq!(all_moved(&result), [("F/a.stl", "G/a.stl")]);
+    assert!(library.bytes("F").is_none() && library.bytes("G").is_none());
+}
+
+#[test]
+fn move_apply_folder_with_its_own_entry() {
+    let library = Library::new();
+    library.file("F/in/a.stl");
+    library.file("G/b.stl");
+    library.sidecar("F", &[(".", 1)]);
+    library.sidecar("F/in", &[("a.stl", 2)]);
+    library.scan();
+    let before = (library.bytes("F"), library.bytes("F/in"));
+    let result = library.move_to(&["F"], "G").unwrap();
+    assert_eq!(all_moved(&result), [("F", "G/F")]);
+    assert_eq!((library.bytes("G/F"), library.bytes("G/F/in")), before);
+    assert!(library.bytes("G").is_none(), "nothing to write");
+    let result = library.rename_in_app("G/F", "v2.0 dragons").unwrap();
+    assert_eq!(all_moved(&result), [("G/F", "G/v2.0 dragons")]);
+    assert_eq!(library.settle(), None, "records of what is inside follow");
+    assert!(library.copies().is_empty());
+}
+
+#[test]
+fn move_apply_folder_with_its_entry_in_the_parent() {
+    let library = Library::new();
+    library.file("F/in/a.stl");
+    library.file("G/b.stl");
+    library.sidecar("F", &[("in", 1)]);
+    library.sidecar("F/in", &[("a.stl", 2)]);
+    library.scan();
+    library.move_to(&["F/in"], "G").unwrap();
+    assert!(library.entries("F").is_empty());
+    assert_eq!(library.entries("G"), keys(&[("in", 1)]));
+    library.rename_in_app("G/in", "out").unwrap();
+    assert_eq!(library.entries("G"), keys(&[("out", 1)]));
+    assert_eq!(library.entries("G/out"), keys(&[("a.stl", 2)]));
+    assert_eq!(library.settle(), None);
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn move_apply_change_of_case() {
+    let library = one();
+    library.rename_in_app("F/a.stl", "A").unwrap();
+    assert_eq!(library.entries("F"), keys(&[("A.stl", 1), ("keep.stl", 2)]));
+    library.rename_in_app("F", "f").unwrap();
+    assert!(library.everything().contains_key("f/A.stl"));
+    assert_eq!(library.settle(), None);
+}
+
+#[test]
+fn move_apply_checks_change_nothing() {
+    let library = two();
+    library.file("F/KEEP2.stl");
+    library.file("G/keep2.stl");
+    library.file("F/in/deep.stl");
+    library.file("H/same.stl");
+    library.file("F/same.stl");
+    library.sidecar("H", &[("gone.stl", 4)]);
+    library.file("F/gone.stl");
+    library.sidecar("B", &[]);
+    fs::write(library.sidecar_path("B"), b"{ broken").unwrap();
+    library.file("B/b.stl");
+    let before = library.everything();
+    let refuses = |answer, why| library.refuses(answer, &before, why);
+
+    refuses(library.rename_in_app("F/a.stl", ""), "Enter a name");
+    refuses(library.rename_in_app("F/a.stl", "../x"), "can't contain");
+    refuses(
+        library.rename_in_app("F/a.stl", "a"),
+        "already the item's name",
+    );
+    refuses(library.rename_in_app("F/a.stl", "Keep"), "already used");
+    refuses(library.rename_in_app(".", "x"), "library folder itself");
+    refuses(library.move_to(&[], "G"), "at least one");
+    refuses(library.move_to(&["F/a.stl"], "F"), "already in this folder");
+    refuses(
+        library.move_to(&["F/a.stl"], "G/other.stl"),
+        "Choose a folder",
+    );
+    refuses(library.move_to(&["F/KEEP2.stl"], "G"), "already used");
+    refuses(
+        library.move_to(&["F/a.stl", "F/a.stl"], "G"),
+        "selected twice",
+    );
+    refuses(library.move_to(&["F", "F/a.stl"], "G"), "not both");
+    refuses(library.move_to(&["F"], "F/in"), "into itself");
+    refuses(
+        library.move_to(&["F/same.stl", "H/same.stl"], "G"),
+        "same name",
+    );
+    refuses(library.move_to(&["F/gone.stl"], "H"), "missing item named");
+    refuses(library.move_to(&["H/gone.stl"], "G"), "is missing");
+    refuses(library.move_to(&["F/a.stl"], "B"), "can't be read");
+    refuses(library.move_to(&["B/b.stl"], "G"), "metadata");
+    refuses(
+        library.move_to(&["F/nothing.stl"], "G"),
+        "absent during scan",
+    );
+    refuses(
+        library.move_to(&["F/a.stl"], "nowhere"),
+        "absent during scan",
+    );
+}
+
+#[test]
+fn move_apply_refuses_what_changed_since_the_scan() {
+    let library = two();
+    library.snapshot();
+    fs::write(library.root.join("F/a.stl"), b"edited elsewhere, longer").unwrap();
+    let before = library.everything();
+    let ids = ["path:F/a.stl".to_string()];
+    let answer = move_assets_with(&library.state, "library", &ids, "path:G", &DISK);
+    library.refuses(answer, &before, "rescan before renaming or moving");
+    let answer = move_assets_with(&library.state, "other", &ids, "path:G", &DISK);
+    library.refuses(answer, &before, "Unknown library");
+}
+
+#[cfg(unix)]
+#[test]
+fn move_apply_refuses_links() {
+    let library = two();
+    library.snapshot();
+    let outside = library.dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::rename(library.root.join("G"), library.dir.path().join("was G")).unwrap();
+    std::os::unix::fs::symlink(&outside, library.root.join("G")).unwrap();
+    let ids = ["path:F/a.stl".to_string()];
+    assert!(move_assets_with(&library.state, "library", &ids, "path:G", &DISK).is_err());
+    assert!(library.root.join("F/a.stl").exists());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
+fn move_apply_a_name_that_appears_at_the_last_moment_is_kept() {
+    let library = two();
+    let result = library
+        .move_with(
+            &["F/a.stl", "F/keep.stl"],
+            "G",
+            &MoveTools {
+                rename: &|from, to| {
+                    if to.ends_with("keep.stl") {
+                        fs::write(to, b"theirs").unwrap();
+                    }
+                    rename_new(from, to)
+                },
+                write: &manifest::write_atomic,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read(library.root.join("G/keep.stl")).unwrap(),
+        b"theirs"
+    );
+    assert_eq!(result.moved.len(), 1);
+    assert_eq!(result.not_moved, ["path:F/keep.stl"]);
+    assert!(result.error.unwrap().message.contains("already used"));
+    assert_eq!(library.entries("F"), keys(&[("keep.stl", 2)]));
+    assert_eq!(
+        library.entries("G"),
+        keys(&[("a.stl", 1), ("other.stl", 3)])
+    );
+}
+
+fn fail_write_in(
+    folder: &'static str,
+) -> impl Fn(&Path, Option<&[u8]>, &[u8]) -> Result<(), String> {
+    move |path, expected, bytes| {
+        if path.parent().unwrap().ends_with(folder) {
+            return Err("disk full".into());
+        }
+        manifest::write_atomic(path, expected, bytes)
+    }
+}
+
+#[test]
+fn move_apply_a_failed_destination_puts_the_items_back() {
+    let library = two();
+    let before = library.everything();
+    let tools = MoveTools {
+        rename: &rename_new,
+        write: &fail_write_in("G"),
+    };
+    let result = library
+        .move_with(&["F/a.stl", "F/keep.stl"], "G", &tools)
+        .unwrap();
+    assert_eq!(library.everything(), before);
+    assert!(result.moved.is_empty() && result.left_elsewhere.is_empty());
+    assert_eq!(result.not_moved, ["path:F/keep.stl", "path:F/a.stl"]);
+    assert_eq!(result.error.unwrap().details.unwrap(), "disk full");
+    // The notes are gone: a copied folder doesn't look like a move that stopped.
+    let folder = library.dir.path().join("app/sightings");
+    let file = fs::read_dir(folder).unwrap().next().unwrap().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    let records = json["sightings"]["records"].as_object().unwrap();
+    assert_eq!(records.len(), 3);
+    assert!(records.values().all(|record| record["movingTo"].is_null()));
+    assert_eq!(library.settle(), None);
+}
+
+#[test]
+fn move_apply_a_failed_rename_inside_a_folder_is_undone() {
+    let library = one();
+    let before = library.everything();
+    let tools = MoveTools {
+        rename: &rename_new,
+        write: &fail_write_in("F"),
+    };
+    let result = library.rename_with("F/a.stl", "b", &tools).unwrap();
+    assert_eq!(library.everything(), before);
+    assert_eq!(result.not_moved, ["path:F/a.stl"]);
+}
+
+#[test]
+fn move_apply_names_what_could_not_be_put_back() {
+    let library = two();
+    let tools = MoveTools {
+        rename: &|from, to| {
+            if from.starts_with(library.root.join("G")) {
+                return Err(RenameError::Other("gone".into()));
+            }
+            rename_new(from, to)
+        },
+        write: &fail_write_in("G"),
+    };
+    let result = library.move_with(&["F/a.stl"], "G", &tools).unwrap();
+    let left = MovePaths {
+        from: "F/a.stl".into(),
+        to: "G/a.stl".into(),
+    };
+    assert_eq!(result.left_elsewhere, [left]);
+    assert!(result.moved.is_empty() && result.not_moved.is_empty());
+    assert_eq!(library.entries("F"), keys(&[("a.stl", 1), ("keep.stl", 2)]));
+    library.settle();
+    assert_eq!(
+        counts(&library.run()),
+        [1, 0, 0, 0, 0],
+        "cleanup follows it"
+    );
+    assert_eq!(
+        library.entries("G"),
+        keys(&[("a.stl", 1), ("other.stl", 3)])
+    );
+}
+
+#[test]
+fn move_apply_a_failed_source_is_finished_by_cleanup() {
+    let library = two();
+    let tools = MoveTools {
+        rename: &rename_new,
+        write: &fail_write_in("F"),
+    };
+    let result = library.move_with(&["F/a.stl"], "G", &tools).unwrap();
+    assert!(result.old_entries_left && result.error.is_some());
+    assert_eq!(result.moved.len(), 1);
+    assert_eq!(library.entries("F"), keys(&[("a.stl", 1), ("keep.stl", 2)]));
+    assert_eq!(
+        library.entries("G"),
+        keys(&[("a.stl", 1), ("other.stl", 3)])
+    );
+    library.settle();
+    library.run();
+    assert_eq!(library.entries("F"), keys(&[("keep.stl", 2)]));
+    assert_eq!(
+        library.entries("G"),
+        keys(&[("a.stl", 1), ("other.stl", 3)])
+    );
+    assert_eq!(library.settle(), None);
+}
+
+/// Runs a move that dies at a chosen point, starts the app again and lets the cleanup do its work.
+fn stopped(die: &dyn Fn(&str, &Path) -> bool) -> Library {
+    let mut library = two();
+    library.snapshot();
+    let ids = ["path:F/a.stl", "path:F/keep.stl"].map(String::from);
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let rename = |from: &Path, to: &Path| {
+            assert!(!die("rename", to), "the app stops here");
+            rename_new(from, to)
+        };
+        let write = |path: &Path, expected: Option<&[u8]>, bytes: &[u8]| {
+            assert!(!die("write", path), "the app stops here");
+            manifest::write_atomic(path, expected, bytes)
+        };
+        let tools = MoveTools {
+            rename: &rename,
+            write: &write,
+        };
+        move_assets_with(&library.state, "library", &ids, "path:G", &tools)
+    }));
+    assert!(died.is_err());
+    library.restart();
+    library.settle();
+    library.run();
+    library.settle();
+    library.run();
+    library
+}
+
+#[test]
+fn move_apply_a_stop_at_any_step_loses_nothing() {
+    let steps: [(&str, &str); 4] = [
+        ("rename", "G/a.stl"),
+        ("rename", "G/keep.stl"),
+        ("write", "G/.asset-tags.json"),
+        ("write", "F/.asset-tags.json"),
+    ];
+    for (step, at) in steps {
+        let library = stopped(&|kind, path| kind == step && path.ends_with(at));
+        for (name, number) in [("a.stl", 1), ("keep.stl", 2)] {
+            let folder = if library.root.join("G").join(name).exists() {
+                "G"
+            } else {
+                "F"
+            };
+            assert!(
+                library
+                    .entries(folder)
+                    .contains(&(name.to_string(), number)),
+                "{name} after a stop at {step} {at}"
+            );
+            let other = if folder == "G" { "F" } else { "G" };
+            assert!(!library.entries(other).iter().any(|(key, _)| key == name));
+        }
+        assert_eq!(library.settle(), None, "{step} {at}");
+    }
+}
+
+#[test]
+fn move_apply_stops_at_the_first_folder_that_fails() {
+    let library = Library::new();
+    for (folder, number) in [("A", 1), ("B", 2), ("C", 3)] {
+        library.file(&format!("{folder}/{number}.stl"));
+        library.sidecar(folder, &[(format!("{number}.stl").as_str(), number)]);
+    }
+    library.file("G/x.stl");
+    library.scan();
+    let tools = MoveTools {
+        rename: &|from, to| {
+            if to.ends_with("2.stl") {
+                return Err(RenameError::InUse("open".into()));
+            }
+            rename_new(from, to)
+        },
+        write: &manifest::write_atomic,
+    };
+    let result = library
+        .move_with(&["C/3.stl", "A/1.stl", "B/2.stl"], "G", &tools)
+        .unwrap();
+    assert_eq!(result.moved.len(), 1);
+    assert_eq!(result.moved[0].to, "G/1.stl");
+    assert_eq!(result.not_moved, ["path:B/2.stl", "path:C/3.stl"]);
+    assert_eq!(library.entries("G"), keys(&[("1.stl", 1)]));
+    assert_eq!(library.entries("B"), keys(&[("2.stl", 2)]));
+    assert!(result.error.unwrap().message.contains("another program"));
+}
+
+#[test]
+fn move_apply_old_rows_are_unknown_until_the_next_scan() {
+    let library = two();
+    library.move_to(&["F/a.stl"], "G").unwrap();
+    let ids = ["path:F/a.stl".to_string()];
+    let again = move_assets_with(&library.state, "library", &ids, "path:G", &DISK);
+    assert!(again.unwrap_err().message.contains("absent during scan"));
+}
+
+#[test]
+fn move_apply_voids_a_pending_tag_rename() {
+    let library = two();
+    library.snapshot();
+    let before = library
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .rename
+        .current_generation();
+    library.move_to(&["F/a.stl"], "G").unwrap();
+    assert_ne!(
+        library
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .rename
+            .current_generation(),
+        before
+    );
+}
+
+#[test]
+fn move_apply_result_shape_is_pinned() {
+    let result = MoveResult {
+        moved: vec![MovedItem {
+            asset_id: "path:F/a.stl".into(),
+            from: "F/a.stl".into(),
+            to: "G/a.stl".into(),
+            new_id: "path:G/a.stl".into(),
+        }],
+        not_moved: vec!["path:F/b.stl".into()],
+        left_elsewhere: vec![MovePaths {
+            from: "F/c.stl".into(),
+            to: "G/c.stl".into(),
+        }],
+        old_entries_left: true,
+        error: Some(AppError {
+            message: "The folder's tags could not be saved".into(),
+            path: Some("F/.asset-tags.json".into()),
+            details: Some("disk full".into()),
+        }),
+    };
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../fixtures/asset-move-result.json")).unwrap();
+    assert_eq!(serde_json::to_value(result).unwrap(), fixture);
+}

@@ -1,0 +1,9 @@
+{
+  "moved": [
+    { "assetId": "path:F/a.stl", "from": "F/a.stl", "to": "G/a.stl", "newId": "path:G/a.stl" }
+  ],
+  "notMoved": ["path:F/b.stl"],
+  "leftElsewhere": [{ "from": "F/c.stl", "to": "G/c.stl" }],
+  "oldEntriesLeft": true,
+  "error": { "message": "The folder's tags could not be saved", "path": "F/.asset-tags.json", "details": "disk full" }
+}

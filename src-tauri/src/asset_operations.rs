@@ -431,7 +431,7 @@ fn validate_planned_target_freshness(root: &Path, target: &PlannedTarget) -> Com
     Ok(())
 }
 
-fn invalidate_completed_snapshot_targets(
+pub(super) fn invalidate_completed_snapshot_targets(
     inner: &mut super::Inner,
     library_id: &str,
     completed_ids: &[String],

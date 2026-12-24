@@ -10,6 +10,10 @@ use crate::sightings::{Millis, SavedCopy, Update, WriteGuard};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
+/// Shares `Library` and its helpers.
+#[path = "asset_move_tests.rs"]
+mod asset_move_tests;
+
 const T0: Millis = 1_800_000_000_000;
 const SECOND: Millis = 1000;
 const DAY: Millis = 24 * 60 * 60 * SECOND;

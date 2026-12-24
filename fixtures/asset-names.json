@@ -1,0 +1,14 @@
+{
+  "allowed": [
+    "dragon.stl", "Flexi Dragon v2.3mf", "model..v2.stl", "no extension", "Rồng nhỏ.stl", "竜.stl", "a", "CONSOLE.txt",
+    "COM10.stl", "null.txt", " leading space.stl", "-dash.stl", "#1 (copy) [final] & 'more' + 50%.stl"
+  ],
+  "refused": {
+    "empty": [""],
+    "character": ["a/b.stl", "a\\b.stl", "a:b.stl", "a*.stl", "a?.stl", "a\"b.stl", "a<b.stl", "a>b.stl", "a|b.stl", "a\nb.stl", "a\u0000b.stl", "a\u007fb.stl", "a\u0085b.stl"],
+    "leadingDot": [".", "..", ".hidden", ".asset-tags.json"],
+    "trailingDotOrSpace": ["folder.", "folder ", " ", "a.stl "],
+    "reserved": ["CON", "con.txt", "PRN", "Aux.stl", "NUL", "nul.tar.gz", "COM1", "com9.stl", "LPT1", "lpt9.txt", "COM¹", "CON .txt", "CONIN$", "conout$.txt"]
+  },
+  "maxBytes": 255
+}

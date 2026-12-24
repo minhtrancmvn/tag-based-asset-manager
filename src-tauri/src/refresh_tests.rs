@@ -403,11 +403,13 @@ fn refresh_library_stale_messages_pinned() {
     let needles = [
         concat!("rescan before ", "editing"),
         concat!("rescan before ", "deleting"),
+        concat!("rescan before ", "renaming or moving"),
     ];
     let sources = [
         include_str!("backend.rs"),
         include_str!("manifest.rs"),
         include_str!("asset_operations.rs"),
+        include_str!("asset_move.rs"),
         include_str!("milestone5.rs"),
         include_str!("tag_rename.rs"),
     ];
@@ -427,7 +429,7 @@ fn refresh_library_stale_messages_pinned() {
     let listed: Vec<String> =
         serde_json::from_str(include_str!("../../fixtures/stale-messages.json")).unwrap();
     let expected: BTreeSet<String> = listed.iter().cloned().collect();
-    assert_eq!(listed.len(), 7);
+    assert_eq!(listed.len(), 9);
     assert_eq!(expected.len(), listed.len(), "fixture has duplicates");
     assert_eq!(found, expected);
 }
