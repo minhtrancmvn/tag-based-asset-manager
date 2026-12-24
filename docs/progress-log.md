@@ -1092,4 +1092,4 @@ Design and plan: `docs/design/rename-move.md`, `docs/design/rename-move-plan.md`
 - The Move dialog shows the folders as a tree under one search field, marks the chosen folder and names it beside the buttons.
 - Three reviews (silent failures, concurrency, senior) found no critical and two high problems. All findings were fixed with tests, except that items hidden after a move stay selected (as designed) and that the fallback for drives without a never-replace rename is covered only by a test that is ignored by default.
 - Automated: 893 + 2 Rust tests, 1,813 frontend tests, clippy, rustfmt and the type check pass.
-- In the real app on macOS: MOVE-01 to MOVE-13, see `docs/manual-test-plan.md`. Windows was not run by hand; the automated Windows checks pass.
+- In the real app on macOS: MOVE-01 to MOVE-13, see `docs/manual-test-plan.md`. On Windows (2026-12-25): MOVE-01 to MOVE-11 and MOVE-14.

@@ -286,7 +286,9 @@ Notes:
 
 ## Missing-entry cleanup acceptance
 
-Status: **run on one Mac, not run on Windows.** 2026-12-23, macOS 27.2.1 (Apple Silicon), app built from 7995c73, small libraries of placeholder files. Changes were made by scripts and the app's buttons were pressed through the accessibility interface.
+Status: **run on one Mac, and in part on one Windows PC.** 2026-12-23, macOS 27.2.1 (Apple Silicon), app built from 7995c73, small libraries of placeholder files. Changes were made by scripts and the app's buttons were pressed through the accessibility interface.
+
+On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own identifier made from `feature/rename-move` plus the backup export fix, driven through the web view's debugging port with files checked from outside the app: CLEANUP-01 (open, and closed for a rename and a move to a folder without a sidecar), 02 to 05 (open only) and 16 pass. A deleted file's entry was gone after about a minute. In 16 the message appeared and the rename was finished once the file was writable; write attempts were not counted with Process Monitor.
 
 | Rows | macOS result |
 |---|---|
@@ -337,7 +339,7 @@ Run CLEANUP-06 and 08 once on macOS and once on Windows. Coverage matrix for CLE
 
 | Place | macOS, this computer | macOS, from another computer | Windows, this computer | Windows, from another computer |
 |---|---|---|---|---|
-| Local drive (APFS / NTFS) | 01 to 05, 07c pass, open and closed; 07b, 10 pass, open only; 10 without bulk edit; 07d partly; 09 hashes unchanged | not applicable | not run | not applicable |
+| Local drive (APFS / NTFS) | 01 to 05, 07c pass, open and closed; 07b, 10 pass, open only; 10 without bulk edit; 07d partly; 09 hashes unchanged | not applicable | 01 passes, open and closed; 02 to 05 pass, open only; 07, 09, 10 not run | not applicable |
 | OneDrive | 01, 03, 05, 07c pass, open and closed; 02 passes unless OneDrive adds a conflict name; 07d partly; 04, 07b, 09, 10 not run | not run | not run | not run |
 | iCloud Drive | 01, 02, 03, 05, 07c pass, open and closed; 09 passes, open only; 07d partly; 04, 07b, 10 not run | not run | not run | not run |
 | Dropbox | not run | not run | not run | not run |
@@ -346,7 +348,9 @@ Run CLEANUP-06 and 08 once on macOS and once on Windows. Coverage matrix for CLE
 
 ## Backup import acceptance
 
-Status: **run on one Mac, not run on Windows.** 2026-12-24, macOS 27.2.1 (Apple Silicon), debug build from e1fa4c0, small libraries of placeholder files. Files were changed by scripts, and the app and its file windows were operated through the accessibility interface.
+Status: **run on one Mac, and in part on one Windows PC.** 2026-12-24, macOS 27.2.1 (Apple Silicon), debug build from e1fa4c0, small libraries of placeholder files. Files were changed by scripts, and the app and its file windows were operated through the accessibility interface.
+
+On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own identifier made from `feature/rename-move` plus the backup export fix, driven through the web view's debugging port with files checked from outside the app: the export and IMPORT-01, 02, 05, 06 (without a cancel during the scan) and 08 pass. 03, 04, 07, 09 and 10 were not run there.
 
 | Rows | macOS result |
 |---|---|
@@ -467,7 +471,9 @@ Run in part on macOS on 2026-12-24; the results are under [More previews accepta
 
 ## More previews acceptance
 
-Results: **run in part on one Mac (macOS 27.2.1) on 2026-12-24, in a debug build with its own identifier and a disposable library. Not run on Windows.** The library files were unchanged at the end.
+Results: **run in part on one Mac (macOS 27.2.1) on 2026-12-24, in a debug build with its own identifier and a disposable library, and in part on one Windows PC on 2026-12-25.** The library files were unchanged at the end.
+
+On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own identifier made from `feature/rename-move` plus the backup export fix, driven through the web view's debugging port with files checked from outside the app: PNG, BMP and one-page TIFF pictures, the HEIC message, MP4, MOV and WebM, all four MKV kinds of PREVIEW-23 with seeking, subtitles with a damaged file (PREVIEW-22), a .doc, an .xls, and a PDF with search pass. Nobody listened to the sound. PREVIEW-18, 21, 25 and the rest of 17, 19 and 20 were not run there.
 
 | ID | Steps | Expected |
 |----|-------|----------|
@@ -500,7 +506,7 @@ Found, not caused by this change: an ordinary MP4 has a black picture on its car
 
 ## Rename and move acceptance
 
-Status: **run on macOS on 2026-12-24 (Apple Silicon, debug bundle of `feature/rename-move`), Windows not run.** Results are below the table.
+Status: **run on macOS on 2026-12-24 (Apple Silicon, debug bundle of `feature/rename-move`) and on Windows on 2026-12-25.** Results are below the table.
 
 Use a disposable library with tagged files in two folders, a tagged folder with its own sidecar, a folder whose tags are in its parent's sidecar, notes, an unknown field in one entry, a Unicode name, an untagged file and a video with a subtitle file. Record a hash and the modification time of every asset before and after the run: apart from their paths, nothing may differ.
 
@@ -527,8 +533,16 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-09 | Pass with a playing MP4 and `film.srt` |
 | MOVE-12 | Pass on an exFAT disk image, names with accents included since #43. The `._` companion files macOS makes there follow the item |
 | MOVE-13 | Pass in OneDrive and iCloud Drive. In iCloud Drive the online-only file stayed online-only. OneDrive downloads a file about a second after any rename; a plain system rename without the app does the same |
-| MOVE-14 | Not run |
+| MOVE-14 | Windows only, see below |
+
+| ID | Result (Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own identifier made from `feature/rename-move` plus the backup export fix, driven through the web view's debugging port with files checked from outside the app) |
+|---|---|
+| MOVE-01 to MOVE-11 | Pass. MOVE-08 used a denied permission on the folder. In MOVE-02 the empty name was not tried by hand |
+| MOVE-12, MOVE-13 | Not run on Windows |
+| MOVE-14 | Pass for renaming and moving the file and for renaming its folder, with the file open without sharing and with reading shared. The app gave a reason, nothing changed, and the rename worked once the file was closed |
 
 Asset hashes, sizes and modification times were the same before and after on every drive.
+
+Found on Windows, older than this change and not fixed here: the app shows a library's folder with the `\\?\` prefix, and **Copy full path** uses the same form.
 
 Found and fixed: with no folder to offer, nothing in the Move dialog had the focus, so Escape and Tab did not work.
