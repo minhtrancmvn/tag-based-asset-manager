@@ -525,12 +525,10 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 |---|---|
 | MOVE-01 to MOVE-08, MOVE-10, MOVE-11 | Pass on APFS. In MOVE-02 the empty name was not tried by hand; it has an automated test |
 | MOVE-09 | Pass with a playing MP4 and `film.srt` |
-| MOVE-12 | Pass on an exFAT disk image, except for names with accents, see below. The `._` companion files macOS makes there follow the item |
+| MOVE-12 | Pass on an exFAT disk image, names with accents included since #43. The `._` companion files macOS makes there follow the item |
 | MOVE-13 | Pass in OneDrive and iCloud Drive. In iCloud Drive the online-only file stayed online-only. OneDrive downloads a file about a second after any rename; a plain system rename without the app does the same |
 | MOVE-14 | Not run |
 
 Asset hashes, sizes and modification times were the same before and after on every drive.
 
 Found and fixed: with no folder to offer, nothing in the Move dialog had the focus, so Escape and Tab did not work.
-
-Found, older than this change and not fixed here: on exFAT, macOS lists an accented name in its decomposed form but resolves the path to the composed one, so the shared path check refuses the item ("Path component changed or escaped approved library"). Tagging such a file fails in the same way.
