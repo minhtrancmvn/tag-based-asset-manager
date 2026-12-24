@@ -122,6 +122,26 @@ export interface TrashResult {
   metadataLeft?: string[];
 }
 
+export interface MovedAsset {
+  assetId: string;
+  from: string;
+  to: string;
+  newId: string;
+}
+
+/** What a rename or move did. Pinned by fixtures/asset-move-result.json on both sides. */
+export interface AssetMoveResult {
+  /** At their new place, with their tags. */
+  moved: MovedAsset[];
+  /** Row IDs of items that are where they were. */
+  notMoved: string[];
+  /** At their new place without their tags, because they could not be put back. */
+  leftElsewhere: { from: string; to: string }[];
+  /** The tags are at the new place, and the old folder's metadata still holds them too. */
+  oldEntriesLeft: boolean;
+  error: AppError | null;
+}
+
 export interface PreviewResult {
   kind: "text" | "image" | "unsupported";
   content: string | null;

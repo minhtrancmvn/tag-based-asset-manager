@@ -497,3 +497,26 @@ Results: **run in part on one Mac (macOS 27.2.1) on 2026-12-24, in a debug build
 | LAYOUT-03 | Pass for a build with the commit set: `Version 0.21.0 (504b575)` |
 
 Found, not caused by this change: an ordinary MP4 has a black picture on its card. The window was in the background during the run. Fixed on 2026-12-24: WebKit ends the seek before the frame can be drawn, so the thumbnail now waits for the frame. Checked by running the app's thumbnail code in a macOS web view outside the app, with MP4, MOV (H.265) and WebM and the window in front, behind and hidden; not yet repeated in the app itself.
+
+## Rename and move acceptance
+
+Status: **not run yet.**
+
+Use a disposable library with tagged files in two folders, a tagged folder with its own sidecar, a folder whose tags are in its parent's sidecar, notes, an unknown field in one entry, a Unicode name, an untagged file and a video with a subtitle file. Record a hash and the modification time of every asset before and after the run: apart from their paths, nothing may differ.
+
+| ID | Steps | Expected |
+|---|---|---|
+| MOVE-01 | Rename a tagged file with the menu, another with F2 | New name on disk, same extension, tags and notes kept. The row is selected and has the focus, also when it sorts elsewhere. The sidecar has the same UUID and unknown field under the new name |
+| MOVE-02 | Change only the case of a name; type a taken name, also in other case; type `a/b`, `con`, `.x` and an empty name | The case change works. Each other name shows its problem and **Rename** is off |
+| MOVE-03 | Open Rename, create a file with the new name outside the app, confirm | The app refuses and both files are unchanged |
+| MOVE-04 | Rename a folder with its own sidecar and one whose tags are in its parent's sidecar, then open them | Tags stay on both, also on the items inside |
+| MOVE-05 | Move two selected files from the bar to a folder found by typing, then to the library folder | Files and tags are at the new place, no Missing row appears |
+| MOVE-06 | Move a folder; look at the folder list | It isn't offered for itself, for anything inside it, or for the folder it is in |
+| MOVE-07 | Delete a tagged file outside the app and move a file of the same name to its folder before cleanup runs | The app refuses and names the missing item |
+| MOVE-08 | Make the destination's folder read-only and move two files there | Nothing changes and the reason is shown. Allow writing again and the move works |
+| MOVE-09 | Play a video in the details panel, then rename it | It is renamed, the preview loads it again, and the dialog named the subtitle file |
+| MOVE-10 | Type a tag without Enter, then open the row menu | Rename and Move are off and say why |
+| MOVE-11 | Escape and Cancel in both dialogs; Tab around them | Nothing changes, the focus stays inside and returns to the row |
+| MOVE-12 | Repeat 01, 02, 03 and 05 on exFAT | Same results, and no empty item is left behind |
+| MOVE-13 | Repeat 01 and 05 in OneDrive and iCloud Drive, also with an online-only file | Same results, and the online-only file isn't downloaded |
+| MOVE-14 | Windows only: rename a file that another program has open | The app refuses with the reason, and the file and its tags are unchanged |

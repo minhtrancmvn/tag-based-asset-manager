@@ -39,6 +39,7 @@ vi.mock("./appUpdates", () => ({
 
 afterEach(cleanup);
 
+type OnMoved = (moves: { from: string; to: string }[]) => void;
 const library: LibrarySummary = {
   id: "library-1", name: "Workshop", rootPath: "/Users/test/Workshop", assetCount: 2, lastScanAt: "2026-10-05T10:00:00.000Z",
 };
@@ -82,6 +83,8 @@ const actions = {
   reconnectAsset: vi.fn<(_: Asset, __: Asset) => Promise<boolean | StaleRefreshed>>(),
   removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean | StaleRefreshed>>(),
   deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
+  renameAsset: vi.fn<(_: Asset, __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
+  moveAssets: vi.fn<(_: Asset[], __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
   previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
@@ -188,6 +191,9 @@ function setLibraryResult(overrides: Partial<{
     setUsageConsent: vi.fn<(_: "granted" | "declined") => Promise<import("./types").UsageConsentResult>>().mockResolvedValue({ status: "saved" }),
     trackUsage: vi.fn<(_: import("./usage").UsageEvent) => void>(),
     deleting: false,
+    renameAsset: actions.renameAsset,
+    moveAssets: actions.moveAssets,
+    moving: false,
     recoveryBusy: false,
     editingAssetId: null,
     isDesktop: true,
@@ -5673,5 +5679,129 @@ describe("backup import", () => {
     setLibraryResult({ library: secondLibrary, state: { ...libraryState, activeLibraryId: secondLibrary.id } });
     rerender(<App />);
     expect(importDialog()).toBeNull();
+  });
+});
+
+describe("rename and move", () => {
+  const row = (relativePath: string, over: Partial<Asset> = {}): Asset => {
+    const name = relativePath.split("/").pop()!;
+    const kind = over.kind ?? "file";
+    return { id: `path:${relativePath}`, name, relativePath, kind, extension: kind === "file" ? "stl" : null, modifiedAt: null, sizeBytes: 1, tags: [], status: "untagged", metadataState: "none", metadataRevision: `rev-${relativePath}`, ...over };
+  };
+  const dir = (path: string) => row(path, { kind: "folder", extension: null, sizeBytes: null });
+  const tree = [row(".", { kind: "folder", name: "Workshop" }), dir("Models"), dir("Models/In"), row("Models/In/x.stl"), row("Models/a.stl"), row("Models/z.stl"), dir("Other"), row("Gear.stl")];
+  const moved = (from: string, to: string) => ({ assetId: `path:${from}`, from, to, newId: `path:${to}` });
+  const result = (moves: ReturnType<typeof moved>[], over = {}) => ({ status: "done" as const, result: { moved: moves, notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null, ...over } });
+  const follow = (path: string, from: string, to: string) => path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : path;
+  const at = (rows: Asset[], from: string, to: string) => rows.map((asset) => { const path = follow(asset.relativePath, from, to); return path === asset.relativePath ? asset : { ...asset, id: `path:${path}`, relativePath: path, name: path.split("/").pop()! }; });
+  /** Native's part: new rows and the callback in one step, as the hook does it. */
+  function willMove(mock: { mockImplementation: (run: (...args: never[]) => Promise<ReturnType<typeof result>>) => unknown }, view: () => { rerender: (ui: React.ReactElement) => void }, from: string, to: string, over = {}) {
+    mock.mockImplementation(async (...args: unknown[]) => {
+      setLibraryResult({ assets: at(tree, from, to) });
+      (args[2] as OnMoved)([moved(from, to)]);
+      view().rerender(<App />);
+      return result([moved(from, to)], over);
+    });
+  }
+  const rowNamed = (name: string) => assetRows().find((item) => item.dataset.assetId?.split(/[:/]/).pop() === name)!;
+  const menu = (name: string) => { fireEvent.contextMenu(rowNamed(name)); return within(screen.getByRole("menu")); };
+  const path = () => screen.getByRole("navigation", { name: "Folder path" }).textContent;
+  const submit = async (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+
+  it("F2 on a focused row renames it, keeps it selected and focuses it in its new place", async () => {
+    setLibraryResult({ assets: tree });
+    const view = render(<App />);
+    fireEvent.doubleClick(rowNamed("Models"));
+    willMove(actions.renameAsset as never, () => view, "Models/a.stl", "Models/zz.stl");
+    rowNamed("a.stl").focus();
+    fireEvent.keyDown(rowNamed("a.stl"), { key: "F2" });
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: /^Name/ });
+    expect(field.value).toBe("a");
+    fireEvent.change(field, { target: { value: "zz" } });
+    await submit("Rename");
+    expect(actions.renameAsset.mock.calls[0]!.slice(0, 2)).toEqual([tree[4], "zz"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(rowNamed("zz.stl").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(rowNamed("zz.stl"));
+    expect(path()).toContain("Models");
+  });
+
+  it("F2 does nothing in a text field, for a missing row or while busy", () => {
+    setLibraryResult({ assets: [...tree, row("gone.stl", { status: "missing" })] });
+    const view = render(<App />);
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search names" }), { key: "F2" });
+    fireEvent.keyDown(rowNamed("gone.stl"), { key: "F2" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    setLibraryResult({ assets: tree, actionBusy: true });
+    view.rerender(<App />);
+    fireEvent.keyDown(rowNamed("Gear.stl"), { key: "F2" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers the actions for a normal row, not for a missing or a blocked one", () => {
+    setLibraryResult({ assets: [...tree, row("gone.stl", { status: "missing" }), row("bad.stl", { metadataState: "blocked" })] });
+    render(<App />);
+    const normal = menu("Gear.stl");
+    expect(normal.getByRole<HTMLButtonElement>("menuitem", { name: "Rename…" }).disabled).toBe(false);
+    expect(normal.getByRole<HTMLButtonElement>("menuitem", { name: "Move to…" }).disabled).toBe(false);
+    fireEvent.keyDown(document, { key: "Escape" });
+    const blocked = menu("bad.stl");
+    expect(blocked.getByRole<HTMLButtonElement>("menuitem", { name: "Rename…" }).disabled).toBe(true);
+    expect(blocked.getByRole("menuitem", { name: "Move to…" }).title).toBe("Fix the metadata problem first");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(menu("gone.stl").queryByRole("menuitem", { name: "Rename…" })).toBeNull();
+  });
+
+  it.each([
+    ["the current folder", "Models/In", "Models/In2", "Models/In2"],
+    ["a folder above it", "Models", "Models2", "Models2/In"],
+  ])("stays in the folder after %s got a new path", async (_what, from, to, expected) => {
+    setLibraryResult({ assets: tree });
+    const view = render(<App />);
+    willMove(actions.moveAssets as never, () => view, from, to);
+    // What native reports is made up here: from inside a folder the app itself can't rename that folder.
+    fireEvent.doubleClick(rowNamed("Models"));
+    fireEvent.doubleClick(rowNamed("In"));
+    fireEvent.contextMenu(rowNamed("x.stl"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Other" }));
+    await submit("Move 1 item");
+    expect(path()?.replace(/\s/g, "")).toContain(expected.split("/").pop()!);
+    expect(rowNamed("x.stl").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("moves the whole selection from the bar", async () => {
+    setLibraryResult({ assets: tree });
+    render(<App />);
+    fireEvent.doubleClick(rowNamed("Models"));
+    fireEvent.click(rowNamed("a.stl"));
+    fireEvent.click(rowNamed("z.stl"), { metaKey: true });
+    actions.moveAssets.mockResolvedValue(result([]));
+    fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Workshop (library folder)" }));
+    await submit("Move 2 items");
+    expect(actions.moveAssets.mock.calls[0]![0].map((asset) => asset.id)).toEqual(["path:Models/a.stl", "path:Models/z.stl"]);
+    expect(actions.moveAssets.mock.calls[0]![1]).toBe("path:.");
+  });
+
+  it("keeps refresh and updates waiting while a dialog is open", () => {
+    setLibraryResult({ assets: tree });
+    render(<App />);
+    const blocked = () => vi.mocked(vi.mocked(useLibrary).mock.results.slice(-1)[0]!.value.setRefreshBlocked as (blocked: boolean) => void);
+    fireEvent.click(menu("Gear.stl").getByRole("menuitem", { name: "Rename…" }));
+    expect(blocked()).toHaveBeenLastCalledWith(true);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(blocked()).toHaveBeenLastCalledWith(false);
+    expect(document.activeElement).toBe(rowNamed("Gear.stl"));
+  });
+
+  it("waits for a typed tag inside the folder", () => {
+    setLibraryResult({ assets: tree });
+    render(<App />);
+    const input = within(rowNamed("Gear.stl")).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "dra" } });
+    const items = menu("Gear.stl");
+    expect(items.getByRole<HTMLButtonElement>("menuitem", { name: "Rename…" }).disabled).toBe(true);
+    expect(items.getByRole("menuitem", { name: "Rename…" }).title).toBe("Save or clear the typed tag or notes first");
   });
 });

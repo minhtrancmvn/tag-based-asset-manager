@@ -1,6 +1,6 @@
 # Implementation Plan: Rename and move files
 
-Status: Draft of 2026-12-24, waiting for the owner's approval.
+Status: Approved by the owner on 2026-12-24, with the three review agents and small test folders in OneDrive and iCloud Drive that are removed after the test.
 
 - Design: `docs/design/rename-move.md`, approved by the owner on 2026-12-24.
 - `$W` means `/Users/coffeemug/Programming/tag-based-asset-manager/.feature/worktrees/rename-move`. Every path below is under it.

@@ -1,6 +1,6 @@
 # Rename and move files
 
-Status: Approved by the owner on 2026-12-24. The [plan](rename-move-plan.md) is waiting for approval. No code is written yet.
+Status: Approved by the owner on 2026-12-24. The [plan](rename-move-plan.md) was approved the same day and is built on `feature/rename-move`.
 
 ## Problem
 
@@ -111,7 +111,7 @@ In every row the tags are still in a sidecar. The weakest case is a folder whose
 - Locks as for Delete: the sidecar write lock first, then the backend lock. The commands call `note_mutation`, so open rename and import previews become invalid.
 - `src/components/RenameAssetDialog.tsx` and `src/components/MoveAssetsDialog.tsx`, new. `useLibrary` runs the operation and refreshes once afterwards inside the same operation, as backup import does.
 - `src/App.tsx`: menu entries, F2, and following the selection and the current folder to their new paths.
-- `docs/metadata-format.md`, which now says that the app never renames or moves assets.
+- `docs/metadata-format.md`, which said that the app never renames or moves assets.
 
 No change to the content security policy, to the frontend's permissions or to the sidecar format.
 

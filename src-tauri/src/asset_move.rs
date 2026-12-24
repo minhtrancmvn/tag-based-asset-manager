@@ -323,7 +323,7 @@ pub(crate) fn rename_asset_with(
         let extension = Path::new(&asset.name)
             .extension()
             .and_then(|extension| extension.to_str())
-            .filter(|_| asset.kind == "file");
+            .filter(|extension| asset.kind == "file" && !extension.is_empty());
         let to_name = match extension {
             Some(extension) if !new_name.is_empty() => format!("{new_name}.{extension}"),
             _ => new_name.to_string(),

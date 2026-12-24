@@ -92,6 +92,14 @@ describe("native DTO bridge", () => {
       ["preview_asset", { libraryId: "root1", assetId: "path:photo.png" }],
     ]);
   });
+  it("rename and move: sends IDs and one name, never a path", async () => {
+    await nativeClient.renameAsset("root1", "path:F/a.stl", "b");
+    await nativeClient.moveAssets("root1", ["path:F/a.stl"], "path:.");
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["rename_asset", { libraryId: "root1", assetId: "path:F/a.stl", newName: "b" }],
+      ["move_assets", { libraryId: "root1", assetIds: ["path:F/a.stl"], folderId: "path:." }],
+    ]);
+  });
   it("sends only ID and revision for sidecar tag edit", async () => {
     await nativeClient.editTags("root1", "path:Figures/Dragon.3mf", "revision1", ["style:flexi"], ["status:printed"]);
     expect(mocks.invoke).toHaveBeenCalledWith("edit_tags", { libraryId: "root1", assetId: "path:Figures/Dragon.3mf", expectedRevision: "revision1", addTags: ["style:flexi"], removeTags: ["status:printed"] });

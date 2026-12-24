@@ -315,6 +315,16 @@ fn move_apply_to_the_library_folder_and_back() {
     assert_eq!(library.settle(), None);
 }
 
+/// Windows can't hold such a name, but a library from a Mac can.
+#[cfg(unix)]
+#[test]
+fn move_apply_rename_repairs_a_name_that_ends_with_a_dot() {
+    let library = Library::new();
+    library.file("F/part.");
+    let result = library.rename_in_app("F/part.", "part").unwrap();
+    assert_eq!(all_moved(&result), [("F/part.", "F/part")]);
+}
+
 #[test]
 fn move_apply_untagged_items_write_no_sidecar() {
     let library = Library::new();

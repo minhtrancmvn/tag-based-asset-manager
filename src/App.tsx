@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3,
-  FolderOpen, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
+  FolderInput, FolderOpen, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
   Pencil, Pin, PinOff, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Undo2, Upload 
 } from "lucide-react";
 import { addExcludedTag, addRequiredTag, formatDate, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
@@ -14,13 +14,16 @@ import type { RefreshBlockFlags } from "./backgroundRefresh";
 import type { Asset, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
 import { TagEditor } from "./components/TagEditor";
 import { hasPathText, migratePathText } from "./savedSearches";
-import { folderBreadcrumbs, folderIndex, isInsideFolder, parentFolder } from "./folderBrowse";
+import { folderBreadcrumbs, folderIndex, followMoves, isInsideFolder, parentFolder } from "./folderBrowse";
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog";
 import { RemoveLibraryDialog } from "./components/RemoveLibraryDialog";
 import { BulkTagDialog } from "./components/BulkTagDialog";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
 import { DeleteAssetsDialog } from "./components/DeleteAssetsDialog";
+import { MoveAssetsDialog } from "./components/MoveAssetsDialog";
+import { RenameAssetDialog } from "./components/RenameAssetDialog";
+import { subtitlesLeftBehind } from "./assetName";
 import { AssetPreview } from "./components/AssetPreview";
 import { AssetIcon } from "./components/AssetIcon";
 import { CardGrid } from "./components/CardGrid";
@@ -197,7 +200,7 @@ function App() {
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, editingNotesAssetId,
     bulkEditTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
-    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
+    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, renameAsset, moveAssets, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
@@ -284,6 +287,10 @@ function App() {
   latestLibraryId.current = state.activeLibraryId;
   latestQuery.current = query;
   const [deleteTargets, setDeleteTargets] = useState<Asset[] | null>(null);
+  /** The open Rename or Move dialog. It keeps the rows it was opened with, because a partial result still names them. */
+  const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: string[] } | null>(null);
+  /** A renamed row to show and focus once its dialog is gone. */
+  const [revealId, setRevealId] = useState<string | null>(null);
   /** Row shown in the preview window (Space); session-only, closed when the row leaves the catalog. */
   const [previewTargetId, setPreviewTargetId] = useState<string | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -300,7 +307,7 @@ function App() {
   const inspectorOpenRef = useRef(true);
   const previewKeyRef = useRef<string | null>(null);
   const appShellRef = useRef<HTMLDivElement>(null);
-  const busy = Boolean(loading || scanning || editingAssetId !== null || bulkEditing || savingSearch || savingTheme || savingUsage || actionBusy || recoveryBusy || deleting || installingUpdate || renamePreviewing || renameApplying || importPreviewing || importApplying);
+  const busy = Boolean(loading || scanning || editingAssetId !== null || bulkEditing || savingSearch || savingTheme || savingUsage || actionBusy || recoveryBusy || deleting || moving || installingUpdate || renamePreviewing || renameApplying || importPreviewing || importApplying);
   // Browsing folders only reads rows already on screen, so it stays open while a scan shows saved or earlier rows;
   // nothing else can start during a scan.
   const browseBlocked = busy && !(scanning && !loading);
@@ -316,6 +323,7 @@ function App() {
     if (bulkTargets !== null || bulkEditing) return "Bulk tag editor open. Save or cancel bulk edit before updating.";
     if (savedSearchDialogOpen || savingSearch) return "Saved search dialog open. Close dialog before updating.";
     if (deleteTargets !== null || deleting) return "Delete confirmation open. Confirm or cancel delete before updating.";
+    if (relocation !== null || moving) return "Rename or move open. Finish or cancel it before updating.";
     if (removal !== null) return "Remove entry confirmation open. Confirm or cancel before updating.";
     if (recovery !== null || recoveryBusy) return "Metadata reconnect open. Confirm or cancel before updating.";
     if (actionBusy) return "File action in progress. Wait before updating.";
@@ -329,7 +337,7 @@ function App() {
     if (tagRenameRequest !== null) return "Tag rename dialog open. Finish or cancel the rename before updating.";
     if (renameNotices.length > 0) return "Tag rename not finished. Retry it or resolve the rename notice before updating.";
     return null;
-  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
+  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, relocation, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
 
   const getUpdateBlockedReason = useCallback(() => {
     if (updateBlockedReason) return updateBlockedReason;
@@ -342,7 +350,7 @@ function App() {
 
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
-  const otherDialogOpen = bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || libraryRemoval !== null || removal !== null
+  const otherDialogOpen = bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || relocation !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null;
 
@@ -419,6 +427,8 @@ function App() {
     setRecovery(null);
     setRemoval(null);
     setDeleteTargets(null);
+    setRelocation(null);
+    setRevealId(null);
     setPreviewTargetId(null);
     setTagDrafts({});
     ++reconnectRequest.current;
@@ -643,6 +653,23 @@ function App() {
       focusRecord.current = { rowId: id, node: row, inPanel: false };
     }
   });
+
+  // A renamed row can sort to another place, so bring it into view and give it the focus its old row had.
+  useLayoutEffect(() => {
+    if (revealId === null || relocation !== null) return;
+    setRevealId(null);
+    const index = filtered.findIndex((asset) => asset.id === revealId);
+    const scroll = tableScrollRef.current;
+    if (index < 0 || !scroll) return;
+    if (layout === "cards") { setCardFocus({ id: revealId }); return; }
+    const viewport = Math.max(rowHeight, (scroll.clientHeight || tableHeight) - headerHeight);
+    const top = index * rowHeight;
+    if (top < scroll.scrollTop || top + rowHeight > scroll.scrollTop + viewport) {
+      scroll.scrollTop = Math.max(0, top - Math.floor(viewport / 2));
+      setScrollTop(scroll.scrollTop);
+    }
+    pendingRowFocus.current = revealId;
+  }, [revealId, relocation, filtered, layout, tableHeight]);
 
   // After the rows change (a refresh or an edit), keep the anchor row where it was on screen and put focus back
   // if the focused row's node went away. Keyed on `assets` identity only; filter and sort changes reset prevRender.
@@ -1147,6 +1174,41 @@ function App() {
     setDeleteTargets(eligible);
   }
 
+  /** Why these rows can't be renamed or moved, or null when they can. */
+  function relocationBlock(targets: Asset[]): string | null {
+    if (targets.length === 0) return "Select an item first";
+    if (targets.some((row) => row.relativePath === "." || row.status === "missing")) return "Missing items and the library folder can't be renamed or moved";
+    if (targets.some((row) => row.metadataState === "blocked")) return "Fix the metadata problem first";
+    const affected = (path: string) => targets.some((row) => path === row.relativePath || (row.kind === "folder" && isInsideFolder(path, row.relativePath)));
+    const drafts = Object.entries(tagDrafts).filter(([, draft]) => draft.trim() !== "").map(([id]) => id);
+    if (notesDraft) drafts.push((JSON.parse(notesDraft.key) as [string, string, string])[1]);
+    // A draft belongs to a row ID, which changes with the path.
+    if (drafts.some((id) => affected(assetsById.get(id)?.relativePath ?? ""))) return "Save or clear the typed tag or notes first";
+    return null;
+  }
+
+  function beginRelocation(kind: "rename" | "move", targets: Asset[]): void {
+    if (contextTarget) {
+      const row = [...(tableScrollRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === contextTarget.asset.id);
+      row?.focus({ preventScroll: true });
+    }
+    setContextTarget(null);
+    if (busy || !isDesktop || !library || relocationBlock(targets) !== null) return;
+    dismissError();
+    // An open preview could hold the file while its name changes.
+    setPreviewTargetId(null);
+    setRelocation({ kind, targets, subtitles: subtitlesLeftBehind(targets, assets) });
+  }
+
+  /** The rows on screen just got new paths: the current folder, its filters and the selection go along. */
+  function followRelocation(moves: { from: string; to: string }[]): void {
+    const followId = (id: string) => { const row = assetsById.get(id); return row ? `path:${followMoves(row.relativePath, moves)}` : id; };
+    setCurrentFolder(followMoves(currentFolder, moves));
+    folderFilters.current = new Map([...folderFilters.current].map(([path, filters]) => [followMoves(path, moves), filters]));
+    setSelectedIds((ids) => ids.map(followId));
+    setAnchorId((id) => id === null ? null : followId(id));
+  }
+
   function openTagMenu(origin: HTMLElement, originKey: string, tag: string | null, group: string, x: number, y: number): void {
     // The dialog is keyed by library, so a second request would reuse it with a draft and review for another rename.
     if (busy || tagRenameRequest !== null || !library) return;
@@ -1285,6 +1347,14 @@ function App() {
       setColumnMenuOpen(false);
       return;
     }
+    if (event.key === "F2") {
+      // On a focused row or card, or on the selected one when nothing has the focus; never inside a field.
+      const row = target?.matches("[data-asset-id]") ? assetsById.get((target as HTMLElement).dataset.assetId ?? "") : nothingFocused && selectedIds.length === 1 ? selected : null;
+      if (!row || modal || contextTarget || tagMenu || installingUpdate) return;
+      event.preventDefault();
+      if (!event.repeat) { setSelectedIds([row.id]); setAnchorId(row.id); beginRelocation("rename", [row]); }
+      return;
+    }
     if (event.key !== " ") return;
     if (previewTarget) {
       if (!nothingFocused) return;
@@ -1330,6 +1400,8 @@ function App() {
     };
   }, [theme]);
 
+  /** What the row menu's Rename and Move act on: the selection when the row is part of it. */
+  const menuTargets = !contextTarget ? [] : selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? selectedAssets : [contextTarget.asset];
   const tagMenuExact = tagMenu?.exactSource ?? null;
   const tagMenuPrefix = tagMenu?.prefixSource ?? null;
   const tagMenuFilter = tagMenu?.filterTag ?? null;
@@ -1436,7 +1508,7 @@ function App() {
                 <button type="button" className="quiet-button" data-tag-key={`rename-notice:${notice.key}`} disabled={busy} aria-label={`Review outcome and retry: ${from} to ${to}`} onClick={(event) => resumeRename(notice, event.currentTarget)}>Review outcome and retry</button>
               </div>;
             })}</section>}
-            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked")} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) setDeleteTargets(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
+            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked")} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) setDeleteTargets(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
             {tagMenu && createPortal(<div ref={tagMenuRef} className="asset-context-menu tag-rename-menu" role="menu" aria-label={`Actions for ${tagMenu.exactSource !== null ? `tag ${tagMenu.exactSource}` : `prefix group ${tagMenu.prefixSource}:`}`} style={{ left: tagMenu.x, top: tagMenu.y }} onKeyDown={handleTagMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}>
               <div className="context-menu-title" title={tagMenu.exactSource ?? `${tagMenu.prefixSource}:`}>{tagMenu.exactSource !== null ? `Tag ${tagMenu.exactSource}` : `Prefix group ${tagMenu.prefixSource}:`}</div>
               {tagMenuFilter !== null && (queryTags.excluded.has(tagMenuFilter)
@@ -1448,7 +1520,7 @@ function App() {
                 ? <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><PinOff size={14} /><span>Unpin category {tagMenuPrefix}</span></button>
                 : <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><Pin size={14} /><span>Pin category {tagMenuPrefix}</span></button>)}
             </div>, document.body)}
-            {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {navigator.platform.toLowerCase().includes("mac") ? "Finder" : "File Explorer"}</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
+            {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {navigator.platform.toLowerCase().includes("mac") ? "Finder" : "File Explorer"}</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" disabled={busy || !isDesktop || menuTargets.length > 1 || relocationBlock(menuTargets) !== null} title={menuTargets.length > 1 ? "Select one item to rename" : relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("rename", menuTargets)}><Pencil size={14} /> Rename…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("move", menuTargets)}><FolderInput size={14} /> Move{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} to…</button><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
             {exportResult && <div className="operation-notice" role="status"><strong>JSON backup exported</strong><code title={exportResult.path}>{exportResult.path}</code><span>{exportResult.assetCount} metadata item{exportResult.assetCount === 1 ? "" : "s"} included.</span></div>}
             {scanning && <div className="scan-progress" role="status"><span className="progress-spinner" /><span>Scanning library…</span>{earlierRows && assets.length > 0 && <span className="scan-earlier-rows">{earlierRows.kind === "saved" ? `Showing the catalog saved ${earlierRows.scannedAt ? formatDate(earlierRows.scannedAt) : "earlier"}; changes appear when the scan finishes` : "Showing the earlier results until the scan finishes"}</span>}<strong>{progress.toLocaleString()} entries visited</strong><button type="button" className="scan-cancel-button" onClick={() => void cancelScan()} aria-label="Stop scanning" title="Stop scanning"><X size={14} /> Stop</button></div>}
             <div className="table-scroll" ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}>{layout === "cards" ? <CardGrid restoreFocus={cardFocus} assets={filtered} selectedIds={selectedIds} folderTree={folderTree} thumbnails={thumbnails} scrollRef={tableScrollRef} scrollTop={scrollTop} viewportHeight={tableHeight} onSelect={(event, asset) => { setContextTarget(null); selectRow(event, asset.id); }} onOpen={openAsset} onContextMenu={openContextMenu} onChoose={chooseCard} /> : <table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
@@ -1486,6 +1558,12 @@ function App() {
       )}
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
       {previewTarget && library && <PreviewDialog key={`${library.id}:${previewTarget.id}`} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} onClose={() => setPreviewTargetId(null)} />}
+      {relocation?.kind === "rename" && <RenameAssetDialog asset={relocation.targets[0]!} siblings={directChildren} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onRename={async (newName) => {
+        const outcome = await renameAsset(relocation.targets[0]!, newName, followRelocation);
+        if (outcome.status === "done" && outcome.result.moved[0]) setRevealId(outcome.result.moved[0].newId);
+        return outcome;
+      }} />}
+      {relocation?.kind === "move" && library && <MoveAssetsDialog assets={relocation.targets} folders={assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing")} libraryName={library.name} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onMove={(targets, folder) => moveAssets(targets, folder.id, followRelocation)} />}
       {deleteTargets && <DeleteAssetsDialog assets={deleteTargets} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets) => { const outcome = await deleteAssets(assets); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); } return outcome === true; }} />}
     </div>
   );
