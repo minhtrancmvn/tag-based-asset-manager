@@ -702,6 +702,16 @@ fn looks_like(record: &Record, item: &Asset) -> bool {
         && extension(&item.relative_path) == extension(&record.key)
 }
 
+/// A folder or an empty file has nothing to recognize it by. Enough only for a move that was noted: the note names this
+/// very place, and the sidecar there already holds the entry.
+fn has_no_look(record: &Record, item: &Asset) -> bool {
+    record.kind == item.kind
+        && (record.kind == "folder"
+            || (record.size_bytes == Some(0)
+                && item.size_bytes == Some(0)
+                && extension(&item.relative_path) == extension(&record.key)))
+}
+
 impl<'a> View<'a> {
     /// Paths with the record's ID, without those in sync caches.
     fn id_paths(&self, record: &Record) -> Vec<&'a str> {
@@ -1032,7 +1042,7 @@ fn finish_move(sightings: &Sightings, view: &View, uuid: &str, now: Millis) -> O
     let matches = if view.id_paths(record).is_empty() {
         let noted = record.moving_to.as_ref();
         noted.is_some_and(|(folder, key)| folder == destination.folder && key == destination.key)
-            && looks_like(record, item)
+            && (looks_like(record, item) || has_no_look(record, item))
     } else {
         view.same_item(record)
             .is_some_and(|same| same.relative_path == item.relative_path)

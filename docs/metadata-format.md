@@ -1,6 +1,6 @@
 # Directory metadata format
 
-Milestone 3 uses this version-1 sidecar format as canonical tag metadata. Scans read manifests without creating, repairing or changing them; explicit single-item tag edits write only owning sidecar, a confirmed tag rename rewrites matching tags only in the sidecars that own them, a confirmed Delete removes the entries of the items it trashed, and automatic cleanup (below) moves, removes and restores entries after a scan. Original asset contents/paths remain unchanged. See progress log for implementation verification and platform limits.
+Milestone 3 uses this version-1 sidecar format as canonical tag metadata. Scans read manifests without creating, repairing or changing them; explicit single-item tag edits write only owning sidecar, a confirmed tag rename rewrites matching tags only in the sidecars that own them, a confirmed Delete removes the entries of the items it trashed, a confirmed Rename or Move takes the entry along with the item, and automatic cleanup (below) moves, removes and restores entries after a scan. Original asset contents always remain unchanged; only Rename, Move and Delete change where an asset is. See progress log for implementation verification and platform limits.
 
 ## Location and scope
 
@@ -60,7 +60,7 @@ Preserve separator conventions and tag prefixes, including `category:`, `style:`
 2. Read and validate existing manifest before mutation. If malformed or unsupported, show visible error with path and optional technical details. Preserve original bytes unchanged; never silently replace malformed JSON.
 3. Change only requested metadata, or, for automatic cleanup, only the entries its rules below cover. Keep every other entry, including stale references. Check for external manifest changes before replacement; concurrency/conflict handling needs explicit tests during implementation.
 4. Write complete new JSON to uniquely named app-private temporary file in the same directory. Flush and atomically replace destination using platform-correct semantics. Failure must preserve existing manifest and surface error. Rust write abstraction and Windows replacement behavior require tests before enabling edits.
-5. Never modify asset contents, embed tags in files, use filesystem metadata as canonical storage, or rename/move/delete/upload/duplicate assets.
+5. Never modify asset contents, embed tags in files, use filesystem metadata as canonical storage, or upload or duplicate assets. An asset is renamed, moved or deleted only when the user asks for exactly that; a metadata write never does it.
 
 Manifest symlinks/reparse points are blocked before reads/writes; Unix hardlinks also blocked. Windows hardlink-specific validation is not implemented. Path-based validation is not race-free sandboxing: hostile process can replace components between OS calls, and cloud/external writer can change metadata after final byte check. No distributed lock or automatic conflict merge is claimed. Untouched entries keep original tag spelling in JSON; display is normalized and targeted tag edits serialize normalized/sorted values. A semantic no-op writes nothing.
 
@@ -124,7 +124,7 @@ A restore at the old path also works after an incomplete scan: the item's folder
 
 ### Finishing an interrupted move
 
-A move between folders writes the destination first. If the app stopped before writing the source, the source entry is removed only if the record points to the source and was seen there, both entries are equal, the source name is absent, neither path is inside a dot path, and the destination item matches the record by ID, or it is a lookalike and this app had noted that very move before writing the destination. A folder copied together with its sidecar looks like a stopped move, so a lookalike alone is not enough. A copy is saved first. Otherwise both stay and are reported as duplicates.
+A move between folders writes the destination first. If the app stopped before writing the source, the source entry is removed only if the record points to the source and was seen there, both entries are equal, the source name is absent, neither path is inside a dot path, and the destination item matches the record by ID, or it is a lookalike and this app had noted that very move before writing the destination. For a noted move, a folder or an empty file, which can't be a lookalike, only needs to be of the same kind. A folder copied together with its sidecar looks like a stopped move, so a lookalike alone is not enough. A copy is saved first. Otherwise both stay and are reported as duplicates.
 
 ### What an automatic write changes
 
@@ -161,6 +161,17 @@ A confirmed rename changes tags across the whole active library, subfolders incl
 - **Writes:** every target is preflighted before the first write, and each owning sidecar is serialized before any is replaced. Revisions, ownership and the exact sidecar bytes captured by the preview are rechecked; a mismatch rejects the whole apply with nothing written. Each owning sidecar is then replaced once, atomically, one after another, under the native operation mutex. Unrelated entries, UUIDs, notes, unknown fields, stale entries and asset bytes and paths are preserved. Any native mutation of metadata, a scan or a library change invalidates pending previews, so stale confirmation is refused with "preview again".
 - **Failure:** the first failed write stops the run. The result partitions the targets into committed (with refreshed Asset rows), failed (every row of the failing sidecar) and unattempted, names the failing sidecar, and carries the error. There is no cross-directory transaction, no undo and no rollback. Only committed rows update cached state; apply never rescans.
 - **Saved searches:** sidecars and app-data settings are separate stores with no joint atomicity. Replacements for active-library saved searches are computed by the TypeScript query parser, sent with the preview and bound by native after checking library ownership, exact expected filters and validity; native never parses query text. They are persisted only after every eligible sidecar commits. If that settings write fails, in-memory searches roll back, committed rows stay renamed, and native keeps an in-memory retry proof that allows a settings-only preview with no sidecar targets. The proof is not durable: it ends when the app closes, the library is removed or a later rename overwrites it. After a restart, saved searches must be corrected by hand.
+
+## Renaming and moving items
+
+`rename_asset` and `move_assets` rename or move files and folders inside one library and take their entries along. Design: [rename-move.md](design/rename-move.md).
+
+- Nothing is replaced. The app refuses a name that is taken, compared without case and Unicode form, and the system call itself refuses it again. Where a drive has no such call (exFAT, FAT32, some network drives), the app reserves the name with an empty item first and renames over that. A program that writes into that empty item in the instant before the rename would lose what it wrote.
+- A destination sidecar that already holds an entry under the new name, which is a Missing entry, blocks the action, because the moved item would get its tags.
+- The item goes first. Then the destination's sidecar is written with the entry, and then the source's sidecar without it. A rename inside one folder is one write. An entry keeps its UUID, tags, notes and unknown fields, and each sidecar written gets a new `updatedAt`.
+- An untagged item needs no write. A folder's own `.` entry travels inside the folder; an entry for the folder in its parent's sidecar moves to the new parent's sidecar.
+- If the destination's sidecar can't be written, the items are put back. If the source's sidecar can't be written, both sidecars hold the entry until automatic cleanup finishes the move with the rule under "Finishing an interrupted move". The app notes the move, with what it knows about each item, in its local record before the first item moves, so this also works after a crash and for tags that no scan has recorded yet. It does not work while a folder of the library can't be read, because cleanup waits then.
+- New names must work on macOS and Windows: no `/ \ : * ? " < > |` or control characters, no dot at the start, no dot or space at the end, no name Windows reserves, not `Thumbs.db` or `$RECYCLE.BIN`, which scans leave out, and at most 255 bytes in UTF-8. Existing names that break this can still be moved, except those that can't be a key.
 
 ## Validation and backup
 

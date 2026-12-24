@@ -42,6 +42,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     reconnectAsset: vi.fn().mockResolvedValue({ ...scanResult, scanId: "repair" }),
     removeMissingEntry: vi.fn().mockResolvedValue({ ...scanResult, scanId: "removal", assets: [] }),
     deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: null }),
+    renameAsset: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
@@ -3600,5 +3601,103 @@ describe("backup import", () => {
     const { result } = await loadedHook(client({ applyBackupImport: vi.fn(async () => { throw refused; }) }));
     await act(async () => { expect(await result.current.applyBackupImport("keep-id")).toEqual({ status: "failed" }); });
     expect(result.current.error).toEqual(refused);
+  });
+});
+
+describe("rename and move", () => {
+  const golden = JSON.parse(readFileSync(resolve("fixtures/asset-move-result.json"), "utf8")) as import("./types").AssetMoveResult;
+  const renamed = { ...scanResult.assets[0]!, id: "path:b.stl", name: "b.stl", relativePath: "b.stl" };
+  const done = (over: Partial<import("./types").AssetMoveResult> = {}): import("./types").AssetMoveResult => ({
+    moved: [{ assetId: "path:a.stl", from: "a.stl", to: "b.stl", newId: "path:b.stl" }], notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null, ...over,
+  });
+  const refreshed = () => vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({
+    status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, assets: [renamed], catalogToken: "token-moved" },
+  }));
+
+  it("renames, refreshes once without a token, reports the move with the new rows and sends no usage event", async () => {
+    const refresh = refreshed();
+    const { result, api } = await setupRefresh({ renameAsset: vi.fn(async () => done()), refresh });
+    refresh.mockClear();
+    vi.mocked(api.trackUsage).mockClear();
+    const onMoved = vi.fn();
+    await act(async () => { expect(await result.current.renameAsset(result.current.assets[0]!, "b", onMoved)).toEqual({ status: "done", result: done() }); });
+    expect(vi.mocked(api.renameAsset).mock.calls).toEqual([["root1", "path:a.stl", "b"]]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh.mock.calls[0]![2]).toBeNull();
+    expect(onMoved.mock.calls).toEqual([[[{ assetId: "path:a.stl", from: "a.stl", to: "b.stl", newId: "path:b.stl" }]]]);
+    expect(result.current.assets).toEqual([renamed]);
+    expect(result.current.moving).toBe(false);
+    expect(api.trackUsage).not.toHaveBeenCalled();
+  });
+
+  it("returns a partial result and follows the items without tags too", async () => {
+    const { result } = await setupRefresh(({ moveAssets: vi.fn(async () => golden), refresh: refreshed() }));
+    const onMoved = vi.fn();
+    await act(async () => { expect(await result.current.moveAssets([result.current.assets[0]!], "path:G", onMoved)).toEqual({ status: "done", result: golden }); });
+    expect(onMoved).toHaveBeenCalledWith([...golden.moved, ...golden.leftElsewhere]);
+  });
+
+  it("reads the list again after an error, because native no longer knows the rows it put back", async () => {
+    const refresh = refreshed();
+    const none = done({ moved: [], notMoved: ["path:a.stl"], error: { message: "The folder's tags could not be saved", path: null, details: null } });
+    const { result } = await setupRefresh({ moveAssets: vi.fn(async () => none), refresh });
+    refresh.mockClear();
+    await act(async () => { expect(await result.current.moveAssets([result.current.assets[0]!], "path:G", vi.fn())).toEqual({ status: "done", result: none }); });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an item without its tags when they stayed behind and the refresh fails", async () => {
+    const refresh = vi.fn<LibraryClient["refresh"]>().mockRejectedValue({ message: "Folder is offline", path: null, details: null });
+    const left = done({ moved: [], leftElsewhere: [{ from: "a.stl", to: "G/a.stl" }], error: { message: "disk full", path: null, details: null } });
+    const { result } = await setupRefresh({ moveAssets: vi.fn(async () => left), refresh });
+    await act(async () => { await result.current.moveAssets([result.current.assets[0]!], "path:G", vi.fn()); });
+    expect(result.current.assets[0]).toMatchObject({ relativePath: "G/a.stl", tags: [], metadataId: null, metadataState: "none", status: "untagged" });
+  });
+
+  it("returns why native refused, without a banner behind the dialog", async () => {
+    const refused = { message: "Another item already has this name", path: "b.stl", details: null };
+    const { result } = await setupRefresh(({ renameAsset: vi.fn(async () => { throw refused; }) }));
+    await act(async () => { expect(await result.current.renameAsset(result.current.assets[0]!, "b", vi.fn())).toEqual({ status: "refused", error: refused }); });
+    expect(result.current.error).toBeNull();
+  });
+
+  it.each(["Asset changed since scan; rescan before renaming or moving", "Asset was absent during scan; rescan before renaming or moving"])("recovers an outdated row: %s", async (message) => {
+    const { result } = await setupRefresh(({ renameAsset: vi.fn(async () => { throw { message, path: null, details: null }; }), refresh: refreshed() }));
+    await act(async () => { expect(await result.current.renameAsset(result.current.assets[0]!, "b", vi.fn())).toEqual({ status: "stale-refreshed" }); });
+    expect(result.current.assets).toEqual([renamed]);
+    expect(result.current.error?.message).toContain("changed outside the app");
+  });
+
+  it("gives the rows their new paths when the refresh after it fails", async () => {
+    const refresh = vi.fn<LibraryClient["refresh"]>().mockRejectedValue({ message: "Folder is offline", path: null, details: null });
+    const { result } = await setupRefresh(({ renameAsset: vi.fn(async () => done()), refresh }));
+    const onMoved = vi.fn();
+    await act(async () => { expect((await result.current.renameAsset(result.current.assets[0]!, "b", onMoved)).status).toBe("done"); });
+    expect(result.current.assets.map((asset) => [asset.id, asset.name, asset.relativePath])).toEqual([["path:b.stl", "b.stl", "b.stl"]]);
+    expect(onMoved).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the result after a library switch", async () => {
+    let finish!: (result: import("./types").AssetMoveResult) => void;
+    const api = client({ renameAsset: vi.fn(() => new Promise<import("./types").AssetMoveResult>((settle) => { finish = settle; })) });
+    const hook = await loadedHook(api);
+    const onMoved = vi.fn();
+    let outcome: unknown;
+    await act(async () => { void hook.result.current.renameAsset(hook.result.current.assets[0]!, "b", onMoved).then((value) => { outcome = value; }); });
+    expect(hook.result.current.moving).toBe(true);
+    await act(async () => { expect(await hook.result.current.deleteAssets(hook.result.current.assets)).toBe(false); });
+    hook.unmount();
+    await act(async () => { finish(done()); });
+    expect(outcome).toEqual({ status: "stale" });
+    expect(onMoved).not.toHaveBeenCalled();
+  });
+
+  it("never asks native about missing or blocked rows or the library folder", async () => {
+    const { result, api } = await setupRefresh();
+    const row = result.current.assets[0]!;
+    for (const over of [{ status: "missing" as const }, { metadataState: "blocked" as const }, { relativePath: "." }]) {
+      await act(async () => { expect(await result.current.moveAssets([{ ...row, ...over }], "path:G", vi.fn())).toEqual({ status: "unavailable" }); });
+    }
+    expect(api.moveAssets).not.toHaveBeenCalled();
   });
 });

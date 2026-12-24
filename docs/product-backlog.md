@@ -267,6 +267,11 @@ The owner left the open questions (conflicts, matching, missing files, other lib
 
 The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left out. Not included: subtitles and other sound tracks stored inside a video, thumbnails for MKV on the cards, pictures in `.doc` and `.ppt` files, charts and Windows metafile pictures.
 
+## RENAME-MOVE — Rename and move files
+
+**Status:** Implemented on 2026-12-24 on `feature/rename-move`, not merged. Tested in the app on macOS; Windows not run by hand. See the [design](design/rename-move.md), the [plan](design/rename-move-plan.md) and the [manual test plan](manual-test-plan.md#rename-and-move-acceptance).
+
+The owner approved the design and plan on 2026-12-24. Not included: renaming many items with a pattern, changing an extension, making a folder, dragging, moving to another library or drive, an undo command, and moving subtitles together with their video.
+
 ## Broader deferred capabilities
 
-- Asset rename/arbitrary moves: requires filesystem authorization, sidecar ownership and recovery design.

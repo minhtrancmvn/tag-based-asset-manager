@@ -472,6 +472,35 @@ impl WriteGuard {
         })
     }
 
+    /// The same for a move the user asked for, before the item itself moves. The records hold what is known about the
+    /// items right now, so the move can also be finished when no scan has recorded them yet.
+    pub(crate) fn begin_user_moves(
+        &self,
+        volume: Option<&str>,
+        records: Vec<Record>,
+    ) -> Result<(), String> {
+        self.change(|sightings| {
+            sightings.bind_volume(volume);
+            for record in records {
+                sightings.records.insert(uuid_key(&record.entry.id), record);
+            }
+        })
+    }
+
+    /// Takes back `begin_moves` for entries that stay where they are.
+    pub(crate) fn cancel_moves(&self, uuids: &[String]) -> Result<(), String> {
+        if uuids.is_empty() {
+            return Ok(());
+        }
+        self.change(|sightings| {
+            for uuid in uuids {
+                if let Some(record) = sightings.records.get_mut(uuid) {
+                    record.moving_to = None;
+                }
+            }
+        })
+    }
+
     /// Records what was written, by UUID: a record at its new place, which ends its copy, or `None` for an entry
     /// that is gone, which leaves its copy.
     pub(crate) fn finish_unit(

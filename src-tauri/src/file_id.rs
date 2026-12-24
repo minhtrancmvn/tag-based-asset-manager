@@ -37,6 +37,36 @@ pub(crate) fn device_and_id(_metadata: &std::fs::Metadata) -> (Option<u64>, Opti
     (None, None)
 }
 
+/// IDs of the items in the folders a move touches. Windows attributes hold none, so there each folder is listed once,
+/// the way a scan does it.
+#[derive(Default)]
+pub(crate) struct ItemIds {
+    #[cfg(windows)]
+    listed:
+        std::collections::HashMap<PathBuf, std::collections::HashMap<std::ffi::OsString, FileId>>,
+}
+
+impl ItemIds {
+    #[cfg(not(windows))]
+    pub(crate) fn device_and_id(&mut self, path: &Path) -> (Option<u64>, Option<FileId>) {
+        std::fs::symlink_metadata(path)
+            .map(|metadata| device_and_id(&metadata))
+            .unwrap_or_default()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn device_and_id(&mut self, path: &Path) -> (Option<u64>, Option<FileId>) {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            return (None, None);
+        };
+        let ids = self
+            .listed
+            .entry(folder.to_path_buf())
+            .or_insert_with(|| ids_in_folder(folder).0);
+        (None, ids.get(name).copied())
+    }
+}
+
 /// What a scan needs to know about the volume of a library root, read once per scan.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RootVolume {

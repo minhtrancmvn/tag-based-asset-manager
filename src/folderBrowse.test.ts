@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { folderBreadcrumbs, folderIndex, isInsideFolder, parentFolder } from "./folderBrowse";
+import { folderBreadcrumbs, folderIndex, followMoves, isInsideFolder, parentFolder } from "./folderBrowse";
 import { mockAssets } from "./data/mockAssets";
 
 describe("current folder browsing", () => {
@@ -37,4 +37,12 @@ describe("isInsideFolder", () => {
     expect(isInsideFolder("Models-old/Parts", "Models")).toBe(false);
     expect(isInsideFolder("", "Models")).toBe(false);
   });
+});
+
+describe("rename and move: followMoves", () => {
+  const moves = [{ from: "A/B", to: "C/B2" }, { from: "a.stl", to: "A/a.stl" }];
+  it.each([
+    ["A/B", "C/B2"], ["A/B/x/y.stl", "C/B2/x/y.stl"], ["a.stl", "A/a.stl"],
+    ["A", "A"], ["A/Bee", "A/Bee"], ["", ""], ["A/a.stl", "A/a.stl"],
+  ])("takes %j to %j", (path, expected) => expect(followMoves(path, moves)).toBe(expected));
 });

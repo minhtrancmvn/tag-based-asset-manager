@@ -10,6 +10,12 @@ export function parentFolder(relativePath: string): string {
   return separator < 0 ? "" : relativePath.slice(0, separator);
 }
 
+/** Where `path` is after `moves`: an item at one of them, or anything inside it, goes along. */
+export function followMoves(path: string, moves: readonly { from: string; to: string }[]): string {
+  const move = moves.find(({ from }) => path === from || isInsideFolder(path, from));
+  return move ? `${move.to}${path.slice(move.from.length)}` : path;
+}
+
 /** Navigation uses the approved scan index, not filesystem paths supplied to native commands. */
 export function folderIndex(assets: Asset[]): Map<string, Asset[]> {
   const folders = new Map<string, Asset[]>();

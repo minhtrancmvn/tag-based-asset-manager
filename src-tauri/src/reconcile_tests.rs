@@ -1617,8 +1617,12 @@ fn reconcile_plan_interrupted_move_is_left_alone_when_unsure() {
         let done = step(&world, &mut sightings.clone(), T0 + SECOND);
         assert_eq!(actions(&done), NOTHING, "{name}");
     }
-    // By look: an empty file and another type prove nothing.
-    for (path, size) in [("G/b.stl", 0), ("G/b.obj", 50)] {
+    // By look: another type proves nothing, and an empty file is enough only because the move was noted.
+    for (path, size, expected) in [
+        ("G/b.stl", 0, &["finish 1: F/a.stl > G/b.stl"][..]),
+        ("G/b.obj", 0, &NOTHING[..]),
+        ("G/b.obj", 50, &NOTHING[..]),
+    ] {
         let (mut world, mut sightings) = (world.clone(), sightings.clone());
         let record = sightings.records.get_mut(&uuid(1)).unwrap();
         (record.file_id, record.size_bytes) = (None, Some(size));
@@ -1630,7 +1634,10 @@ fn reconcile_plan_interrupted_move_is_left_alone_when_unsure() {
             world.move_entry(("G", "b.stl"), ("G", "b.obj"));
         }
         let done = step(&world, &mut sightings, T0 + SECOND);
-        assert_eq!(actions(&done), NOTHING, "{path}");
+        assert_eq!(actions(&done), expected, "{path} {size}");
+        sightings.records.get_mut(&uuid(1)).unwrap().moving_to = None;
+        let done = step(&world, &mut sightings, T0 + SECOND);
+        assert_eq!(actions(&done), NOTHING, "not noted: {path} {size}");
     }
     let mut cached = world.clone();
     cached.rename_folder("G", ".cache");

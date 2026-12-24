@@ -4,6 +4,7 @@ import type { RefreshFinish, RefreshScheduler, RefreshStatus } from "./backgroun
 import type { LibraryClient } from "./native";
 import { nativeClient, toAppError } from "./native";
 import { FOLDER_UNAVAILABLE_NATIVE } from "./refreshMessages";
+import { followMoves } from "./folderBrowse";
 import { isStaleMessage, isStaleRepairMessage } from "./staleMessages";
 import { cleanupFailures, cleanupSuccesses, composeCleanupNotice, tagsLeftText } from "./cleanupNotice";
 import type { CleanupMessage } from "./cleanupNotice";
@@ -19,7 +20,7 @@ import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
 import type { UsageEvent } from "./usage";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
-  AppError, AppTheme, Asset, AssetAction, BackupImportPreview, BackupImportResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
+  AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
   ReconcileResult, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
@@ -51,6 +52,13 @@ export interface StaleRefreshed {
   status: "stale-refreshed";
   asset?: Asset;
 }
+
+/** `refused`: nothing was changed, and `error` says why. `stale`: the library changed meanwhile. */
+export type AssetMoveOutcome =
+  | { status: "done"; result: AssetMoveResult }
+  | { status: "refused"; error: AppError }
+  | StaleRefreshed
+  | { status: "stale" | "unavailable" };
 
 const CHANGED_ONE = "This item changed outside the app. The list is updated; try again.";
 const CHANGED_SOME = "Some items changed outside the app. The list is updated; try again.";
@@ -237,6 +245,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const [actionBusy, setActionBusy] = useState(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [validation, setValidation] = useState<ValidationReport | null>(null);
   const [exportResult, setExportResult] = useState<ExportResult | null>(null);
   const [renamePreviewing, setRenamePreviewing] = useState(false);
@@ -1164,6 +1173,66 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setDeleting(false);
     }
   }, [client, trackUsage, recoverStale, dismissCleanupNotice]);
+  /**
+   * Runs a rename or move and refreshes once inside the operation. `onMoved` is called together with the new rows, so
+   * the caller can follow the items to their new paths in the same render. If the refresh brings no rows, the ones on
+   * screen are given their new paths instead; native asks for a rescan before it changes any of them.
+   */
+  const runMove = useCallback(async (targets: Asset[], request: (libraryId: string) => Promise<AssetMoveResult>, onMoved: (moves: { from: string; to: string }[]) => void): Promise<AssetMoveOutcome> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0) return { status: "unavailable" };
+    if (targets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked")) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setMoving(true);
+    setError(null);
+    try {
+      const result = await request(libraryId);
+      if (!live()) return { status: "stale" };
+      const moves = [...result.moved, ...result.leftElsewhere];
+      // After an error native no longer knows some rows, also those it put back, so the list is read again.
+      if (moves.length > 0 || result.oldEntriesLeft || result.error) {
+        appliedToken.current = null;
+        dismissCleanupNotice();
+        setValidation(null);
+        setExportResult(null);
+        const fresh = await refreshInOperation(libraryId, () => onMoved(moves));
+        if (!live()) return { status: "stale" };
+        if (!fresh) {
+          const bare = new Set(result.leftElsewhere.map((item) => item.from));
+          setAssets((rows) => rows.map((row) => {
+            const relativePath = followMoves(row.relativePath, moves);
+            if (relativePath === row.relativePath) return row;
+            const placed = { ...row, id: `path:${relativePath}`, relativePath, name: relativePath.slice(relativePath.lastIndexOf("/") + 1) };
+            // Its tags stayed in the old folder.
+            return bare.has(row.relativePath) ? { ...placed, tags: [], notes: undefined, metadataId: null, metadataState: "none" as const, status: "untagged" as const } : placed;
+          }));
+          onMoved(moves);
+        }
+      }
+      return { status: "done", result };
+    } catch (failure) {
+      if (!live()) return { status: "stale" };
+      const native = toAppError(failure);
+      // Native refuses before it changes anything, but an answer that never came leaves that open.
+      appliedToken.current = null;
+      const refreshed = await recoverStale(libraryId, native.message, () => ({ message: targets.length > 1 ? CHANGED_SOME : CHANGED_ONE, path: native.path, details: native.message }));
+      if (refreshed) return { status: "stale-refreshed" };
+      scheduler.current?.nudge();
+      return { status: "refused", error: native };
+    } finally {
+      endOperation();
+      if (mounted.current) setMoving(false);
+    }
+  }, [client, dismissCleanupNotice, refreshInOperation, recoverStale]);
+  /** Renames one item; `newName` comes without a file's extension. */
+  const renameAsset = useCallback((asset: Asset, newName: string, onMoved: (moves: { from: string; to: string }[]) => void) => (
+    runMove([asset], (libraryId) => client.renameAsset(libraryId, asset.id, newName), onMoved)
+  ), [client, runMove]);
+  const moveAssets = useCallback((assets: Asset[], folderId: string, onMoved: (moves: { from: string; to: string }[]) => void) => (
+    runMove(assets, (libraryId) => client.moveAssets(libraryId, assets.map((asset) => asset.id), folderId), onMoved)
+  ), [client, runMove]);
   const previewAsset = useCallback(async (asset: Asset): Promise<PreviewResult | null> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current || operation.current) return null;
@@ -1520,7 +1589,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
+    deleteAssets, deleting, renameAsset, moveAssets, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

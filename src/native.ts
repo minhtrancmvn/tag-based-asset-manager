@@ -2,7 +2,7 @@ import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
-  SearchFilters, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
+  AssetMoveResult, SearchFilters, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
 import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
@@ -26,6 +26,10 @@ export interface LibraryClient {
   watchLibrary: (libraryId: string, onSignal: (signal: WatchSignal) => void) => Promise<WatchArm>;
   unwatchLibrary: (token: number) => Promise<void>;
   deleteAssets: (libraryId: string, targets: BulkTagTarget[]) => Promise<TrashResult>;
+  /** `newName` comes without the extension, which native keeps. */
+  renameAsset: (libraryId: string, assetId: string, newName: string) => Promise<AssetMoveResult>;
+  /** `folderId` is the row ID of a scanned folder; the library folder has one too. */
+  moveAssets: (libraryId: string, assetIds: string[], folderId: string) => Promise<AssetMoveResult>;
   previewAsset: (libraryId: string, assetId: string) => Promise<PreviewResult>;
   /** 3MF, STL or OBJ mesh as raw bytes in the native `model_mesh::encode` layout. */
   previewModel: (libraryId: string, assetId: string) => Promise<ArrayBuffer>;
@@ -119,6 +123,8 @@ export const nativeClient: LibraryClient = {
   },
   unwatchLibrary: (token) => invoke<void>("unwatch_library", { token }),
   deleteAssets: (libraryId, targets) => invoke<TrashResult>("delete_assets", { libraryId, targets }),
+  renameAsset: (libraryId, assetId, newName) => invoke<AssetMoveResult>("rename_asset", { libraryId, assetId, newName }),
+  moveAssets: (libraryId, assetIds, folderId) => invoke<AssetMoveResult>("move_assets", { libraryId, assetIds, folderId }),
   previewAsset: (libraryId, assetId) => invoke<PreviewResult>("preview_asset", { libraryId, assetId }),
   previewModel: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model", { libraryId, assetId }),
   previewModelThumbnail: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model_thumbnail", { libraryId, assetId }),
