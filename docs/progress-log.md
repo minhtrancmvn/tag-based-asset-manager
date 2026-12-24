@@ -1082,3 +1082,14 @@ On macOS, an item with an accented name on an exFAT or FAT drive could not be ta
 - Fix: the scan and the backup import's last check take the stored form when a listed name is decomposed (`stored_name`). The path check itself is unchanged.
 - Checked on exFAT and FAT32 disk images with two tests that failed without the fix. They need such a drive, so they are ignored by default: `TAM_OTHER_VOLUME=/Volumes/X cargo test --lib exfat_drive -- --ignored`. In the app on exFAT, tagging an accented file, a folder and a file inside it works.
 - Found, not fixed: exporting a metadata backup onto an exFAT or FAT drive fails with "Could not publish new backup: Operation not supported".
+
+## Rename and move files (2026-12-24)
+
+Design and plan: `docs/design/rename-move.md`, `docs/design/rename-move-plan.md`.
+
+- Rename (menu and F2) and Move to… (menu and selection bar) for files and folders inside one library. Tags and notes go with the item and nothing is ever replaced.
+- Missing-entry cleanup can now finish a noted move of a folder or an empty file; before, such a half-finished move could not be repaired.
+- The Move dialog shows the folders as a tree under one search field, marks the chosen folder and names it beside the buttons.
+- Three reviews (silent failures, concurrency, senior) found no critical and two high problems. All findings were fixed with tests, except that items hidden after a move stay selected (as designed) and that the fallback for drives without a never-replace rename is covered only by a test that is ignored by default.
+- Automated: 893 + 2 Rust tests, 1,813 frontend tests, clippy, rustfmt and the type check pass.
+- In the real app on macOS: MOVE-01 to MOVE-13, see `docs/manual-test-plan.md`. Windows was not run by hand, and the Windows code has not been compiled yet; the Windows checks do that once the branch is pushed.

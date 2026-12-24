@@ -500,7 +500,7 @@ Found, not caused by this change: an ordinary MP4 has a black picture on its car
 
 ## Rename and move acceptance
 
-Status: **not run yet.**
+Status: **run on macOS on 2026-12-24 (Apple Silicon, debug bundle of `feature/rename-move`), Windows not run.** Results are below the table.
 
 Use a disposable library with tagged files in two folders, a tagged folder with its own sidecar, a folder whose tags are in its parent's sidecar, notes, an unknown field in one entry, a Unicode name, an untagged file and a video with a subtitle file. Record a hash and the modification time of every asset before and after the run: apart from their paths, nothing may differ.
 
@@ -518,5 +518,19 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-10 | Type a tag without Enter, then open the row menu | Rename and Move are off and say why |
 | MOVE-11 | Escape and Cancel in both dialogs; Tab around them | Nothing changes, the focus stays inside and returns to the row |
 | MOVE-12 | Repeat 01, 02, 03 and 05 on exFAT | Same results, and no empty item is left behind |
-| MOVE-13 | Repeat 01 and 05 in OneDrive and iCloud Drive, also with an online-only file | Same results, and the online-only file isn't downloaded |
+| MOVE-13 | Repeat 01 and 05 in OneDrive and iCloud Drive, also with an online-only file | Same results, and the app doesn't download the online-only file (OneDrive does so itself, see the results) |
 | MOVE-14 | Windows only: rename a file that another program has open | The app refuses with the reason, and the file and its tags are unchanged |
+
+| ID | Result (macOS, 2026-12-24) |
+|---|---|
+| MOVE-01 to MOVE-08, MOVE-10, MOVE-11 | Pass on APFS. In MOVE-02 the empty name was not tried by hand; it has an automated test |
+| MOVE-09 | Pass with a playing MP4 and `film.srt` |
+| MOVE-12 | Pass on an exFAT disk image, except for names with accents, see below. The `._` companion files macOS makes there follow the item |
+| MOVE-13 | Pass in OneDrive and iCloud Drive. In iCloud Drive the online-only file stayed online-only. OneDrive downloads a file about a second after any rename; a plain system rename without the app does the same |
+| MOVE-14 | Not run |
+
+Asset hashes, sizes and modification times were the same before and after on every drive.
+
+Found and fixed: with no folder to offer, nothing in the Move dialog had the focus, so Escape and Tab did not work.
+
+Found, older than this change and not fixed here: on exFAT, macOS lists an accented name in its decomposed form but resolves the path to the composed one, so the shared path check refuses the item ("Path component changed or escaped approved library"). Tagging such a file fails in the same way.
