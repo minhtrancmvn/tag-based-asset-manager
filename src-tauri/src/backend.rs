@@ -65,6 +65,7 @@ const PROGRESS_INTERVAL: usize = 128;
 #[serde(rename_all = "camelCase")]
 pub struct AppError {
     pub message: String,
+    #[serde(serialize_with = "crate::shown_path::serialize_shown")]
     pub path: Option<String>,
     pub details: Option<String>,
 }
@@ -150,6 +151,7 @@ pub enum AppTheme {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryState {
+    #[serde(serialize_with = "crate::shown_path::serialize_shown_roots")]
     pub libraries: Vec<LibrarySummary>,
     pub active_library_id: Option<String>,
     #[serde(default)]

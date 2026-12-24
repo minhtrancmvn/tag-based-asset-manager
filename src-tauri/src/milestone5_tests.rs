@@ -90,11 +90,11 @@ fn native_actions_dispatch_exact_unicode_paths_without_shell_or_asset_changes() 
                 assert_eq!(path, root.join(relative));
                 assert_eq!(
                     text,
-                    if action == AssetAction::CopyRelativePath {
-                        relative.to_string()
-                    } else {
-                        root.join(relative).to_str().unwrap().to_string()
-                    }
+                    super::milestone5::action_text(
+                        action,
+                        relative,
+                        root.join(relative).to_str().unwrap()
+                    )
                 );
                 Ok(())
             },
@@ -102,6 +102,22 @@ fn native_actions_dispatch_exact_unicode_paths_without_shell_or_asset_changes() 
         .unwrap();
     }
     assert_eq!(fs::read(root.join(relative)).unwrap(), b"unchanged");
+}
+
+#[test]
+fn only_a_copied_full_path_loses_the_windows_prefix() {
+    let text = |action| {
+        super::milestone5::action_text(action, "Animals/Fox.stl", r"\\?\C:\Models\Animals\Fox.stl")
+            .into_owned()
+    };
+    assert_eq!(
+        text(AssetAction::CopyFullPath),
+        r"C:\Models\Animals\Fox.stl"
+    );
+    assert_eq!(text(AssetAction::CopyRelativePath), "Animals/Fox.stl");
+    for action in [AssetAction::Open, AssetAction::Reveal] {
+        assert_eq!(text(action), r"\\?\C:\Models\Animals\Fox.stl");
+    }
 }
 
 #[test]

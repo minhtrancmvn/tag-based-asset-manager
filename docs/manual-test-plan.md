@@ -543,6 +543,6 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 
 Asset hashes, sizes and modification times were the same before and after on every drive.
 
-Found on Windows, older than this change and not fixed here: the app shows a library's folder with the `\\?\` prefix, and **Copy full path** uses the same form.
+Found on Windows, older than this change: the app showed a library's folder with the `\\?\` prefix, and **Copy full path** used the same form. Fixed afterwards on its own branch, with automated tests; the fix has not been run in the app on Windows.
 
 Found and fixed: with no folder to offer, nothing in the Move dialog had the focus, so Escape and Tab did not work.
