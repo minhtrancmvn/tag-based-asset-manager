@@ -3589,10 +3589,11 @@ describe("backup import", () => {
     refresh.mockRejectedValueOnce({ message: "Folder is offline", path: null, details: null });
     await act(async () => { expect(await result.current.applyBackupImport("keep-id")).toEqual({ status: "applied", result: imported() }); });
     expect(result.current.error).toBeNull();
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    // The follow-up refresh comes MIN_GAP_MS (5 s) after the failed one, so the wait must be longer than that.
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2), { timeout: 15_000 });
     expect(refresh.mock.calls[1]![2]).toBeNull();
     await waitFor(() => expect(result.current.assets).toEqual([tagged]));
-  }, 10_000);
+  }, 20_000);
 
   it("shows why native refused and applies nothing", async () => {
     const refused = { message: "The library changed since the preview. Preview the backup again.", path: null, details: "a.stl" };

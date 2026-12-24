@@ -263,7 +263,7 @@ The owner left the open questions (conflicts, matching, missing files, other lib
 
 ## PREVIEW-EXT — More preview formats and remembered layout
 
-**Status:** Implemented on 2026-12-24 on `feature/preview-and-layout`; not merged. Automated tests, and most of the manual checks in the app on one Mac; the test plan names what was not run. Not run on Windows. See the [design](design/preview-extensions.md) and [manual test plan](manual-test-plan.md).
+**Status:** Implemented on 2026-12-24 (pull request #41). Automated tests, and most of the manual checks in the app on one Mac; the test plan names what was not run. Not run on Windows. See the [design](design/preview-extensions.md) and [manual test plan](manual-test-plan.md).
 
 The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left out. Not included: subtitles and other sound tracks stored inside a video, thumbnails for MKV on the cards, pictures in `.doc` and `.ppt` files, charts and Windows metafile pictures.
 
