@@ -1,11 +1,40 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { Check, Folder, FolderRoot, Search, X } from "lucide-react";
 import { isInsideFolder, parentFolder } from "../folderBrowse";
 import type { Asset, AssetMoveResult } from "../types";
 import type { AssetMoveOutcome } from "../useLibrary";
 import { MoveOutcome, SubtitleNote, isComplete } from "./MoveOutcome";
 import { PagedList } from "./PagedList";
 import { useDialogKeys } from "./useDialogKeys";
+
+/** Folders in tree order: a folder comes right before what is inside it. */
+function byTree(one: Asset, two: Asset): number {
+  if (one.relativePath === "." || two.relativePath === ".") return one.relativePath === "." ? -1 : 1;
+  const left = one.relativePath.split("/");
+  const right = two.relativePath.split("/");
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const order = left[index]!.localeCompare(right[index]!, undefined, { numeric: true });
+    if (order !== 0) return order;
+  }
+  return left.length - right.length;
+}
+
+/** Steps a folder in once per listed folder around it; `above` names the ones the list leaves out. */
+function placeInTree(shown: readonly Asset[]): Array<{ folder: Asset; depth: number; above: string }> {
+  const around: string[] = [];
+  return shown.map((folder) => {
+    if (folder.relativePath === ".") return { folder, depth: 0, above: "" };
+    while (around.length > 0 && !isInsideFolder(folder.relativePath, around[around.length - 1]!)) around.pop();
+    const depth = around.length;
+    const listed = around[depth - 1];
+    const rest = listed === undefined ? folder.relativePath : folder.relativePath.slice(listed.length + 1);
+    around.push(folder.relativePath);
+    return { folder, depth, above: rest.slice(0, rest.lastIndexOf("/") + 1) };
+  });
+}
+
+const DEEPEST_STEP = 6;
+const ROWS_IN_VIEW = 7;
 
 interface MoveAssetsDialogProps {
   assets: Asset[];
@@ -29,9 +58,11 @@ export function MoveAssetsDialog({ assets, folders, libraryName, subtitles, busy
   const disabled = busy || submitting;
   const { dialogRef, onKeyDown } = useDialogKeys(disabled, onClose);
   const searchRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => { searchRef.current?.focus(); }, []);
+  // Without a folder to offer there is no search field, and the keys only work with the focus inside.
+  useEffect(() => { (searchRef.current ?? cancelRef.current)?.focus(); }, []);
   useEffect(() => { if (result) closeRef.current?.focus(); }, [result]);
   useEffect(() => { if (error && !disabled) searchRef.current?.focus(); }, [error, disabled]);
 
@@ -39,8 +70,7 @@ export function MoveAssetsDialog({ assets, folders, libraryName, subtitles, busy
   const choices = useMemo(() => {
     const parents = new Set(assets.map((asset) => parentFolder(asset.relativePath) || "."));
     const inside = (path: string) => assets.some((asset) => asset.kind === "folder" && (path === asset.relativePath || isInsideFolder(path, asset.relativePath)));
-    return folders.filter((folder) => !parents.has(folder.relativePath) && !inside(folder.relativePath))
-      .sort((one, two) => one.relativePath === "." ? -1 : two.relativePath === "." ? 1 : one.relativePath.localeCompare(two.relativePath, undefined, { numeric: true }));
+    return folders.filter((folder) => !parents.has(folder.relativePath) && !inside(folder.relativePath)).sort(byTree);
   }, [assets, folders]);
   const labelOf = (folder: Asset) => folder.relativePath === "." ? `${libraryName} (library folder)` : folder.relativePath;
   const words = search.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
@@ -71,15 +101,27 @@ export function MoveAssetsDialog({ assets, folders, libraryName, subtitles, busy
           <div className="dialog-actions"><button ref={closeRef} className="primary-button" type="button" onClick={onClose}>Close</button></div>
         </> : <form onSubmit={(event) => void submit(event)}>
           {choices.length === 0 ? <p className="dialog-hint">This library has no other folder. Make one in your file manager; it appears here after the next check.</p> : <>
-            <label className="dialog-field">Find a folder<input ref={searchRef} type="text" value={search} onChange={(event) => { setSearch(event.target.value); setError(null); }} disabled={disabled} autoComplete="off" spellCheck={false} /></label>
-            {shown.length === 0 ? <p className="dialog-hint" role="status">No folder matches.</p> : <fieldset className="move-folders" disabled={disabled}><legend className="sr-only">Move to</legend>
-              <PagedList key={search} label="Folders" noun="folders" items={shown} render={(folder) => <li key={folder.id}><label><input type="radio" name={titleId} checked={chosen?.id === folder.id} onChange={() => { setChosenId(folder.id); setError(null); }} /><span>{labelOf(folder)}</span></label></li>} />
-            </fieldset>}
+            <div className="folder-picker" style={{ "--rows": Math.min(choices.length, ROWS_IN_VIEW) } as CSSProperties}>
+              <label className="folder-picker-search"><Search size={16} aria-hidden="true" /><span className="sr-only">Find a folder</span><input ref={searchRef} type="text" value={search} placeholder="Find a folder" onChange={(event) => { setSearch(event.target.value); setError(null); }} disabled={disabled} autoComplete="off" spellCheck={false} /></label>
+              {shown.length === 0 ? <p className="folder-picker-empty" role="status">No folder matches.</p> : <fieldset className="move-folders" disabled={disabled}><legend className="sr-only">Move to</legend>
+                <PagedList key={search} label="Folders" noun="folders" items={placeInTree(shown)} render={({ folder, depth, above }) => {
+                  const root = folder.relativePath === ".";
+                  return <li key={folder.id}><label style={{ "--depth": Math.min(depth, DEEPEST_STEP) } as CSSProperties}>
+                    <input className="sr-only" type="radio" name={titleId} aria-label={labelOf(folder)} checked={chosen?.id === folder.id} onChange={() => { setChosenId(folder.id); setError(null); }} />
+                    {root ? <FolderRoot size={17} strokeWidth={1.7} aria-hidden="true" /> : <Folder size={17} strokeWidth={1.7} aria-hidden="true" />}
+                    <span className="move-folder-name">{root ? libraryName : <>{above && <span className="move-folder-above">{above}</span>}{folder.relativePath.slice(folder.relativePath.lastIndexOf("/") + 1)}</>}</span>
+                    {root && <span className="move-folder-note">Library folder</span>}
+                    <Check className="move-folder-check" size={16} strokeWidth={2.2} aria-hidden="true" />
+                  </label></li>;
+                }} />
+              </fieldset>}
+            </div>
           </>}
           <SubtitleNote names={subtitles} action="moved" />
           {error && <div className="dialog-error" role="alert">{error}</div>}
           <div className="dialog-actions">
-            <button className="secondary-button" type="button" onClick={onClose} disabled={disabled}>Cancel</button>
+            {choices.length > 0 && <p className="move-target">{chosen ? <>To <strong>{chosen.relativePath === "." ? libraryName : chosen.relativePath}</strong></> : "Choose a folder"}</p>}
+            <button ref={cancelRef} className="secondary-button" type="button" onClick={onClose} disabled={disabled}>Cancel</button>
             <button className="primary-button" type="submit" disabled={disabled || !chosen}>{submitting ? "Moving…" : `Move ${count}`}</button>
           </div>
         </form>}

@@ -17,7 +17,8 @@ function setup(assets: Asset[], over: Partial<Parameters<typeof MoveAssetsDialog
   render(<MoveAssetsDialog {...props} />);
   return props;
 }
-const offered = () => screen.queryAllByRole("radio").map((radio) => radio.closest("label")!.textContent);
+const offered = () => screen.queryAllByRole("radio").map((radio) => radio.getAttribute("aria-label"));
+const drawn = () => screen.queryAllByRole("radio").map((radio) => { const label = radio.closest("label")!; return `${label.style.getPropertyValue("--depth")} ${label.textContent}`; });
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const press = (name: string) => act(async () => { fireEvent.click(button(name)); });
 
@@ -27,6 +28,18 @@ describe("MoveAssetsDialog", () => {
     expect(offered()).toEqual(["Workshop (library folder)", "F/In", "F/In/Deep", "F2", "F10", "G"]);
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Find a folder" }));
     expect(button("Move 2 items").disabled).toBe(true);
+  });
+  it("draws the folders as a tree and names the folders the list leaves out", () => {
+    setup([row("F/a.stl", "file")], { folders: [".", "F/In/Deep", "F (2)", "F", "F/In", "F (2)/x"].map((path) => row(path, "folder")) });
+    expect(drawn()).toEqual(["0 WorkshopLibrary folder", "0 F/In", "1 Deep", "0 F (2)", "1 x"]);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "deep" } });
+    expect(drawn()).toEqual(["0 F/In/Deep"]);
+  });
+  it("shows the chosen folder beside the buttons", () => {
+    setup([row("a.stl", "file")]);
+    expect(screen.getByText("Choose a folder")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "F/In" }));
+    expect(document.querySelector(".move-target")!.textContent).toBe("To F/In");
   });
   it("leaves out a moved folder and what is inside it", () => {
     setup([row("F", "folder")]);
@@ -81,6 +94,7 @@ describe("MoveAssetsDialog", () => {
   it("says so when there is no other folder, and names subtitles that stay", () => {
     setup([row("a.stl", "file")], { folders: [folders[0]!], subtitles: ["a.srt", "b.srt", "c.srt", "d.srt"] });
     expect(screen.getByText(/no other folder/)).toBeTruthy();
+    expect(document.activeElement).toBe(button("Cancel"));
     expect(screen.getByText(/a\.srt, b\.srt, c\.srt and 1 more will not be moved/)).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   });

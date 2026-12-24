@@ -734,10 +734,37 @@ button.tag-chip:hover { filter: brightness(.96); }
 .rename-name-field { display: flex; align-items: center; gap: 8px; }
 .rename-extension { flex: 0 0 auto; color: var(--muted); font-family: var(--mono); font-size: var(--fs-small); }
 .rename-problem { min-height: 18px; margin-top: -8px; color: var(--error-ink); font-size: var(--fs-small); }
-.move-folders { min-width: 0; margin: 0; padding: 0; border: 0; }
-.move-folders .rename-list-scroll { max-height: 240px; }
-.move-folders li label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.move-folders li span { min-width: 0; overflow-wrap: anywhere; }
+.folder-picker { --row: 36px; --list: min(calc(var(--rows) * var(--row) + 8px), 42vh); display: grid; min-width: 0; overflow: hidden; border: 1px solid var(--control); border-radius: var(--radius-card); background: var(--input-bg); }
+.folder-picker-search { display: flex; align-items: center; height: 40px; padding: 0 12px; gap: 10px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.folder-picker-search > svg { flex: 0 0 auto; }
+.folder-picker-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: var(--fs-body); }
+.folder-picker-search input::placeholder { color: var(--muted); }
+.folder-picker:has(.folder-picker-search input:focus) { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+/* The list keeps its height while the search narrows it, so the buttons don't move. */
+.folder-picker-empty, .move-folders { min-height: var(--list); margin: 0; }
+.folder-picker-empty { display: grid; place-items: center; padding: 8px 12px; color: var(--muted); font-size: var(--fs-body); }
+.move-folders { min-width: 0; padding: 0; border: 0; }
+.move-folders .rename-list-scroll { max-height: var(--list); padding: 4px; border: 0; border-radius: 0; background: transparent; scroll-padding: 4px; }
+.move-folders .rename-list-scroll:focus-visible { outline-offset: -2px; }
+.move-folders .rename-list { justify-items: stretch; gap: 0; }
+.move-folders .rename-list > .secondary-button { min-height: var(--row); border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--muted); }
+.move-folders .rename-list > .secondary-button:hover:not(:disabled) { background: var(--row-hover); color: var(--ink); }
+.move-folders .rename-list > .secondary-button:focus-visible { outline-offset: -2px; }
+.move-folders .rename-list-scroll li, .move-folders .rename-list-scroll li + li { display: block; padding: 0; border: 0; }
+.move-folders li label { position: relative; display: flex; align-items: center; min-height: var(--row); padding: 6px 10px 6px calc(10px + var(--depth) * 20px); gap: 10px; border-radius: var(--radius-control); color: var(--ink); font-size: var(--fs-body); cursor: pointer; }
+.move-folders li label > svg { flex: 0 0 auto; color: var(--accent); }
+.move-folders li label:hover { background: var(--row-hover); }
+.move-folders li label:has(input:checked) { background: var(--selection); color: var(--selection-ink); font-weight: 600; }
+.move-folders li label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.move-folders:disabled li label { cursor: default; }
+.move-folder-name { min-width: 0; overflow-wrap: anywhere; }
+.move-folder-above, .move-folder-note { color: var(--muted); font-weight: 400; }
+.move-folder-note { flex: 0 0 auto; font-size: var(--fs-small); }
+.move-folders li label:has(input:checked) :is(.move-folder-above, .move-folder-note) { color: inherit; }
+.move-folders li label > .move-folder-check { margin-left: auto; visibility: hidden; }
+.move-folders li label:has(input:checked) > .move-folder-check { visibility: visible; }
+.move-target { flex: 1 1 160px; align-self: center; min-width: 0; margin: 0; color: var(--muted); font-size: var(--fs-body); overflow-wrap: anywhere; }
+.move-target strong { color: var(--ink); font-weight: 600; }
 .move-outcome-group { display: grid; gap: 6px; font-size: var(--fs-body); }
 .move-outcome-group > strong { font-weight: 600; }
 .move-outcome-group .dialog-hint { margin: 0; }
@@ -805,6 +832,7 @@ button.tag-chip:hover { filter: brightness(.96); }
   .theme-selected-indicator, .theme-pending-indicator { border: 2px solid ButtonText; color: ButtonText; background: Canvas; forced-color-adjust: none; }
   .status-dot, .offline-dot { forced-color-adjust: none; background: CanvasText; }
   .asset-table tr.selected-row .row-marker span { background: Highlight; forced-color-adjust: none; }
+  .move-folders li label:has(input:checked) { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 /* ---------- Usage data consent dialog ---------- */
