@@ -330,7 +330,9 @@ fn refresh_library_validates_the_root_outside_the_lock() {
         mutator_state.mutate(|_| Ok(())).unwrap();
         done_tx.send(()).unwrap();
     });
-    let finished = done_rx.recv_timeout(Duration::from_millis(100));
+    // The refresh stays parked until the release below, so a blocked mutate can never finish in time, however long the
+    // limit is. The settings write alone can take over 100 ms on a slow disk.
+    let finished = done_rx.recv_timeout(Duration::from_secs(5));
     let waited = start.elapsed();
     release_tx.send(()).unwrap();
     mutator.join().unwrap();
