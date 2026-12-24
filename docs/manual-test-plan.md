@@ -457,7 +457,7 @@ Frontend suites cover parser/catalog, UI, fixture consistency, typed invoke brid
 
 ## Remembered layout and source commit acceptance
 
-Not run yet.
+Run in part on macOS on 2026-12-24; the results are under [More previews acceptance](#more-previews-acceptance).
 
 | ID | Steps | Expected |
 |----|-------|----------|
@@ -467,7 +467,7 @@ Not run yet.
 
 ## More previews acceptance
 
-Not run in the app yet, on macOS or Windows. The PDF viewer, the subtitles and the MKV index were checked in a real macOS web view outside the app on 2026-12-24.
+Results: **run in part on one Mac (macOS 27.2.1) on 2026-12-24, in a debug build with its own identifier and a disposable library. Not run on Windows.** The library files were unchanged at the end.
 
 | ID | Steps | Expected |
 |----|-------|----------|
@@ -480,3 +480,20 @@ Not run in the app yet, on macOS or Windows. The PDF viewer, the subtitles and t
 | PREVIEW-23 | Play an MKV with H.264 and AAC, one with H.265 and AC-3, one with MP3 sound and one with VP9; seek to the middle and the end. | The first three play with picture and sound in step and seek at once; on macOS the last says VP9 can't be played here. On Windows AC-3 may have no sound. |
 | PREVIEW-24 | macOS: select an MKV over 1 GiB, then press Read and play; select another video while it reads. | Nothing is read until you agree; the text says the whole file is read once; choosing another video stops it. |
 | PREVIEW-25 | Replace or delete an MKV while it plays. | Playback stops or the new file loads; no part of another file is ever shown. |
+
+| ID | Result on macOS |
+|----|-----------------|
+| PREVIEW-17 | Pass for search, Next and Previous, and the web link question with Cancel. Not run in the app: copying text, a link inside the document, and Open in browser |
+| PREVIEW-18 | Pass after a fix: a refused password left the field without focus, so it could not be typed over |
+| PREVIEW-19 | Pass for a one-page TIFF and a HEIC picture, in the panel and on the cards. The several-page and palette files were not run |
+| PREVIEW-20 | Pass for a .doc written by macOS. No .ppt and no protected file was at hand |
+| PREVIEW-21 | Pass for one picture in a .docx. A .pptx, more than 20 pictures and an EMF drawing were not run |
+| PREVIEW-22 | Pass with an MKV, an English .srt, a Vietnamese .vtt and a damaged .srt |
+| PREVIEW-23 | The H.264 and AAC film plays; the H.265 and AC-3 one and the MP3 one open with the right length and size, and played in a macOS web view outside the app. VP9 is named. Seeking was only run outside the app, and nobody listened to the sound |
+| PREVIEW-24 | Pass for the question. The large file was empty, so it was then reported as damaged; stopping a long read was not run |
+| PREVIEW-25 | Not run |
+| LAYOUT-01 | Pass for Cards, the sidebar and Details. Sort order, columns and widths are written to the file but were not changed in this run |
+| LAYOUT-02 | Pass |
+| LAYOUT-03 | Pass for a build with the commit set: `Version 0.21.0 (504b575)` |
+
+Found, not caused by this change: an ordinary MP4 has a black picture on its card. The window was in the background during the run.

@@ -86,6 +86,16 @@ export function PdfViewer({ data, label, large = false, onShown }: PdfViewerProp
     };
   }, [data, givenPassword]);
 
+  // Pressing Open takes focus off the field, so a refused password is given back selected, ready to be typed over.
+  useEffect(() => {
+    if (state !== "password" || !wrongPassword) return;
+    const field = passwordRef.current;
+    const focused = document.activeElement;
+    if (!field || (focused && focused !== document.body && !field.form?.contains(focused) && focused.getAttribute("role") !== "dialog")) return;
+    field.focus();
+    field.select();
+  }, [state, wrongPassword]);
+
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;

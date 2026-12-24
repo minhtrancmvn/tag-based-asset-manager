@@ -1062,7 +1062,7 @@ Built on `feature/backup-import` after the owner approved the [design](design/ba
 
 ## More previews and remembered layout (2026-12-24)
 
-Built on `feature/preview-and-layout` after the owner approved the [design](design/preview-extensions.md). Seven commits: remembered layout and source commit, PDF text, TIFF and HEIC, Office, subtitles, MKV, and documents.
+Built on `feature/preview-and-layout` after the owner approved the [design](design/preview-extensions.md). Each part is its own commit.
 
 **Checks outside the test suites.**
 
@@ -1070,4 +1070,6 @@ Built on `feature/preview-and-layout` after the owner approved the [design](desi
 - MKV samples made with FFmpeg (H.264 with AAC and MP3, H.265 with AC-3, one without sound) were indexed. FFmpeg decoded the same pictures, bit for bit, from the MKV and from the index plus file, and the sound packets were identical. All four played, sought and showed added subtitles in a macOS web view.
 - That run found that macOS plays no MP3 sound from an MP4 with the usual label, which the index now avoids.
 
-**Not run.** The app itself beyond one start: it scanned a library of these samples and changed none of the files, but the Mac was locked, so nothing could be clicked. Windows was not tried, and no real `.ppt` file was at hand.
+**App test on macOS.** Most of PREVIEW-17 to 24 and LAYOUT-01 to 03 pass in a debug build with a disposable library; the [manual test plan](manual-test-plan.md#more-previews-acceptance) lists what was not run. One problem was found and fixed, with a test that failed first: after a refused PDF password the field had lost focus.
+
+**Not run.** Windows, and a real `.ppt` file.

@@ -73,6 +73,23 @@ describe("PdfViewer", () => {
     expect(screen.getByText("First 50 of 120 pages")).toBeTruthy();
   });
 
+  it("puts the wrong password up for retyping, unless the person has moved on", async () => {
+    vi.mocked(openPdf).mockRejectedValueOnce(new PdfPasswordError()).mockRejectedValueOnce(new PdfPasswordError(true)).mockRejectedValueOnce(new PdfPasswordError(true));
+    render(<><PdfViewer data={data} label="a.pdf" /><button type="button">Elsewhere</button></>);
+    const field = await screen.findByLabelText("PDF password") as HTMLInputElement;
+    expect(document.activeElement).not.toBe(field);
+    fireEvent.change(field, { target: { value: "nope" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    await screen.findByRole("alert");
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 4]);
+    fireEvent.change(field, { target: { value: "no" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    screen.getByRole("button", { name: "Elsewhere" }).focus();
+    await screen.findByRole("alert");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Elsewhere" }));
+  });
+
   it("asks for a password, says when it is wrong, and opens the file with the right one", async () => {
     const opened = pages();
     vi.mocked(openPdf).mockRejectedValueOnce(new PdfPasswordError()).mockRejectedValueOnce(new PdfPasswordError(true)).mockResolvedValueOnce(opened);
