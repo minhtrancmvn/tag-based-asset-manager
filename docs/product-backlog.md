@@ -269,4 +269,4 @@ The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left
 
 ## Broader deferred capabilities
 
-- Asset rename/arbitrary moves: requires filesystem authorization, sidecar ownership and recovery design.
+- Asset rename and moves inside a library: [design](design/rename-move.md) drafted on 2026-12-24, waiting for approval.
