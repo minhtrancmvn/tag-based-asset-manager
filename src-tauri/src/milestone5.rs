@@ -1,5 +1,7 @@
 use super::asset_move::{rename_new, RenameError};
 use super::*;
+use crate::shown_path::shown_path;
+use std::borrow::Cow;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -82,6 +84,19 @@ fn existing_asset_path(root: &Path, asset: &Asset) -> CommandResult<PathBuf> {
     Ok(path)
 }
 
+/// What an action opens or copies. A copied full path is the form other programs show.
+pub(super) fn action_text<'a>(
+    action: AssetAction,
+    relative: &'a str,
+    full: &'a str,
+) -> Cow<'a, str> {
+    match action {
+        AssetAction::CopyRelativePath => Cow::Borrowed(relative),
+        AssetAction::CopyFullPath => shown_path(full),
+        AssetAction::Open | AssetAction::Reveal => Cow::Borrowed(full),
+    }
+}
+
 pub(super) fn asset_action_with_dispatch(
     state: &BackendState,
     library_id: &str,
@@ -96,13 +111,11 @@ pub(super) fn asset_action_with_dispatch(
     let root = approved_edit_root(&inner, library_id)?;
     let asset = scanned_row(&inner, &root, library_id, asset_id)?;
     let path = existing_asset_path(&root, asset)?;
-    let text = if action == AssetAction::CopyRelativePath {
-        asset.relative_path.as_str()
-    } else {
-        path.to_str()
-            .ok_or_else(|| AppError::at_path("Asset path is not Unicode", &path))?
-    };
-    dispatch(action, &path, text).map_err(|error| AppError {
+    let full = path
+        .to_str()
+        .ok_or_else(|| AppError::at_path("Asset path is not Unicode", &path))?;
+    let text = action_text(action, &asset.relative_path, full);
+    dispatch(action, &path, &text).map_err(|error| AppError {
         message: "Native asset action failed".into(),
         path: path.to_str().map(str::to_string),
         details: Some(error),

@@ -1093,3 +1093,11 @@ Design and plan: `docs/design/rename-move.md`, `docs/design/rename-move-plan.md`
 - Three reviews (silent failures, concurrency, senior) found no critical and two high problems. All findings were fixed with tests, except that items hidden after a move stay selected (as designed) and that the fallback for drives without a never-replace rename is covered only by a test that is ignored by default.
 - Automated: 893 + 2 Rust tests, 1,813 frontend tests, clippy, rustfmt and the type check pass.
 - In the real app on macOS: MOVE-01 to MOVE-13, see `docs/manual-test-plan.md`. On Windows (2026-12-25): MOVE-01 to MOVE-11 and MOVE-14.
+
+## Plain folder paths on Windows (2026-12-25)
+
+On Windows the app showed library folders as `\\?\C:\…`, and **Copy full path** copied that form.
+
+- Cause: the system returns this form when the app resolves a folder, and the app stores and compares it.
+- Fix: the prefix is dropped where a path is sent to the interface or copied (`shown_path.rs`), for drives and for network shares (`\\server\share`). Stored settings and every path check keep the old form, so existing libraries need no change.
+- Three tests failed without the fix. Not yet run in the app on Windows.

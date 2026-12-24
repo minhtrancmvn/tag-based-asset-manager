@@ -11,6 +11,7 @@ mod mkv_index;
 mod model_mesh;
 mod reconcile;
 mod reconcile_apply;
+mod shown_path;
 mod sightings;
 mod step_helper;
 mod step_mesh;

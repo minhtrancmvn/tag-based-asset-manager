@@ -3,6 +3,7 @@
 //! Reading, matching and combining touch no library file. `preview_backup_import` keeps the matched entries in
 //! [`ImportState`] and `apply_backup_import` writes them by an opaque ID. Rules: `docs/design/backup-import.md`.
 use super::*;
+use crate::shown_path::shown_path;
 use serde_json::value::RawValue;
 use std::io::Read;
 
@@ -819,7 +820,7 @@ pub(super) fn preview_backup_import_domain(
         scan_id: scan_id.into(),
         other_library: backup.library_id != library_id && backup.root_path != root_text,
         backup_name: backup.library_name,
-        backup_root: backup.root_path,
+        backup_root: shown_path(&backup.root_path).into_owned(),
         exported_at: backup.exported_at,
         new_items,
         keep,
