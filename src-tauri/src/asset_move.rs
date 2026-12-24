@@ -12,7 +12,7 @@ use super::{
     approved_edit_root, checked_folder, fresh_folder, reject_reparse_or_symlink,
     validate_inside_root, AppError, Asset, BackendState, CommandResult,
 };
-use crate::file_id::{device_and_id, RootVolume};
+use crate::file_id::{device_and_id, ItemIds, RootVolume};
 use crate::manifest::{self, Entry};
 use crate::reconcile::{item_path, parent};
 use crate::reconcile_apply::{read_sidecar, Sidecar, Write};
@@ -699,11 +699,12 @@ impl Job<'_> {
             let _ = guard.cancel_moves(&uuids);
         };
         if !noted.is_empty() {
+            let mut ids = ItemIds::default();
             let records = noted
                 .iter()
                 .filter_map(|(item, _)| {
                     let place = (&folder, &item.asset.name);
-                    let record = self.record(item, place, &source.manifest.updated_at)?;
+                    let record = self.record(item, place, &source.manifest.updated_at, &mut ids)?;
                     let moving_to = between.then(|| (to_folder.clone(), item.to_name.clone()));
                     Some(Record {
                         moving_to,
@@ -777,8 +778,10 @@ impl Job<'_> {
             }
             if !self.result.old_entries_left {
                 // If this can't be saved, the next scan finds the entries at their new places by itself.
+                let mut ids = ItemIds::default();
                 let records = tagged.iter().filter_map(|item| {
-                    let record = self.record(item, (&to_folder, &item.to_name), &now)?;
+                    let place = (&to_folder, &item.to_name);
+                    let record = self.record(item, place, &now, &mut ids)?;
                     Some((uuid_key(&record.entry.id), Some(record)))
                 });
                 let _ = guard.finish_unit(records.collect());
@@ -906,13 +909,12 @@ impl Job<'_> {
         item: &Planned,
         place: (&String, &String),
         updated_at: &str,
+        ids: &mut ItemIds,
     ) -> Option<Record> {
         let (folder, key) = place;
         let is_file = item.asset.kind == "file";
         let path = self.root.join(item_path(folder, key));
-        let (device, id) = fs::symlink_metadata(&path)
-            .map(|metadata| device_and_id(&metadata))
-            .unwrap_or_default();
+        let (device, id) = ids.device_and_id(&path);
         Some(Record {
             folder: folder.clone(),
             key: key.clone(),
