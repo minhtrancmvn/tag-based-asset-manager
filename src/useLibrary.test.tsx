@@ -3637,15 +3637,21 @@ describe("rename and move", () => {
     expect(onMoved).toHaveBeenCalledWith([...golden.moved, ...golden.leftElsewhere]);
   });
 
-  it("changes nothing on screen when nothing was moved", async () => {
+  it("reads the list again after an error, because native no longer knows the rows it put back", async () => {
     const refresh = refreshed();
-    const none = done({ moved: [], notMoved: ["path:a.stl"], error: { message: "The item is open in another program", path: null, details: null } });
-    const { result } = await setupRefresh(({ moveAssets: vi.fn(async () => none), refresh }));
+    const none = done({ moved: [], notMoved: ["path:a.stl"], error: { message: "The folder's tags could not be saved", path: null, details: null } });
+    const { result } = await setupRefresh({ moveAssets: vi.fn(async () => none), refresh });
     refresh.mockClear();
-    const onMoved = vi.fn();
-    await act(async () => { expect(await result.current.moveAssets([result.current.assets[0]!], "path:G", onMoved)).toEqual({ status: "done", result: none }); });
-    expect(refresh).not.toHaveBeenCalled();
-    expect(onMoved).not.toHaveBeenCalled();
+    await act(async () => { expect(await result.current.moveAssets([result.current.assets[0]!], "path:G", vi.fn())).toEqual({ status: "done", result: none }); });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an item without its tags when they stayed behind and the refresh fails", async () => {
+    const refresh = vi.fn<LibraryClient["refresh"]>().mockRejectedValue({ message: "Folder is offline", path: null, details: null });
+    const left = done({ moved: [], leftElsewhere: [{ from: "a.stl", to: "G/a.stl" }], error: { message: "disk full", path: null, details: null } });
+    const { result } = await setupRefresh({ moveAssets: vi.fn(async () => left), refresh });
+    await act(async () => { await result.current.moveAssets([result.current.assets[0]!], "path:G", vi.fn()); });
+    expect(result.current.assets[0]).toMatchObject({ relativePath: "G/a.stl", tags: [], metadataId: null, metadataState: "none", status: "untagged" });
   });
 
   it("returns why native refused, without a banner behind the dialog", async () => {

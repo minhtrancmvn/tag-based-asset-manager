@@ -19,11 +19,12 @@ use crate::reconcile_apply::{read_sidecar, Sidecar, Write};
 use crate::sightings::{uuid_key, Record, WriteGuard};
 use chrono::Utc;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use tauri::State;
+use unicode_normalization::UnicodeNormalization;
 
 /// The longest name most file systems store.
 const MAX_NAME_BYTES: usize = 255;
@@ -38,6 +39,7 @@ pub(crate) enum NameProblem {
     Character,
     LeadingDot,
     TrailingDotOrSpace,
+    Hidden,
     Reserved,
     TooLong,
 }
@@ -49,6 +51,7 @@ impl NameProblem {
             Self::Character => "A name can't contain / \\ : * ? \" < > | or control characters",
             Self::LeadingDot => "A name can't start with a dot",
             Self::TrailingDotOrSpace => "A name can't end with a dot or a space",
+            Self::Hidden => "The app never shows items with this name",
             Self::Reserved => "Windows reserves this name",
             Self::TooLong => "This name is too long",
         }
@@ -72,6 +75,10 @@ pub(crate) fn check_name(name: &str) -> Result<(), NameProblem> {
     }
     if name.ends_with(['.', ' ']) {
         return Err(NameProblem::TrailingDotOrSpace);
+    }
+    // The scan leaves these out, so the item would vanish from the app and its tags would show as Missing.
+    if ["thumbs.db", "$recycle.bin"].contains(&name.to_lowercase().as_str()) {
+        return Err(NameProblem::Hidden);
     }
     let stem = name.split('.').next().unwrap_or_default();
     if is_reserved(stem.trim_end_matches(' ')) {
@@ -217,21 +224,35 @@ pub(crate) fn rename_over_placeholder(
         io::ErrorKind::AlreadyExists => RenameError::AlreadyExists,
         _ => other(error),
     })?;
+    // A file that is no longer empty was written by another program in the meantime. The system checks a folder itself.
+    let is_empty_file =
+        || fs::symlink_metadata(to).is_ok_and(|item| item.is_file() && item.len() == 0);
+    if !source.is_dir() && !is_empty_file() {
+        return Err(RenameError::AlreadyExists);
+    }
     rename(from, to).map_err(|error| {
         // Only what is still empty is this app's. A folder with something in it can't be removed this way.
-        if source.is_dir() {
-            let _ = fs::remove_dir(to);
-        } else if fs::symlink_metadata(to).is_ok_and(|item| item.is_file() && item.len() == 0) {
-            let _ = fs::remove_file(to);
-        }
-        match error.kind() {
-            io::ErrorKind::DirectoryNotEmpty => RenameError::AlreadyExists,
-            io::ErrorKind::CrossesDevices => RenameError::OtherVolume,
-            _ => other(error),
+        let removed = if source.is_dir() {
+            fs::remove_dir(to)
+        } else if is_empty_file() {
+            fs::remove_file(to)
+        } else {
+            Ok(())
+        };
+        match (error.kind(), removed) {
+            (io::ErrorKind::DirectoryNotEmpty, _) => RenameError::AlreadyExists,
+            (io::ErrorKind::CrossesDevices, Ok(())) => RenameError::OtherVolume,
+            (_, Ok(())) => other(error),
+            (_, Err(_)) => RenameError::Other(format!(
+                "{error}. An empty item is left at {}; you can delete it",
+                to.display()
+            )),
         }
     })
 }
 
+#[cfg(any(not(windows), test))]
+#[cfg_attr(windows, allow(dead_code))]
 fn is_change_of_case(from: &Path, to: &Path) -> bool {
     let name = |path: &Path| path.file_name().and_then(|name| name.to_str()).map(fold);
     from.parent() == to.parent() && name(from).is_some() && name(from) == name(to)
@@ -242,9 +263,13 @@ fn same_item(one: &fs::Metadata, two: &fs::Metadata) -> bool {
     one.1.is_some() && one == two
 }
 
-/// Names that differ only in case are the same on most drives.
+/// Names that differ only in case or Unicode form are the same on most drives, and look the same to the user.
 fn fold(name: &str) -> String {
-    name.to_lowercase()
+    name.nfc()
+        .collect::<String>()
+        .to_lowercase()
+        .nfc()
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -554,6 +579,9 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
             return Err(refusal_of_entry(&to_name));
         }
         let entry = sidecars[&folder].manifest.items.get(&asset.name).cloned();
+        if !holds_shown_tags(root, &asset, entry.as_ref()) {
+            return Err(AppError::at_path(CHANGED, &from));
+        }
         planned.push(Planned {
             asset,
             from,
@@ -566,6 +594,20 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
     // Stable, so items keep their order inside a folder.
     planned.sort_by(|one, two| one.folder.cmp(&two.folder));
     Ok(planned)
+}
+
+/// Whether the entry the user sees on the row is still there, so an item never leaves its tags behind unnoticed.
+fn holds_shown_tags(root: &Path, asset: &Asset, entry: Option<&Entry>) -> bool {
+    let Some(shown) = asset.metadata_id.as_deref().map(uuid_key) else {
+        return true;
+    };
+    let is_shown = |entry: &Entry| uuid_key(&entry.id) == shown;
+    if let Some(entry) = entry {
+        return is_shown(entry);
+    }
+    asset.kind == "folder"
+        && read_sidecar(root, &asset.relative_path)
+            .is_ok_and(|own| own.manifest.items.get(".").is_some_and(is_shown))
 }
 
 /// Whether the destination's sidecar has an entry under the new name that isn't the item's own.
@@ -608,18 +650,22 @@ fn checked_item(root: &Path, asset: &Asset) -> CommandResult<PathBuf> {
         ));
     }
     validate_inside_root(root, &path).map_err(|error| AppError::at_path(error, &path))?;
-    let kind = if metadata.is_dir() { "folder" } else { "file" };
-    // A folder's own time changes with every file in it.
-    let same = asset.kind == kind
-        && (metadata.is_dir()
-            || (asset.size_bytes == Some(metadata.len())
-                && asset.modified_at
-                    == metadata.modified().ok().and_then(super::system_time_string)));
-    if same {
+    if is_as_scanned(asset, &metadata) {
         Ok(path)
     } else {
         Err(changed())
     }
+}
+
+/// Kind, and for a file size and time. A folder's own time changes with every file in it.
+fn is_as_scanned(asset: &Asset, metadata: &fs::Metadata) -> bool {
+    if metadata.is_dir() {
+        return asset.kind == "folder";
+    }
+    metadata.is_file()
+        && asset.kind == "file"
+        && asset.size_bytes == Some(metadata.len())
+        && asset.modified_at == metadata.modified().ok().and_then(super::system_time_string)
 }
 
 struct Job<'a> {
@@ -645,7 +691,6 @@ impl Job<'_> {
         let between = folder != to_folder;
         let noted: Vec<_> = items
             .iter()
-            .filter(|_| between)
             .filter_map(|item| Some((item, uuid_key(&item.entry.as_ref()?.id))))
             .collect();
         let cancel = |items: &[(&Planned, String)]| {
@@ -654,12 +699,20 @@ impl Job<'_> {
             let _ = guard.cancel_moves(&uuids);
         };
         if !noted.is_empty() {
-            let moves = noted
+            let records = noted
                 .iter()
-                .map(|(item, uuid)| (uuid.clone(), (to_folder.clone(), item.to_name.clone())))
+                .filter_map(|(item, _)| {
+                    let place = (&folder, &item.asset.name);
+                    let record = self.record(item, place, &source.manifest.updated_at)?;
+                    let moving_to = between.then(|| (to_folder.clone(), item.to_name.clone()));
+                    Some(Record {
+                        moving_to,
+                        ..record
+                    })
+                })
                 .collect();
             // Without the note, cleanup could not finish a move that stops halfway on every drive.
-            if let Err(details) = guard.begin_moves(moves) {
+            if let Err(details) = guard.begin_user_moves(self.volume.identity.as_deref(), records) {
                 let error = AppError {
                     details: Some(details),
                     ..AppError::from("The app could not save its notes, so nothing was moved")
@@ -708,35 +761,59 @@ impl Job<'_> {
             }
             target.manifest.updated_at.clone_from(&now);
             if let Err(details) = self.write(&to_folder, target) {
-                let error = write_error(&to_folder, details);
-                // The first error is the one that explains what the user sees.
-                self.result.error.get_or_insert(error);
+                self.add_error(write_error(&to_folder, details));
                 self.put_back(moved);
                 cancel(&noted);
                 return;
             }
             if between {
-                if let Err(details) = self.write(&folder, &source) {
+                let written = self
+                    .write(&folder, &source)
+                    .or_else(|_| self.drop_entries_again(&folder, &tagged, &now));
+                if let Err(details) = written {
                     self.result.old_entries_left = true;
-                    self.result
-                        .error
-                        .get_or_insert(write_error(&folder, details));
+                    self.add_error(write_error(&folder, details));
                 }
             }
             if !self.result.old_entries_left {
                 // If this can't be saved, the next scan finds the entries at their new places by itself.
-                let _ = guard.finish_unit(self.records(&tagged, &now));
+                let records = tagged.iter().filter_map(|item| {
+                    let record = self.record(item, (&to_folder, &item.to_name), &now)?;
+                    Some((uuid_key(&record.entry.id), Some(record)))
+                });
+                let _ = guard.finish_unit(records.collect());
             }
         }
-        for item in moved {
-            let to = item.to_relative();
-            self.result.moved.push(MovedItem {
-                asset_id: item.asset.id.clone(),
-                from: item.asset.relative_path.clone(),
-                new_id: format!("path:{to}"),
-                to,
-            });
+        self.result.moved.extend(moved.iter().map(moved_item));
+    }
+
+    /// The first error is the one that explains what the user sees; a later one is added to it.
+    fn add_error(&mut self, error: AppError) {
+        let Some(first) = &mut self.result.error else {
+            self.result.error = Some(error);
+            return;
+        };
+        let parts = [first.details.take(), Some(error.message), error.details];
+        first.details = Some(parts.into_iter().flatten().collect::<Vec<_>>().join(". "));
+    }
+
+    /// A sync program may have changed the old sidecar since it was read, so its new content gets one more try.
+    fn drop_entries_again(
+        &self,
+        folder: &str,
+        tagged: &[&Planned],
+        now: &str,
+    ) -> Result<(), String> {
+        let mut source = read_sidecar(self.root, folder)?;
+        for item in tagged {
+            // An entry that was changed there meanwhile is not the one that moved.
+            if source.manifest.items.get(&item.asset.name) != item.entry.as_ref() {
+                return Err("The tags in the old folder changed meanwhile".into());
+            }
+            source.manifest.items.remove(&item.asset.name);
         }
+        source.manifest.updated_at = now.to_string();
+        self.write(folder, &source)
     }
 
     /// Reads both sidecars again: an earlier group may have changed one, or another program.
@@ -789,13 +866,29 @@ impl Job<'_> {
     fn put_back(&mut self, moved: &[Planned]) {
         for item in moved.iter().rev() {
             let to = item.to_relative();
-            if (self.tools.rename)(&self.root.join(&to), &item.from).is_ok() {
-                self.result.not_moved.push(item.asset.id.clone());
+            let path = self.root.join(&to);
+            // Another program may have put something else there since.
+            let is_ours = fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| is_as_scanned(&item.asset, &metadata));
+            let back = if is_ours {
+                (self.tools.rename)(&path, &item.from).map_err(|error| error.into_app_error(&path))
             } else {
-                self.result.left_elsewhere.push(MovePaths {
-                    from: item.asset.relative_path.clone(),
-                    to,
-                });
+                Err(AppError::at_path(CHANGED, &path))
+            };
+            match back {
+                Ok(()) => self.result.not_moved.push(item.asset.id.clone()),
+                Err(error) => {
+                    self.add_error(error);
+                    if item.entry.is_some() {
+                        self.result.left_elsewhere.push(MovePaths {
+                            from: item.asset.relative_path.clone(),
+                            to,
+                        });
+                    } else {
+                        // It had no tags to lose, or they travel inside the folder.
+                        self.result.moved.push(moved_item(item));
+                    }
+                }
             }
         }
     }
@@ -807,33 +900,47 @@ impl Job<'_> {
             .extend(items.iter().map(|item| item.asset.id.clone()));
     }
 
-    fn records(&self, tagged: &[&Planned], updated_at: &str) -> BTreeMap<String, Option<Record>> {
-        let record = |item: &&Planned| {
-            let entry = item.entry.clone()?;
-            let is_file = item.asset.kind == "file";
-            let path = self.root.join(item.to_relative());
-            let (device, id) = fs::symlink_metadata(&path)
-                .map(|metadata| device_and_id(&metadata))
-                .unwrap_or_default();
-            let folder = path.parent()?;
-            let record = Record {
-                folder: item.to_folder.clone(),
-                key: item.to_name.clone(),
-                kind: item.asset.kind.clone(),
-                size_bytes: item.asset.size_bytes,
-                modified_at: item.asset.modified_at.clone().filter(|_| is_file),
-                file_id: id.filter(|_| self.volume.ids_are_lasting(folder, device)),
-                entry,
-                sidecar_updated_at: updated_at.to_string(),
-                missing_since: None,
-                displaced_since: None,
-                moving_to: None,
-                seen_here: true,
-                no_sidecar_since: None,
-            };
-            Some((uuid_key(&record.entry.id), Some(record)))
-        };
-        tagged.iter().filter_map(record).collect()
+    /// What is known about the item at `place`, a folder and a name in it.
+    fn record(
+        &self,
+        item: &Planned,
+        place: (&String, &String),
+        updated_at: &str,
+    ) -> Option<Record> {
+        let (folder, key) = place;
+        let is_file = item.asset.kind == "file";
+        let path = self.root.join(item_path(folder, key));
+        let (device, id) = fs::symlink_metadata(&path)
+            .map(|metadata| device_and_id(&metadata))
+            .unwrap_or_default();
+        Some(Record {
+            folder: folder.clone(),
+            key: key.clone(),
+            kind: item.asset.kind.clone(),
+            size_bytes: item.asset.size_bytes,
+            modified_at: item.asset.modified_at.clone().filter(|_| is_file),
+            file_id: id.filter(|_| {
+                path.parent()
+                    .is_some_and(|parent| self.volume.ids_are_lasting(parent, device))
+            }),
+            entry: item.entry.clone()?,
+            sidecar_updated_at: updated_at.to_string(),
+            missing_since: None,
+            displaced_since: None,
+            moving_to: None,
+            seen_here: true,
+            no_sidecar_since: None,
+        })
+    }
+}
+
+fn moved_item(item: &Planned) -> MovedItem {
+    let to = item.to_relative();
+    MovedItem {
+        asset_id: item.asset.id.clone(),
+        from: item.asset.relative_path.clone(),
+        new_id: format!("path:{to}"),
+        to,
     }
 }
 
@@ -845,7 +952,8 @@ fn write_error(folder: &str, details: String) -> AppError {
     }
 }
 
-const DISK: MoveTools<'static> = MoveTools {
+/// What the commands use.
+pub(crate) const DISK: MoveTools<'static> = MoveTools {
     rename: &rename_new,
     write: &manifest::write_atomic,
 };

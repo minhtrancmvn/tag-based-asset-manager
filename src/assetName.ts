@@ -3,7 +3,7 @@ import { parentFolder } from "./folderBrowse";
 import { previewKind } from "./previewKinds";
 
 /** Why a name can't be used. Pinned to fixtures/asset-names.json, which also pins `check_name` in asset_move.rs. */
-export type NameProblem = "empty" | "character" | "leadingDot" | "trailingDotOrSpace" | "reserved" | "tooLong";
+export type NameProblem = "empty" | "character" | "leadingDot" | "trailingDotOrSpace" | "hidden" | "reserved" | "tooLong";
 
 const MAX_NAME_BYTES = 255;
 const RESERVED = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])$/i;
@@ -14,6 +14,8 @@ export function nameProblem(name: string): NameProblem | null {
   if (/[/\\:*?"<>|]|\p{Cc}/u.test(name)) return "character";
   if (name.startsWith(".")) return "leadingDot";
   if (/[. ]$/.test(name)) return "trailingDotOrSpace";
+  // The scan leaves these out, so the item would vanish from the app.
+  if (/^(?:thumbs\.db|\$recycle\.bin)$/i.test(name)) return "hidden";
   if (RESERVED.test(name.split(".")[0]!.replace(/ +$/, ""))) return "reserved";
   if (new TextEncoder().encode(name).length > MAX_NAME_BYTES) return "tooLong";
   return null;

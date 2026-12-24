@@ -125,7 +125,7 @@ No change to the content security policy, to the frontend's permissions or to th
 
 - Subtitles and other files that belong together are not moved together unless the user selects them all.
 - Links to a renamed file from other programs, such as a slicer project, break as they do in Finder.
-- On exFAT, FAT32 and some network drives, a crash at the wrong moment can leave an empty item behind.
+- On exFAT, FAT32 and some network drives, a crash at the wrong moment can leave an empty item behind, and a program that writes into the reserved empty file in the instant before the rename loses what it wrote. The app checks that the file is still empty right before, which can't close the gap completely.
 
 ## Open questions
 

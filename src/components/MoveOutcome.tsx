@@ -22,7 +22,7 @@ export function MoveOutcome({ targets, result, action }: { targets: readonly Ass
       {error && <div className="dialog-error" role="alert">{error.message}{error.path && <> <code>{error.path}</code></>}{error.details && <details><summary>Details</summary>{error.details}</details>}</div>}
       {notMoved.length > 0 && <div className="move-outcome-group"><strong>Not {action}, still in the old place</strong><PagedList label={`Items not ${action}`} noun="items" items={notMoved} render={(id) => <li key={id}><span>{byId.get(id) ?? id}</span></li>} /></div>}
       {leftElsewhere.length > 0 && <div className="move-outcome-group"><strong>In the new place without tags</strong><p className="dialog-hint">The app couldn't save the tags or put these items back. Their tags are still on the Missing row in the old folder.</p><PagedList label="Items without their tags" noun="items" items={leftElsewhere} render={(item) => <li key={item.from}><span>{item.to}</span><em>was {item.from}</em></li>} /></div>}
-      {result.oldEntriesLeft && <p className="dialog-hint">The old folder still holds a copy of the tags, so these items can show a duplicate warning until the app cleans it up.</p>}
+      {result.oldEntriesLeft && <p className="dialog-hint">The old folder still holds a copy of the tags, so these items can show a duplicate warning. The app removes the copy by itself after a later check, once it can write there.</p>}
     </>
   );
 }

@@ -11,6 +11,7 @@ const PROBLEM_TEXT: Record<NameProblem, string> = {
   character: "A name can't contain / \\ : * ? \" < > |",
   leadingDot: "A name can't start with a dot.",
   trailingDotOrSpace: "A name can't end with a dot or a space.",
+  hidden: "The app never shows items with this name, so it can't be used.",
   reserved: "Windows reserves this name, so it can't be used.",
   tooLong: "This name is too long.",
 };

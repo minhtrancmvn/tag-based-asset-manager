@@ -124,7 +124,7 @@ A restore at the old path also works after an incomplete scan: the item's folder
 
 ### Finishing an interrupted move
 
-A move between folders writes the destination first. If the app stopped before writing the source, the source entry is removed only if the record points to the source and was seen there, both entries are equal, the source name is absent, neither path is inside a dot path, and the destination item matches the record by ID, or it is a lookalike and this app had noted that very move before writing the destination. A folder copied together with its sidecar looks like a stopped move, so a lookalike alone is not enough. A copy is saved first. Otherwise both stay and are reported as duplicates.
+A move between folders writes the destination first. If the app stopped before writing the source, the source entry is removed only if the record points to the source and was seen there, both entries are equal, the source name is absent, neither path is inside a dot path, and the destination item matches the record by ID, or it is a lookalike and this app had noted that very move before writing the destination. For a noted move, a folder or an empty file, which can't be a lookalike, only needs to be of the same kind. A folder copied together with its sidecar looks like a stopped move, so a lookalike alone is not enough. A copy is saved first. Otherwise both stay and are reported as duplicates.
 
 ### What an automatic write changes
 
@@ -166,12 +166,12 @@ A confirmed rename changes tags across the whole active library, subfolders incl
 
 `rename_asset` and `move_assets` rename or move files and folders inside one library and take their entries along. Design: [rename-move.md](design/rename-move.md).
 
-- Nothing is replaced. The app refuses a name that is taken, compared without case and Unicode form, and the system call itself refuses it again. Where a drive has no such call (exFAT, FAT32, some network drives), the app reserves the name with an empty item first and renames over that.
+- Nothing is replaced. The app refuses a name that is taken, compared without case and Unicode form, and the system call itself refuses it again. Where a drive has no such call (exFAT, FAT32, some network drives), the app reserves the name with an empty item first and renames over that. A program that writes into that empty item in the instant before the rename would lose what it wrote.
 - A destination sidecar that already holds an entry under the new name, which is a Missing entry, blocks the action, because the moved item would get its tags.
 - The item goes first. Then the destination's sidecar is written with the entry, and then the source's sidecar without it. A rename inside one folder is one write. An entry keeps its UUID, tags, notes and unknown fields, and each sidecar written gets a new `updatedAt`.
 - An untagged item needs no write. A folder's own `.` entry travels inside the folder; an entry for the folder in its parent's sidecar moves to the new parent's sidecar.
-- If the destination's sidecar can't be written, the items are put back. If the source's sidecar can't be written, both sidecars hold the entry until automatic cleanup finishes the move with the rule under "Finishing an interrupted move". The app notes the move in its local record before the first item moves, so this also works after a crash.
-- New names must work on macOS and Windows: no `/ \ : * ? " < > |` or control characters, no dot at the start, no dot or space at the end, no name Windows reserves, and at most 255 bytes in UTF-8. Existing names that break this can still be moved, except those that can't be a key.
+- If the destination's sidecar can't be written, the items are put back. If the source's sidecar can't be written, both sidecars hold the entry until automatic cleanup finishes the move with the rule under "Finishing an interrupted move". The app notes the move, with what it knows about each item, in its local record before the first item moves, so this also works after a crash and for tags that no scan has recorded yet. It does not work while a folder of the library can't be read, because cleanup waits then.
+- New names must work on macOS and Windows: no `/ \ : * ? " < > |` or control characters, no dot at the start, no dot or space at the end, no name Windows reserves, not `Thumbs.db` or `$RECYCLE.BIN`, which scans leave out, and at most 255 bytes in UTF-8. Existing names that break this can still be moved, except those that can't be a key.
 
 ## Validation and backup
 

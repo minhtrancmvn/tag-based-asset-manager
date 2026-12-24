@@ -1191,7 +1191,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       const result = await request(libraryId);
       if (!live()) return { status: "stale" };
       const moves = [...result.moved, ...result.leftElsewhere];
-      if (moves.length > 0 || result.oldEntriesLeft) {
+      // After an error native no longer knows some rows, also those it put back, so the list is read again.
+      if (moves.length > 0 || result.oldEntriesLeft || result.error) {
         appliedToken.current = null;
         dismissCleanupNotice();
         setValidation(null);
@@ -1199,9 +1200,13 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         const fresh = await refreshInOperation(libraryId, () => onMoved(moves));
         if (!live()) return { status: "stale" };
         if (!fresh) {
+          const bare = new Set(result.leftElsewhere.map((item) => item.from));
           setAssets((rows) => rows.map((row) => {
             const relativePath = followMoves(row.relativePath, moves);
-            return relativePath === row.relativePath ? row : { ...row, id: `path:${relativePath}`, relativePath, name: relativePath.slice(relativePath.lastIndexOf("/") + 1) };
+            if (relativePath === row.relativePath) return row;
+            const placed = { ...row, id: `path:${relativePath}`, relativePath, name: relativePath.slice(relativePath.lastIndexOf("/") + 1) };
+            // Its tags stayed in the old folder.
+            return bare.has(row.relativePath) ? { ...placed, tags: [], notes: undefined, metadataId: null, metadataState: "none" as const, status: "untagged" as const } : placed;
           }));
           onMoved(moves);
         }

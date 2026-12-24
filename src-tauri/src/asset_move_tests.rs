@@ -1,7 +1,7 @@
 use super::*;
 use crate::backend::asset_move::{
     check_name, move_assets_with, rename_asset_with, rename_new, rename_over_placeholder,
-    MovePaths, MoveResult, MoveTools, MovedItem, RenameError,
+    MovePaths, MoveResult, MoveTools, MovedItem, RenameError, DISK,
 };
 use std::collections::BTreeMap;
 use std::io;
@@ -37,6 +37,7 @@ fn move_name_rules_match_the_fixture() {
 
 type Rename = fn(&Path, &Path) -> Result<(), RenameError>;
 
+#[cfg(unix)]
 fn over_placeholder(from: &Path, to: &Path) -> Result<(), RenameError> {
     rename_over_placeholder(from, to, &|from, to| fs::rename(from, to))
 }
@@ -212,11 +213,6 @@ impl Library {
         assert_eq!(self.everything(), *before, "nothing changes: {why}");
     }
 }
-
-const DISK: MoveTools<'static> = MoveTools {
-    rename: &rename_new,
-    write: &manifest::write_atomic,
-};
 
 fn all_moved(result: &MoveResult) -> Vec<(&str, &str)> {
     assert!(result.error.is_none(), "{result:?}");
@@ -747,4 +743,225 @@ fn move_apply_result_shape_is_pinned() {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("../../fixtures/asset-move-result.json")).unwrap();
     assert_eq!(serde_json::to_value(result).unwrap(), fixture);
+}
+
+// What the reviews found
+
+/// Entry 9 of folder `D`, held by its parent `F`, and an empty file with entry 8, on a drive without lasting IDs.
+fn without_look() -> Library {
+    let library = Library::new();
+    library.file("F/D/in.stl");
+    library.file("F/empty.stl");
+    fs::write(library.root.join("F/empty.stl"), b"").unwrap();
+    library.sidecar("F", &[("D", 9), ("empty.stl", 8)]);
+    library.file("G/other.stl");
+    library
+}
+
+/// The records on disk, without what only a drive with lasting IDs has.
+fn forget_ids(library: &Library) {
+    let folder = library.dir.path().join("app/sightings");
+    let path = fs::read_dir(folder)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for record in json["sightings"]["records"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        record["fileId"] = serde_json::Value::Null;
+    }
+    fs::write(&path, json.to_string()).unwrap();
+}
+
+/// No scan had recorded the entries, and neither item can be recognized by its look.
+#[test]
+fn move_review_a_failed_source_is_finished_without_records_and_look() {
+    for forget in [false, true] {
+        let mut library = without_look();
+        let tools = MoveTools {
+            rename: &rename_new,
+            write: &fail_write_in("F"),
+        };
+        let result = library
+            .move_with(&["F/D", "F/empty.stl"], "G", &tools)
+            .unwrap();
+        assert!(result.old_entries_left);
+        if forget {
+            forget_ids(&library);
+            library.restart();
+        }
+        library.settle();
+        library.run();
+        assert!(library.entries("F").is_empty(), "forget {forget}");
+        assert_eq!(library.entries("G"), keys(&[("D", 9), ("empty.stl", 8)]));
+        assert_eq!(library.settle(), None);
+    }
+}
+
+/// A file that was just tagged, and an app that stops before any sidecar is written.
+#[test]
+fn move_review_a_stop_before_any_scan_recorded_the_entry() {
+    let mut library = Library::new();
+    library.file("F/a.stl");
+    library.sidecar("F", &[("a.stl", 1)]);
+    library.file("G/other.stl");
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let write = |_: &Path, _: Option<&[u8]>, _: &[u8]| panic!("the app stops here");
+        let tools = MoveTools {
+            rename: &rename_new,
+            write: &write,
+        };
+        library.move_with(&["F/a.stl"], "G", &tools)
+    }));
+    assert!(died.is_err());
+    library.restart();
+    library.settle();
+    library.run();
+    library.settle();
+    library.run();
+    assert_eq!(library.entries("G"), keys(&[("a.stl", 1)]));
+    assert!(library.entries("F").is_empty());
+}
+
+#[test]
+fn move_review_a_source_that_sync_changed_gets_a_second_try() {
+    let library = two();
+    let tries = Cell::new(0);
+    let tools = MoveTools {
+        rename: &rename_new,
+        write: &|path, expected, bytes| {
+            if path.parent().unwrap().ends_with("F") {
+                tries.set(tries.get() + 1);
+                if tries.get() == 1 {
+                    library.file("F/new.stl");
+                    library.sidecar("F", &[("a.stl", 1), ("keep.stl", 2), ("new.stl", 7)]);
+                }
+            }
+            manifest::write_atomic(path, expected, bytes)
+        },
+    };
+    let result = library.move_with(&["F/a.stl"], "G", &tools).unwrap();
+    assert_eq!(all_moved(&result), [("F/a.stl", "G/a.stl")]);
+    assert_eq!(tries.get(), 2);
+    assert_eq!(
+        library.entries("F"),
+        keys(&[("keep.stl", 2), ("new.stl", 7)])
+    );
+}
+
+#[test]
+fn move_review_names_are_compared_without_unicode_form() {
+    let (composed, decomposed) = ("\u{111}\u{e8}n.stl", "\u{111}e\u{300}n.stl");
+    let library = Library::new();
+    library.file(&format!("F/{decomposed}"));
+    library.file("G/other.stl");
+    library.sidecar("G", &[(composed, 3)]);
+    library.scan();
+    let answer = library.move_to(&[&format!("F/{decomposed}")], "G");
+    assert!(answer.unwrap_err().message.contains("missing item named"));
+}
+
+#[test]
+fn move_review_tags_that_vanished_since_the_scan_stop_the_move() {
+    let library = two();
+    library.snapshot();
+    fs::remove_file(library.sidecar_path("F")).unwrap();
+    let before = library.everything();
+    let ids = ["path:F/a.stl".to_string()];
+    let answer = move_assets_with(&library.state, "library", &ids, "path:G", &DISK);
+    library.refuses(answer, &before, "rescan before renaming or moving");
+}
+
+/// Between the first check and the group's turn, another program changes a sidecar.
+#[test]
+fn move_review_sidecars_are_checked_again_for_each_group() {
+    for collides in [false, true] {
+        let library = two();
+        library.file("A/first.stl");
+        let tools = MoveTools {
+            rename: &|from, to| {
+                if to.ends_with("first.stl") {
+                    if collides {
+                        library.sidecar("G", &[("other.stl", 3), ("a.stl", 5)]);
+                    } else {
+                        library.sidecar("F", &[("a.stl", 6), ("keep.stl", 2)]);
+                    }
+                }
+                rename_new(from, to)
+            },
+            write: &manifest::write_atomic,
+        };
+        let result = library
+            .move_with(&["A/first.stl", "F/a.stl"], "G", &tools)
+            .unwrap();
+        assert_eq!(result.not_moved, ["path:F/a.stl"]);
+        assert!(library.root.join("F/a.stl").exists());
+        let why = if collides {
+            "missing item named"
+        } else {
+            "rescan before"
+        };
+        assert!(result.error.unwrap().message.contains(why));
+    }
+}
+
+#[test]
+fn move_review_never_puts_back_what_another_program_put_there() {
+    let library = two();
+    let tools = MoveTools {
+        rename: &rename_new,
+        write: &|path, _, _| {
+            fs::write(path.with_file_name("a.stl"), b"theirs, and longer").unwrap();
+            Err("disk full".into())
+        },
+    };
+    let result = library.move_with(&["F/a.stl"], "G", &tools).unwrap();
+    assert!(!library.root.join("F/a.stl").exists());
+    assert_eq!(result.left_elsewhere.len(), 1);
+    let error = result.error.unwrap();
+    assert!(error.details.unwrap().contains("disk full. Asset changed"));
+}
+
+/// An untagged file has nothing to lose, and a folder's own tags travel inside it.
+#[test]
+fn move_review_only_items_that_lost_tags_are_named_as_such() {
+    let library = two();
+    library.file("F/plain.stl");
+    library.file("F/Own/in.stl");
+    library.sidecar("F/Own", &[(".", 4)]);
+    let tools = MoveTools {
+        rename: &|from, to| {
+            if from.starts_with(library.root.join("G")) {
+                return Err(RenameError::Other("gone".into()));
+            }
+            rename_new(from, to)
+        },
+        write: &fail_write_in("G"),
+    };
+    let result = library
+        .move_with(&["F/a.stl", "F/plain.stl", "F/Own"], "G", &tools)
+        .unwrap();
+    assert_eq!(result.left_elsewhere.len(), 1);
+    assert_eq!(result.left_elsewhere[0].from, "F/a.stl");
+    assert_eq!(result.moved.len(), 2);
+}
+
+#[test]
+fn move_review_a_placeholder_written_to_is_not_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    fs::write(path("a.stl"), b"dragon").unwrap();
+    let answer = rename_over_placeholder(&path("a.stl"), &path("b.stl"), &|_, to| {
+        // The drive fails, and the empty item can't be removed any more because another program filled it.
+        fs::write(to, b"theirs").unwrap();
+        Err(io::Error::other("drive error"))
+    });
+    assert_eq!(answer, Err(RenameError::Other("drive error".into())));
+    assert_eq!(fs::read(path("b.stl")).unwrap(), b"theirs");
+    assert_eq!(fs::read(path("a.stl")).unwrap(), b"dragon");
 }

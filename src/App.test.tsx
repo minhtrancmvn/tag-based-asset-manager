@@ -5784,6 +5784,46 @@ describe("rename and move", () => {
     expect(actions.moveAssets.mock.calls[0]![1]).toBe("path:.");
   });
 
+  it("focuses the next row after a move, and judges a later rename in the item's own folder", async () => {
+    const all = [...tree, row("Other/taken.stl")];
+    setLibraryResult({ assets: all });
+    const view = render(<App />);
+    fireEvent.doubleClick(rowNamed("Models"));
+    actions.moveAssets.mockImplementation(async (_items, _folder, onMoved) => {
+      setLibraryResult({ assets: at(all, "Models/a.stl", "Other/a.stl") });
+      onMoved([moved("Models/a.stl", "Other/a.stl")]);
+      view.rerender(<App />);
+      return result([moved("Models/a.stl", "Other/a.stl")]);
+    });
+    fireEvent.click(menu("a.stl").getByRole("menuitem", { name: "Move to…" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Other" }));
+    await submit("Move 1 item");
+    expect(document.activeElement).toBe(rowNamed("z.stl"));
+    // The moved file is still selected, though its folder isn't the one on screen.
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "F2" });
+    fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "z" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Rename" }).disabled).toBe(false);
+    fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "taken" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Rename" }).disabled).toBe(true);
+  });
+
+  it.each(["List", "Cards"])("focuses the list itself when a move empties the folder: %s", async (layout) => {
+    setLibraryResult({ assets: tree });
+    const view = render(<App />);
+    fireEvent.doubleClick(rowNamed("Models"));
+    fireEvent.doubleClick(rowNamed("In"));
+    fireEvent.click(rowNamed("x.stl"));
+    if (layout === "Cards") fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+    willMove(actions.moveAssets as never, () => view, "Models/In/x.stl", "Other/x.stl");
+    const item = document.querySelector<HTMLElement>("[data-asset-id='path:Models/In/x.stl']")!;
+    fireEvent.contextMenu(item);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Other" }));
+    await submit("Move 1 item");
+    expect((document.activeElement as HTMLElement).className).toContain("table-scroll");
+  });
+
   it("keeps refresh and updates waiting while a dialog is open", () => {
     setLibraryResult({ assets: tree });
     render(<App />);
