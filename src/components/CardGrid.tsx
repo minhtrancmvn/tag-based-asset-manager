@@ -115,7 +115,8 @@ export function CardGrid({
     if (event.target !== event.currentTarget) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      onChoose(asset, event.key === " ");
+      // Holding Space must not open the window that the first press just closed.
+      if (!event.repeat) onChoose(asset, event.key === " ");
       return;
     }
     const index = assets.findIndex((item) => item.id === asset.id);

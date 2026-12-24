@@ -453,6 +453,10 @@ button.tag-chip:hover { filter: brightness(.96); }
 .tag-add-input:disabled { background: transparent; }
 .tag-add-wrap:has(.tag-add-input:disabled) { display: none; }
 .tag-add-icon { flex: 0 0 auto; }
+.tag-suggestions { position: fixed; z-index: 60; max-width: min(360px, calc(100vw - 16px)); max-height: 260px; margin: 0; padding: 4px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--raised); color: var(--ink); box-shadow: var(--float-shadow); list-style: none; }
+.tag-suggestions li { padding: 6px 10px; overflow: hidden; border-radius: var(--radius-chip); font-size: var(--fs-body); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.tag-suggestions li:hover, .tag-suggestions li[aria-selected="true"] { background: var(--active); }
+.tag-suggestions mark { background: transparent; color: inherit; font-weight: 700; }
 .tag-busy { color: var(--muted); font-size: var(--fs-micro); white-space: nowrap; }
 .tag-editor-compact .tag-add-wrap { min-width: 84px; height: 22px; }
 .tag-editor-compact .tag-add-input { width: 66px; }

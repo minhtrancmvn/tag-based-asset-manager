@@ -63,7 +63,8 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
     if (event.key === " " && !typing(event.target)) {
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      // Still held down from opening the window.
+      if (!event.repeat) onClose();
       return;
     }
     if (event.key !== "Tab" || !dialogRef.current) return;

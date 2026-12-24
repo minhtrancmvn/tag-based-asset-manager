@@ -37,14 +37,66 @@ describe("TagEditor", () => {
     expect(onAdd).not.toHaveBeenCalledWith("style:flexi");
   });
 
-  it("offers existing tags as autocomplete suggestions", () => {
-    const onAdd = vi.fn(async () => true);
+  const options = () => screen.queryAllByRole("option").map((option) => option.textContent);
+
+  it("lists the matching tags while typing, with the matching part marked", () => {
+    editor(vi.fn(async () => true));
+    const input = screen.getByRole("combobox", { name: "Add tag" });
+    expect(options()).toEqual([]);
+    fireEvent.change(input, { target: { value: "FLE" } });
+    expect(options()).toEqual(["style:flexi"]);
+    expect(document.querySelector("mark")!.textContent).toBe("fle");
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.change(input, { target: { value: "animal" } });
+    expect(options()).toEqual([]);
+  });
+
+  it("adds a suggestion by click, without the row seeing the click", () => {
+    const onAdd = vi.fn(async (_tag: string) => true);
+    const onRow = vi.fn();
+    render(<div onClick={onRow}><TagEditor tags={[]} availableTags={["style:flexi", "theme:fantasy"]} onAdd={onAdd} onRemove={vi.fn(async () => true)} /></div>);
+    fireEvent.change(screen.getByRole("combobox", { name: "Add tag" }), { target: { value: "f" } });
+    fireEvent.click(screen.getByRole("option", { name: "theme:fantasy" }));
+    expect(onAdd).toHaveBeenCalledWith("theme:fantasy");
+    expect(options()).toEqual([]);
+    expect(onRow).not.toHaveBeenCalled();
+  });
+
+  it("adds the suggestion chosen with the arrow keys, and goes back to the typed text past the end", () => {
+    const onAdd = vi.fn(async (_tag: string) => false);
+    render(<TagEditor tags={[]} availableTags={["style:flexi", "theme:fantasy"]} onAdd={onAdd} onRemove={vi.fn(async () => true)} />);
+    const input = screen.getByRole("combobox", { name: "Add tag" });
+    fireEvent.change(input, { target: { value: "f" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toBe(screen.getByRole("option", { selected: true }).id);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(screen.queryByRole("option", { selected: true })).toBeNull();
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onAdd).toHaveBeenCalledWith("theme:fantasy");
+  });
+
+  it("leaves Enter to the input method while it composes a word", () => {
+    const onAdd = vi.fn(async (_tag: string) => true);
     editor(onAdd);
     const input = screen.getByRole("combobox", { name: "Add tag" });
-    fireEvent.focus(input);
-    fireEvent.change(input, { target: { value: "theme" } });
-    expect(input.getAttribute("list")).toMatch(/^tag-options-/);
-    expect(document.querySelector("datalist option[value='theme:fantasy']")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "mèo" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
+  it("cancels with Escape: the list first, then the typed text, back to the row", () => {
+    render(<div data-asset-id="a" tabIndex={0}><TagEditor tags={[]} availableTags={["style:flexi"]} onAdd={vi.fn(async () => true)} onRemove={vi.fn(async () => true)} /></div>);
+    const input = screen.getByRole<HTMLInputElement>("combobox", { name: "Add tag" });
+    input.focus();
+    fireEvent.change(input, { target: { value: "fle" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(options()).toEqual([]);
+    expect(input.value).toBe("fle");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(document.querySelector("[data-asset-id]"));
   });
 
   it("filters by clicking tag label without removing it", () => {

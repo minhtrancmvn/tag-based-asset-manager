@@ -4974,6 +4974,81 @@ describe("preview window", () => {
     expect(actions.previewModel).toHaveBeenCalledWith(model);
   });
 
+  describe("app-wide keys", () => {
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+
+    it("opens the preview of the selected file with Space when nothing has the focus, and closes it with Space", async () => {
+      render(<App />);
+      fireEvent.click(row("Notes.txt"));
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.keyDown(document.body, { key: " " });
+      const dialog = await screen.findByRole("dialog", { name: "Notes.txt" });
+      fireEvent.keyDown(dialog, { key: " ", repeat: true });
+      expect(previewWindow()).not.toBeNull();
+      fireEvent.keyDown(document.body, { key: " " });
+      expect(previewWindow()).toBeNull();
+    });
+
+    it("doesn't reopen the preview while Space is held down", () => {
+      render(<App />);
+      fireEvent.keyDown(row("Notes.txt"), { key: " ", repeat: true });
+      expect(previewWindow()).toBeNull();
+    });
+
+    it("leaves Space alone in text fields, on buttons, without a selection and for a folder", () => {
+      render(<App />);
+      fireEvent.keyDown(document.body, { key: " " });
+      expect(previewWindow()).toBeNull();
+      fireEvent.click(row("Notes.txt"));
+      expect(fireEvent.keyDown(search(), { key: " " })).toBe(true);
+      expect(fireEvent.keyDown(screen.getByRole("button", { name: "Hide details" }), { key: " " })).toBe(true);
+      expect(previewWindow()).toBeNull();
+      fireEvent.click(row("Models"));
+      expect(fireEvent.keyDown(document.body, { key: " " })).toBe(true);
+      expect(previewWindow()).toBeNull();
+    });
+
+    it.each([{ metaKey: true }, { ctrlKey: true }])("goes to the search box with %o+F and selects its text", (modifier) => {
+      render(<App />);
+      fireEvent.change(search(), { target: { value: "dragon" } });
+      fireEvent.contextMenu(row("Dragon.3mf"));
+      expect(screen.getByRole("menu")).toBeTruthy();
+      expect(fireEvent.keyDown(document.activeElement ?? document.body, { key: "f", ...modifier })).toBe(false);
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(search());
+      expect(search().selectionEnd! - search().selectionStart!).toBe(search().value.length);
+    });
+
+    it("stays in an open dialog with Cmd+F, and keeps the web view's find bar away", async () => {
+      render(<App />);
+      fireEvent.keyDown(row("Notes.txt"), { key: " " });
+      await screen.findByRole("dialog", { name: "Notes.txt" });
+      expect(fireEvent.keyDown(document.activeElement!, { key: "f", metaKey: true })).toBe(false);
+      expect(document.activeElement).not.toBe(search());
+    });
+
+    it("clears the search with Escape, then leaves the box", () => {
+      render(<App />);
+      search().focus();
+      fireEvent.change(search(), { target: { value: "dragon" } });
+      fireEvent.keyDown(search(), { key: "Escape" });
+      expect(search().value).toBe("");
+      expect(document.activeElement).toBe(search());
+      fireEvent.keyDown(search(), { key: "Escape" });
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("cancels a dialog with Escape after a click took the focus out of it", () => {
+      render(<App />);
+      fireEvent.click(row("Notes.txt"));
+      fireEvent.click(row("Dragon.3mf"), { metaKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Edit tags in bulk" }));
+      (document.activeElement as HTMLElement).blur();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
   it("shows the larger text preview for a text file", async () => {
     render(<App />);
     fireEvent.keyDown(row("Notes.txt"), { key: " " });
