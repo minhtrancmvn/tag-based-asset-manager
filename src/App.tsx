@@ -11,7 +11,7 @@ import { useLibrary } from "./useLibrary";
 import type { NewFolderOutcome, StaleRefreshed } from "./useLibrary";
 import { isRefreshBlocked } from "./backgroundRefresh";
 import type { RefreshBlockFlags } from "./backgroundRefresh";
-import type { Asset, AssetMoveResult, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
+import type { AppError, Asset, AssetMoveResult, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
 import { TagEditor } from "./components/TagEditor";
 import { hasPathText, migratePathText } from "./savedSearches";
 import { folderBreadcrumbs, folderIndex, followMoves, isInsideFolder, parentFolder } from "./folderBrowse";
@@ -27,7 +27,8 @@ import { DragToFolder } from "./components/DragToFolder";
 import { RenameAssetDialog } from "./components/RenameAssetDialog";
 import { UndoMoveDialog, type UndoFailure } from "./components/UndoMoveDialog";
 import { isComplete } from "./components/MoveOutcome";
-import { moveNotice as noticeOf, planUndo, remainingUndo, type MoveNotice } from "./moveUndo";
+import { moveNotice as noticeOf, planUndo, remainingUndo, type MoveUndo, type UndoNotice } from "./moveUndo";
+import { planTagUndo, remainingTagUndo, tagNotice, type TagUndo } from "./tagUndo";
 import { subtitlesOf, type VideoSubtitles } from "./assetName";
 import { AssetPreview } from "./components/AssetPreview";
 import { AssetIcon } from "./components/AssetIcon";
@@ -203,7 +204,7 @@ function App() {
   const {
     state, library, assets, issues, loading, scanning, scanStopped, progress, error, cancelScan, earlierRows,
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, editingNotesAssetId,
-    bulkEditTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
+    bulkEditTags, changeTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
     getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, renameAsset, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
@@ -298,7 +299,7 @@ function App() {
   const [newFolderIn, setNewFolderIn] = useState<Asset | null>(null);
   const [dragging, setDragging] = useState(false);
   /** The latest rename or move, named below the list with its Undo button; session-only. */
-  const [moveNotice, setMoveNotice] = useState<MoveNotice | null>(null);
+  const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
   const [undoFailure, setUndoFailure] = useState<UndoFailure | null>(null);
   /** The row to show and focus once a Rename, Move or New folder dialog is gone; an ID that isn't listed means the list itself. */
   const [revealId, setRevealId] = useState<string | null>(null);
@@ -441,7 +442,7 @@ function App() {
     setDeleteTargets(null);
     setRelocation(null);
     setNewFolderIn(null);
-    setMoveNotice(null);
+    setUndoNotice(null);
     setUndoFailure(null);
     setRevealId(null);
     setPreviewTargetId(null);
@@ -1258,33 +1259,64 @@ function App() {
 
   /** Says what a rename or move did. One that changed nothing leaves the notice of the one before it. */
   function noteMove(kind: "rename" | "move", targets: Asset[], subtitles: Asset[], result: AssetMoveResult): void {
-    if (library && result.moved.length + result.leftElsewhere.length > 0) setMoveNotice(noticeOf(kind, targets, subtitles, result, library.name));
+    if (library && result.moved.length + result.leftElsewhere.length > 0) setUndoNotice(noticeOf(kind, targets, subtitles, result, library.name));
+  }
+
+  /** Says what a tag edit did. One that changed nothing leaves the line as it is. */
+  function noteTags(before: Asset[], after: Asset[]): void {
+    setUndoNotice((notice) => tagNotice(before, after) ?? notice);
   }
 
   /** Why Undo is off right now; what only shows on the disk or in the rows is said once it is tried. */
   function undoBlock(): string | null {
-    if (!moveNotice?.undo) return null;
+    if (!undoNotice?.undo) return null;
     if (busy) return "Wait until the current action is done";
-    const plan = planUndo(moveNotice.undo, assetsById);
+    if (undoNotice.undo.kind === "tags") return null;
+    const plan = planUndo(undoNotice.undo, assetsById);
     return "problem" in plan ? null : relocationBlock(plan.targets);
   }
 
-  async function undoMove(): Promise<void> {
-    const undo = moveNotice?.undo;
+  const refusal = (error: AppError): UndoFailure => ({ problem: [error.message, error.details].filter(Boolean).join(": ").replace(/[^.!?]$/, "$&.") });
+
+  async function undoLatest(): Promise<void> {
+    const undo = undoNotice?.undo;
     if (!undo || !isDesktop || undoBlock() !== null) return;
+    await (undo.kind === "tags" ? undoTags(undo) : undoMove(undo));
+  }
+
+  async function undoTags(undo: TagUndo): Promise<void> {
+    const plan = planTagUndo(undo, assetsById);
+    if ("problem" in plan) { setUndoFailure(plan); return; }
+    dismissError();
+    const { changes } = plan;
+    if (changes.length > 0) {
+      const outcome = await changeTags(changes);
+      if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
+      if (outcome.status !== "done") return;
+      if (outcome.result.error) {
+        const rest = remainingTagUndo(undo, changes, outcome.result);
+        setUndoNotice((notice) => rest && notice ? { ...notice, undo: rest } : null);
+        setUndoFailure({ kind: "tags", targets: changes.map(({ asset }) => asset), result: outcome.result });
+        return;
+      }
+    }
+    setUndoNotice({ text: undo.doneText, undo: null });
+  }
+
+  async function undoMove(undo: MoveUndo): Promise<void> {
     const plan = planUndo(undo, assetsById);
     if ("problem" in plan) { setUndoFailure(plan); return; }
     dismissError();
     setPreviewTargetId(null);
     const { targets, folder } = plan;
     const outcome = folder ? await moveAssets(targets, folder.id, followRelocation) : await renameAsset(targets[0]!, undo.backTo, followRelocation, targets.slice(1));
-    if (outcome.status === "refused") setUndoFailure({ problem: [outcome.error.message, outcome.error.details].filter(Boolean).join(": ").replace(/[^.!?]$/, "$&.") });
+    if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
     if (outcome.status !== "done") return;
     const { result } = outcome;
-    if (isComplete(result)) setMoveNotice({ text: undo.doneText, undo: null });
+    if (isComplete(result)) setUndoNotice({ text: undo.doneText, undo: null });
     else {
       const rest = remainingUndo(undo, result);
-      setMoveNotice((notice) => rest && notice ? { ...notice, undo: rest } : null);
+      setUndoNotice((notice) => rest && notice ? { ...notice, undo: rest } : null);
       setUndoFailure({ kind: undo.kind, targets, result });
     }
     if (result.moved.length === 0) return;
@@ -1423,9 +1455,9 @@ function App() {
     }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z") {
       // A text field keeps its own undo, and without the notice nobody can see what this would do.
-      if (!moveNotice?.undo || modal || contextTarget || tagMenu || installingUpdate || target?.closest("input, textarea, select")) return;
+      if (!undoNotice?.undo || modal || contextTarget || tagMenu || installingUpdate || target?.closest("input, textarea, select")) return;
       event.preventDefault();
-      if (!event.repeat) void undoMove();
+      if (!event.repeat) void undoLatest();
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -1617,15 +1649,15 @@ function App() {
             {exportResult && <div className="operation-notice" role="status"><strong>JSON backup exported</strong><code title={exportResult.path}>{exportResult.path}</code><span>{exportResult.assetCount} metadata item{exportResult.assetCount === 1 ? "" : "s"} included.</span></div>}
             {scanning && <div className="scan-progress" role="status"><span className="progress-spinner" /><span>Scanning library…</span>{earlierRows && assets.length > 0 && <span className="scan-earlier-rows">{earlierRows.kind === "saved" ? `Showing the catalog saved ${earlierRows.scannedAt ? formatDate(earlierRows.scannedAt) : "earlier"}; changes appear when the scan finishes` : "Showing the earlier results until the scan finishes"}</span>}<strong>{progress.toLocaleString()} entries visited</strong><button type="button" className="scan-cancel-button" onClick={() => void cancelScan()} aria-label="Stop scanning" title="Stop scanning"><X size={14} /> Stop</button></div>}
             <div className="table-scroll" tabIndex={-1} ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}>{layout === "cards" ? <CardGrid restoreFocus={cardFocus} assets={filtered} selectedIds={selectedIds} folderTree={folderTree} thumbnails={thumbnails} scrollRef={tableScrollRef} scrollTop={scrollTop} viewportHeight={tableHeight} onSelect={(event, asset) => { setContextTarget(null); selectRow(event, asset.id); }} onOpen={openAsset} onContextMenu={openContextMenu} onChoose={chooseCard} /> : <table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
-                <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => { if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return; if (asset.status === "missing") return; if (asset.kind === "folder") navigateFolder(asset.relativePath); else if (!busy) void runAction(asset, "open"); }} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span></div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => editTags(asset, [tag], [])} onRemove={(tag) => editTags(asset, [], [tag])} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td><td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>}{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another name, tag, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
-            <footer className="table-footer"><span>Showing <strong>{filtered.length}</strong> of {directChildren.length} items in this folder</span><span className="move-notice" aria-live="polite" title={moveNotice?.text}>{moveNotice?.text}</span>{moveNotice ? <span className="move-notice-actions">{moveNotice.undo && <button className="quiet-button" type="button" onClick={() => void undoMove()} disabled={undoBlock() !== null} title={undoBlock() ?? "Undo (⌘Z or Ctrl+Z)"}><Undo2 size={14} aria-hidden="true" /> Undo</button>}<button className="icon-button" type="button" aria-label="Close this message" onClick={() => setMoveNotice(null)}><X size={14} /></button></span> : <span className="select-hint"><span className="keyboard-hint">⌘ / Ctrl</span> or <span className="keyboard-hint">Shift</span> to select multiple</span>}</footer>
+                <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => { if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return; if (asset.status === "missing") return; if (asset.kind === "folder") navigateFolder(asset.relativePath); else if (!busy) void runAction(asset, "open"); }} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span></div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => editTags(asset, [tag], [], noteTags)} onRemove={(tag) => editTags(asset, [], [tag], noteTags)} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td><td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>}{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another name, tag, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
+            <footer className="table-footer"><span>Showing <strong>{filtered.length}</strong> of {directChildren.length} items in this folder</span><span className="move-notice" aria-live="polite" title={undoNotice?.text}>{undoNotice?.text}</span>{undoNotice ? <span className="move-notice-actions">{undoNotice.undo && <button className="quiet-button" type="button" onClick={() => void undoLatest()} disabled={undoBlock() !== null} title={undoBlock() ?? "Undo (⌘Z or Ctrl+Z)"}><Undo2 size={14} aria-hidden="true" /> Undo</button>}<button className="icon-button" type="button" aria-label="Close this message" onClick={() => setUndoNotice(null)}><X size={14} /></button></span> : <span className="select-hint"><span className="keyboard-hint">⌘ / Ctrl</span> or <span className="keyboard-hint">Shift</span> to select multiple</span>}</footer>
           </section>
         </div>
       </main>
 
       {inspectorOpen && <aside className="inspector" aria-label="Asset details"><div className="inspector-top"><span>Details</span><button type="button" className="icon-button" onClick={() => { setInspectorOpen(false); trackUsage({ name: "details_panel_close" }); }} title="Hide details" aria-label="Hide details"><PanelRightClose size={17} /></button></div>{selected ? <div className="inspector-body" data-inspected-id={selected.id}><div className="inspector-icon"><AssetIcon asset={selected} size={26} /></div><div className="inspector-label">{selected.kind === "folder" ? "Folder" : `${selected.extension?.toUpperCase() ?? "Unknown"} file`}</div><h2 title={selected.name}>{selected.name}</h2><p className="inspector-description">{selected.relativePath}</p>{library && <AssetPreview key={`${library.id}:${selected.id}`} asset={selected} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} onShown={showPreviewUsed} onOpen={previewKind(selected) !== null ? () => setPreviewTargetId(selected.id) : undefined} />}{selectedIds.length > 1 && <div className="selection-note">{selectedIds.length} rows selected · showing most recent</div>}<div className="detail-divider" /><div className="detail-heading"><span>Tags</span><span className="tag-count">{selected.tags.length}</span></div><div className="inspector-tags">{selected.tags.length ? selected.tags.map((tag) => <button className="tag-chip" key={tag} type="button" onClick={() => addFilter(tag)} title={`Filter by ${tag}`}>{tag}</button>) : <span className="empty-inspector-tags">{selected.metadataState === "blocked" ? "Tags unavailable while metadata has an issue." : "No tags yet."}</span>}</div>{selected.metadataState === "blocked" && <p className="metadata-warning" role="status"><CircleAlert size={13} /> Metadata needs attention. Tag editing is disabled until issue is resolved.</p>}{selected.metadataId && <p className="metadata-id">Metadata ID · {selected.metadataId}</p>}{<div className="notes-section"><div className="detail-heading notes-heading"><span>Notes</span>{!notesEditorOpen && selected.status !== "missing" && selected.metadataState === "valid" && selected.metadataId && selectedIds.length <= 1 && <button type="button" className="notes-edit-button" disabled={!isDesktop || busy} onClick={() => beginNotesEdit(selected)}>Edit notes</button>}</div>{notesEditorOpen && notesDraft ? <div className="notes-editor"><label className="sr-only" htmlFor="asset-notes-editor">Notes</label><textarea id="asset-notes-editor" aria-label="Notes" maxLength={64 * 1024} value={notesDraft.value} disabled={Boolean(editingNotesAssetId)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancelNotesEdit(); } }} onChange={(event) => { setNotesDraft({ ...notesDraft, value: event.target.value }); }} /><div className="notes-editor-meta"><span>{notesDraftBytes.toLocaleString()} / 65,536 UTF-8 bytes</span>{notesDraftBytes > 64 * 1024 && <span role="alert">Notes exceed the 64 KiB UTF-8 limit.</span>}</div><div className="notes-editor-actions"><button type="button" className="quiet-button" aria-label="Cancel notes" disabled={Boolean(editingNotesAssetId)} onClick={cancelNotesEdit}>Cancel</button><button type="button" className="primary-button" aria-label="Save notes" disabled={Boolean(editingNotesAssetId) || notesDraftBytes > 64 * 1024} onClick={() => void saveNotesEdit(selected)}>{editingNotesAssetId === selected.id ? "Saving…" : "Save"}</button></div></div> : selected.notes ? <p className="notes-text">{selected.notes}</p> : <p className="notes-empty">{selected.status === "missing" ? "Notes unavailable while asset is missing." : selected.metadataState === "blocked" ? "Notes unavailable while metadata has an issue." : selected.metadataState === "valid" && selected.metadataId ? "No notes yet." : "Save metadata first to add notes."}</p>}</div>}<div className="detail-divider" /><div className="detail-heading">File details</div><dl className="detail-list"><div><dt>Location</dt><dd title={selected.relativePath}>{selected.relativePath}</dd></div><div><dt>Modified</dt><dd>{formatDate(selected.modifiedAt)}</dd></div><div><dt>Size</dt><dd>{selected.kind === "folder" ? "—" : formatSize(selected.sizeBytes)}</dd></div><div><dt>Scan state</dt><dd><Status asset={selected} /></dd></div></dl><div className="inspector-actions"><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Missing asset cannot be opened" : "Open with system default application"} onClick={() => void runAction(selected, "open")}><ExternalLink size={14} /> Open</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Missing asset cannot be revealed" : "Reveal in file manager"} onClick={() => void runAction(selected, "reveal")}><FolderSearch size={14} /> Reveal</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Full path unavailable for missing asset" : "Copy full path"} onClick={() => void runAction(selected, "copyFullPath")}><Copy size={14} /> Full path</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "File actions unavailable for missing asset" : "Copy path relative to library"} onClick={() => void copyRelativePath(selected)}><Copy size={14} /> Relative path</button>{selected.status === "missing" && <button type="button" className="inspector-wide" disabled={busy || selected.metadataState !== "valid" || !selected.metadataId || !selected.metadataRevision} title="Move this entry's tags and notes to a renamed file in the same folder" onClick={() => void beginReconnect(selected)}><Wrench size={14} /> Reconnect metadata</button>}{selected.status === "missing" && <button type="button" className="inspector-danger" disabled={busy || selected.metadataState !== "valid" || !selected.metadataId || !selected.metadataRevision} title="Remove this entry's tags and notes from the folder's metadata" onClick={() => beginRemoveMissing(selected)}><Trash2 size={14} /> Remove missing entry</button>}{selected.relativePath !== "." && selected.status !== "missing" && <button type="button" className="inspector-danger" disabled={busy || !isDesktop || selected.metadataState === "blocked"} title="Move this item to Trash / Recycle Bin" onClick={() => requestDelete(selected, false)}><Trash2 size={14} /> Delete this item</button>}</div>{selected.status === "missing" && <p className="metadata-warning">This entry points to a missing file. Reconnect it to a renamed file, or remove the entry if the file was deleted on purpose. The app may move or remove this entry by itself once it knows what happened to the file. On some drives that takes 7 days.</p>}</div> : <div className="inspector-empty"><div className="empty-outline"><Tag size={24} /></div><strong>Nothing selected</strong><p>Select a row to see its tags, notes and file details.</p></div>}</aside>}
       {!inspectorOpen && <button className="show-inspector" type="button" onClick={() => setInspectorOpen(true)} title="Show details" aria-label="Show details"><PanelRightOpen size={18} /></button>}
-      {bulkTargets && <BulkTagDialog assets={bulkTargets} availableTags={availableTags} busy={bulkEditing} onCancel={() => setBulkTargets(null)} onConfirm={async (addTags, removeTags) => { const outcome = await bulkEditTags(bulkTargets, addTags, removeTags); if (outcome === true || isStaleRefreshed(outcome)) setBulkTargets(null); return outcome === true; }} />}
+      {bulkTargets && <BulkTagDialog assets={bulkTargets} availableTags={availableTags} busy={bulkEditing} onCancel={() => setBulkTargets(null)} onConfirm={async (addTags, removeTags) => { const outcome = await bulkEditTags(bulkTargets, addTags, removeTags, noteTags); if (outcome === true || isStaleRefreshed(outcome)) setBulkTargets(null); return outcome === true; }} />}
       {savedSearchDialogOpen && <SavedSearchDialog filters={currentFilters} searches={librarySavedSearches} busy={savingSearch} onCancel={() => setSavedSearchDialogOpen(false)} onSave={saveSearch} onDelete={async (search) => { const deleted = await deleteSearch(search.id); if (deleted) setSavedSearchDialogOpen(false); return deleted; }} />}
       {libraryRemoval && <RemoveLibraryDialog library={libraryRemoval} savedSearchCount={(savedSearches ?? []).filter((search) => search.libraryId === libraryRemoval.id).length} onCancel={() => setLibraryRemoval(null)} onConfirm={() => void confirmRemoveLibrary()} />}
       {removal && <RemoveMissingEntryDialog asset={removal.asset} busy={recoveryBusy} error={error} onCancel={() => setRemoval(null)} onConfirm={confirmRemoveMissing} />}
@@ -1637,7 +1669,12 @@ function App() {
           activeFilters={currentFilters} savedSearches={librarySavedSearches}
           previewing={renamePreviewing} applying={renameApplying} progress={renameProgress} error={error}
           onPreview={previewTagRename} onCancelPreview={cancelTagRenamePreview}
-          onApply={(previewId) => applyTagRename(previewId, { read: () => latestQuery.current, write: setQuery })}
+          onApply={async (previewId) => {
+            const outcome = await applyTagRename(previewId, { read: () => latestQuery.current, write: setQuery });
+            // The tags have another name now, or may have after a failure, so a tag edit can't be taken back by name.
+            if (outcome.status === "failed" || (outcome.status === "applied" && outcome.result.committed.length > 0)) setUndoNotice((notice) => notice?.undo?.kind === "tags" ? null : notice);
+            return outcome;
+          }}
           onClose={closeTagRename} onOutcome={recordRenameOutcome}
           resume={tagRenameRequest.resume} onResolve={tagRenameRequest.resume ? () => resolveRename(tagRenameRequest) : undefined}
         />

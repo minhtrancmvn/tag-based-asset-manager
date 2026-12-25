@@ -2,7 +2,7 @@ import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
-  AssetMoveResult, SearchFilters, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
+  AssetMoveResult, SearchFilters, TagChange, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
 import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
@@ -51,6 +51,8 @@ export interface LibraryClient {
   editTags: (libraryId: string, assetId: string, expectedRevision: string, addTags: string[], removeTags: string[]) => Promise<Asset>;
   editNotes: (libraryId: string, assetId: string, expectedRevision: string, notes: string) => Promise<Asset>;
   bulkEditTags: (libraryId: string, targets: BulkTagTarget[], addTags: string[], removeTags: string[]) => Promise<BulkTagResult>;
+  /** Like `bulkEditTags`, with separate lists for each item. */
+  changeTags: (libraryId: string, changes: TagChange[]) => Promise<BulkTagResult>;
   saveSearch: (libraryId: string, name: string, filters: SearchFilters, searchId: string | null) => Promise<LibraryState>;
   deleteSearch: (libraryId: string, searchId: string) => Promise<LibraryState>;
   setCategoryPinned: (libraryId: string, category: string, pinned: boolean) => Promise<LibraryState>;
@@ -99,6 +101,7 @@ export const nativeClient: LibraryClient = {
   editTags: (libraryId, assetId, expectedRevision, addTags, removeTags) => invoke<Asset>("edit_tags", { libraryId, assetId, expectedRevision, addTags, removeTags }),
   editNotes: (libraryId, assetId, expectedRevision, notes) => invoke<Asset>("edit_notes", { libraryId, assetId, expectedRevision, notes }),
   bulkEditTags: (libraryId, targets, addTags, removeTags) => invoke<BulkTagResult>("bulk_edit_tags", { libraryId, targets, addTags, removeTags }),
+  changeTags: (libraryId, changes) => invoke<BulkTagResult>("change_tags", { libraryId, changes }),
   saveSearch: (libraryId, name, filters, searchId) => invoke<LibraryState>("upsert_saved_search", { libraryId, name, filters, searchId }),
   deleteSearch: (libraryId, searchId) => invoke<LibraryState>("delete_saved_search", { libraryId, searchId }),
   setCategoryPinned: (libraryId, category, pinned) => invoke<LibraryState>("set_category_pinned", { libraryId, category, pinned }),

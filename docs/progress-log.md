@@ -1138,3 +1138,13 @@ Design: `docs/design/move-subtitles.md`. Built on `feature/move-subtitles`.
 - A file that another video in the folder uses stays. The page's old warning used a looser name rule than the player; both now share one, pinned by `fixtures/subtitle-names.json`.
 
 Checks: Rust 911 + 2 and frontend 1,905 tests, clippy, format and type check pass. MOVE-26 to MOVE-28 pass in the real app on one Mac; not run on Windows.
+
+## Undo for tag edits (2026-12-25)
+
+Design: `docs/design/undo-tags.md`. Built on `feature/undo-tags`.
+
+- The line below the list now also names the latest tag edit, on one item or in bulk, and Undo takes it back. Each item gets back only what the edit changed on it, so a tag it had before, or one that arrived from another computer since, stays.
+- There is one offer for renames, moves and tag edits: the latest action counts. A tag rename ends the offer for a tag edit.
+- The new native command `change_tags` takes separate lists of tags for each item and shares its code with the bulk edit: everything is checked before the first write, and each sidecar is written once.
+
+Checks: Rust 915 + 2 and frontend 1,927 tests, clippy, format and type check pass. MOVE-29 to MOVE-32 pass in the real app on one Mac; not run on Windows.

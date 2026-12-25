@@ -540,6 +540,10 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-26 | Rename a video with `film.srt` and a tagged `film.en.srt` beside it, turn on its subtitles in the player, then Undo | Both files get the new name in the same step with their tags, and the player offers them. Undo gives all three their old names |
 | MOVE-27 | Move the same video to another folder, once with the checkbox on and once off | On: the button counts three items, and all three move. Off: the dialog warns, and only the video moves |
 | MOVE-28 | Put `film.mkv` beside `film.mp4` and move the MP4; rename a video to a name that one of its subtitles can't take | The dialog says that another video uses the files, and they stay. The taken name is shown while typing |
+| MOVE-29 | Add a tag to one file in the list and press **Cmd+Z** / **Ctrl+Z** right away, without clicking anything | The line says what was added and where. The key takes the tag back, and the line says so without an Undo button |
+| MOVE-30 | Select three files of which one has `flexi`, add `flexi` in bulk, then Undo | The line counts two items. The file that had the tag before keeps it; notes and unknown fields are unchanged; the selection stays |
+| MOVE-31 | Add a tag in bulk, add another tag to one of the files in its `.asset-tags.json` by hand, then Undo; press it again if the app asks for that | The tag added by hand stays, the one from the bulk edit is gone |
+| MOVE-32 | Add a tag in bulk, make the folder read-only, then Undo; make it writable and Undo again | A dialog names the error and the files that were not changed back. The second Undo works |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
 
@@ -554,6 +558,8 @@ Before that, the page was driven with a mouse in Playwright's WebKit and Chromiu
 MOVE-21 to MOVE-25 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/undo-move` with its own identifier, a throwaway library). All pass; Cmd+Z reaches the page although the Edit menu has its own Undo. Not tried in the app: switching the library (MOVE-25). In MOVE-22 the search box was checked for not undoing the rename, not for the text it undid. Not run on Windows.
 
 MOVE-26 to MOVE-28 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/move-subtitles` with its own identifier, a throwaway library). All pass. In MOVE-26 the player offered its subtitle menu after the rename; no subtitle was turned on. Not run on Windows.
+
+MOVE-29 to MOVE-32 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/undo-tags` with its own identifier, a throwaway library). All pass. In MOVE-31 the first Undo changed nothing and asked to try again, and the second one worked. Not run on Windows.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|

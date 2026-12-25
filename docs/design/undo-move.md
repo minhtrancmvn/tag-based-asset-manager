@@ -64,5 +64,5 @@ A wrong move or rename has to be put right by hand: find the items in the other 
 
 ## Left out
 
-- Undo for Delete, tag edits, tag rename, backup import and New folder.
+- Undo for Delete, tag rename, backup import and New folder. Tag edits were left out as well and followed in [undo-tags.md](undo-tags.md); the latest action can now be any of the three.
 - Several steps, redo, and undo after a restart.

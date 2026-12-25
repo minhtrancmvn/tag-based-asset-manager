@@ -275,7 +275,7 @@ The owner approved the design and plan on 2026-12-24. Not included: renaming man
 
 Making a folder in the app and dragging items onto a folder were left out at first and were built afterwards on `feature/new-folder-drag`. See the [design](design/new-folder-and-drag.md).
 
-Undo for the latest rename or move was left out at first, too, and was built afterwards on `feature/undo-move`. See the [design](design/undo-move.md). Undo for Delete, tag edits, tag rename and backup import is not included.
+Undo for the latest rename or move was left out at first, too, and was built afterwards on `feature/undo-move`. See the [design](design/undo-move.md). Undo for the latest tag edit followed on `feature/undo-tags`. See its [design](design/undo-tags.md). Undo for Delete, tag rename and backup import is not included.
 
 Subtitles that go along with their video were left out at first, too, and were built afterwards on `feature/move-subtitles`. See the [design](design/move-subtitles.md).
 

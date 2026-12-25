@@ -64,9 +64,10 @@ const thumbnailApi = {
 };
 const actions = {
   setTheme: vi.fn<(_: import("./themes").AppTheme) => Promise<boolean>>(),
-  editTags: vi.fn<(_: Asset, __: string[], ___: string[]) => Promise<boolean>>(),
+  editTags: vi.fn<ReturnType<typeof useLibrary>["editTags"]>(),
   editNotes: vi.fn<(_: Asset, __: string, ___?: string) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
-  bulkEditTags: vi.fn<(_: Asset[], __: string[], ___: string[]) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
+  bulkEditTags: vi.fn<ReturnType<typeof useLibrary>["bulkEditTags"]>(),
+  changeTags: vi.fn<ReturnType<typeof useLibrary>["changeTags"]>(),
   saveSearch: vi.fn<(_: string, __: import("./types").SearchFilters, ___?: string) => Promise<boolean>>(),
   deleteSearch: vi.fn<(_: string) => Promise<boolean>>(),
   setCategoryPinned: vi.fn<(_: string, __: boolean) => Promise<boolean>>(),
@@ -160,6 +161,7 @@ function setLibraryResult(overrides: Partial<{
     editNotes: actions.editNotes,
     editingNotesAssetId: null,
     bulkEditTags: actions.bulkEditTags,
+    changeTags: actions.changeTags,
     bulkEditing: false,
     savedSearches: [],
     pinnedCategories: [],
@@ -1437,7 +1439,7 @@ describe("scanned library UI", () => {
     render(<App />);
     const row = screen.getByRole("table").querySelector<HTMLTableRowElement>('tr[data-asset-id="asset-1"]')!;
     fireEvent.click(within(row).getByRole("button", { name: "Remove tag category:gear" }));
-    expect(actions.editTags).toHaveBeenCalledWith(tagged, [], ["category:gear"]);
+    expect(actions.editTags).toHaveBeenCalledWith(tagged, [], ["category:gear"], expect.any(Function));
     expect(row.getAttribute("aria-selected")).toBe("false");
   });
 
@@ -1620,7 +1622,7 @@ describe("scanned library UI", () => {
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Add tags" }), { key: "Enter" });
     expect(confirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm changes" }));
-    expect(confirm).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "asset-1" }), expect.objectContaining({ id: "asset-2" })]), ["style:flexi"], []);
+    expect(confirm).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "asset-1" }), expect.objectContaining({ id: "asset-2" })]), ["style:flexi"], [], expect.any(Function));
     expect(confirm).toHaveBeenCalledOnce();
   });
 
@@ -2864,6 +2866,21 @@ describe("tag rename integration", () => {
       expect(tagButton("printed0").getAttribute("aria-pressed")).toBe("true");
       expect(tagButton("printed2").getAttribute("aria-pressed")).toBe("false");
       expect(within(renameDialog()).getByText("Active query updated.")).toBeTruthy();
+    });
+
+    it.each([[true, "drops"], [false, "keeps"]])("a rename that wrote something (%s) %s the undo of a tag edit", async (wrote) => {
+      const done = resultFor();
+      wireApply(wrote ? done : { ...done, committed: [] });
+      render(<App />);
+      actions.editTags.mockImplementation(async (asset, _add, _remove, onChanged) => { onChanged?.([asset], [{ ...asset, tags: [...asset.tags, "flexi"] }]); return true; });
+      const box = screen.getAllByRole("combobox", { name: "Add tag" })[0]!;
+      fireEvent.change(box, { target: { value: "flexi" } });
+      await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+      expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+      openRename("printed2", "Rename tag status:printed");
+      await toConfirm();
+      await act(async () => { fireEvent.click(within(renameDialog()).getByRole("button", { name: "Confirm rename" })); });
+      expect(screen.queryByRole("button", { name: "Undo" }) === null).toBe(wrote);
     });
 
     it("hands the hook a binding that reads the live query at completion, so a mid-flight edit is never overwritten", async () => {
@@ -4427,7 +4444,7 @@ describe("background refresh", () => {
       fireEvent.change(tagInputOf("asset-1"), { target: { value: "draft" } });
       expect(refreshGetter()()).toBe(true);
       await act(async () => { fireEvent.keyDown(tagInputOf("asset-1"), { key: "Enter" }); });
-      expect(actions.editTags).toHaveBeenCalledWith(assets[0], ["draft"], []);
+      expect(actions.editTags).toHaveBeenCalledWith(assets[0], ["draft"], [], expect.any(Function));
       expect(tagInputOf("asset-1").value).toBe("");
       expect(refreshGetter()()).toBe(false);
       expect(lastBlockedPush()).toBe(false);
@@ -5997,6 +6014,150 @@ describe("rename and move", () => {
       setLibraryResult({ assets: tree, library: secondLibrary, state: { ...libraryState, activeLibraryId: secondLibrary.id } });
       view.rerender(<App />);
       expect(undoButton()).toBeNull();
+    });
+  });
+
+  describe("undo of tag edits", () => {
+    const tagged = (path: string, tags: string[], over: Partial<Asset> = {}) => row(path, { tags, status: tags.length ? "ready" : "untagged", metadataId: `id-${path}`, metadataState: "valid", ...over });
+    const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
+    const pressZ = (target: Element = document.body) => act(async () => { fireEvent.keyDown(target, { key: "z", metaKey: true }); });
+    const show = (view: { rerender: (ui: React.ReactElement) => void }, rows: Asset[], over = {}) => { setLibraryResult({ assets: rows, ...over }); view.rerender(<App />); };
+    const done = (rows: Asset[], error: import("./types").AppError | null = null) => ({ status: "done" as const, result: { assets: rows, error }, refreshed: false });
+    const failure = { message: "Bulk tag edit partially applied", path: "/x/.asset-tags.json", details: "Disk is full" };
+
+    /** Types a tag into the row of a.stl; the hook answers with the saved row, as native does. */
+    async function addTag(tag = "flexi") {
+      const before = [tagged("a.stl", ["old"]), tagged("b.stl", [])];
+      setLibraryResult({ assets: before });
+      const view = render(<App />);
+      const after = tagged("a.stl", ["old", tag]);
+      actions.editTags.mockImplementation(async (asset, _add, _remove, onChanged) => { show(view, [after, before[1]!]); onChanged?.([asset], [after]); return true; });
+      const box = within(rowNamed("a.stl")).getByRole("combobox", { name: "Add tag" });
+      fireEvent.change(box, { target: { value: tag } });
+      await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+      return { view, before, after };
+    }
+
+    /** Adds flexi to a.stl and b.stl through the bulk dialog; b.stl had it before. c.stl stands for an item the edit didn't reach. */
+    async function bulkAdd(names = ["a.stl", "b.stl", "c.stl"], answer: { rows: Asset[]; ok: boolean } = { rows: [tagged("a.stl", ["flexi"]), tagged("b.stl", ["flexi"]), tagged("c.stl", ["flexi"])], ok: true }) {
+      setLibraryResult({ assets: [tagged("a.stl", []), tagged("b.stl", ["flexi"]), tagged("c.stl", [])] });
+      const view = render(<App />);
+      names.forEach((name, index) => fireEvent.click(rowNamed(name), { metaKey: index > 0 }));
+      actions.bulkEditTags.mockImplementation(async (targets, _add, _remove, onChanged) => {
+        show(view, [tagged("a.stl", []), tagged("b.stl", ["flexi"]), tagged("c.stl", [])].map((old) => answer.rows.find((item) => item.id === old.id) ?? old));
+        onChanged?.(targets, answer.rows);
+        return answer.ok;
+      });
+      fireEvent.click(screen.getByRole("button", { name: /^Edit tags/ }));
+      const dialog = within(screen.getByRole("dialog"));
+      const box = dialog.getAllByRole("combobox")[0]!;
+      fireEvent.change(box, { target: { value: "flexi" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "Confirm changes" })); });
+      return view;
+    }
+
+    it("takes one added tag back with Cmd+Z and keeps the selection", async () => {
+      const { after } = await addTag();
+      expect(screen.getByText("Added flexi to a.stl")).toBeTruthy();
+      fireEvent.click(rowNamed("b.stl"));
+      actions.changeTags.mockResolvedValue(done([tagged("a.stl", ["old"])]));
+      await pressZ();
+      expect(actions.changeTags).toHaveBeenCalledWith([{ asset: after, addTags: [], removeTags: ["flexi"] }]);
+      expect(screen.getByText("Undone: added flexi to a.stl")).toBeTruthy();
+      expect(undoButton()).toBeNull();
+      expect(rowNamed("b.stl").getAttribute("aria-selected")).toBe("true");
+      await pressZ();
+      expect(actions.changeTags).toHaveBeenCalledOnce();
+    });
+
+    it("leaves a tag that an item had before a bulk edit", async () => {
+      await bulkAdd();
+      expect(screen.getByText("Added flexi to 2 items")).toBeTruthy();
+      actions.changeTags.mockResolvedValue(done([tagged("a.stl", []), tagged("c.stl", [])]));
+      await submit("Undo");
+      expect(actions.changeTags.mock.calls[0]![0].map(({ asset, removeTags }) => [asset.name, removeTags])).toEqual([["a.stl", ["flexi"]], ["c.stl", ["flexi"]]]);
+    });
+
+    it("covers what a bulk edit did before it stopped", async () => {
+      await bulkAdd(undefined, { rows: [tagged("a.stl", ["flexi"])], ok: false });
+      expect(document.querySelector(".move-notice")!.textContent).toBe("Added flexi to a.stl");
+    });
+
+    it("keeps tags that came from elsewhere, and writes nothing when the tag is already gone", async () => {
+      const { view, before } = await addTag();
+      show(view, [tagged("a.stl", ["old", "flexi", "synced"]), before[1]!]);
+      actions.changeTags.mockResolvedValue({ status: "stale-refreshed" });
+      await submit("Undo");
+      expect(actions.changeTags.mock.calls[0]![0][0]).toMatchObject({ addTags: [], removeTags: ["flexi"] });
+      expect(undoButton()).toBeTruthy();
+      show(view, [tagged("a.stl", ["old"]), before[1]!]);
+      await submit("Undo");
+      expect(actions.changeTags).toHaveBeenCalledOnce();
+      expect(screen.getByText("Undone: added flexi to a.stl")).toBeTruthy();
+    });
+
+    it("says why it can't, and keeps the offer", async () => {
+      const { view, before, after } = await addTag();
+      show(view, [before[1]!]);
+      await submit("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("“a.stl” is no longer where it was. Nothing was changed.");
+      expect(actions.changeTags).not.toHaveBeenCalled();
+      await submit("Close");
+      show(view, [after, before[1]!]);
+      actions.changeTags.mockResolvedValue({ status: "refused", error: { message: "Library folder unavailable", path: null, details: null } });
+      await submit("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("Library folder unavailable. Nothing was changed.");
+      await submit("Close");
+      expect(undoButton()).toBeTruthy();
+    });
+
+    it("says what a partial undo left, and offers only the rest", async () => {
+      const view = await bulkAdd();
+      actions.changeTags.mockImplementation(async () => {
+        show(view, [tagged("a.stl", []), tagged("b.stl", ["flexi"]), tagged("c.stl", ["flexi"])]);
+        return done([tagged("a.stl", [])], failure);
+      });
+      await submit("Undo");
+      const dialog = screen.getByRole("dialog", { name: "Undo didn't finish" });
+      expect(dialog.textContent).toContain("1 of 2 items changed back.");
+      expect(dialog.textContent).toContain("Disk is full");
+      expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["c.stl"]);
+      await submit("Close");
+      actions.changeTags.mockClear();
+      actions.changeTags.mockResolvedValue(done([tagged("c.stl", [])]));
+      await submit("Undo");
+      expect(actions.changeTags.mock.calls[0]![0].map(({ asset }) => asset.name)).toEqual(["c.stl"]);
+    });
+
+    it("is off while busy, but not for a typed tag", async () => {
+      const { view, before, after } = await addTag();
+      fireEvent.change(within(rowNamed("a.stl")).getByRole("combobox", { name: "Add tag" }), { target: { value: "draft" } });
+      expect(undoButton()!.disabled).toBe(false);
+      show(view, [after, before[1]!], { actionBusy: true });
+      expect(undoButton()!.disabled).toBe(true);
+      await pressZ();
+      expect(actions.changeTags).not.toHaveBeenCalled();
+    });
+
+    it("gives way to a later rename, and a rename to a later tag edit", async () => {
+      const { view, after, before } = await addTag();
+      const renamed = tagged("c.stl", []);
+      actions.renameAsset.mockImplementation(async (_asset, _name, onMoved) => { show(view, [after, renamed]); onMoved([moved("b.stl", "c.stl")]); return result([moved("b.stl", "c.stl")]); });
+      fireEvent.click(menu("b.stl").getByRole("menuitem", { name: "Rename…" }));
+      fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "c" } });
+      await submit("Rename");
+      expect(document.querySelector(".move-notice")!.textContent).toBe("Renamed b.stl to c.stl");
+      actions.editTags.mockImplementation(async (asset, _add, _remove, onChanged) => { show(view, [before[0]!, renamed]); onChanged?.([asset], [before[0]!]); return true; });
+      await act(async () => { fireEvent.click(within(rowNamed("a.stl")).getByRole("button", { name: "Remove tag flexi" })); });
+      expect(document.querySelector(".move-notice")!.textContent).toBe("Removed flexi from a.stl");
+    });
+
+    it("stays when an edit changed nothing", async () => {
+      const { after } = await addTag();
+      actions.editTags.mockImplementation(async (asset, _add, _remove, onChanged) => { onChanged?.([asset], [after]); return true; });
+      await act(async () => { fireEvent.click(within(rowNamed("a.stl")).getByRole("button", { name: "Remove tag old" })); });
+      expect(screen.getByText("Added flexi to a.stl")).toBeTruthy();
     });
   });
 

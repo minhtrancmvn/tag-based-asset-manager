@@ -1,5 +1,6 @@
 import { nameProblem, splitName } from "./assetName";
 import { parentFolder } from "./folderBrowse";
+import type { TagUndo } from "./tagUndo";
 import type { Asset, AssetMoveResult } from "./types";
 
 /** A finished rename or move that can be taken back: the latest one, only in memory (docs/design/undo-move.md). */
@@ -13,10 +14,10 @@ export interface MoveUndo {
   doneText: string;
 }
 
-/** The line below the list. Without `undo` it only says what happened. */
-export interface MoveNotice {
+/** The line below the list about the latest rename, move or tag edit. Without `undo` it only says what happened. */
+export interface UndoNotice {
   text: string;
-  undo: MoveUndo | null;
+  undo: MoveUndo | TagUndo | null;
 }
 
 export type UndoPlan =
@@ -27,7 +28,7 @@ const count = (items: readonly { name: string }[]) => items.length === 1 ? items
 const folderName = (path: string, libraryName: string) => path === "." ? libraryName : path;
 
 /** What to say, and to remember, after a rename or move; null when it can't be taken back in one step. `subtitles` went along with a video in `targets`. */
-export function moveNotice(kind: MoveUndo["kind"], targets: readonly Asset[], subtitles: readonly Asset[], result: AssetMoveResult, libraryName: string): MoveNotice | null {
+export function moveNotice(kind: MoveUndo["kind"], targets: readonly Asset[], subtitles: readonly Asset[], result: AssetMoveResult, libraryName: string): { text: string; undo: MoveUndo } | null {
   const first = result.moved[0];
   // Tags that didn't go along would make the way back refuse or lose them from view.
   if (!first || result.leftElsewhere.length > 0 || result.oldEntriesLeft) return null;

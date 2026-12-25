@@ -53,6 +53,12 @@ export interface BulkTagTarget {
   expectedRevision: string;
 }
 
+/** One item of a tag change, with its own tags to add and remove. */
+export interface TagChange extends BulkTagTarget {
+  addTags: string[];
+  removeTags: string[];
+}
+
 export interface BulkTagResult {
   assets: Asset[];
   error: AppError | null;
