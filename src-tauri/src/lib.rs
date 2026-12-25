@@ -99,6 +99,7 @@ pub fn run() {
             backend::delete_assets,
             backend::rename_asset,
             backend::move_assets,
+            backend::create_folder,
             backend::preview_asset,
             backend::preview_model,
             backend::preview_model_thumbnail,

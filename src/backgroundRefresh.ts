@@ -35,6 +35,8 @@ export interface RefreshBlockFlags {
   renameApplying: boolean;
   contextMenuOpen: boolean;
   tagMenuOpen: boolean;
+  /** Rows on their way to a folder; the ones under the pointer must stay where they are. */
+  dragging: boolean;
 }
 
 export function isRefreshBlocked(flags: RefreshBlockFlags): boolean {

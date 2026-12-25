@@ -1,7 +1,7 @@
 use super::*;
 use crate::backend::asset_move::{
-    check_name, move_assets_with, rename_asset_with, rename_new, rename_over_placeholder,
-    MovePaths, MoveResult, MoveTools, MovedItem, RenameError, DISK,
+    check_name, create_folder_in, move_assets_with, rename_asset_with, rename_new,
+    rename_over_placeholder, MovePaths, MoveResult, MoveTools, MovedItem, RenameError, DISK,
 };
 use std::collections::BTreeMap;
 use std::io;
@@ -964,4 +964,104 @@ fn move_review_a_placeholder_written_to_is_not_replaced() {
     assert_eq!(answer, Err(RenameError::Other("drive error".into())));
     assert_eq!(fs::read(path("b.stl")).unwrap(), b"theirs");
     assert_eq!(fs::read(path("a.stl")).unwrap(), b"dragon");
+}
+
+// New folder
+
+impl Library {
+    fn new_folder(&self, parent: &str, name: &str) -> CommandResult<String> {
+        self.snapshot();
+        create_folder_in(&self.state, "library", &format!("path:{parent}"), name)
+    }
+}
+
+#[test]
+fn new_folder_is_made_empty_and_writes_no_sidecar() {
+    let library = one();
+    let before = library.everything();
+    assert_eq!(library.new_folder(".", "Rồng").unwrap(), "path:Rồng");
+    assert_eq!(library.new_folder("F", "In").unwrap(), "path:F/In");
+    let mut after = library.everything();
+    assert_eq!(after.remove("Rồng"), Some(Vec::new()));
+    assert_eq!(after.remove("F/In"), Some(Vec::new()));
+    assert_eq!(after, before);
+    // The ID is the one the next scan gives the row, so the app can select it and move items there.
+    assert!(library.move_to(&["F/a.stl"], "F/In").is_ok());
+}
+
+#[test]
+fn new_folder_drops_a_refresh_that_overlapped_it() {
+    let library = one();
+    library.snapshot();
+    let generation = || {
+        library
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .rename
+            .current_generation()
+    };
+    let before = generation();
+    create_folder_in(&library.state, "library", "path:.", "New").unwrap();
+    assert_ne!(generation(), before);
+}
+
+#[test]
+fn new_folder_refusals_change_nothing() {
+    let library = one();
+    library.delete("F/keep.stl");
+    library.file("F/Đèn/x.stl");
+    let before = library.everything();
+    let refuses = |parent: &str, name: &str, why: &str| {
+        let error = library.new_folder(parent, name).unwrap_err();
+        assert!(error.message.contains(why), "{error:?}");
+        assert_eq!(library.everything(), before, "nothing changes: {why}");
+    };
+    refuses("F", "", "Enter a name");
+    refuses("F", "../x", "can't contain");
+    refuses("F", ".x", "start with a dot");
+    refuses("F", "A.STL", "already used");
+    refuses("F", &"đèn".nfd().collect::<String>(), "already used");
+    refuses("F", "Keep.stl", "tags of a missing item");
+    refuses("F/a.stl", "x", "Choose a folder");
+    refuses("F/keep.stl", "x", "is missing");
+    refuses("Gone", "x", "rescan before renaming or moving");
+}
+
+#[test]
+fn new_folder_asks_for_a_rescan_when_the_parent_is_gone() {
+    let library = one();
+    library.file("G/In/x.stl");
+    library.snapshot();
+    fs::remove_dir_all(library.root.join("G")).unwrap();
+    let error = create_folder_in(&library.state, "library", "path:G/In", "x").unwrap_err();
+    assert_eq!(
+        error.message,
+        "Asset changed since scan; rescan before renaming or moving"
+    );
+    assert!(!library.root.join("G").exists());
+}
+
+#[test]
+fn new_folder_needs_readable_metadata() {
+    let library = one();
+    fs::write(library.sidecar_path("F"), b"{ broken").unwrap();
+    let error = library.new_folder("F", "x").unwrap_err();
+    assert!(error.message.contains("metadata can't be read"));
+    assert!(!library.root.join("F/x").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn new_folder_never_follows_a_link() {
+    let library = one();
+    library.file("G/x.stl");
+    library.snapshot();
+    let outside = library.dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::remove_dir_all(library.root.join("G")).unwrap();
+    std::os::unix::fs::symlink(&outside, library.root.join("G")).unwrap();
+    assert!(create_folder_in(&library.state, "library", "path:G", "x").is_err());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }

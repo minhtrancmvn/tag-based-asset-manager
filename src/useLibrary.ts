@@ -60,8 +60,16 @@ export type AssetMoveOutcome =
   | StaleRefreshed
   | { status: "stale" | "unavailable" };
 
+/** `folderId` is the row ID of the new folder. `refused`: nothing was changed. */
+export type NewFolderOutcome =
+  | { status: "done"; folderId: string }
+  | { status: "refused"; error: AppError }
+  | StaleRefreshed
+  | { status: "stale" | "unavailable" };
+
 const CHANGED_ONE = "This item changed outside the app. The list is updated; try again.";
 const CHANGED_SOME = "Some items changed outside the app. The list is updated; try again.";
+const CHANGED_FOLDER = "This folder changed outside the app. The list is updated; try again.";
 const NOTES_ALSO_CHANGED = "Notes for this item also changed outside the app. Your text is kept; Save will replace them.";
 const ENTRY_CHANGED = "This entry has changed. The list is updated.";
 const FOLDER_UNAVAILABLE = "Library folder unavailable, showing last scan";
@@ -1241,6 +1249,37 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const moveAssets = useCallback((assets: Asset[], folderId: string, onMoved: (moves: { from: string; to: string }[]) => void) => (
     runMove(assets, (libraryId) => client.moveAssets(libraryId, assets.map((asset) => asset.id), folderId), onMoved)
   ), [client, runMove]);
+  /** Makes a folder in `parent` and refreshes once inside the operation, so the new row is there when this resolves. */
+  const createFolder = useCallback(async (parent: Asset, name: string): Promise<NewFolderOutcome> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || parent.kind !== "folder" || parent.status === "missing") return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setMoving(true);
+    setError(null);
+    try {
+      const folderId = await client.createFolder(libraryId, parent.id, name);
+      if (!live()) return { status: "stale" };
+      appliedToken.current = null;
+      dismissCleanupNotice();
+      setValidation(null);
+      setExportResult(null);
+      await refreshInOperation(libraryId);
+      return live() ? { status: "done", folderId } : { status: "stale" };
+    } catch (failure) {
+      if (!live()) return { status: "stale" };
+      const native = toAppError(failure);
+      const refreshed = await recoverStale(libraryId, native.message, () => ({ message: CHANGED_FOLDER, path: native.path, details: native.message }));
+      if (refreshed) return { status: "stale-refreshed" };
+      // An answer that never came leaves open whether the folder is there.
+      scheduler.current?.nudge();
+      return { status: "refused", error: native };
+    } finally {
+      endOperation();
+      if (mounted.current) setMoving(false);
+    }
+  }, [client, dismissCleanupNotice, refreshInOperation, recoverStale]);
   const previewAsset = useCallback(async (asset: Asset): Promise<PreviewResult | null> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current || operation.current) return null;
@@ -1597,7 +1636,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, renameAsset, moveAssets, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
+    deleteAssets, deleting, renameAsset, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

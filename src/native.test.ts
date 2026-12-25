@@ -92,12 +92,14 @@ describe("native DTO bridge", () => {
       ["preview_asset", { libraryId: "root1", assetId: "path:photo.png" }],
     ]);
   });
-  it("rename and move: sends IDs and one name, never a path", async () => {
+  it("rename, move and new folder: sends IDs and one name, never a path", async () => {
     await nativeClient.renameAsset("root1", "path:F/a.stl", "b");
     await nativeClient.moveAssets("root1", ["path:F/a.stl"], "path:.");
+    await nativeClient.createFolder("root1", "path:F", "In");
     expect(mocks.invoke.mock.calls).toEqual([
       ["rename_asset", { libraryId: "root1", assetId: "path:F/a.stl", newName: "b" }],
       ["move_assets", { libraryId: "root1", assetIds: ["path:F/a.stl"], folderId: "path:." }],
+      ["create_folder", { libraryId: "root1", parentId: "path:F", name: "In" }],
     ]);
   });
   it("sends only ID and revision for sidecar tag edit", async () => {

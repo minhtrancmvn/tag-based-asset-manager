@@ -16,6 +16,15 @@ export function followMoves(path: string, moves: readonly { from: string; to: st
   return move ? `${move.to}${path.slice(move.from.length)}` : path;
 }
 
+/** Whether all of `targets` can go to `folder` (`.` is the library folder): none is in it already, is it, or holds it. */
+export function canMoveInto(targets: readonly Asset[], folder: string): boolean {
+  return targets.length > 0 && targets.every((target) => (
+    (parentFolder(target.relativePath) || ".") !== folder
+    && target.relativePath !== folder
+    && !(target.kind === "folder" && isInsideFolder(folder, target.relativePath))
+  ));
+}
+
 /** Navigation uses the approved scan index, not filesystem paths supplied to native commands. */
 export function folderIndex(assets: Asset[]): Map<string, Asset[]> {
   const folders = new Map<string, Asset[]>();

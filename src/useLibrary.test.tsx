@@ -42,7 +42,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     reconnectAsset: vi.fn().mockResolvedValue({ ...scanResult, scanId: "repair" }),
     removeMissingEntry: vi.fn().mockResolvedValue({ ...scanResult, scanId: "removal", assets: [] }),
     deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: null }),
-    renameAsset: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")),
+    renameAsset: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")), createFolder: vi.fn().mockRejectedValue(new Error("no new folder in this test")),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
@@ -3706,5 +3706,48 @@ describe("rename and move", () => {
       await act(async () => { expect(await result.current.moveAssets([{ ...row, ...over }], "path:G", vi.fn())).toEqual({ status: "unavailable" }); });
     }
     expect(api.moveAssets).not.toHaveBeenCalled();
+  });
+});
+
+describe("new folder", () => {
+  const root: import("./types").Asset = { ...scanResult.assets[0]!, id: "path:.", name: "Workshop", relativePath: ".", kind: "folder", status: "untagged" };
+  const made = { ...root, id: "path:New", name: "New", relativePath: "New" };
+  const refreshed = () => vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({
+    status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, assets: [made], catalogToken: "token-folder" },
+  }));
+
+  it("sends IDs and the name, refreshes once without a token and sends no usage event", async () => {
+    const refresh = refreshed();
+    const { result, api } = await setupRefresh({ createFolder: vi.fn(async () => "path:New"), refresh });
+    refresh.mockClear();
+    vi.mocked(api.trackUsage).mockClear();
+    await act(async () => { expect(await result.current.createFolder(root, "New")).toEqual({ status: "done", folderId: "path:New" }); });
+    expect(vi.mocked(api.createFolder).mock.calls).toEqual([["root1", "path:.", "New"]]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh.mock.calls[0]![2]).toBeNull();
+    expect(result.current.assets).toEqual([made]);
+    expect(result.current.moving).toBe(false);
+    expect(api.trackUsage).not.toHaveBeenCalled();
+  });
+
+  it("returns why native refused, without a banner behind the dialog", async () => {
+    const refused = { message: "This name is already used in the folder", path: "New", details: null };
+    const { result } = await setupRefresh({ createFolder: vi.fn(async () => { throw refused; }) });
+    await act(async () => { expect(await result.current.createFolder(root, "New")).toEqual({ status: "refused", error: refused }); });
+    expect(result.current.error).toBeNull();
+  });
+
+  it("reads the list again when the folder around it is gone", async () => {
+    const { result } = await setupRefresh({ createFolder: vi.fn(async () => { throw { message: "Asset changed since scan; rescan before renaming or moving", path: null, details: null }; }), refresh: refreshed() });
+    await act(async () => { expect(await result.current.createFolder(root, "New")).toEqual({ status: "stale-refreshed" }); });
+    expect(result.current.error?.message).toBe("This folder changed outside the app. The list is updated; try again.");
+  });
+
+  it("does not ask native for a file or a missing folder", async () => {
+    const { result, api } = await setupRefresh();
+    for (const parent of [{ ...root, kind: "file" as const }, { ...root, status: "missing" as const }]) {
+      await act(async () => { expect(await result.current.createFolder(parent, "New")).toEqual({ status: "unavailable" }); });
+    }
+    expect(api.createFolder).not.toHaveBeenCalled();
   });
 });

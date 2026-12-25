@@ -5,6 +5,16 @@ import { previewKind } from "./previewKinds";
 /** Why a name can't be used. Pinned to fixtures/asset-names.json, which also pins `check_name` in asset_move.rs. */
 export type NameProblem = "empty" | "character" | "leadingDot" | "trailingDotOrSpace" | "hidden" | "reserved" | "tooLong";
 
+export const NAME_PROBLEM_TEXT: Record<NameProblem, string> = {
+  empty: "Type a name.",
+  character: "A name can't contain / \\ : * ? \" < > |",
+  leadingDot: "A name can't start with a dot.",
+  trailingDotOrSpace: "A name can't end with a dot or a space.",
+  hidden: "The app never shows items with this name, so it can't be used.",
+  reserved: "Windows reserves this name, so it can't be used.",
+  tooLong: "This name is too long.",
+};
+
 const MAX_NAME_BYTES = 255;
 const RESERVED = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])$/i;
 
@@ -31,6 +41,14 @@ export function splitName(asset: Pick<Asset, "kind" | "name">): { stem: string; 
 /** Two names a drive may treat as one: compared without case and Unicode form. */
 export function sameName(a: string, b: string): boolean {
   return a.normalize("NFC").toLowerCase() === b.normalize("NFC").toLowerCase();
+}
+
+/** `name`, or `name 2`, `name 3` and so on when it is taken. */
+export function freeName(name: string, taken: readonly Pick<Asset, "name">[]): string {
+  const isFree = (candidate: string) => !taken.some((item) => sameName(item.name, candidate));
+  let candidate = name;
+  for (let number = 2; !isFree(candidate); number += 1) candidate = `${name} ${number}`;
+  return candidate;
 }
 
 /**
