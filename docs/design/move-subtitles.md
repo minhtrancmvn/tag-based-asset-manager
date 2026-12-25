@@ -53,7 +53,7 @@ The player finds subtitles by name: `film.srt` or `film.en.srt` in the same fold
 
 ## Changes
 
-- `src-tauri/src/asset_move.rs`: `rename_asset` takes `subtitle_ids` and builds one request per file. `subtitles.rs`: a function for the part after the video's name, shared with `label_for`.
+- `src-tauri/src/asset_move.rs`: `rename_asset` takes `subtitle_ids` and builds one request per file. `subtitles.rs`: a function for the part after the video's name, shared with `label_for`. Since [batch-rename.md](batch-rename.md) the command is `rename_assets`, with the subtitles listed per video.
 - `src/assetName.ts`: `subtitlesLeftBehind` becomes a function that returns the files that can go along and those that stay, with the reason. It is pinned to native by a shared list of names in `fixtures/`.
 - `RenameAssetDialog.tsx`, `MoveAssetsDialog.tsx`, `MoveOutcome.tsx`: the checkbox, the notes and the count.
 - `src/App.tsx`, `src/useLibrary.ts`, `src/native.ts`, `src/moveUndo.ts`: pass the files on, the new texts, and undo for a rename of several files.

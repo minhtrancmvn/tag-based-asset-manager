@@ -544,6 +544,10 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-30 | Select three files of which one has `flexi`, add `flexi` in bulk, then Undo | The line counts two items. The file that had the tag before keeps it; notes and unknown fields are unchanged; the selection stays |
 | MOVE-31 | Add a tag in bulk, add another tag to one of the files in its `.asset-tags.json` by hand, then Undo; press it again if the app asks for that | The tag added by hand stays, the one from the bulk edit is gone |
 | MOVE-32 | Add a tag in bulk, make the folder read-only, then Undo; make it writable and Undo again | A dialog names the error and the files that were not changed back. The second Undo works |
+| MOVE-33 | Select five files, among them `part.stl` and `part.3mf` with tags, choose **Rename…** in the bar, then try each rule; confirm **Number** | The preview follows the typing, in the order of the list. The two parts get the same number. Tags go along, the items stay selected and the line counts them |
+| MOVE-34 | Press **F2** and use the row menu on a selection; rename a video with its subtitles in it, then press **Cmd+Z** / **Ctrl+Z**; rename again and use the Undo button | Both open the dialog for several items. Subtitles follow their video. Every item gets its old name back in one step |
+| MOVE-35 | Open the dialog, make a file with one of the new names in Finder or File Explorer, then confirm | The dialog names the taken name, and no item was renamed |
+| MOVE-36 | Rename several tagged files on an exFAT drive, one with an accent in its name, then Undo | Names and tags are right after both steps; the files' contents are unchanged |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
 
@@ -560,6 +564,8 @@ MOVE-21 to MOVE-25 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug b
 MOVE-26 to MOVE-28 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/move-subtitles` with its own identifier, a throwaway library). All pass. In MOVE-26 the player offered its subtitle menu after the rename; no subtitle was turned on. Not run on Windows.
 
 MOVE-29 to MOVE-32 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/undo-tags` with its own identifier, a throwaway library). All pass. In MOVE-31 the first Undo changed nothing and asked to try again, and the second one worked. Not run on Windows.
+
+MOVE-33 to MOVE-36 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/batch-rename` with its own identifier, throwaway libraries). All pass. Add text was not confirmed in the app, only in the automated tests. Not run on Windows.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|

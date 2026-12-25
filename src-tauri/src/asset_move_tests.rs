@@ -1,7 +1,8 @@
 use super::*;
 use crate::backend::asset_move::{
-    check_name, create_folder_in, move_assets_with, rename_asset_with, rename_new,
-    rename_over_placeholder, MovePaths, MoveResult, MoveTools, MovedItem, RenameError, DISK,
+    check_name, create_folder_in, move_assets_with, rename_assets_with, rename_new,
+    rename_over_placeholder, MovePaths, MoveResult, MoveTools, MovedItem, RenameError, Renaming,
+    DISK,
 };
 use std::collections::BTreeMap;
 use std::io;
@@ -199,13 +200,25 @@ impl Library {
         subtitles: &[&str],
         tools: &MoveTools,
     ) -> CommandResult<MoveResult> {
+        self.rename_all(&[(path, name, subtitles)], tools)
+    }
+
+    fn rename_all(
+        &self,
+        renames: &[(&str, &str, &[&str])],
+        tools: &MoveTools,
+    ) -> CommandResult<MoveResult> {
         self.snapshot();
-        let ids: Vec<String> = subtitles
+        let id = |path: &str| format!("path:{path}");
+        let renames: Vec<Renaming> = renames
             .iter()
-            .map(|path| format!("path:{path}"))
+            .map(|(path, name, subtitles)| Renaming {
+                asset_id: id(path),
+                new_name: name.to_string(),
+                subtitle_ids: subtitles.iter().map(|path| id(path)).collect(),
+            })
             .collect();
-        let id = format!("path:{path}");
-        rename_asset_with(&self.state, "library", &id, name, &ids, tools)
+        rename_assets_with(&self.state, "library", &renames, tools)
     }
 
     fn rename_in_app(&self, path: &str, name: &str) -> CommandResult<MoveResult> {
@@ -396,6 +409,187 @@ fn move_subtitles_that_fail_after_the_video_are_named() {
     assert_eq!(result.not_moved, ["path:F/Film.srt", "path:F/film.en.VTT"]);
     let expected = [("film.en.VTT", 2), ("trip.mp4", 1)];
     assert_eq!(library.entries("F"), keys(&expected));
+}
+
+/// The writer of the app, with a count.
+fn counted<'t>(
+    writes: &'t Cell<usize>,
+) -> impl Fn(&Path, Option<&[u8]>, &[u8]) -> Result<(), String> + 't {
+    |path, expected, bytes| {
+        writes.set(writes.get() + 1);
+        manifest::write_atomic(path, expected, bytes)
+    }
+}
+
+#[test]
+fn rename_several_items_in_one_step_with_one_write() {
+    let library = film();
+    fs::create_dir(library.root.join("F/dir")).unwrap();
+    fs::write(library.root.join("F/dir/in.stl"), b"in").unwrap();
+    library.scan();
+    let writes = Cell::new(0);
+    let write = counted(&writes);
+    let tools = MoveTools {
+        rename: &rename_new,
+        write: &write,
+    };
+    let result = library
+        .rename_all(
+            &[
+                ("F/a.stl", "A", &[]),
+                ("F/dir", "Models v1.2", &[]),
+                ("F/film.mp4", "Trip 1", &["F/Film.srt", "F/film.en.VTT"]),
+            ],
+            &tools,
+        )
+        .unwrap();
+    assert_eq!(
+        all_moved(&result),
+        [
+            ("F/a.stl", "F/A.stl"),
+            ("F/dir", "F/Models v1.2"),
+            ("F/film.mp4", "F/Trip 1.mp4"),
+            ("F/Film.srt", "F/Trip 1.srt"),
+            ("F/film.en.VTT", "F/Trip 1.en.VTT"),
+        ]
+    );
+    assert_eq!(writes.get(), 1);
+    let expected = [("Trip 1.en.VTT", 2), ("Trip 1.mp4", 1)];
+    assert_eq!(library.entries("F"), keys(&expected));
+    assert_eq!(
+        fs::read(library.root.join("F/Models v1.2/in.stl")).unwrap(),
+        b"in"
+    );
+    assert_eq!(library.settle(), None, "nothing to clean up");
+}
+
+#[test]
+fn rename_several_changes_nothing_when_one_name_is_a_problem() {
+    let library = film();
+    let before = library.everything();
+    let refuses = |renames: &[(&str, &str, &[&str])], why, named: Option<&str>| {
+        let answer = library.rename_all(renames, &DISK);
+        if let Some(name) = named {
+            let details = answer.as_ref().unwrap_err().details.clone();
+            assert_eq!(details.as_deref(), Some(name));
+        }
+        library.refuses(answer, &before, why);
+    };
+    let good: (&str, &str, &[&str]) = ("F/a.stl", "b", &[]);
+    let taken = "already used in the folder";
+    refuses(&[], "at least one item", None);
+    refuses(
+        &[good, ("F/film.mp4", "x?", &[])],
+        "can't contain",
+        Some("“x?.mp4”"),
+    );
+    refuses(
+        &[good, ("F/film.mp4", "film", &[])],
+        "already the item's name",
+        Some("“film.mp4”"),
+    );
+    refuses(
+        &[("F/Film.srt", "x", &[]), ("F/film2.srt", "X", &[])],
+        "same name as another selected item",
+        None,
+    );
+    // Also when the item that has the name now gets another one.
+    refuses(
+        &[("F/film2.srt", "film3", &[]), ("F/Film.srt", "film2", &[])],
+        taken,
+        Some("“film2.srt”"),
+    );
+    refuses(
+        &[
+            ("F/film.mp4", "x", &["F/Film.srt"]),
+            ("F/Film.srt", "y", &[]),
+        ],
+        "selected twice",
+        None,
+    );
+}
+
+#[test]
+fn rename_several_keeps_what_was_done_before_a_failure() {
+    let library = one();
+    library.file("F/z.stl");
+    library.scan();
+    let fail = |from: &Path, to: &Path| {
+        if from.ends_with("keep.stl") {
+            return Err(RenameError::InUse("open elsewhere".into()));
+        }
+        rename_new(from, to)
+    };
+    let tools = MoveTools {
+        rename: &fail,
+        write: &manifest::write_atomic,
+    };
+    let renames: [(&str, &str, &[&str]); 3] = [
+        ("F/a.stl", "1", &[]),
+        ("F/keep.stl", "2", &[]),
+        ("F/z.stl", "3", &[]),
+    ];
+    let result = library.rename_all(&renames, &tools).unwrap();
+    assert!(result.error.is_some());
+    assert_eq!(result.moved.len(), 1);
+    assert_eq!(result.not_moved, ["path:F/keep.stl", "path:F/z.stl"]);
+    assert_eq!(library.entries("F"), keys(&[("1.stl", 1), ("keep.stl", 2)]));
+}
+
+#[test]
+fn rename_several_puts_all_back_when_the_tags_cannot_be_saved() {
+    let library = one();
+    let before = library.everything();
+    let tools = MoveTools {
+        rename: &rename_new,
+        write: &|_, _, _| Err("disk full".into()),
+    };
+    let result = library
+        .rename_all(&[("F/a.stl", "1", &[]), ("F/keep.stl", "2", &[])], &tools)
+        .unwrap();
+    assert!(result.error.is_some() && result.moved.is_empty());
+    assert_eq!(result.not_moved.len(), 2);
+    assert_eq!(library.everything(), before);
+}
+
+/// `cargo test --release rename_several_time -- --ignored --nocapture`
+#[test]
+#[ignore = "takes a while; prints a time"]
+fn rename_several_time() {
+    let library = Library::new();
+    let names: Vec<String> = (0..2000)
+        .map(|number| format!("F/item {number}.stl"))
+        .collect();
+    for name in &names {
+        library.file(name);
+    }
+    let items: serde_json::Map<_, _> = names
+        .iter()
+        .enumerate()
+        .map(|(number, name)| {
+            let id = format!("{number:08}-1111-4111-8111-111111111111");
+            (
+                name[2..].to_string(),
+                serde_json::json!({ "id": id, "tags": ["x"] }),
+            )
+        })
+        .collect();
+    let json = serde_json::json!({ "schemaVersion": 1, "updatedAt": OLD, "items": items });
+    fs::write(library.sidecar_path("F"), json.to_string()).unwrap();
+    library.scan();
+    let new: Vec<String> = (0..2000)
+        .map(|number| format!("model {number:04}"))
+        .collect();
+    let renames: Vec<(&str, &str, &[&str])> = names
+        .iter()
+        .zip(&new)
+        .map(|(from, to)| (from.as_str(), to.as_str(), &[] as &[&str]))
+        .collect();
+    library.snapshot();
+    let start = std::time::Instant::now();
+    let result = library.rename_all(&renames, &DISK).unwrap();
+    println!("{} items in {:?}", result.moved.len(), start.elapsed());
+    assert_eq!(result.moved.len(), 2000);
 }
 
 #[test]

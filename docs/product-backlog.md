@@ -271,7 +271,7 @@ The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left
 
 **Status:** Shipped in v0.24.0 (PR #45, 2026-12-25). Tested in the app on macOS and Windows 11; OneDrive and exFAT were not run on Windows. See the [design](design/rename-move.md), the [plan](design/rename-move-plan.md) and the [manual test plan](manual-test-plan.md#rename-and-move-acceptance).
 
-The owner approved the design and plan on 2026-12-24. Not included: renaming many items with a pattern, changing an extension, and moving to another library or drive.
+The owner approved the design and plan on 2026-12-24. Renaming several items at once by a rule was added on 2026-12-26 ([design](design/batch-rename.md)). Not included: changing an extension, and moving to another library or drive.
 
 Making a folder in the app and dragging items onto a folder were left out at first and were built afterwards on `feature/new-folder-drag`. See the [design](design/new-folder-and-drag.md).
 

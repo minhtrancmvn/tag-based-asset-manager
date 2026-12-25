@@ -20,7 +20,7 @@ use crate::reconcile_apply::{read_sidecar, Sidecar, Write};
 use crate::sightings::{uuid_key, Record, WriteGuard};
 use crate::subtitles::renamed_with_video;
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -346,62 +346,92 @@ struct Request {
     to_name: String,
 }
 
-pub(crate) fn rename_asset_with(
+/// One item of `rename_assets`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Renaming {
+    pub asset_id: String,
+    /// A file keeps its extension, so this comes without it.
+    pub new_name: String,
+    /// The subtitle files of a video that get its new name in the same step.
+    pub subtitle_ids: Vec<String>,
+}
+
+pub(crate) fn rename_assets_with(
     state: &BackendState,
     library_id: &str,
-    asset_id: &str,
-    new_name: &str,
-    subtitle_ids: &[String],
+    renames: &[Renaming],
     tools: &MoveTools,
 ) -> CommandResult<MoveResult> {
     run(state, library_id, tools, |assets| {
-        let asset = find(assets, asset_id)?;
-        let extension = Path::new(&asset.name)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .filter(|extension| asset.kind == "file" && !extension.is_empty());
-        let to_name = match extension {
-            Some(extension) if !new_name.is_empty() => format!("{new_name}.{extension}"),
-            _ => new_name.to_string(),
-        };
-        check_name(&to_name).map_err(|problem| AppError::from(problem.message()))?;
-        if to_name == asset.name {
-            return Err(AppError::from("This is already the item's name"));
+        if renames.is_empty() {
+            return Err(AppError::from("Select at least one item to rename"));
         }
-        let folder = parent(&asset.relative_path).to_string();
-        let is_video = asset.kind == "file" && extension.is_some_and(is_video_extension);
-        let mut subtitles = Vec::with_capacity(subtitle_ids.len());
-        for id in subtitle_ids {
-            let subtitle = find(assets, id)?;
-            let to_name =
-                (is_video && subtitle.kind == "file" && parent(&subtitle.relative_path) == folder)
-                    .then(|| renamed_with_video(&asset.name, &subtitle.name, new_name))
-                    .flatten()
-                    .ok_or_else(|| refusal(&subtitle, "is not a subtitle file of this video"))?;
-            if let Err(problem) = check_name(&to_name) {
-                return Err(AppError {
-                    details: Some(format!("“{to_name}”")),
-                    ..AppError::from(problem.message())
-                });
-            }
-            // It can already have the new spelling, because the player ignores case.
-            if to_name != subtitle.name {
-                subtitles.push(Request {
-                    to_folder: folder.clone(),
-                    to_name,
-                    asset: subtitle,
-                });
-            }
+        let mut requests = Vec::with_capacity(renames.len());
+        for renaming in renames {
+            // With several items the message has to say which name it is about.
+            rename_requests(assets, renaming, renames.len() > 1, &mut requests)?;
         }
-        // The video goes first: a run that stops early then never leaves only the subtitles renamed.
-        let mut requests = vec![Request {
-            to_folder: folder,
-            to_name,
-            asset,
-        }];
-        requests.append(&mut subtitles);
         Ok(requests)
     })
+}
+
+/// Adds the item and its subtitles to `requests`.
+fn rename_requests(
+    assets: &HashMap<String, Asset>,
+    renaming: &Renaming,
+    name_it: bool,
+    requests: &mut Vec<Request>,
+) -> CommandResult<()> {
+    let new_name = &renaming.new_name;
+    let refused = |problem: NameProblem, name: &str, name_it: bool| AppError {
+        details: name_it.then(|| format!("“{name}”")),
+        ..AppError::from(problem.message())
+    };
+    let asset = find(assets, &renaming.asset_id)?;
+    let extension = Path::new(&asset.name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .filter(|extension| asset.kind == "file" && !extension.is_empty());
+    let to_name = match extension {
+        Some(extension) if !new_name.is_empty() => format!("{new_name}.{extension}"),
+        _ => new_name.clone(),
+    };
+    check_name(&to_name).map_err(|problem| refused(problem, &to_name, name_it))?;
+    if to_name == asset.name {
+        return Err(AppError {
+            details: name_it.then(|| format!("“{to_name}”")),
+            ..AppError::from("This is already the item's name")
+        });
+    }
+    let folder = parent(&asset.relative_path).to_string();
+    let is_video = asset.kind == "file" && extension.is_some_and(is_video_extension);
+    let mut subtitles = Vec::with_capacity(renaming.subtitle_ids.len());
+    for id in &renaming.subtitle_ids {
+        let subtitle = find(assets, id)?;
+        let to_name =
+            (is_video && subtitle.kind == "file" && parent(&subtitle.relative_path) == folder)
+                .then(|| renamed_with_video(&asset.name, &subtitle.name, new_name))
+                .flatten()
+                .ok_or_else(|| refusal(&subtitle, "is not a subtitle file of this video"))?;
+        check_name(&to_name).map_err(|problem| refused(problem, &to_name, true))?;
+        // It can already have the new spelling, because the player ignores case.
+        if to_name != subtitle.name {
+            subtitles.push(Request {
+                to_folder: folder.clone(),
+                to_name,
+                asset: subtitle,
+            });
+        }
+    }
+    // The video goes first: a run that stops early then never leaves only the subtitles renamed.
+    requests.push(Request {
+        to_folder: folder,
+        to_name,
+        asset,
+    });
+    requests.append(&mut subtitles);
+    Ok(())
 }
 
 pub(crate) fn move_assets_with(
@@ -572,12 +602,14 @@ fn run(
 fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandResult<Vec<Planned>> {
     let mut seen = HashSet::new();
     let mut targets = HashSet::new();
-    let paths: Vec<String> = requests
+    // Every folder above a selected item.
+    let above: HashSet<String> = requests
         .iter()
-        .map(|request| request.asset.relative_path.clone())
+        .flat_map(|request| Path::new(&request.asset.relative_path).ancestors().skip(1))
+        .filter_map(|folder| folder.to_str().map(str::to_string))
         .collect();
-    let mut sidecars: HashMap<String, Sidecar> = HashMap::new();
-    let mut names: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut sidecars: HashMap<String, (Sidecar, ByFold)> = HashMap::new();
+    let mut names: HashMap<String, ByFold> = HashMap::new();
     let mut planned = Vec::with_capacity(requests.len());
     for Request {
         asset,
@@ -594,13 +626,12 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
         if !seen.insert(asset.id.clone()) {
             return Err(refusal(&asset, "is selected twice"));
         }
-        let inside = |path: &str| path.starts_with(&format!("{relative}/"));
-        if paths.iter().any(|path| inside(path)) {
+        if above.contains(&relative) {
             return Err(AppError::from(
                 "Select either a folder or its contents, not both",
             ));
         }
-        if to_folder == relative || inside(&to_folder) {
+        if Path::new(&to_folder).starts_with(&relative) {
             return Err(refusal(&asset, "can't be moved into itself"));
         }
         if asset.metadata_state == "blocked" {
@@ -633,10 +664,9 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
         if !names.contains_key(&to_folder) {
             let fresh = fresh_folder(root, &to_folder, volume)
                 .map_err(|error| AppError::at_path(error, &to_dir))?;
-            names.insert(to_folder.clone(), fresh.names);
+            names.insert(to_folder.clone(), by_fold(fresh.names));
         }
         let is_own = |name: &str| to_folder == folder && name == asset.name;
-        let is_taken = |name: &String| fold(name) == fold(&to_name) && !is_own(name);
         let on_disk = to_dir.join(&to_name);
         // A drive can treat two spellings as one name in more ways than case.
         let is_other_item = fs::symlink_metadata(&on_disk).is_ok_and(|item| {
@@ -645,7 +675,7 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
                     || fs::symlink_metadata(&from).is_ok_and(|from| same_item(&from, &item)));
             !itself
         });
-        if names[&to_folder].iter().any(is_taken) || is_other_item {
+        if has_other(&names[&to_folder], &to_name, is_own) || is_other_item {
             return Err(AppError {
                 details: Some(format!("“{to_name}”")),
                 ..RenameError::AlreadyExists.into_app_error(&on_disk)
@@ -659,19 +689,14 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
                         "The folder's metadata can't be read, so tags can't move safely",
                     )
                 })?;
-                sidecars.insert(sidecar.clone(), read);
+                let keys = by_fold(read.manifest.items.keys().cloned());
+                sidecars.insert(sidecar.clone(), (read, keys));
             }
         }
-        if holds_other_entry(
-            &sidecars[&to_folder],
-            &folder,
-            &to_folder,
-            &asset.name,
-            &to_name,
-        ) {
+        if has_other(&sidecars[&to_folder].1, &to_name, is_own) {
             return Err(refusal_of_entry(&to_name));
         }
-        let entry = sidecars[&folder].manifest.items.get(&asset.name).cloned();
+        let entry = sidecars[&folder].0.manifest.items.get(&asset.name).cloned();
         if !holds_shown_tags(root, &asset, entry.as_ref()) {
             return Err(AppError::at_path(CHANGED, &from));
         }
@@ -703,19 +728,22 @@ fn holds_shown_tags(root: &Path, asset: &Asset, entry: Option<&Entry>) -> bool {
             .is_ok_and(|own| own.manifest.items.get(".").is_some_and(is_shown))
 }
 
-/// Whether the destination's sidecar has an entry under the new name that isn't the item's own.
-fn holds_other_entry(
-    sidecar: &Sidecar,
-    folder: &str,
-    to_folder: &str,
-    name: &str,
-    to_name: &str,
-) -> bool {
-    sidecar
-        .manifest
-        .items
-        .keys()
-        .any(|key| fold(key) == fold(to_name) && !(folder == to_folder && key == name))
+/// Names by how `fold` writes them, so that each item is looked up instead of compared with every name.
+type ByFold = HashMap<String, Vec<String>>;
+
+fn by_fold(names: impl IntoIterator<Item = String>) -> ByFold {
+    let mut found = ByFold::new();
+    for name in names {
+        found.entry(fold(&name)).or_default().push(name);
+    }
+    found
+}
+
+/// Whether `name` is taken, compared without case and Unicode form, by something other than the item itself.
+fn has_other(names: &ByFold, name: &str, is_own: impl Fn(&str) -> bool) -> bool {
+    names
+        .get(&fold(name))
+        .is_some_and(|found| found.iter().any(|name| !is_own(name)))
 }
 
 fn refusal_of_entry(name: &str) -> AppError {
@@ -931,11 +959,13 @@ impl Job<'_> {
         let source = read(folder)?;
         let destination = (folder != to_folder).then(|| read(to_folder)).transpose()?;
         let target = destination.as_ref().unwrap_or(&source);
+        let keys = by_fold(target.manifest.items.keys().cloned());
         for item in items {
             if source.manifest.items.get(&item.asset.name) != item.entry.as_ref() {
                 return Err(AppError::at_path(CHANGED, &item.from));
             }
-            if holds_other_entry(target, folder, to_folder, &item.asset.name, &item.to_name) {
+            let is_own = |key: &str| folder == to_folder && key == item.asset.name;
+            if has_other(&keys, &item.to_name, is_own) {
                 return Err(refusal_of_entry(&item.to_name));
             }
         }
@@ -1053,26 +1083,16 @@ pub(crate) const DISK: MoveTools<'static> = MoveTools {
     write: &manifest::write_atomic,
 };
 
-/// Renames one file or folder. A file keeps its extension, so `new_name` comes without it. `subtitle_ids` are the
-/// subtitle files of a video that get its new name in the same step.
+/// Renames files and folders in one step, or none if one of them can't be renamed.
 #[tauri::command]
-pub async fn rename_asset(
+pub async fn rename_assets(
     library_id: String,
-    asset_id: String,
-    new_name: String,
-    subtitle_ids: Vec<String>,
+    renames: Vec<Renaming>,
     state: State<'_, BackendState>,
 ) -> CommandResult<MoveResult> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        rename_asset_with(
-            &state,
-            &library_id,
-            &asset_id,
-            &new_name,
-            &subtitle_ids,
-            &DISK,
-        )
+        rename_assets_with(&state, &library_id, &renames, &DISK)
     })
     .await
     .map_err(|error| AppError::from(format!("Rename task failed: {error}")))?

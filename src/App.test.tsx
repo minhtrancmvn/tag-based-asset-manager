@@ -84,7 +84,7 @@ const actions = {
   reconnectAsset: vi.fn<(_: Asset, __: Asset) => Promise<boolean | StaleRefreshed>>(),
   removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean | StaleRefreshed>>(),
   deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
-  renameAsset: vi.fn<(_: Asset, __: string, ___: OnMoved, ____?: Asset[]) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
+  renameAssets: vi.fn<ReturnType<typeof useLibrary>["renameAssets"]>(),
   moveAssets: vi.fn<(_: Asset[], __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
@@ -194,7 +194,7 @@ function setLibraryResult(overrides: Partial<{
     setUsageConsent: vi.fn<(_: "granted" | "declined") => Promise<import("./types").UsageConsentResult>>().mockResolvedValue({ status: "saved" }),
     trackUsage: vi.fn<(_: import("./usage").UsageEvent) => void>(),
     deleting: false,
-    renameAsset: actions.renameAsset,
+    renameAssets: actions.renameAssets,
     moveAssets: actions.moveAssets,
     createFolder: actions.createFolder,
     moving: false,
@@ -5717,7 +5717,7 @@ describe("rename and move", () => {
   function willMove(mock: { mockImplementation: (run: (...args: never[]) => Promise<ReturnType<typeof result>>) => unknown }, view: () => { rerender: (ui: React.ReactElement) => void }, from: string, to: string, over = {}) {
     mock.mockImplementation(async (...args: unknown[]) => {
       setLibraryResult({ assets: at(tree, from, to) });
-      (args[2] as OnMoved)([moved(from, to)]);
+      (args[args.length - 1] as OnMoved)([moved(from, to)]);
       view().rerender(<App />);
       return result([moved(from, to)], over);
     });
@@ -5731,14 +5731,14 @@ describe("rename and move", () => {
     setLibraryResult({ assets: tree });
     const view = render(<App />);
     fireEvent.doubleClick(rowNamed("Models"));
-    willMove(actions.renameAsset as never, () => view, "Models/a.stl", "Models/zz.stl");
+    willMove(actions.renameAssets as never, () => view, "Models/a.stl", "Models/zz.stl");
     rowNamed("a.stl").focus();
     fireEvent.keyDown(rowNamed("a.stl"), { key: "F2" });
     const field = screen.getByRole<HTMLInputElement>("textbox", { name: /^Name/ });
     expect(field.value).toBe("a");
     fireEvent.change(field, { target: { value: "zz" } });
     await submit("Rename");
-    expect(actions.renameAsset.mock.calls[0]!.slice(0, 2)).toEqual([tree[4], "zz"]);
+    expect(actions.renameAssets.mock.calls[0]![0]).toEqual([{ asset: tree[4], newName: "zz", subtitles: [] }]);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(rowNamed("zz.stl").getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(rowNamed("zz.stl"));
@@ -5873,7 +5873,7 @@ describe("rename and move", () => {
       setLibraryResult({ assets: films });
       const view = render(<App />);
       const pairs = [["film.mp4", "trip.mp4"], ["film.srt", "trip.srt"], ["film.en.srt", "trip.en.srt"]] as const;
-      actions.renameAsset.mockImplementation(async (_asset, _name, onMoved) => {
+      actions.renameAssets.mockImplementation(async (_renames, onMoved) => {
         setLibraryResult({ assets: pairs.reduce((rows, [from, to]) => at(rows, from, to), films) });
         onMoved(pairs.map(([from, to]) => moved(from, to)));
         view.rerender(<App />);
@@ -5883,12 +5883,11 @@ describe("rename and move", () => {
       expect(screen.getByText("film.de.srt stays, because it has a metadata problem.")).toBeTruthy();
       fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "trip" } });
       await submit("Rename");
-      expect(names(actions.renameAsset.mock.calls[0]![3]!)).toEqual(["film.srt", "film.en.srt"]);
+      expect(names(actions.renameAssets.mock.calls[0]![0][0]!.subtitles)).toEqual(["film.srt", "film.en.srt"]);
       expect(screen.getByText("Renamed film.mp4 to trip.mp4 with 2 subtitle files")).toBeTruthy();
-      actions.renameAsset.mockResolvedValue(result(pairs.map(([from, to]) => moved(to, from))));
+      actions.renameAssets.mockResolvedValue(result(pairs.map(([from, to]) => moved(to, from))));
       await submit("Undo");
-      const [video, name, , subtitles] = actions.renameAsset.mock.calls[1]!;
-      expect([video.name, name, names(subtitles!)]).toEqual(["trip.mp4", "film", ["trip.srt", "trip.en.srt"]]);
+      expect(actions.renameAssets.mock.calls[1]![0].map(({ asset, newName, subtitles }) => [asset.name, newName, subtitles])).toEqual([["trip.mp4", "film", []], ["trip.srt", "film", []], ["trip.en.srt", "film.en", []]]);
       expect(screen.getByText("Renamed trip.mp4 back to film.mp4 with 2 subtitle files")).toBeTruthy();
     });
 
@@ -5944,17 +5943,17 @@ describe("rename and move", () => {
     it("takes a rename back with Cmd+Z or Ctrl+Z", async () => {
       setLibraryResult({ assets: tree });
       const view = render(<App />);
-      willMove(actions.renameAsset as never, () => view, "Gear.stl", "Cog.stl");
+      willMove(actions.renameAssets as never, () => view, "Gear.stl", "Cog.stl");
       fireEvent.click(menu("Gear.stl").getByRole("menuitem", { name: "Rename…" }));
       fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "Cog" } });
       await submit("Rename");
-      actions.renameAsset.mockClear();
-      actions.renameAsset.mockResolvedValue(result([moved("Cog.stl", "Gear.stl")]));
+      actions.renameAssets.mockClear();
+      actions.renameAssets.mockResolvedValue(result([moved("Cog.stl", "Gear.stl")]));
       await key({ metaKey: false, ctrlKey: true });
-      expect(actions.renameAsset.mock.calls[0]!.slice(0, 2)).toEqual([expect.objectContaining({ id: "path:Cog.stl" }), "Gear"]);
+      expect(actions.renameAssets.mock.calls[0]![0]).toEqual([{ asset: expect.objectContaining({ id: "path:Cog.stl" }), newName: "Gear", subtitles: [] }]);
       expect(screen.getByText("Renamed Cog.stl back to Gear.stl")).toBeTruthy();
       await key();
-      expect(actions.renameAsset).toHaveBeenCalledTimes(1);
+      expect(actions.renameAssets).toHaveBeenCalledTimes(1);
     });
 
     it("leaves the key alone in a text field, on repeat, with Shift, with a menu open and without the notice", async () => {
@@ -6014,6 +6013,80 @@ describe("rename and move", () => {
       setLibraryResult({ assets: tree, library: secondLibrary, state: { ...libraryState, activeLibraryId: secondLibrary.id } });
       view.rerender(<App />);
       expect(undoButton()).toBeNull();
+    });
+  });
+
+  describe("several items at once", () => {
+    const files = [row(".", { kind: "folder", name: "Workshop" }), row("a_v1.stl"), row("b_v1.stl"), row("c.stl")];
+    const pairs = [["a_v1.stl", "a.stl"], ["b_v1.stl", "b.stl"]] as const;
+    const dialog = () => screen.getByRole("dialog", { name: "Rename 3 items" });
+    const selectAll = () => ["c.stl", "b_v1.stl", "a_v1.stl"].forEach((name, index) => fireEvent.click(rowNamed(name), { metaKey: index > 0 }));
+    const type = (name: string, value: string) => fireEvent.change(within(dialog()).getByRole("textbox", { name }), { target: { value } });
+    const listed = () => within(within(dialog()).getByRole("region", { name: "Current and new names" })).getAllByRole("listitem").map((item) => [...item.children].map((part) => part.textContent));
+    const sent = (call = 0) => actions.renameAssets.mock.calls[call]![0].map(({ asset, newName }) => [asset.name, newName]);
+    function start() {
+      setLibraryResult({ assets: files });
+      const view = render(<App />);
+      selectAll();
+      return view;
+    }
+
+    it("shows every name, renames in the order of the list, keeps the selection and goes back with one Undo", async () => {
+      const view = start();
+      fireEvent.click(within(document.querySelector<HTMLElement>(".bulk-action-bar")!).getByRole("button", { name: "Rename…" }));
+      expect(within(dialog()).getByRole<HTMLButtonElement>("button", { name: "Rename" }).disabled).toBe(true);
+      type("Find", "_V1");
+      expect(listed()).toEqual([["a_v1.stl", "a.stl"], ["b_v1.stl", "b.stl"], ["c.stl", "stays the same"]]);
+      expect(within(dialog()).getByText("2 of 3 names change.")).toBeTruthy();
+      actions.renameAssets.mockImplementation(async (_renames, onMoved) => {
+        setLibraryResult({ assets: pairs.reduce((rows, [from, to]) => at(rows, from, to), files) });
+        onMoved(pairs.map(([from, to]) => moved(from, to)));
+        view.rerender(<App />);
+        return result(pairs.map(([from, to]) => moved(from, to)));
+      });
+      await submit("Rename 2 items");
+      expect(sent()).toEqual([["a_v1.stl", "a"], ["b_v1.stl", "b"]]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(assetRows().map((item) => item.getAttribute("aria-selected"))).toEqual(["true", "true", "true"]);
+      expect(screen.getByText("Renamed 2 items")).toBeTruthy();
+      actions.renameAssets.mockResolvedValue(result(pairs.map(([from, to]) => moved(to, from))));
+      await submit("Undo");
+      expect(sent(1)).toEqual([["a.stl", "a_v1"], ["b.stl", "b_v1"]]);
+      expect(screen.getByText("Renamed 2 items back")).toBeTruthy();
+    });
+
+    it("opens with F2 and from the row menu, and numbers the items", async () => {
+      start();
+      fireEvent.keyDown(rowNamed("b_v1.stl"), { key: "F2" });
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+      fireEvent.click(menu("c.stl").getByRole("menuitem", { name: "Rename…" }));
+      fireEvent.change(within(dialog()).getByRole("combobox", { name: "Change" }), { target: { value: "number" } });
+      type("New name", "Model");
+      expect(listed().map(([, next]) => next)).toEqual(["Model 1.stl", "Model 2.stl", "Model 3.stl"]);
+      type("Start at", "x");
+      expect(within(dialog()).getByText("Start at a whole number.")).toBeTruthy();
+      expect(within(dialog()).getByRole<HTMLButtonElement>("button", { name: "Rename 3 items" }).disabled).toBe(true);
+      type("Start at", "9");
+      fireEvent.change(within(dialog()).getByRole("combobox", { name: "Format" }), { target: { value: "current" } });
+      actions.renameAssets.mockResolvedValue({ status: "refused", error: { message: "Asset changed", path: null, details: "“c.stl”" } });
+      await submit("Rename 3 items");
+      expect(sent()).toEqual([["a_v1.stl", "09 a_v1"], ["b_v1.stl", "10 b_v1"], ["c.stl", "11 c"]]);
+      expect(within(dialog()).getByRole("alert").textContent).toBe("Asset changed “c.stl”");
+    });
+
+    it("stays off while a name is a problem, and lists what a run that stopped left", async () => {
+      start();
+      fireEvent.keyDown(rowNamed("c.stl"), { key: "F2" });
+      type("Find", "b_v1");
+      type("Replace with", "C");
+      expect(listed()[0]).toEqual(["b_v1.stl", "C.stl", "Another item in this folder already has this name."]);
+      expect(within(dialog()).getByRole<HTMLButtonElement>("button", { name: "Rename 1 item" }).disabled).toBe(true);
+      type("Find", "_v1");
+      type("Replace with", "");
+      actions.renameAssets.mockResolvedValue(result([moved("a_v1.stl", "a.stl")], { notMoved: ["path:b_v1.stl"], error: { message: "The item is open in another program", path: null, details: null } }));
+      await submit("Rename 2 items");
+      expect(dialog().textContent).toContain("1 of 2 items renamed");
+      expect(dialog().textContent).toContain("The item is open in another program");
     });
   });
 
@@ -6143,7 +6216,7 @@ describe("rename and move", () => {
     it("gives way to a later rename, and a rename to a later tag edit", async () => {
       const { view, after, before } = await addTag();
       const renamed = tagged("c.stl", []);
-      actions.renameAsset.mockImplementation(async (_asset, _name, onMoved) => { show(view, [after, renamed]); onMoved([moved("b.stl", "c.stl")]); return result([moved("b.stl", "c.stl")]); });
+      actions.renameAssets.mockImplementation(async (_renames, onMoved) => { show(view, [after, renamed]); onMoved([moved("b.stl", "c.stl")]); return result([moved("b.stl", "c.stl")]); });
       fireEvent.click(menu("b.stl").getByRole("menuitem", { name: "Rename…" }));
       fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "c" } });
       await submit("Rename");

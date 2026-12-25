@@ -801,6 +801,16 @@ button.tag-chip:hover { filter: brightness(.96); }
 .rename-path { overflow-wrap: anywhere; color: var(--ink); font-family: var(--mono); font-size: var(--fs-small); }
 .rename-list-scroll em { color: var(--muted); font-size: var(--fs-small); font-style: normal; }
 .rename-outcome .bulk-warning, .rename-confirm .bulk-warning, .rename-review .bulk-warning { display: grid; gap: 4px; }
+.batch-rename { width: min(100%, 640px); }
+.batch-rename-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+@media (min-width: 640px) { .batch-rename-number { grid-template-columns: 112px 190px 1fr 76px; } .batch-rename-number > .dialog-field:nth-child(3):last-child { width: 76px; } }
+.batch-rename-preview { display: grid; gap: 6px; }
+.batch-rename-preview > p { min-height: 0; margin: 0; }
+.batch-rename .rename-list-scroll { height: min(300px, 38vh); max-height: none; }
+.batch-rename .rename-list-scroll li { grid-template-columns: 1fr 1fr; column-gap: 16px; font-size: var(--fs-body); }
+.batch-rename .rename-list-scroll li > span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.batch-rename .rename-list-scroll li > span:first-child, .batch-rename-same { color: var(--muted); }
+.batch-rename .rename-list-scroll em { grid-column: 1 / -1; color: var(--error-ink); }
 /* Backup import: the rename dialog's parts plus the mode choice and lists that open. */
 .import-modes { display: grid; margin: 0; padding: 0; gap: 8px; border: 0; }
 .import-modes legend { margin-bottom: 6px; padding: 0; font-size: var(--fs-body); font-weight: 500; }

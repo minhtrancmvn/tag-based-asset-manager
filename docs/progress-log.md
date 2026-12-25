@@ -1148,3 +1148,13 @@ Design: `docs/design/undo-tags.md`. Built on `feature/undo-tags`.
 - The new native command `change_tags` takes separate lists of tags for each item and shares its code with the bulk edit: everything is checked before the first write, and each sidecar is written once.
 
 Checks: Rust 915 + 2 and frontend 1,927 tests, clippy, format and type check pass. MOVE-29 to MOVE-32 pass in the real app on one Mac; not run on Windows.
+
+## Rename several items at once (2026-12-26)
+
+Design: `docs/design/batch-rename.md`. Built on `feature/batch-rename`.
+
+- A selection can be renamed in one step by one rule: replace text, add text, or number. The dialog lists every old and new name, and a problem with one of them keeps the button off.
+- The native command `rename_assets` replaces `rename_asset`. It checks every item before the first rename, looks names up instead of comparing every pair, and writes the sidecar once. 2,000 tagged files take about a second in a debug build on one Mac's internal disk.
+- Undo remembers the old name of each item, subtitles included.
+
+Checks: Rust 919 + 2 and frontend 1,948 tests, clippy, format and type check pass. MOVE-33 to MOVE-36 pass in the real app on one Mac; not run on Windows.
