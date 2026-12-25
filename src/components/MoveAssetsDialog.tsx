@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { Check, Folder, FolderRoot, Search, X } from "lucide-react";
 import { canMoveInto, isInsideFolder } from "../folderBrowse";
 import type { Asset, AssetMoveResult } from "../types";
@@ -91,6 +91,14 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryNa
     else onClose();
   }
 
+  /** Enter in the folder list confirms. WebKit doesn't submit a form from a radio button, and a click there focuses the list around it. */
+  function submitFromFolder(event: KeyboardEvent<HTMLFormElement>): void {
+    // The search field and the buttons have their own Enter.
+    if (event.key !== "Enter" || event.target === searchRef.current || event.target instanceof HTMLButtonElement) return;
+    event.preventDefault();
+    if (!event.repeat) event.currentTarget.requestSubmit();
+  }
+
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !disabled) onClose(); }}>
       <section ref={dialogRef} className="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
@@ -98,7 +106,7 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryNa
         {result ? <>
           <MoveOutcome targets={assets} result={result} action="moved" />
           <div className="dialog-actions"><button ref={closeRef} className="primary-button" type="button" onClick={onClose}>Close</button></div>
-        </> : <form onSubmit={(event) => void submit(event)}>
+        </> : <form onSubmit={(event) => void submit(event)} onKeyDown={submitFromFolder}>
           {droppedOn ? null : choices.length === 0 ? <p className="dialog-hint">This library has no other folder. Close this and choose New folder above the list to make one.</p> : <>
             <div className="folder-picker" style={{ "--rows": Math.min(choices.length, ROWS_IN_VIEW) } as CSSProperties}>
               <label className="folder-picker-search"><Search size={16} aria-hidden="true" /><span className="sr-only">Find a folder</span><input ref={searchRef} type="text" value={search} placeholder="Find a folder" onChange={(event) => { setSearch(event.target.value); setError(null); }} disabled={disabled} autoComplete="off" spellCheck={false} /></label>

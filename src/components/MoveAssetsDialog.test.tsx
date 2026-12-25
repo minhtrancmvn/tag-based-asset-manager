@@ -63,6 +63,20 @@ describe("MoveAssetsDialog", () => {
     expect(onMove).toHaveBeenCalledWith([asset], folders[3]);
     expect(onClose).toHaveBeenCalledOnce();
   });
+  // WebKit doesn't submit from a radio button, and in the app a click on one focuses the list around it.
+  it.each([["the folder", () => screen.getByRole("radio", { name: "G" })], ["the list", () => screen.getByRole("region", { name: "Folders" })]])("Enter on %s moves to the chosen folder", async (_where, target) => {
+    const props = setup([row("F/a.stl", "file")]);
+    const enter = () => act(async () => { fireEvent.keyDown(target(), { key: "Enter" }); });
+    await enter();
+    expect(props.onMove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "G" }));
+    fireEvent.keyDown(button("Cancel"), { key: "Enter" });
+    expect(props.onMove).not.toHaveBeenCalled();
+    await enter();
+    expect(props.onMove).toHaveBeenCalledExactlyOnceWith([row("F/a.stl", "file")], folders[1]);
+    expect(props.onClose).toHaveBeenCalled();
+  });
+
   it("stays open and lists what was not moved, with the reason", async () => {
     const { onClose } = setup(["F/a.stl", "F/b.stl", "F/c.stl"].map((path) => row(path, "file")), { onMove: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "done", result: golden })) });
     fireEvent.click(screen.getByRole("radio", { name: "G" }));
