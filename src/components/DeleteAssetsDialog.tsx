@@ -6,7 +6,8 @@ interface DeleteAssetsDialogProps {
   assets: Asset[];
   busy: boolean;
   onCancel: () => void;
-  onConfirm: (assets: Asset[]) => Promise<boolean>;
+  /** `false`: it did not finish and some items may have moved. */
+  onConfirm: (assets: Asset[]) => Promise<boolean | "nothing-moved">;
 }
 
 /** Two-step confirmation; native trash never runs before explicit confirm. */
@@ -48,7 +49,9 @@ export function DeleteAssetsDialog({ assets, busy, onCancel, onConfirm }: Delete
     setError(null);
     setSubmitting(true);
     try {
-      if (!await onConfirm(assets)) setError("Some items may already be in Trash / Recycle Bin. Review the library error and rescan before retrying.");
+      const outcome = await onConfirm(assets);
+      if (outcome === "nothing-moved") setError("Nothing was moved to Trash / Recycle Bin. Review the library error and rescan before retrying.");
+      else if (!outcome) setError("Some items may already be in Trash / Recycle Bin. Review the library error and rescan before retrying.");
     } catch {
       setError("Could not move items to Trash / Recycle Bin. Review the library error and rescan before retrying.");
     } finally {

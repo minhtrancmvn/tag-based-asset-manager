@@ -353,6 +353,15 @@ describe("name search", () => {
     expect(matchesAsset(asset("Flexi Cat.stl", "Flexi Cat.stl"), text('"flexi dragon"'), "all")).toBe(false);
   });
 
+  it("finds an accented name in either stored form", () => {
+    const [composed, decomposed] = ["Café Rồng.stl".normalize("NFC"), "Café Rồng.stl".normalize("NFD")];
+    for (const name of [composed, decomposed]) {
+      for (const typed of ["café rồng".normalize("NFC"), "café rồng".normalize("NFD")]) {
+        expect(matchesAsset(asset(name, name), text(`"${typed}"`), "all")).toBe(true);
+      }
+    }
+  });
+
   it("matches a tag stored with spaces or capitals", () => {
     expect(matchesAsset({ ...asset("Gear.stl", "Gear.stl"), tags: [" Mixed:Case "] }, parseQuery("mixed:case"), "all")).toBe(true);
     expect(matchesAsset({ ...asset("Gear.stl", "Gear.stl"), tags: [" Mixed:Case "] }, parseQuery("-mixed:case"), "all")).toBe(false);

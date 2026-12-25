@@ -39,6 +39,14 @@ describe("DeleteAssetsDialog", () => {
     expect(await screen.findByText(/Some items may already be in Trash/)).toBeTruthy();
   });
 
+  it("says so when nothing moved", async () => {
+    render(<DeleteAssetsDialog assets={[file]} busy={false} onCancel={vi.fn()} onConfirm={vi.fn().mockResolvedValue("nothing-moved")} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete item" }));
+    expect(await screen.findByText(/^Nothing was moved to Trash/)).toBeTruthy();
+    expect(screen.queryByText(/may already be in Trash/)).toBeNull();
+  });
+
   it("Escape cancels while idle", () => {
     const onCancel = vi.fn();
     render(<DeleteAssetsDialog assets={[file]} busy={false} onCancel={onCancel} onConfirm={vi.fn()} />);

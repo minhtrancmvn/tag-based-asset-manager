@@ -120,6 +120,8 @@ export interface TrashResult {
   error: AppError | null;
   /** IDs of items now in the Trash whose tags entry could not be removed; absent when none. */
   metadataLeft?: string[];
+  /** An item not in `completedIds` may be in the Trash too; absent when not. A rejected delete moved nothing. */
+  maybeMoved?: boolean;
 }
 
 export interface MovedAsset {

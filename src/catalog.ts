@@ -216,8 +216,9 @@ export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, m
   // A hand-edited sidecar can hold a tag with spaces or capitals; the query holds it trimmed and lowercased.
   const tags = asset.tags.map((tag) => tag.trim().toLowerCase());
   // Search text matches names only: every word must appear in the item's own name, in any order.
-  const name = asset.name.toLowerCase();
-  const words = query.text.flatMap((text) => text.split(/\s+/)).filter((word) => word.length > 0);
+  // macOS can store "é" as two characters, so both sides are compared in one form.
+  const name = asset.name.normalize("NFC").toLowerCase();
+  const words = query.text.flatMap((text) => text.normalize("NFC").split(/\s+/)).filter((word) => word.length > 0);
   const required = query.requiredTags.length === 0 || (matchMode === "any"
     ? query.requiredTags.some((tag) => tags.includes(tag))
     : query.requiredTags.every((tag) => tags.includes(tag)));

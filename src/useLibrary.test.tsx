@@ -351,9 +351,9 @@ describe("native library lifecycle", () => {
     const { result } = renderHook(() => useLibrary(api));
     await waitFor(() => expect(result.current.assets).toHaveLength(1));
     await act(async () => {
-      expect(await result.current.deleteAssets([{ ...result.current.assets[0], relativePath: "." }])).toBe(false);
-      expect(await result.current.deleteAssets([{ ...result.current.assets[0], metadataState: "blocked" }])).toBe(false);
-      expect(await result.current.deleteAssets([{ ...result.current.assets[0], status: "missing" }])).toBe(false);
+      expect(await result.current.deleteAssets([{ ...result.current.assets[0], relativePath: "." }])).toBe("nothing-moved");
+      expect(await result.current.deleteAssets([{ ...result.current.assets[0], metadataState: "blocked" }])).toBe("nothing-moved");
+      expect(await result.current.deleteAssets([{ ...result.current.assets[0], status: "missing" }])).toBe("nothing-moved");
     });
     expect(api.deleteAssets).not.toHaveBeenCalled();
   });
@@ -368,6 +368,13 @@ describe("native library lifecycle", () => {
     await act(async () => { expect(await result.current.deleteAssets(result.current.assets)).toBe(false); });
     expect(result.current.assets.map((asset) => asset.id)).toEqual(["path:b.stl"]);
     expect(result.current.error?.message).toContain("1 of 2 items moved to Trash / Recycle Bin.");
+  });
+  it("does not claim that nothing moved when native can't be sure", async () => {
+    const api = client({ deleteAssets: vi.fn().mockResolvedValue({ completedIds: [], error: { message: "Could not move asset", path: null, details: null }, maybeMoved: true }) });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toHaveLength(1));
+    await act(async () => { expect(await result.current.deleteAssets(result.current.assets)).toBe(false); });
+    expect(result.current.error?.message).toBe("Some items may be in Trash / Recycle Bin. Could not move asset");
   });
   it("drops cached descendants when their selected parent is trashed", async () => {
     const folder = { ...scanResult.assets[0], id: "path:Folder", name: "Folder", relativePath: "Folder", kind: "folder" as const };
@@ -1432,12 +1439,12 @@ describe("usage events fire only after success", () => {
 
     const zero = client({ deleteAssets: vi.fn().mockResolvedValue({ completedIds: [], error: failure }) });
     const zeroHook = await loadedHook(zero);
-    await act(async () => { expect(await zeroHook.result.current.deleteAssets(zeroHook.result.current.assets)).toBe(false); });
+    await act(async () => { expect(await zeroHook.result.current.deleteAssets(zeroHook.result.current.assets)).toBe("nothing-moved"); });
     expect(sent(zero)).toEqual([]);
 
     const rejected = client({ deleteAssets: vi.fn().mockRejectedValue(failure) });
     const rejectedHook = await loadedHook(rejected);
-    await act(async () => { expect(await rejectedHook.result.current.deleteAssets(rejectedHook.result.current.assets)).toBe(false); });
+    await act(async () => { expect(await rejectedHook.result.current.deleteAssets(rejectedHook.result.current.assets)).toBe("nothing-moved"); });
     expect(sent(rejected)).toEqual([]);
   });
 
@@ -3685,7 +3692,7 @@ describe("rename and move", () => {
     let outcome: unknown;
     await act(async () => { void hook.result.current.renameAsset(hook.result.current.assets[0]!, "b", onMoved).then((value) => { outcome = value; }); });
     expect(hook.result.current.moving).toBe(true);
-    await act(async () => { expect(await hook.result.current.deleteAssets(hook.result.current.assets)).toBe(false); });
+    await act(async () => { expect(await hook.result.current.deleteAssets(hook.result.current.assets)).toBe("nothing-moved"); });
     hook.unmount();
     await act(async () => { finish(done()); });
     expect(outcome).toEqual({ status: "stale" });

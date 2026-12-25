@@ -150,7 +150,7 @@ function usageSavedText(before: UsageSummary, savedConsent: "granted" | "decline
   return before.consent === "undecided" ? `Usage data is ${state}.` : `Usage data turned ${state}.`;
 }
 
-function isStaleRefreshed(outcome: boolean | StaleRefreshed): outcome is StaleRefreshed {
+function isStaleRefreshed(outcome: boolean | "nothing-moved" | StaleRefreshed): outcome is StaleRefreshed {
   return typeof outcome === "object" && outcome.status === "stale-refreshed";
 }
 
@@ -1573,7 +1573,7 @@ function App() {
         if (outcome.status === "done" && outcome.result.moved.length > 0) setRevealId(next?.id ?? "");
         return outcome;
       }} />}
-      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets) => { const outcome = await deleteAssets(assets); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); } return outcome === true; }} />}
+      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets) => { const outcome = await deleteAssets(assets); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
     </div>
   );
 }
