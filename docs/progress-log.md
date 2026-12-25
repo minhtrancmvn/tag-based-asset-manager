@@ -1167,3 +1167,13 @@ Design: `docs/design/move-new-folder.md`. Built on `feature/move-new-folder`.
 - It uses the existing `create_folder`; native code is unchanged.
 
 Checks: frontend 1,962 and Rust 919 + 2 tests, clippy, format and type check pass. MOVE-37 and MOVE-38 pass in the real app on one Mac; not run on Windows.
+
+## Undo for Delete (2026-12-26)
+
+Design: `docs/design/undo-delete.md`. Built on `feature/undo-delete`.
+
+- The line below the list now also names the latest Delete, and Undo brings the items back from the Trash with their tags, notes and unknown fields. Nothing is replaced, and nothing changes if one item can't go back.
+- The app makes the system's Trash call itself, because the `trash` crate doesn't say where an item landed. When Finder has to do it, the place is unknown and Undo isn't offered.
+- One automated test sends a throwaway file and folder through the real Trash and back. The same test covers the Recycle Bin, but has only been compiled for Windows so far.
+
+Checks: Rust 932 + 2 and frontend 1,972 tests, clippy, format and type check pass. MOVE-39 to MOVE-44 pass in the real app on one Mac; not run on Windows.

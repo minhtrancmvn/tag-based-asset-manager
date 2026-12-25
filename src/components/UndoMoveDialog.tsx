@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
-import type { Asset, AssetMoveResult, BulkTagResult } from "../types";
+import type { DeletedItem } from "../deleteUndo";
+import type { Asset, AssetMoveResult, BulkTagResult, UndoDeleteResult } from "../types";
 import { MoveOutcome } from "./MoveOutcome";
 import { PagedList } from "./PagedList";
 import { useDialogKeys } from "./useDialogKeys";
@@ -9,7 +10,8 @@ import { useDialogKeys } from "./useDialogKeys";
 export type UndoFailure =
   | { problem: string }
   | { kind: "rename" | "move"; targets: Asset[]; result: AssetMoveResult }
-  | { kind: "tags"; targets: Asset[]; result: BulkTagResult };
+  | { kind: "tags"; targets: Asset[]; result: BulkTagResult }
+  | { kind: "delete"; targets: DeletedItem[]; result: UndoDeleteResult };
 
 /** What an undone tag edit that stopped halfway did. */
 function TagOutcome({ targets, result }: { targets: readonly Asset[]; result: BulkTagResult }) {
@@ -25,6 +27,22 @@ function TagOutcome({ targets, result }: { targets: readonly Asset[]; result: Bu
   );
 }
 
+/** What an undone Delete that didn't go back completely did. */
+function DeleteOutcome({ targets, result }: { targets: readonly DeletedItem[]; result: UndoDeleteResult }) {
+  const { error } = result;
+  const those = (ids: readonly string[]) => targets.filter((item) => ids.includes(item.id));
+  const left = those(result.notRestored);
+  const bare = those(result.withoutTags);
+  return (
+    <>
+      <p className="bulk-target-summary" role="status">{result.restored.length} of {targets.length} {targets.length === 1 ? "item" : "items"} brought back.</p>
+      {error && <div className="dialog-error" role="alert">{[error.message, error.details].filter(Boolean).join(": ")}{error.path && <> <code>{error.path}</code></>}</div>}
+      {left.length > 0 && <div className="move-outcome-group"><strong>Still in Trash / Recycle Bin</strong><PagedList label="Items still in Trash / Recycle Bin" noun="items" items={left} render={(item) => <li key={item.id}><span>{item.relativePath}</span></li>} /></div>}
+      {bare.length > 0 && <div className="move-outcome-group"><strong>Back without their tags and notes</strong>{!error && <p>Another item in this library now has the same metadata ID.</p>}<PagedList label="Items without their tags" noun="items" items={bare} render={(item) => <li key={item.id}><span>{item.relativePath}</span></li>} /></div>}
+    </>
+  );
+}
+
 export function UndoMoveDialog({ failure, onClose }: { failure: UndoFailure; onClose: () => void }) {
   const titleId = useId();
   const { dialogRef, onKeyDown } = useDialogKeys(false, onClose);
@@ -36,6 +54,7 @@ export function UndoMoveDialog({ failure, onClose }: { failure: UndoFailure; onC
         <div className="workflow-dialog-heading"><div><h2 id={titleId}>{"problem" in failure ? "Can't undo" : "Undo didn't finish"}</h2></div><button className="icon-button" type="button" aria-label="Close undo" onClick={onClose}><X size={17} /></button></div>
         {"problem" in failure
           ? <div className="dialog-error" role="alert">{failure.problem} Nothing was changed.</div>
+          : failure.kind === "delete" ? <DeleteOutcome targets={failure.targets} result={failure.result} />
           : failure.kind === "tags" ? <TagOutcome targets={failure.targets} result={failure.result} />
           : <MoveOutcome targets={failure.targets} result={failure.result} action={failure.kind === "rename" ? "renamed back" : "moved back"} />}
         <div className="dialog-actions"><button ref={closeRef} className="primary-button" type="button" onClick={onClose}>Close</button></div>

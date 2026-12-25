@@ -48,7 +48,7 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 - **Native then checks as for any bulk edit:** the metadata of every item is as the page shows it, all targets are checked before the first write, and each sidecar is written once.
 - **Already back:** a tag that is already gone or already there again is skipped. If nothing is left to change, nothing is written, and the line says it is undone.
 - **After a refusal** the line stays. If only some items were changed back, it covers the rest.
-- **Forgotten** on the next rename, move or tag edit, after a tag rename that wrote anything, on success, when closed, and on a library switch or removal. Notes, a backup import and Delete don't remove it; the checks decide.
+- **Forgotten** on the next rename, move or tag edit, after a tag rename that wrote anything, on success, when closed, and on a library switch or removal. Notes and a backup import don't remove it; the checks decide. A Delete that moved something takes its place, see [undo-delete.md](undo-delete.md).
 - **Why a tag rename ends it:** if the edit added `flexi` and `flexi` was then renamed to `bendy`, Undo would find no `flexi` and say "Undone", although the tag is still there under its new name.
 - **First tag:** an item that had no entry in `.asset-tags.json` got one with its first tag. Undo leaves that entry with an empty list of tags, exactly as removing the last tag by hand does.
 - **Spelling:** a tag that someone wrote by hand in another case or with spaces around it is stored in the app's form after any edit. Undo doesn't bring the old spelling back.
@@ -77,5 +77,5 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 
 ## Left out
 
-- Undo for notes, tag rename, backup import and Delete.
+- Undo for notes, tag rename and backup import. Delete followed in [undo-delete.md](undo-delete.md).
 - Several steps, redo, and undo after a restart.

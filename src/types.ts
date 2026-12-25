@@ -128,6 +128,19 @@ export interface TrashResult {
   metadataLeft?: string[];
   /** An item not in `completedIds` may be in the Trash too; absent when not. A rejected delete moved nothing. */
   maybeMoved?: boolean;
+  /** For `undoDelete`; absent when the app can't bring back every item in `completedIds`. */
+  undoId?: string;
+}
+
+/** What undoing a Delete did. Pinned by fixtures/undo-delete-result.json on both sides. */
+export interface UndoDeleteResult {
+  /** IDs of items in their old place again. */
+  restored: string[];
+  /** IDs of items still in the Trash. */
+  notRestored: string[];
+  /** Those of `restored` whose tags and notes did not come back. */
+  withoutTags: string[];
+  error: AppError | null;
 }
 
 export interface MovedAsset {

@@ -17,6 +17,7 @@ mod step_helper;
 mod step_mesh;
 mod subtitles;
 mod tiff_picture;
+mod trash_place;
 mod usage;
 mod watch;
 mod web_link;
@@ -97,6 +98,7 @@ pub fn run() {
             watch::unwatch_library,
             web_link::open_web_link,
             backend::delete_assets,
+            backend::undo_delete,
             backend::rename_assets,
             backend::move_assets,
             backend::create_folder,

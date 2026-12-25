@@ -86,9 +86,11 @@ describe("native DTO bridge", () => {
   it("sends approved IDs for trash and preview without arbitrary paths", async () => {
     const targets = [{ assetId: "path:photo.png", expectedRevision: "rev" }];
     await nativeClient.deleteAssets("root1", targets);
+    await nativeClient.undoDelete("root1", "undo-1");
     await nativeClient.previewAsset("root1", "path:photo.png");
     expect(mocks.invoke.mock.calls).toEqual([
       ["delete_assets", { libraryId: "root1", targets }],
+      ["undo_delete", { libraryId: "root1", undoId: "undo-1" }],
       ["preview_asset", { libraryId: "root1", assetId: "path:photo.png" }],
     ]);
   });

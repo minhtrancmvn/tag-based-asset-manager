@@ -43,6 +43,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     reconnectAsset: vi.fn().mockResolvedValue({ ...scanResult, scanId: "repair" }),
     removeMissingEntry: vi.fn().mockResolvedValue({ ...scanResult, scanId: "removal", assets: [] }),
     deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: null }),
+    undoDelete: vi.fn().mockResolvedValue({ restored: [], notRestored: [], withoutTags: [], error: null }),
     renameAssets: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")), createFolder: vi.fn().mockRejectedValue(new Error("no new folder in this test")),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
@@ -3638,6 +3639,48 @@ describe("backup import", () => {
     const { result } = await loadedHook(client({ applyBackupImport: vi.fn(async () => { throw refused; }) }));
     await act(async () => { expect(await result.current.applyBackupImport("keep-id")).toEqual({ status: "failed" }); });
     expect(result.current.error).toEqual(refused);
+  });
+});
+
+describe("undo of Delete", () => {
+  const golden = JSON.parse(readFileSync(resolve("fixtures/undo-delete-result.json"), "utf8")) as import("./types").UndoDeleteResult;
+
+  it("hands over what moved and the undo ID, also after a Delete that stopped", async () => {
+    const other = { ...scanResult.assets[0]!, id: "path:b.stl", name: "b.stl", relativePath: "b.stl" };
+    const deleteAssets = vi.fn<LibraryClient["deleteAssets"]>()
+      .mockResolvedValueOnce({ completedIds: [], error: { message: "denied", path: null, details: null } })
+      .mockResolvedValueOnce({ completedIds: ["path:a.stl"], error: { message: "denied", path: null, details: null }, undoId: "undo-1" })
+      .mockResolvedValueOnce({ completedIds: ["path:b.stl"], error: null });
+    const { result } = await setupRefresh({ deleteAssets });
+    const row = result.current.assets[0]!;
+    const onDeleted = vi.fn();
+    await act(async () => { await result.current.deleteAssets([row, other], onDeleted); });
+    expect(onDeleted).not.toHaveBeenCalled();
+    await act(async () => { await result.current.deleteAssets([row, other], onDeleted); });
+    await act(async () => { await result.current.deleteAssets([other], onDeleted); });
+    expect(onDeleted.mock.calls).toEqual([[[row], "undo-1"], [[other], null]]);
+  });
+
+  it("refreshes once without a token, shows the rows and sends no usage event", async () => {
+    const back = { ...scanResult.assets[0]!, id: "path:F/a.stl", name: "a.stl", relativePath: "F/a.stl" };
+    const refresh = vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({ status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, assets: [back], catalogToken: "token-back" } }));
+    const { result, api } = await setupRefresh({ undoDelete: vi.fn(async () => golden), refresh });
+    refresh.mockClear();
+    vi.mocked(api.trackUsage).mockClear();
+    await act(async () => { expect(await result.current.undoDelete("undo-1")).toEqual({ status: "done", result: golden }); });
+    expect(vi.mocked(api.undoDelete).mock.calls).toEqual([["root1", "undo-1"]]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh.mock.calls[0]![2]).toBeNull();
+    expect(result.current.assets).toEqual([back]);
+    expect(result.current.moving).toBe(false);
+    expect(api.trackUsage).not.toHaveBeenCalled();
+  });
+
+  it("returns why native refused, without a banner behind the dialog", async () => {
+    const refused = { message: "This delete can no longer be undone", path: null, details: null };
+    const { result } = await setupRefresh({ undoDelete: vi.fn(async () => { throw refused; }) });
+    await act(async () => { expect(await result.current.undoDelete("undo-1")).toEqual({ status: "refused", error: refused }); });
+    expect(result.current.error).toBeNull();
   });
 });
 

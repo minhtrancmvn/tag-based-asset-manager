@@ -1,6 +1,7 @@
 import { nameProblem, splitName } from "./assetName";
 import { parentFolder } from "./folderBrowse";
 import type { RenameRequest } from "./batchRename";
+import type { DeleteUndo } from "./deleteUndo";
 import type { TagUndo } from "./tagUndo";
 import type { Asset, AssetMoveResult } from "./types";
 
@@ -19,10 +20,10 @@ export type MoveUndo =
   /** `oldStem` is the item's old name without a file's extension. */
   | { kind: "rename"; items: (Item & { oldStem: string })[]; doneText: string };
 
-/** The line below the list about the latest rename, move or tag edit. Without `undo` it only says what happened. */
+/** The line below the list about the latest rename, move, tag edit or Delete. Without `undo` it only says what happened. */
 export interface UndoNotice {
   text: string;
-  undo: MoveUndo | TagUndo | null;
+  undo: MoveUndo | TagUndo | DeleteUndo | null;
 }
 
 export type UndoPlan =

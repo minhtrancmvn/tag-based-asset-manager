@@ -2,7 +2,7 @@ import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
-  AssetMoveResult, SearchFilters, TagChange, TrashResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
+  AssetMoveResult, SearchFilters, TagChange, TrashResult, UndoDeleteResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
 import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
@@ -26,6 +26,8 @@ export interface LibraryClient {
   watchLibrary: (libraryId: string, onSignal: (signal: WatchSignal) => void) => Promise<WatchArm>;
   unwatchLibrary: (token: number) => Promise<void>;
   deleteAssets: (libraryId: string, targets: BulkTagTarget[]) => Promise<TrashResult>;
+  /** Takes back the latest Delete, named by its `TrashResult.undoId`. A rejection changed nothing. */
+  undoDelete: (libraryId: string, undoId: string) => Promise<UndoDeleteResult>;
   /** `newName` comes without the extension, which native keeps. */
   renameAssets: (libraryId: string, renames: { assetId: string; newName: string; subtitleIds: string[] }[]) => Promise<AssetMoveResult>;
   /** `folderId` is the row ID of a scanned folder; the library folder has one too. */
@@ -128,6 +130,7 @@ export const nativeClient: LibraryClient = {
   },
   unwatchLibrary: (token) => invoke<void>("unwatch_library", { token }),
   deleteAssets: (libraryId, targets) => invoke<TrashResult>("delete_assets", { libraryId, targets }),
+  undoDelete: (libraryId, undoId) => invoke<UndoDeleteResult>("undo_delete", { libraryId, undoId }),
   renameAssets: (libraryId, renames) => invoke<AssetMoveResult>("rename_assets", { libraryId, renames }),
   moveAssets: (libraryId, assetIds, folderId) => invoke<AssetMoveResult>("move_assets", { libraryId, assetIds, folderId }),
   createFolder: (libraryId, parentId, name) => invoke<string>("create_folder", { libraryId, parentId, name }),

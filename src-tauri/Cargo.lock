@@ -4472,6 +4472,7 @@ dependencies = [
  "monstertruck-meshing",
  "monstertruck-modeling",
  "notify",
+ "objc2-foundation",
  "quick-xml 0.42.0",
  "reqwest",
  "rustls",
@@ -4490,6 +4491,8 @@ dependencies = [
  "trash",
  "unicode-normalization",
  "uuid",
+ "windows",
+ "windows-core",
  "windows-sys 0.60.2",
  "zip",
 ]

@@ -394,6 +394,8 @@ pub struct BackendState {
     catalogs: crate::catalog_cache::CatalogCache,
     /// Held by every sidecar writer. Always taken before `inner`, never while `inner` is held.
     sidecar_writes: Arc<Mutex<()>>,
+    /// The latest Delete, for its undo. Its own lock; never held together with `inner`.
+    last_delete: Arc<Mutex<Option<undo_delete::LastDelete>>>,
     /// What was last seen of each tagged item. Its own lock; never taken with `inner` held.
     sightings: crate::sightings::SightingsStore,
 }
@@ -499,6 +501,12 @@ impl BackendState {
     /// data, so a writer that panicked doesn't block later ones.
     pub(crate) fn sidecar_write_guard(&self) -> MutexGuard<'_, ()> {
         self.sidecar_writes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn last_delete(&self) -> MutexGuard<'_, Option<undo_delete::LastDelete>> {
+        self.last_delete
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -617,6 +625,7 @@ impl BackendState {
             catalogs,
             sightings,
             sidecar_writes: Arc::new(Mutex::new(())),
+            last_delete: Arc::default(),
             inner: Arc::new(Mutex::new(Inner {
                 settings_path,
                 libraries,
@@ -2583,6 +2592,7 @@ pub async fn delete_assets(
             error: Some(format!("Trash task failed: {error}").into()),
             metadata_left: Vec::new(),
             maybe_moved: true,
+            undo_id: None,
         })
     })
 }
@@ -2794,6 +2804,10 @@ pub(crate) fn serve_media_request(
 #[path = "asset_operations.rs"]
 mod asset_operations;
 
+#[path = "undo_delete.rs"]
+mod undo_delete;
+pub use undo_delete::{__cmd__undo_delete, __tauri_command_name_undo_delete, undo_delete};
+
 #[path = "asset_move.rs"]
 mod asset_move;
 pub use asset_move::{
@@ -2801,6 +2815,7 @@ pub use asset_move::{
     __tauri_command_name_create_folder, __tauri_command_name_move_assets,
     __tauri_command_name_rename_assets, create_folder, move_assets, rename_assets,
 };
+pub(crate) use asset_move::{rename_new, RenameError};
 
 fn validate_inside_root(root: &Path, path: &Path) -> Result<(), String> {
     let relative = path

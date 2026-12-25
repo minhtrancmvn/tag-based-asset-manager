@@ -83,7 +83,8 @@ const actions = {
   getReconnectTargets: vi.fn<(_: Asset) => Promise<Asset[] | StaleRefreshed | null>>(),
   reconnectAsset: vi.fn<(_: Asset, __: Asset) => Promise<boolean | StaleRefreshed>>(),
   removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean | StaleRefreshed>>(),
-  deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
+  undoDelete: vi.fn<(undoId: string) => Promise<import("./useLibrary").UndoDeleteOutcome>>(),
+  deleteAssets: vi.fn<(_: Asset[], onDeleted?: import("./useLibrary").AssetsDeleted) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
   renameAssets: vi.fn<ReturnType<typeof useLibrary>["renameAssets"]>(),
   moveAssets: vi.fn<(_: Asset[], __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
@@ -180,6 +181,7 @@ function setLibraryResult(overrides: Partial<{
     reconnectAsset: actions.reconnectAsset,
     removeMissingEntry: actions.removeMissingEntry,
     deleteAssets: actions.deleteAssets,
+    undoDelete: actions.undoDelete,
     previewAsset: actions.previewAsset,
     previewModel: actions.previewModel,
     previewPdf: actions.previewPdf,
@@ -1709,7 +1711,7 @@ describe("scanned library UI", () => {
     expect(confirm).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Review delete" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete item" }));
-    expect(confirm).toHaveBeenCalledWith([expect.objectContaining({ id: "asset-1" })]);
+    expect(confirm).toHaveBeenCalledWith([expect.objectContaining({ id: "asset-1" })], expect.any(Function));
   });
 
   it("labels inspector delete as single-item when multiple rows are selected", async () => {
@@ -1729,7 +1731,7 @@ describe("scanned library UI", () => {
     expect(actions.deleteAssets).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Review delete" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete item" }));
-    expect(actions.deleteAssets).toHaveBeenCalledExactlyOnceWith([targets[1]]);
+    expect(actions.deleteAssets).toHaveBeenCalledExactlyOnceWith([targets[1]], expect.any(Function));
   });
 
   it("offers bulk delete for the exact selection and keeps the folder row protected", () => {
@@ -6087,6 +6089,102 @@ describe("rename and move", () => {
       await submit("Rename 2 items");
       expect(dialog().textContent).toContain("1 of 2 items renamed");
       expect(dialog().textContent).toContain("The item is open in another program");
+    });
+  });
+
+  describe("undo of Delete", () => {
+    const before = [row("a.stl"), row("b.stl"), row("c.stl")];
+    const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
+    const line = () => document.querySelector(".move-notice")!.textContent;
+    const show = (view: { rerender: (ui: React.ReactElement) => void }, rows: Asset[], over = {}) => { setLibraryResult({ assets: rows, ...over }); view.rerender(<App />); };
+    const done = (over: Partial<import("./types").UndoDeleteResult> = {}) => ({ status: "done" as const, result: { restored: ["path:a.stl", "path:b.stl"], notRestored: [], withoutTags: [], error: null, ...over } });
+
+    /** Deletes a.stl and b.stl through the dialog; the hook hands over what moved, as after native's answer. */
+    async function deleteTwo(undoId: string | null = "undo-1", moved = before.slice(0, 2), answer = true) {
+      setLibraryResult({ assets: before });
+      const view = render(<App />);
+      fireEvent.click(rowNamed("a.stl"));
+      fireEvent.click(rowNamed("b.stl"), { metaKey: true });
+      actions.deleteAssets.mockImplementation(async (_targets, onDeleted) => {
+        if (moved.length > 0) onDeleted?.(moved, undoId);
+        show(view, before.filter((item) => !moved.includes(item)));
+        return answer;
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+      await submit("Review delete");
+      await submit("Delete 2 items");
+      return view;
+    }
+
+    it("brings the items back with Cmd+Z, once, and selects them", async () => {
+      const view = await deleteTwo();
+      expect(line()).toBe("Moved 2 items to Trash / Recycle Bin");
+      actions.undoDelete.mockImplementation(async () => { show(view, before); return done(); });
+      const pressZ = () => act(async () => { fireEvent.keyDown(document.body, { key: "z", metaKey: true }); });
+      await pressZ();
+      await pressZ();
+      expect(actions.undoDelete.mock.calls).toEqual([["undo-1"]]);
+      expect(line()).toBe("Brought back 2 items");
+      expect(undoButton()).toBeNull();
+      expect(["a.stl", "b.stl", "c.stl"].map((name) => rowNamed(name).getAttribute("aria-selected"))).toEqual(["true", "true", "false"]);
+    });
+
+    it("only says what was deleted when native can't bring it back", async () => {
+      await deleteTwo(null);
+      expect(line()).toBe("Moved 2 items to Trash / Recycle Bin");
+      expect(undoButton()).toBeNull();
+    });
+
+    it("covers what a stopped Delete moved", async () => {
+      await deleteTwo("undo-1", before.slice(0, 1), false);
+      expect(line()).toBe("Moved a.stl to Trash / Recycle Bin");
+      expect(undoButton()).toBeTruthy();
+    });
+
+    it("says why it can't, and keeps the offer", async () => {
+      await deleteTwo();
+      actions.undoDelete.mockResolvedValue({ status: "refused", error: { message: "“a.stl” is no longer in Trash / Recycle Bin", path: null, details: null } });
+      await submit("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("“a.stl” is no longer in Trash / Recycle Bin. Nothing was changed.");
+      await submit("Close");
+      expect(undoButton()).toBeTruthy();
+    });
+
+    it("says what a partial undo left, and offers only the rest", async () => {
+      const view = await deleteTwo();
+      actions.undoDelete.mockImplementationOnce(async () => {
+        show(view, [before[0]!, before[2]!]);
+        return done({ restored: ["path:a.stl"], notRestored: ["path:b.stl"], error: { message: "This name is already used in the folder", path: "b.stl", details: null } });
+      });
+      await submit("Undo");
+      const dialog = screen.getByRole("dialog", { name: "Undo didn't finish" });
+      expect(dialog.textContent).toContain("1 of 2 items brought back.");
+      expect(dialog.textContent).toContain("already used in the folder");
+      expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["b.stl"]);
+      await submit("Close");
+      actions.undoDelete.mockImplementationOnce(async () => { show(view, before); return done({ restored: ["path:b.stl"] }); });
+      await submit("Undo");
+      expect(line()).toBe("Brought back b.stl");
+    });
+
+    it("names items that came back without their tags and has nothing left to undo", async () => {
+      const view = await deleteTwo();
+      actions.undoDelete.mockImplementation(async () => { show(view, before); return done({ withoutTags: ["path:b.stl"] }); });
+      await submit("Undo");
+      const dialog = screen.getByRole("dialog", { name: "Undo didn't finish" });
+      expect(dialog.textContent).toContain("2 of 2 items brought back.");
+      expect(dialog.textContent).toContain("Back without their tags and notes");
+      expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["b.stl"]);
+      await submit("Close");
+      expect(undoButton()).toBeNull();
+    });
+
+    it("is off while busy", async () => {
+      const view = await deleteTwo();
+      show(view, before.slice(2), { actionBusy: true });
+      expect(undoButton()!.disabled).toBe(true);
+      await act(async () => { fireEvent.keyDown(document.body, { key: "z", metaKey: true }); });
+      expect(actions.undoDelete).not.toHaveBeenCalled();
     });
   });
 

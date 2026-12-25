@@ -13,6 +13,8 @@ use std::time::Duration;
 /// Shares `Library` and its helpers.
 #[path = "asset_move_tests.rs"]
 mod asset_move_tests;
+#[path = "undo_delete_tests.rs"]
+mod undo_delete_tests;
 
 const T0: Millis = 1_800_000_000_000;
 const SECOND: Millis = 1000;
@@ -1262,10 +1264,12 @@ impl Library {
     }
 
     /// Stands in for the system Trash.
-    fn trash(&self, path: &Path) -> Result<(), String> {
+    fn trash(&self, path: &Path) -> Result<Option<PathBuf>, String> {
         let trash = self.dir.path().join("trash");
         fs::create_dir_all(&trash).unwrap();
-        fs::rename(path, trash.join(path.file_name().unwrap())).map_err(|error| error.to_string())
+        let place = trash.join(path.file_name().unwrap());
+        fs::rename(path, &place).map_err(|error| error.to_string())?;
+        Ok(Some(place))
     }
 
     fn put_back(&self, path: &str) {
@@ -1356,7 +1360,7 @@ fn trash_entry_partial_failure_drops_only_completed_items() {
             if path.ends_with("keep.stl") {
                 return Err("no".into());
             }
-            library.trash(path)
+            library.trash(path).map(|_| ())
         },
     )
     .unwrap();
@@ -1596,7 +1600,7 @@ fn trash_entry_of_another_uuid_stays() {
         &targets,
         |path| {
             library.sidecar("F", &[("a.stl", 7), ("keep.stl", 2)]);
-            library.trash(path)
+            library.trash(path).map(|_| ())
         },
     )
     .unwrap();
@@ -1616,7 +1620,7 @@ fn trash_entry_unreadable_sidecar() {
         &library.state,
         "library",
         &targets,
-        |path| library.trash(path),
+        |path| library.trash(path).map(|_| ()),
     )
     .unwrap();
     // The folder's own entry went with it, so the broken sidecar above it doesn't matter.
