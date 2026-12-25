@@ -1,6 +1,6 @@
 # New folder inside the Move dialog
 
-Status: design, waits for the owner's approval (2026-12-26). It replaces the "New folder inside the Move dialog" item under "Left out" in [new-folder-and-drag.md](new-folder-and-drag.md).
+Status: approved by the owner on 2026-12-26, built on `feature/move-new-folder`. It replaces the "New folder inside the Move dialog" item under "Left out" in [new-folder-and-drag.md](new-folder-and-drag.md).
 
 ## Problem
 
@@ -32,7 +32,7 @@ Often the user notices only in the Move dialog that the right folder doesn't exi
 
 ## What the user sees
 
-- To the right of "Find a folder" is a button **New folder**. If nothing matches the search, it is also below "No folder matches." as **Make "Dragons"**. If the library has no other folder, the button stands in place of the list, and the hint to close the dialog is gone.
+- To the right of "Find a folder" is a button **New folder**. If nothing matches the search, it is also below "No folder matches." as **Make "Dragons"…**, which opens the same row with that name. If the library has no other folder, the button stands in place of the list, and the hint to close the dialog is gone.
 - The button opens a row between the list and the dialog's buttons: a name field with its text selected, "In", and **Make folder** and **Cancel**. "In" is plain text with the current folder, or a choice between the current and the chosen folder when one is chosen. A folder chosen in the list while the row is open becomes the place for the new one.
 - Problems with the name appear while typing, with the same words as in the toolbar's dialog. Enter makes the folder and never moves anything. Escape closes only this row; a second Escape closes the dialog.
 - While the row is open, **Move** is off, so that a typed name can't be overlooked.
@@ -52,10 +52,10 @@ Often the user notices only in the Move dialog that the right folder doesn't exi
 
 ## Changes
 
-- `src/components/NewFolderFields.tsx`, new: the name field and its problem text, taken out of `NewFolderDialog.tsx` and used by both.
+- `src/components/NewFolderRow.tsx`, new: the row. `folderNameProblem` in `src/assetName.ts` holds the check and its texts, shared with `NewFolderDialog.tsx`.
 - `src/components/MoveAssetsDialog.tsx`: the button, the row, choosing the new folder. HTML doesn't allow a form inside a form, so the row handles Enter itself.
 - `src/components/PagedList.tsx`: the list shows 25 folders at first; it needs a way to show enough of them for the new one to be visible.
-- `src/App.tsx`: passes `createFolder`, the current folder and the content of each folder to the dialog.
+- `src/App.tsx`: passes `createFolder` and the content of each folder to the dialog. The current folder is the one the items are in.
 - `src/App.css`: the row and the button.
 - Docs: README, `new-folder-and-drag.md`, manual test plan, progress log, CLAUDE.md.
 - No change to native code, the sidecar format, the CSP or the capabilities.

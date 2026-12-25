@@ -6381,6 +6381,23 @@ describe("rename and move", () => {
       expect(document.activeElement).toBe(item);
     });
 
+    it("makes one from the Move dialog and keeps the selection and the filters", async () => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+      fireEvent.change(search(), { target: { value: "gear" } });
+      fireEvent.click(rowNamed("Gear.stl"));
+      fireEvent.click(menu("Gear.stl").getByRole("menuitem", { name: "Move to…" }));
+      const dialog = within(screen.getByRole("dialog"));
+      willMake(view, dir("New folder"));
+      fireEvent.click(dialog.getByRole("button", { name: "New folder" }));
+      await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "Make folder" })); });
+      expect(actions.createFolder.mock.calls[0]).toEqual([expect.objectContaining({ relativePath: "." }), "New folder"]);
+      expect(dialog.getByRole<HTMLInputElement>("radio", { name: "New folder" }).checked).toBe(true);
+      expect(search().value).toBe("gear");
+      expect(rowNamed("Gear.stl").getAttribute("aria-selected")).toBe("true");
+    });
+
     it("keeps filters that show the folder", async () => {
       setLibraryResult({ assets: tree });
       const view = render(<App />);

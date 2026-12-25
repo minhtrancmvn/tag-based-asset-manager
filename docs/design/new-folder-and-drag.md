@@ -31,5 +31,5 @@ HTML drag and drop doesn't reach the page on Windows while Tauri's own file drop
 - Opening a folder by hovering over it during a drag.
 - Dragging to or from other programs, other libraries or the sidebar.
 - Moving at once without the dialog, and undo.
-- New folder inside the Move dialog.
+- New folder inside the Move dialog. Added later, see [move-new-folder.md](move-new-folder.md).
 - A usage event for either action.

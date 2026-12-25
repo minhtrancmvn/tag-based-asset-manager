@@ -1719,7 +1719,7 @@ function App() {
         if (outcome.status === "done" && outcome.result.moved[0]) setRevealId(outcome.result.moved[0].newId);
         return outcome;
       }} />}
-      {relocation?.kind === "move" && library && <MoveAssetsDialog assets={relocation.targets} folder={relocation.folder} folders={assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing")} libraryName={library.name} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onMove={async (targets, folder, subtitles) => {
+      {relocation?.kind === "move" && library && <MoveAssetsDialog assets={relocation.targets} folder={relocation.folder} folders={assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing")} libraryName={library.name} subtitles={relocation.subtitles} busy={moving} contentOf={(folder) => folderTree.get(folder.relativePath === "." ? "" : folder.relativePath) ?? []} onClose={() => setRelocation(null)} onCreateFolder={createFolder} onMove={async (targets, folder, subtitles) => {
         const all = [...targets, ...subtitles];
         // The rows leave the list, so the focus goes to the next one that stays.
         const gone = new Set(all.map((asset) => asset.id));
