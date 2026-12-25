@@ -533,7 +533,15 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-19 | Press Escape during a drag; release outside the window; switch to another app during a drag | The label goes away, nothing opens and no row is stuck highlighted |
 | MOVE-20 | Drag a row with a typed tag, and one with a metadata problem | The label says why it can't move, and dropping does nothing |
 
-MOVE-15 to MOVE-20 have not been run in the app yet. On 2026-12-25 the page was driven with a real mouse in Playwright's WebKit and Chromium against a made-up library: dragging in List and Cards, edge scrolling, Escape, dropping on a folder and on the folder path, and New folder worked. That run had no native part and moved no files.
+MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
+
+- MOVE-15: the search was active in List only. The name with accents was made as typed.
+- MOVE-16: a folder that appears after the dialog opened is refused by the native side, too.
+- MOVE-17: the UUID, tags, notes and an unknown field went along. In Cards one card was dragged, not a selection.
+- MOVE-18: a folder with its own sidecar was moved as well. Edge scrolling was tried at the bottom edge.
+- MOVE-20: the typed tag was tried on a folder and the metadata problem on a file.
+
+Before that, the page was driven with a mouse in Playwright's WebKit and Chromium against a made-up library, without the native part.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|
