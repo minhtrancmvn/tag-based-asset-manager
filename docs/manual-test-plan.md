@@ -550,6 +550,12 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-36 | Rename several tagged files on an exFAT drive, one with an accent in its name, then Undo | Names and tags are right after both steps; the files' contents are unchanged |
 | MOVE-37 | Select two tagged files, open **Move to…**, type a name no folder has, choose **Make “…”**, then press Enter twice with a pause between; Undo | The first Enter makes the folder where the files are, and it is chosen. The second moves the files with their tags. Undo brings them back, the folder stays |
 | MOVE-38 | Choose a folder in the list, then **New folder**; make a folder with the typed name in Finder or File Explorer, then press Enter; change the name and press Enter; cancel the move | The taken name is refused and the row stays open. The other name is made in the chosen folder. After Cancel nothing has moved and the new folder is there |
+| MOVE-39 | Delete two tagged files, one with notes, then **Cmd+Z / Ctrl+Z** | The line says what was moved. Afterwards both are in their folder with the same content, tags, notes and unknown fields, selected, and gone from the Trash / Recycle Bin. A Rescan shows no Missing entry |
+| MOVE-40 | Delete a folder that has its own tags and files with tags, then Undo; delete a folder tagged in its parent's sidecar, then Undo | Everything inside and all tags are back both times |
+| MOVE-41 | Delete two files, make a file with one of the old names in Finder or File Explorer, then Undo; remove it, then Undo again | The first Undo names the taken name and changes nothing. The second brings both back |
+| MOVE-42 | Delete a file, remove it from the Trash / Recycle Bin by hand, then Undo | The app says that it is no longer there, and nothing changes |
+| MOVE-43 | MOVE-39 on an exFAT drive, one file with an accent in its name | As MOVE-39 |
+| MOVE-44 | Delete a file, rename another one, then **Cmd+Z / Ctrl+Z** twice | Only the rename is undone. The deleted file stays in the Trash / Recycle Bin |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
 
@@ -570,6 +576,8 @@ MOVE-29 to MOVE-32 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug b
 MOVE-33 to MOVE-36 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/batch-rename` with its own identifier, throwaway libraries). All pass. Add text was not confirmed in the app, only in the automated tests. Not run on Windows.
 
 MOVE-37 and MOVE-38 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/move-new-folder` with its own identifier, a throwaway library). Both pass. Not run on Windows.
+
+MOVE-39 to MOVE-44 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/undo-delete` with its own identifier, throwaway libraries, the real Trash). All pass. MOVE-42 was run on the exFAT image only. In MOVE-40 both folders were deleted together. Not tried: iCloud Drive and OneDrive. Not run on Windows.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|

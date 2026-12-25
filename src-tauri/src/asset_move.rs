@@ -116,7 +116,7 @@ pub(crate) enum RenameError {
 }
 
 impl RenameError {
-    fn into_app_error(self, path: &Path) -> AppError {
+    pub(super) fn into_app_error(self, path: &Path) -> AppError {
         let (message, details) = match self {
             Self::AlreadyExists => ("This name is already used in the folder", None),
             Self::OtherVolume => ("Items can't be moved to another drive", None),
@@ -729,9 +729,9 @@ fn holds_shown_tags(root: &Path, asset: &Asset, entry: Option<&Entry>) -> bool {
 }
 
 /// Names by how `fold` writes them, so that each item is looked up instead of compared with every name.
-type ByFold = HashMap<String, Vec<String>>;
+pub(super) type ByFold = HashMap<String, Vec<String>>;
 
-fn by_fold(names: impl IntoIterator<Item = String>) -> ByFold {
+pub(super) fn by_fold(names: impl IntoIterator<Item = String>) -> ByFold {
     let mut found = ByFold::new();
     for name in names {
         found.entry(fold(&name)).or_default().push(name);
@@ -740,13 +740,13 @@ fn by_fold(names: impl IntoIterator<Item = String>) -> ByFold {
 }
 
 /// Whether `name` is taken, compared without case and Unicode form, by something other than the item itself.
-fn has_other(names: &ByFold, name: &str, is_own: impl Fn(&str) -> bool) -> bool {
+pub(super) fn has_other(names: &ByFold, name: &str, is_own: impl Fn(&str) -> bool) -> bool {
     names
         .get(&fold(name))
         .is_some_and(|found| found.iter().any(|name| !is_own(name)))
 }
 
-fn refusal_of_entry(name: &str) -> AppError {
+pub(super) fn refusal_of_entry(name: &str) -> AppError {
     AppError::from(format!(
         "The folder still holds the tags of a missing item named “{name}”. Reconnect or remove that entry first"
     ))
@@ -1069,7 +1069,7 @@ fn moved_item(item: &Planned) -> MovedItem {
     }
 }
 
-fn write_error(folder: &str, details: String) -> AppError {
+pub(super) fn write_error(folder: &str, details: String) -> AppError {
     AppError {
         message: "The folder's tags could not be saved".into(),
         path: Some(item_path(folder, manifest::MANIFEST_NAME)),

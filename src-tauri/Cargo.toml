@@ -68,9 +68,15 @@ monstertruck-modeling = "=0.4.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+# Recycle Bin: the version and calls `trash` uses, which doesn't say where an item landed (`trash_place.rs`).
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+# `#[implement]` writes code that names this crate.
+windows-core = "0.62"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+# Trash: the version `trash` uses, which doesn't say where an item landed (`trash_place.rs`).
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

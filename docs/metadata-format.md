@@ -1,6 +1,6 @@
 # Directory metadata format
 
-Milestone 3 uses this version-1 sidecar format as canonical tag metadata. Scans read manifests without creating, repairing or changing them; explicit single-item tag edits write only owning sidecar, a confirmed tag rename rewrites matching tags only in the sidecars that own them, a confirmed Delete removes the entries of the items it trashed, a confirmed Rename or Move takes the entry along with the item, and automatic cleanup (below) moves, removes and restores entries after a scan. Original asset contents always remain unchanged; only Rename, Move and Delete change where an asset is. See progress log for implementation verification and platform limits.
+Milestone 3 uses this version-1 sidecar format as canonical tag metadata. Scans read manifests without creating, repairing or changing them; explicit single-item tag edits write only owning sidecar, a confirmed tag rename rewrites matching tags only in the sidecars that own them, a confirmed Delete removes the entries of the items it trashed, a confirmed Rename or Move takes the entry along with the item, undoing a Delete puts the removed entries back, and automatic cleanup (below) moves, removes and restores entries after a scan. Original asset contents always remain unchanged; only Rename, Move and Delete change where an asset is. See progress log for implementation verification and platform limits.
 
 ## Location and scope
 
@@ -134,6 +134,8 @@ A move between folders writes the destination first. If the app stopped before w
 - A failed sidecar or copy write is reported and tried again after 5 minutes or when the sidecar's content changes.
 
 A confirmed **Delete** is not an automatic write. After an item reaches Trash, its entry in the parent folder's sidecar is removed, one write per sidecar, after a copy was saved, and `updatedAt` is set to the time of the Delete. A folder's own sidecar goes to Trash with the folder. If an entry can't be removed, the item stays trashed and the app says which entry is left.
+
+**Undoing a Delete** (`undo_delete`) is not an automatic write either. First every item is checked: it is still at the place in the Trash that the system reported and is the same one (kind, for files also size and time, and the file ID where IDs last), its old folder is there and not a link, its old name is free without regard to case and Unicode form, that folder's sidecar can be read, and no other entry has the name. If one check fails, nothing changes. Then the items go back one by one with the rename that never replaces, and after them each sidecar is written once: the removed entries return as they were, with UUID, notes and unknown fields, and `updatedAt` is set to the time of the undo. An entry that is there already is kept if it has the same UUID. If the UUID is in use at another path of the last scan by then, the item returns without its entry, and the app says so. Afterwards the saved copy is dropped. If the sidecar can't be written, or the app stops in between, the copy is still there and a later scan restores the entry by the rules above. The places in the Trash and the entries are only in memory, for the latest Delete.
 
 This cleanup was tested in the app on one Mac (local APFS, exFAT, OneDrive and iCloud Drive). The app on Windows, changes made on another computer, Dropbox and CloudMounter are untested.
 

@@ -1,0 +1,6 @@
+{
+  "restored": ["path:F/a.stl", "path:G/b.stl"],
+  "notRestored": ["path:F/c.stl"],
+  "withoutTags": ["path:G/b.stl"],
+  "error": { "message": "This name is already used in the folder", "path": "F/c.stl", "details": null }
+}

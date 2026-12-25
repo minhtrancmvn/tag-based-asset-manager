@@ -1,6 +1,6 @@
 # Undo for Delete
 
-Status: design, waits for the owner's approval (2026-12-26). It extends [undo-move.md](undo-move.md) and [undo-tags.md](undo-tags.md), which left Delete out.
+Status: approved and built on `feature/undo-delete` (2026-12-26). The round trip through the real Recycle Bin is an automated test that has not run on Windows yet. It extends [undo-move.md](undo-move.md) and [undo-tags.md](undo-tags.md), which left Delete out.
 
 ## Problem
 
@@ -49,16 +49,16 @@ Delete moves items to the Trash or Recycle Bin. To take that back today, the use
 
 ## What the user sees
 
-- After Delete the line below the list says "Moved a.stl to the Trash" or "Moved 3 items to the Trash" ("Recycle Bin" on Windows), with **Undo** and a close button. **Cmd+Z / Ctrl+Z** does the same with the rules it has now.
+- After Delete the line below the list says "Moved a.stl to Trash / Recycle Bin" or "Moved 3 items to Trash / Recycle Bin", as elsewhere in the app, with **Undo** and a close button. **Cmd+Z / Ctrl+Z** does the same with the rules it has now.
 - Afterwards it says "Brought back 3 items", without an Undo button. The items are selected if their folder is on screen.
 - If it is refused or stops halfway, the dialog used by the other undos says why and lists the items that are still in the Trash.
 - When Undo isn't offered, the line still says what was deleted.
-- The text in the Delete dialog gets one sentence: Undo below the list brings the items back until the next action.
+- The text in the Delete dialog gets one sentence: Undo below the list brings the items back until the next action, and what to do when it isn't offered.
 
 ## Rules
 
 - **What is remembered, in native memory only:** for each item its place in the Trash, its old place, kind, size, time and file ID, and the metadata entry that was removed. The page gets an opaque ID, never a path in the Trash.
-- **When it ends:** with the next Delete, rename, move or tag edit, on success, when the line is closed, and on a library switch or removal. A new Delete replaces the memory only once it has moved something.
+- **When it ends:** with the next Delete, rename, move or tag edit, on success, when the line is closed, and on a library switch or removal. The page drops the offer; native keeps its memory until the next Delete that moved something, and checks everything again anyway.
 - **Checks before anything changes,** for all items:
   - the item is still at its place in the Trash and is the same one (kind, size, time, and file ID where IDs last);
   - the old folder is there, inside the library, and not a link;
@@ -74,12 +74,13 @@ Delete moves items to the Trash or Recycle Bin. To take that back today, the use
 
 ## Changes
 
-- `src-tauri/src/trash_place.rs`, new: moves one item to the Trash and returns its place, or nothing if the system doesn't tell. macOS: `trashItemAtURL` directly, with Finder as the fallback as today. Windows: the shell call with a progress sink.
-- `src-tauri/src/asset_operations.rs`: Delete remembers the places and the removed entries. `TrashResult` gets `undoId`. New command `undo_delete(library_id, undo_id)`.
+- `src-tauri/src/trash_place.rs`, new: moves one item to the Trash and returns its place, or nothing if the system doesn't tell; takes an item back from there. macOS: `trashItemAtURL` directly, with Finder as the fallback as today. Windows: the shell call with a progress sink.
+- `src-tauri/src/asset_operations.rs`: Delete remembers the places and the removed entries. `TrashResult` gets `undoId`.
+- `src-tauri/src/undo_delete.rs`, new: the command `undo_delete(library_id, undo_id)`.
 - `src-tauri/src/asset_move.rs`: its rename that never replaces is shared.
 - `src/deleteUndo.ts`: the texts of the line. `src/useLibrary.ts`, `src/native.ts`, `src/App.tsx`, `DeleteAssetsDialog.tsx`: the call, the line, the shortcut and the sentence.
 - Docs: README, `metadata-format.md`, backlog, manual test plan, progress log, CLAUDE.md.
-- No change to the sidecar format, the content security policy or the capabilities. On Windows the `windows` crate, which `trash` already brings in, becomes a direct dependency.
+- No change to the sidecar format, the content security policy or the capabilities. On Windows the `windows` crate and its `windows-core`, and on macOS `objc2-foundation`, become direct dependencies; `trash` already brings all three in.
 
 ## Tests
 

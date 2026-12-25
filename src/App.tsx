@@ -20,6 +20,7 @@ import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog"
 import { RemoveLibraryDialog } from "./components/RemoveLibraryDialog";
 import { BulkTagDialog } from "./components/BulkTagDialog";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
+import { deleteNotice, remainingDeleteUndo, type DeleteUndo } from "./deleteUndo";
 import { DeleteAssetsDialog } from "./components/DeleteAssetsDialog";
 import { MoveAssetsDialog } from "./components/MoveAssetsDialog";
 import { NewFolderDialog } from "./components/NewFolderDialog";
@@ -208,7 +209,7 @@ function App() {
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, editingNotesAssetId,
     bulkEditTags, changeTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
-    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, renameAssets, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
+    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, undoDelete, renameAssets, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
@@ -300,7 +301,7 @@ function App() {
   /** The folder that the open New folder dialog makes one in. */
   const [newFolderIn, setNewFolderIn] = useState<Asset | null>(null);
   const [dragging, setDragging] = useState(false);
-  /** The latest rename or move, named below the list with its Undo button; session-only. */
+  /** The latest rename, move, tag edit or Delete, named below the list with its Undo button; session-only. */
   const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
   const [undoFailure, setUndoFailure] = useState<UndoFailure | null>(null);
   /** The row to show and focus once a Rename, Move or New folder dialog is gone; an ID that isn't listed means the list itself. */
@@ -1284,11 +1285,16 @@ function App() {
     setUndoNotice((notice) => tagNotice(before, after) ?? notice);
   }
 
+  /** Says what a Delete moved, also one that stopped halfway. */
+  function noteDelete(moved: Asset[], undoId: string | null): void {
+    setUndoNotice((notice) => deleteNotice(moved, undoId) ?? notice);
+  }
+
   /** Why Undo is off right now; what only shows on the disk or in the rows is said once it is tried. */
   function undoBlock(): string | null {
     if (!undoNotice?.undo) return null;
     if (busy) return "Wait until the current action is done";
-    if (undoNotice.undo.kind === "tags") return null;
+    if (undoNotice.undo.kind === "tags" || undoNotice.undo.kind === "delete") return null;
     const plan = planUndo(undoNotice.undo, assetsById);
     return "problem" in plan ? null : relocationBlock(plan.targets);
   }
@@ -1298,7 +1304,26 @@ function App() {
   async function undoLatest(): Promise<void> {
     const undo = undoNotice?.undo;
     if (!undo || !isDesktop || undoBlock() !== null) return;
-    await (undo.kind === "tags" ? undoTags(undo) : undoMove(undo));
+    await (undo.kind === "tags" ? undoTags(undo) : undo.kind === "delete" ? bringBack(undo) : undoMove(undo));
+  }
+
+  async function bringBack(undo: DeleteUndo): Promise<void> {
+    dismissError();
+    const outcome = await undoDelete(undo.undoId);
+    if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
+    if (outcome.status !== "done") return;
+    const { result } = outcome;
+    const rest = remainingDeleteUndo(undo, result);
+    setUndoNotice((notice) => rest ? notice && { ...notice, undo: rest } : { text: undo.doneText, undo: null });
+    if (result.error || rest || result.withoutTags.length > 0) setUndoFailure({ kind: "delete", targets: undo.items, result });
+    const back = new Set(result.restored);
+    selectReturned(undo.items.filter((item) => back.has(item.id) && parentFolder(item.relativePath) === currentFolder).map((item) => item.id));
+  }
+
+  /** After an undo the button is gone and the rows may be elsewhere: selects those on screen, or else focuses the list. */
+  function selectReturned(visible: string[]): void {
+    if (visible.length > 0) { setSelectedIds(visible); setAnchorId(visible[0]!); }
+    setRevealId(visible[0] ?? "");
   }
 
   async function undoTags(undo: TagUndo): Promise<void> {
@@ -1337,11 +1362,8 @@ function App() {
       setUndoFailure({ kind: undo.kind, targets, result });
     }
     if (result.moved.length === 0) return;
-    // The button is gone and the rows may be elsewhere: select what is on screen, or else focus the list.
     const here = followMoves(currentFolder, result.moved);
-    const visible = result.moved.filter((moved) => parentFolder(moved.to) === here).map((moved) => moved.newId);
-    if (visible.length > 0) { setSelectedIds(visible); setAnchorId(visible[0]!); }
-    setRevealId(visible[0] ?? "");
+    selectReturned(result.moved.filter((moved) => parentFolder(moved.to) === here).map((moved) => moved.newId));
   }
 
   function openTagMenu(origin: HTMLElement, originKey: string, tag: string | null, group: string, x: number, y: number): void {
@@ -1730,7 +1752,7 @@ function App() {
         if (outcome.status === "done" && outcome.result.moved.length > 0) setRevealId(next?.id ?? "");
         return outcome;
       }} />}
-      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets) => { const outcome = await deleteAssets(assets); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
+      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets) => { const outcome = await deleteAssets(assets, noteDelete); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
     </div>
   );
 }

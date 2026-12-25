@@ -23,7 +23,7 @@ import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
-  ReconcileResult, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UsageConsentResult, ValidationReport,
+  ReconcileResult, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UndoDeleteResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -68,6 +68,15 @@ export type TagChangeOutcome =
   | { status: "refused"; error: AppError }
   | StaleRefreshed
   | { status: "stale" | "unavailable" };
+
+/** `done` with an `error` or `withoutTags` in the result: it went only partly back. `refused`: nothing was changed. */
+export type UndoDeleteOutcome =
+  | { status: "done"; result: UndoDeleteResult }
+  | { status: "refused"; error: AppError }
+  | { status: "stale" | "unavailable" };
+
+/** Gets the rows a Delete moved, also one that stopped halfway, and the ID for its undo, if there is one. */
+export type AssetsDeleted = (moved: Asset[], undoId: string | null) => void;
 
 /** Gets the rows from before a tag edit and the ones native returned, also for a bulk edit that stopped halfway. */
 export type TagsChanged = (before: Asset[], after: Asset[]) => void;
@@ -1169,7 +1178,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     return removed;
   }, [client, runRepair, applyRepairScan, trackUsage, dismissCleanupNotice]);
   /** `false` means that some items may be in the Trash although the delete did not finish. */
-  const deleteAssets = useCallback(async (targets: Asset[]): Promise<boolean | "nothing-moved" | StaleRefreshed> => {
+  const deleteAssets = useCallback(async (targets: Asset[], onDeleted?: AssetsDeleted): Promise<boolean | "nothing-moved" | StaleRefreshed> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0) return "nothing-moved";
     if (targets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return "nothing-moved";
@@ -1195,6 +1204,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       const left = (result.metadataLeft ?? []).map((id) => requested.get(id)?.name).filter((name) => name !== undefined);
       /** Appended to whatever else Delete has to say, so both are read in one message. */
       const withLeft = (message: string) => left.length > 0 ? `${message} ${tagsLeftText(left)}` : message;
+      if (removed.length > 0) onDeleted?.(removed, result.undoId ?? null);
       setAssets((rows) => rows.filter((row) => !removed.some((asset) => row.id === asset.id || (asset.kind === "folder" && row.relativePath.startsWith(`${asset.relativePath}/`)))));
       setValidation(null);
       setExportResult(null);
@@ -1225,6 +1235,36 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setDeleting(false);
     }
   }, [client, trackUsage, recoverStale, dismissCleanupNotice]);
+  /** Brings back what a Delete moved and refreshes once inside the operation, so the rows return with it. */
+  const undoDelete = useCallback(async (undoId: string): Promise<UndoDeleteOutcome> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setMoving(true);
+    setError(null);
+    try {
+      const result = await client.undoDelete(libraryId, undoId);
+      if (!live()) return { status: "stale" };
+      if (result.restored.length > 0) {
+        appliedToken.current = null;
+        dismissCleanupNotice();
+        setValidation(null);
+        setExportResult(null);
+        await refreshInOperation(libraryId);
+      }
+      return live() ? { status: "done", result } : { status: "stale" };
+    } catch (failure) {
+      if (!live()) return { status: "stale" };
+      // An answer that never came leaves open what is back.
+      scheduler.current?.nudge();
+      return { status: "refused", error: toAppError(failure) };
+    } finally {
+      endOperation();
+      if (mounted.current) setMoving(false);
+    }
+  }, [client, dismissCleanupNotice, refreshInOperation]);
   /**
    * Runs a rename or move and refreshes once inside the operation. `onMoved` is called together with the new rows, so
    * the caller can follow the items to their new paths in the same render. If the refresh brings no rows, the ones on
@@ -1676,7 +1716,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
+    deleteAssets, deleting, undoDelete, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

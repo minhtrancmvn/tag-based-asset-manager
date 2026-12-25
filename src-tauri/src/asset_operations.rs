@@ -1,4 +1,5 @@
 use super::checked_folder;
+use super::undo_delete::{LastDelete, TrashedItem};
 use super::{
     approved_edit_root, reject_reparse_or_symlink, validate_inside_root, AppError, BackendState,
     BulkTagTarget, CommandResult,
@@ -11,7 +12,7 @@ use base64::Engine;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
@@ -31,6 +32,9 @@ pub struct TrashResult {
     /// An item that is not in `completed_ids` may be in the Trash too. Without it, and for an `Err`, nothing else moved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub maybe_moved: bool,
+    /// For `undo_delete`. Absent when the app can't bring back every item in `completed_ids`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -65,7 +69,14 @@ pub(super) fn delete_assets_domain(
     library_id: &str,
     targets: &[BulkTagTarget],
 ) -> CommandResult<TrashResult> {
-    delete_assets_with_dispatcher(state, library_id, targets, move_to_trash)
+    delete_assets_with(
+        state,
+        library_id,
+        targets,
+        move_to_trash,
+        &manifest::write_atomic,
+        &|guard, copies| guard.save_copies(copies),
+    )
 }
 
 /// macOS: the system call first, Finder only when it fails. Finder (the trash crate's default)
@@ -78,25 +89,24 @@ pub(super) fn delete_assets_domain(
 /// An online-only item that is not under `~/Library/CloudStorage` (iCloud Drive, or Desktop and
 /// Documents with iCloud on) never goes to Finder: if the direct call fails there, Finder would
 /// show the same blocking download alert, so the direct error is reported instead.
+///
+/// Returns where the item is in the Trash. Finder doesn't say it.
 #[cfg(target_os = "macos")]
-fn move_to_trash(path: &Path) -> Result<(), String> {
-    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+fn move_to_trash(path: &Path) -> Result<Option<PathBuf>, String> {
     trash_with_fallback(
         path,
         |item| finder_fallback_allowed(item, is_online_only(item)),
+        crate::trash_place::move_to_trash,
         |item| {
-            let mut direct = trash::TrashContext::default();
-            direct.set_delete_method(DeleteMethod::NsFileManager);
-            direct.delete(item).map_err(|error| error.to_string())
+            trash::delete(item)
+                .map(|()| None)
+                .map_err(|error| error.to_string())
         },
-        |item| trash::delete(item).map_err(|error| error.to_string()),
     )
 }
 
 #[cfg(not(target_os = "macos"))]
-fn move_to_trash(path: &Path) -> Result<(), String> {
-    trash::delete(path).map_err(|error| error.to_string())
-}
+use crate::trash_place::move_to_trash;
 
 /// `SF_DATALESS`: macOS sets it on an item whose data is only in the cloud.
 #[cfg(any(target_os = "macos", test))]
@@ -126,15 +136,15 @@ fn finder_fallback_allowed(path: &Path, online_only: bool) -> bool {
 /// before the direct call, so a failed attempt can't change the answer) allows it. A direct call
 /// that moved the item but reported an error never sends a second request for a path that is gone.
 #[cfg(any(target_os = "macos", test))]
-fn trash_with_fallback(
+fn trash_with_fallback<T>(
     path: &Path,
     ask_finder: impl FnOnce(&Path) -> bool,
-    direct: impl FnOnce(&Path) -> Result<(), String>,
-    fallback: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<(), String> {
+    direct: impl FnOnce(&Path) -> Result<T, String>,
+    fallback: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
     let ask_finder = ask_finder(path);
     let direct_error = match direct(path) {
-        Ok(()) => return Ok(()),
+        Ok(place) => return Ok(place),
         Err(error) => error,
     };
     if fs::symlink_metadata(path).is_err() {
@@ -150,17 +160,18 @@ fn trash_with_fallback(
     })
 }
 
+#[cfg(test)]
 pub(super) fn delete_assets_with_dispatcher(
     state: &BackendState,
     library_id: &str,
     targets: &[BulkTagTarget],
-    dispatch: impl FnMut(&Path) -> Result<(), String>,
+    mut dispatch: impl FnMut(&Path) -> Result<(), String>,
 ) -> CommandResult<TrashResult> {
     delete_assets_with(
         state,
         library_id,
         targets,
-        dispatch,
+        |path| dispatch(path).map(|()| None),
         &manifest::write_atomic,
         &|guard, copies| guard.save_copies(copies),
     )
@@ -171,7 +182,7 @@ pub(super) fn delete_assets_with(
     state: &BackendState,
     library_id: &str,
     targets: &[BulkTagTarget],
-    mut dispatch: impl FnMut(&Path) -> Result<(), String>,
+    mut dispatch: impl FnMut(&Path) -> Result<Option<PathBuf>, String>,
     writer: &Write,
     save: &SaveCopies,
 ) -> CommandResult<TrashResult> {
@@ -275,6 +286,7 @@ pub(super) fn delete_assets_with(
         .collect();
     let mut completed_ids = Vec::new();
     let mut trashed = Vec::new();
+    let mut places = Vec::new();
     let mut error = None;
     let mut maybe_moved = false;
     for target in planned {
@@ -282,17 +294,22 @@ pub(super) fn delete_assets_with(
             error = Some(changed);
             break;
         }
-        if let Err(details) = dispatch(&target.path) {
-            // The system can report an error for an item it did move.
-            maybe_moved = fs::symlink_metadata(&target.path).is_err();
-            error = Some(AppError {
-                message: "Could not move asset to Trash; later targets were not processed".into(),
-                path: target.path.to_str().map(str::to_string),
-                details: Some(details),
-            });
-            break;
-        }
+        let place = match dispatch(&target.path) {
+            Ok(place) => place,
+            Err(details) => {
+                // The system can report an error for an item it did move.
+                maybe_moved = fs::symlink_metadata(&target.path).is_err();
+                error = Some(AppError {
+                    message: "Could not move asset to Trash; later targets were not processed"
+                        .into(),
+                    path: target.path.to_str().map(str::to_string),
+                    details: Some(details),
+                });
+                break;
+            }
+        };
         completed_ids.push(target.asset_id.clone());
+        places.push(place);
         trashed.push(target);
     }
     invalidate_completed_snapshot_targets(
@@ -302,13 +319,62 @@ pub(super) fn delete_assets_with(
         &completed_relatives,
     );
     drop(inner);
-    let metadata_left = drop_entries(state, library_id, &root, &trashed, writer, save);
+    let (metadata_left, dropped) = drop_entries(state, library_id, &root, &trashed, writer, save);
+    if maybe_moved {
+        // One more item may be in the Trash, at a place nobody knows.
+        places.fill(None);
+    }
+    let undo_id = remember(state, library_id, &root, trashed, places, dropped);
     Ok(TrashResult {
         completed_ids,
         error,
         metadata_left,
         maybe_moved,
+        undo_id,
     })
+}
+
+/// Keeps what `undo_delete` needs, or nothing if one of the items can't be found again. A Delete that moved nothing
+/// leaves the one before it.
+fn remember(
+    state: &BackendState,
+    library_id: &str,
+    root: &Path,
+    trashed: Vec<PlannedTarget>,
+    places: Vec<Option<PathBuf>>,
+    mut dropped: HashMap<String, manifest::Entry>,
+) -> Option<String> {
+    if trashed.is_empty() {
+        return None;
+    }
+    let items: Option<Vec<TrashedItem>> = trashed
+        .into_iter()
+        .zip(places)
+        .map(|(target, place)| {
+            let item = TrashedItem {
+                entry: dropped.remove(&target.asset_id),
+                asset_id: target.asset_id,
+                relative: target.relative,
+                place: place?,
+                kind: target.kind,
+                size_bytes: target.size_bytes,
+                modified_at: target.modified_at,
+                file_id: target.file_id,
+                metadata_id: target.metadata_id,
+            };
+            let is_there = fs::symlink_metadata(&item.place).is_ok_and(|found| item.is(&found));
+            is_there.then_some(item)
+        })
+        .collect();
+    let last = items.map(|items| LastDelete {
+        id: uuid::Uuid::new_v4().to_string(),
+        library_id: library_id.to_string(),
+        root: root.to_path_buf(),
+        items,
+    });
+    let undo_id = last.as_ref().map(|last| last.id.clone());
+    *state.last_delete() = last;
+    undo_id
 }
 
 /// A folder's own sidecar goes to the Trash with it.
@@ -319,7 +385,7 @@ fn holds_its_own_entry(path: &Path) -> bool {
 }
 
 /// Drops the entries of trashed items, one write per sidecar, keeping a copy of each. Returns the row IDs of items
-/// whose entry is still there. The caller holds the sidecar write lock, but not the backend lock.
+/// whose entry is still there, and the dropped entries by row ID. The caller holds the sidecar write lock, but not the backend lock.
 fn drop_entries(
     state: &BackendState,
     library_id: &str,
@@ -327,7 +393,7 @@ fn drop_entries(
     trashed: &[PlannedTarget],
     writer: &Write,
     save: &SaveCopies,
-) -> Vec<String> {
+) -> (Vec<String>, HashMap<String, manifest::Entry>) {
     let mut folders: BTreeMap<&str, Vec<(&str, &str, &PlannedTarget)>> = BTreeMap::new();
     for target in trashed {
         if let Some(id) = &target.metadata_id {
@@ -338,8 +404,9 @@ fn drop_entries(
             folders.entry(folder).or_default().push((name, id, target));
         }
     }
+    let mut entries = HashMap::new();
     if folders.is_empty() {
-        return Vec::new();
+        return (Vec::new(), entries);
     }
     let guard = state
         .sightings()
@@ -351,13 +418,14 @@ fn drop_entries(
         } else {
             Err("Library is no longer in the app".into())
         };
-        if dropped.is_err() {
-            left.extend(targets.iter().map(|(.., target)| target.asset_id.clone()));
+        match dropped {
+            Ok(dropped) => entries.extend(dropped),
+            Err(_) => left.extend(targets.iter().map(|(.., target)| target.asset_id.clone())),
         }
     }
     // Before the write guard goes, so a refresh that overlapped the writes can't be applied.
     state.note_sidecar_written();
-    left
+    (left, entries)
 }
 
 fn drop_from_sidecar(
@@ -367,13 +435,14 @@ fn drop_from_sidecar(
     guard: &WriteGuard,
     writer: &Write,
     save: &SaveCopies,
-) -> Result<(), String> {
+) -> Result<Vec<(String, manifest::Entry)>, String> {
     let path = checked_folder(root, folder)?;
     let (mut metadata, bytes) = match manifest::read(&path) {
         ReadManifest::Valid { manifest, bytes } => (manifest, bytes),
-        ReadManifest::Missing => return Ok(()),
+        ReadManifest::Missing => return Ok(Vec::new()),
         ReadManifest::Blocked { .. } => return Err("Metadata can't be read".into()),
     };
+    let mut dropped = Vec::new();
     let mut copies = Vec::new();
     for (name, id, target) in targets {
         let is_same = |entry: &manifest::Entry| uuid_key(&entry.id) == uuid_key(id);
@@ -381,6 +450,7 @@ fn drop_from_sidecar(
             continue;
         }
         if let Some(entry) = metadata.items.remove(*name) {
+            dropped.push((target.asset_id.clone(), entry.clone()));
             copies.push(SavedCopy {
                 record: Record {
                     folder: folder.to_string(),
@@ -403,7 +473,7 @@ fn drop_from_sidecar(
         }
     }
     if copies.is_empty() {
-        return Ok(());
+        return Ok(dropped);
     }
     let gone = copies
         .iter()
@@ -416,7 +486,7 @@ fn drop_from_sidecar(
     writer(&path.join(manifest::MANIFEST_NAME), Some(&bytes), &after)?;
     // If this can't be saved, the next scan marks the record as gone by itself.
     let _ = guard.finish_unit(gone);
-    Ok(())
+    Ok(dropped)
 }
 
 fn validate_planned_target_freshness(root: &Path, target: &PlannedTarget) -> CommandResult<()> {
@@ -1209,7 +1279,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("item.txt");
         fs::write(&path, "x").unwrap();
-        let error = trash_with_fallback(
+        let error = trash_with_fallback::<()>(
             &path,
             |_| true,
             |_| Err("no trash on this volume".into()),
