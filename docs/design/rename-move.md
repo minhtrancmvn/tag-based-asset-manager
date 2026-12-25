@@ -28,7 +28,7 @@ The owner confirmed these on 2026-12-24.
 | Choosing the destination | A **Move to…** dialog with a searchable list of the library's folders | It works the same in List and Cards and with the keyboard. Dragging was added later, see [new folder and dragging](new-folder-and-drag.md) |
 | Making a new folder | Left out. A folder made in Finder or File Explorer appears in the app after the next refresh | Not requested, and it would be another way to change the library. Added later, see [new folder and dragging](new-folder-and-drag.md) |
 | Moving to another library or drive | Left out | Between drives a move is a copy and a delete, with its own ways to fail halfway |
-| Undo | No undo command. Rename or move it back | Both directions work the same way and keep the tags |
+| Undo | At first no undo command. Since then the latest rename or move can be undone, see [undo-move.md](undo-move.md) | Both directions work the same way and keep the tags |
 
 ## Approaches
 

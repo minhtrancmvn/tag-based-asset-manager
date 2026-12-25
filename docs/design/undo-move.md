@@ -1,6 +1,6 @@
 # Undo for rename and move
 
-Status: draft for the owner's approval, 2026-12-25. It would replace the "No undo command" decision in [rename-move.md](rename-move.md).
+Status: approved by the owner on 2026-12-25, built on `feature/undo-move`. It replaces the "No undo command" decision in [rename-move.md](rename-move.md).
 
 ## Problem
 
@@ -13,9 +13,9 @@ A wrong move or rename has to be put right by hand: find the items in the other 
 3. Nothing is ever replaced. If something changed so that going back isn't safe, nothing happens and the app says why.
 4. It is always visible what Undo would do before it is used.
 
-## Decisions to confirm
+## Decisions
 
-| Question | Recommendation | Reason |
+| Question | Decision | Reason |
 |---|---|---|
 | How many steps | Only the latest rename or move | The app can then always show what Undo will do. With a history, a key press could move files the user no longer has in mind |
 | How long | Until the next rename or move, until the notice is closed, or until the library is switched or the app closed | Nothing new is stored on disk. After a restart the item can still be moved by hand |
@@ -52,13 +52,13 @@ A wrong move or rename has to be put right by hand: find the items in the other 
 
 - `src/moveUndo.ts`: builds the remembered action from targets and result, its texts, and the check against the current rows. Pure, with its own tests.
 - `src/App.tsx`: the state, the footer notice, the shortcut in `handleShortcut`, and the call to the existing `moveAssets` or `renameAsset` with `followRelocation`.
-- `src/components/MoveOutcome.tsx`: the wording "moved back" and "renamed back" for a result that is not complete, in a small dialog.
+- `src/components/UndoMoveDialog.tsx`: a small dialog for a refusal or a result that is not complete, with the wording "moved back" and "renamed back" in `MoveOutcome.tsx`.
 - `docs`: this decision in `rename-move.md`, README, backlog, manual test plan.
 - Native code: no change.
 
 ## Risks
 
-- On macOS the app's standard Edit menu has its own Undo with Cmd+Z. Whether the page receives the key first has to be tried in the real app before anything else is built. If it doesn't, the button still works and the shortcut needs another way.
+- On macOS the app's standard Edit menu has its own Undo with Cmd+Z. Tried in the real app on 2026-12-25: the page receives the key first, so the shortcut works.
 - Undo moves files on one key press. The visible notice and the checks limit this; nothing can be lost, because nothing is replaced.
 
 ## Left out

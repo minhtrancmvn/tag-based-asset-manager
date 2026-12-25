@@ -5847,6 +5847,120 @@ describe("rename and move", () => {
     expect(items.getByRole("menuitem", { name: "Rename…" }).title).toBe("Save or clear the typed tag or notes first");
   });
 
+  describe("undo", () => {
+    /** Moves Models/a.stl to Other through the dialog; afterwards the hook's mock answers for the way back. */
+    async function moveAway() {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      fireEvent.doubleClick(rowNamed("Models"));
+      willMove(actions.moveAssets as never, () => view, "Models/a.stl", "Other/a.stl");
+      fireEvent.click(menu("a.stl").getByRole("menuitem", { name: "Move to…" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Other" }));
+      await submit("Move 1 item");
+      actions.moveAssets.mockClear();
+      return view;
+    }
+    function willGoBack(view: { rerender: (ui: React.ReactElement) => void }) {
+      actions.moveAssets.mockImplementation(async (_items, _folder, onMoved) => {
+        setLibraryResult({ assets: tree });
+        onMoved([moved("Other/a.stl", "Models/a.stl")]);
+        view.rerender(<App />);
+        return result([moved("Other/a.stl", "Models/a.stl")]);
+      });
+    }
+    const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
+    const key = (init: object = {}, target: Element = document.body) => act(async () => { fireEvent.keyDown(target, { key: "z", metaKey: true, ...init }); });
+
+    it("moves the items back, selects them and stays in the folder", async () => {
+      const view = await moveAway();
+      expect(screen.getByText("Moved a.stl to Other")).toBeTruthy();
+      willGoBack(view);
+      await submit("Undo");
+      expect(actions.moveAssets.mock.calls[0]![0].map((asset) => asset.id)).toEqual(["path:Other/a.stl"]);
+      expect(actions.moveAssets.mock.calls[0]![1]).toBe("path:Models");
+      expect(screen.getByText("Moved a.stl back to Models")).toBeTruthy();
+      expect(undoButton()).toBeNull();
+      expect(rowNamed("a.stl").getAttribute("aria-selected")).toBe("true");
+      expect(document.activeElement).toBe(rowNamed("a.stl"));
+      expect(path()).toContain("Models");
+    });
+
+    it("takes a rename back with Cmd+Z or Ctrl+Z", async () => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      willMove(actions.renameAsset as never, () => view, "Gear.stl", "Cog.stl");
+      fireEvent.click(menu("Gear.stl").getByRole("menuitem", { name: "Rename…" }));
+      fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "Cog" } });
+      await submit("Rename");
+      actions.renameAsset.mockClear();
+      actions.renameAsset.mockResolvedValue(result([moved("Cog.stl", "Gear.stl")]));
+      await key({ metaKey: false, ctrlKey: true });
+      expect(actions.renameAsset.mock.calls[0]!.slice(0, 2)).toEqual([expect.objectContaining({ id: "path:Cog.stl" }), "Gear"]);
+      expect(screen.getByText("Renamed Cog.stl back to Gear.stl")).toBeTruthy();
+      await key();
+      expect(actions.renameAsset).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the key alone in a text field, on repeat, with Shift, with a menu open and without the notice", async () => {
+      await moveAway();
+      await key({}, screen.getByRole("textbox", { name: "Search names" }));
+      await key({ repeat: true });
+      await key({ shiftKey: true });
+      menu("z.stl");
+      await key();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: "Close this message" }));
+      expect(undoButton()).toBeNull();
+      await key();
+      expect(actions.moveAssets).not.toHaveBeenCalled();
+    });
+
+    it("is off while busy", async () => {
+      const view = await moveAway();
+      setLibraryResult({ assets: at(tree, "Models/a.stl", "Other/a.stl"), actionBusy: true });
+      view.rerender(<App />);
+      expect(undoButton()!.disabled).toBe(true);
+      await key();
+      expect(actions.moveAssets).not.toHaveBeenCalled();
+    });
+
+    it("says why it can't, changes nothing and keeps the offer", async () => {
+      const view = await moveAway();
+      setLibraryResult({ assets: tree.filter((asset) => asset.name !== "a.stl") });
+      view.rerender(<App />);
+      await submit("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("“a.stl” is no longer where it was put. Nothing was changed.");
+      expect(actions.moveAssets).not.toHaveBeenCalled();
+      await submit("Close");
+      expect(undoButton()).toBeTruthy();
+    });
+
+    it("shows native's refusal", async () => {
+      await moveAway();
+      actions.moveAssets.mockResolvedValue({ status: "refused", error: { message: "This name is already used in the folder", details: "“a.stl”" } } as never);
+      await submit("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("This name is already used in the folder: “a.stl”. Nothing was changed.");
+    });
+
+    it("lists what didn't go back and still offers it", async () => {
+      await moveAway();
+      actions.moveAssets.mockResolvedValue(result([], { notMoved: ["path:Other/a.stl"], error: { message: "Disk is full" } }) as never);
+      await submit("Undo");
+      const dialog = screen.getByRole("dialog", { name: "Undo didn't finish" });
+      expect(dialog.textContent).toContain("0 of 1 item moved back");
+      expect(dialog.textContent).toContain("Not moved back, still where they were");
+      await submit("Close");
+      expect(undoButton()).toBeTruthy();
+    });
+
+    it("is forgotten with another library", async () => {
+      const view = await moveAway();
+      setLibraryResult({ assets: tree, library: secondLibrary, state: { ...libraryState, activeLibraryId: secondLibrary.id } });
+      view.rerender(<App />);
+      expect(undoButton()).toBeNull();
+    });
+  });
+
   describe("dragging", () => {
     const pointer = (type: "pointerDown" | "pointerMove" | "pointerUp", target: Element, x: number, y: number, over = {}) => fireEvent[type](target, { clientX: x, clientY: y, button: 0, buttons: type === "pointerUp" ? 0 : 1, pointerType: "mouse", ...over });
     /** Presses on `from` and moves over `to`, with the button still down. */
