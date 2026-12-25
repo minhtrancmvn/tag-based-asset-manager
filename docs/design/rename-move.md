@@ -41,7 +41,7 @@ The owner confirmed these on 2026-12-24.
 - The row menu gets **Rename…** and **Move to…**. F2 opens Rename for the focused row. The bar shown for a selection gets **Move to…**.
 - **Rename** shows the current name without its extension, selected, and the extension beside it. Problems with the name appear while typing. Enter confirms.
 - **Move to…** shows how many items will move and the list of folders. The folder the items are in, the items themselves and anything inside them can't be chosen.
-- If a video has subtitle files beside it that carry its name, both dialogs say that they are not renamed or moved, so the video will no longer find them.
+- If a video has subtitle files beside it that carry its name, both dialogs offer to take them along. At first they only warned; see [move-subtitles.md](move-subtitles.md).
 - After a rename or move the item stays selected. If the current folder or one above it was renamed or moved, the app stays in it under its new path.
 - If only some items were moved, the dialog stays open and lists the ones that were not, with the reason.
 
@@ -123,7 +123,7 @@ No change to the content security policy, to the frontend's permissions or to th
 
 ## Trade-offs accepted
 
-- Subtitles and other files that belong together are not moved together unless the user selects them all.
+- Files that belong together, other than a video and its subtitles, are not moved together unless the user selects them all.
 - Links to a renamed file from other programs, such as a slicer project, break as they do in Finder.
 - On exFAT, FAT32 and some network drives, a crash at the wrong moment can leave an empty item behind, and a program that writes into the reserved empty file in the instant before the rename loses what it wrote. The app checks that the file is still empty right before, which can't close the gap completely.
 

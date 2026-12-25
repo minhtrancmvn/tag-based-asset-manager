@@ -3628,7 +3628,7 @@ describe("rename and move", () => {
     vi.mocked(api.trackUsage).mockClear();
     const onMoved = vi.fn();
     await act(async () => { expect(await result.current.renameAsset(result.current.assets[0]!, "b", onMoved)).toEqual({ status: "done", result: done() }); });
-    expect(vi.mocked(api.renameAsset).mock.calls).toEqual([["root1", "path:a.stl", "b"]]);
+    expect(vi.mocked(api.renameAsset).mock.calls).toEqual([["root1", "path:a.stl", "b", []]]);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(refresh.mock.calls[0]![2]).toBeNull();
     expect(onMoved.mock.calls).toEqual([[[{ assetId: "path:a.stl", from: "a.stl", to: "b.stl", newId: "path:b.stl" }]]]);

@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { Check, Folder, FolderRoot, Search, X } from "lucide-react";
+import type { VideoSubtitles } from "../assetName";
 import { canMoveInto, isInsideFolder } from "../folderBrowse";
 import type { Asset, AssetMoveResult } from "../types";
 import type { AssetMoveOutcome } from "../useLibrary";
-import { MoveOutcome, SubtitleNote, isComplete } from "./MoveOutcome";
+import { MoveOutcome, SubtitleChoice, isComplete } from "./MoveOutcome";
 import { PagedList } from "./PagedList";
 import { useDialogKeys } from "./useDialogKeys";
 
@@ -43,17 +44,18 @@ interface MoveAssetsDialogProps {
   /** Already chosen, by dropping the items on it: the dialog then only asks for the confirmation. */
   folder?: Asset;
   libraryName: string;
-  /** Subtitle files that carry a moved video's name and stay where they are. */
-  subtitles: readonly string[];
+  /** The subtitle files of the videos among `assets`. */
+  subtitles: VideoSubtitles;
   busy: boolean;
   onClose: () => void;
-  onMove: (assets: Asset[], folder: Asset) => Promise<AssetMoveOutcome>;
+  onMove: (assets: Asset[], folder: Asset, subtitles: Asset[]) => Promise<AssetMoveOutcome>;
 }
 
 export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryName, subtitles, busy, onClose, onMove }: MoveAssetsDialogProps) {
   const titleId = useId();
   const [search, setSearch] = useState("");
   const [chosenId, setChosenId] = useState<string | null>(null);
+  const [withSubtitles, setWithSubtitles] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AssetMoveResult | null>(null);
@@ -76,14 +78,16 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryNa
   const shown = choices.filter((folder) => { const label = labelOf(folder).normalize("NFC").toLowerCase(); return words.every((word) => label.includes(word)); });
   // A folder the search hides is not chosen any more: what is confirmed is always on the list.
   const chosen = droppedOn ?? shown.find((folder) => folder.id === chosenId) ?? null;
-  const count = assets.length === 1 ? "1 item" : `${assets.length} items`;
+  const itemCount = (items: number) => items === 1 ? "1 item" : `${items} items`;
+  const along = withSubtitles ? subtitles.along : [];
+  const all = [...assets, ...along];
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (disabled || !chosen) return;
     setError(null);
     setSubmitting(true);
-    const outcome = await onMove(assets, chosen);
+    const outcome = await onMove(assets, chosen, along);
     setSubmitting(false);
     if (outcome.status === "refused") setError([outcome.error.message, outcome.error.details].filter(Boolean).join(" "));
     else if (outcome.status === "unavailable") setError("The items can't be moved right now. Try again.");
@@ -102,9 +106,9 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryNa
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !disabled) onClose(); }}>
       <section ref={dialogRef} className="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
-        <div className="workflow-dialog-heading"><div><h2 id={titleId}>Move {assets.length === 1 ? assets[0]!.name : count}</h2><p className="dialog-subtitle">Tags and notes go with {assets.length === 1 ? "it" : "them"}. Nothing is replaced.</p></div><button className="icon-button" type="button" aria-label="Close move" onClick={onClose} disabled={disabled}><X size={17} /></button></div>
+        <div className="workflow-dialog-heading"><div><h2 id={titleId}>Move {assets.length === 1 ? assets[0]!.name : itemCount(assets.length)}</h2><p className="dialog-subtitle">Tags and notes go with {assets.length === 1 ? "it" : "them"}. Nothing is replaced.</p></div><button className="icon-button" type="button" aria-label="Close move" onClick={onClose} disabled={disabled}><X size={17} /></button></div>
         {result ? <>
-          <MoveOutcome targets={assets} result={result} action="moved" />
+          <MoveOutcome targets={all} result={result} action="moved" />
           <div className="dialog-actions"><button ref={closeRef} className="primary-button" type="button" onClick={onClose}>Close</button></div>
         </> : <form onSubmit={(event) => void submit(event)} onKeyDown={submitFromFolder}>
           {droppedOn ? null : choices.length === 0 ? <p className="dialog-hint">This library has no other folder. Close this and choose New folder above the list to make one.</p> : <>
@@ -124,12 +128,12 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryNa
               </fieldset>}
             </div>
           </>}
-          <SubtitleNote names={subtitles} action="moved" />
+          <SubtitleChoice subtitles={subtitles} action="move" checked={withSubtitles} disabled={disabled} onChange={(checked) => { setWithSubtitles(checked); setError(null); }} />
           {error && <div className="dialog-error" role="alert">{error}</div>}
           <div className="dialog-actions">
             {choices.length > 0 && <p className="move-target">{chosen ? <>To <strong>{chosen.relativePath === "." ? libraryName : chosen.relativePath}</strong></> : "Choose a folder"}</p>}
             <button ref={cancelRef} className="secondary-button" type="button" onClick={onClose} disabled={disabled}>Cancel</button>
-            <button ref={moveRef} className="primary-button" type="submit" disabled={disabled || !chosen}>{submitting ? "Moving…" : `Move ${count}`}</button>
+            <button ref={moveRef} className="primary-button" type="submit" disabled={disabled || !chosen}>{submitting ? "Moving…" : `Move ${itemCount(all.length)}`}</button>
           </div>
         </form>}
       </section>

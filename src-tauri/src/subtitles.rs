@@ -65,6 +65,18 @@ pub fn label_for(video: &str, file: &str) -> Option<String> {
     (parts.len() <= 2 && parts.iter().all(short)).then(|| label.to_string())
 }
 
+/// The name of the subtitle file `file` once its video `video` is called `new_stem`, which comes without an extension:
+/// what follows the video's name stays as it is. `None` when the file doesn't belong to that video.
+pub fn renamed_with_video(video: &str, file: &str, new_stem: &str) -> Option<String> {
+    let label = label_for(video, file)?;
+    let (_, extension) = file.rsplit_once('.')?;
+    Some(if label.is_empty() {
+        format!("{new_stem}.{extension}")
+    } else {
+        format!("{new_stem}.{label}.{extension}")
+    })
+}
+
 /// UTF-8 or UTF-16 text; anything else is read as Windows-1252.
 fn decode(bytes: &[u8]) -> String {
     let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
@@ -206,6 +218,25 @@ mod tests {
             label_for("Phim Tết.mkv", "phim tết.vi.srt").as_deref(),
             Some("vi")
         );
+    }
+
+    /// The page decides with the same rule which files it offers to take along.
+    #[test]
+    fn names_match_the_fixture() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/subtitle-names.json")).unwrap();
+        let text = |value: &serde_json::Value| value.as_str().unwrap().to_string();
+        let (video, new_name) = (text(&fixture["video"]), text(&fixture["newName"]));
+        for case in fixture["belongs"].as_array().unwrap() {
+            let file = text(&case["file"]);
+            assert_eq!(label_for(&video, &file), Some(text(&case["label"])));
+            let renamed = renamed_with_video(&video, &file, &new_name);
+            assert_eq!(renamed, Some(text(&case["renamed"])));
+        }
+        for file in fixture["others"].as_array().unwrap() {
+            assert_eq!(label_for(&video, &text(file)), None, "{file}");
+            assert_eq!(renamed_with_video(&video, &text(file), &new_name), None);
+        }
     }
 
     #[test]

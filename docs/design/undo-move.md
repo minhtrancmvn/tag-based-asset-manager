@@ -46,6 +46,7 @@ A wrong move or rename has to be put right by hand: find the items in the other 
 - **Native then checks as for any move:** the item on disk is as scanned, the old name is free, no Missing entry holds it, and the drive is the same.
 - **After a refusal** the notice stays, so the user can fix the cause and try again. If only some items went back, it covers the rest.
 - **Forgotten** on the next rename or move, on success, when closed, and on a library switch or removal. A refresh, a tag edit, a tag rename or a backup import does not remove it; the checks above decide.
+- Subtitles that went along with a video are items of the same action ([move-subtitles.md](move-subtitles.md)). Undoing a rename renames the video with them; without the video they can't go back.
 - No usage event.
 
 ## Changes

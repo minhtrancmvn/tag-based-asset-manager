@@ -189,8 +189,23 @@ impl Library {
     }
 
     fn rename_with(&self, path: &str, name: &str, tools: &MoveTools) -> CommandResult<MoveResult> {
+        self.rename_video(path, name, &[], tools)
+    }
+
+    fn rename_video(
+        &self,
+        path: &str,
+        name: &str,
+        subtitles: &[&str],
+        tools: &MoveTools,
+    ) -> CommandResult<MoveResult> {
         self.snapshot();
-        rename_asset_with(&self.state, "library", &format!("path:{path}"), name, tools)
+        let ids: Vec<String> = subtitles
+            .iter()
+            .map(|path| format!("path:{path}"))
+            .collect();
+        let id = format!("path:{path}");
+        rename_asset_with(&self.state, "library", &id, name, &ids, tools)
     }
 
     fn rename_in_app(&self, path: &str, name: &str) -> CommandResult<MoveResult> {
@@ -266,6 +281,121 @@ fn move_apply_rename_keeps_tags_and_content_with_one_write() {
     let text = String::from_utf8(library.bytes("F").unwrap()).unwrap();
     assert!(text.contains("futureTop") && !text.contains(OLD));
     assert_eq!(library.settle(), None, "nothing to clean up");
+}
+
+/// A video with two subtitle files, both files with tags, and files that don't belong to it.
+fn film() -> Library {
+    let library = Library::new();
+    for name in ["film.mp4", "Film.srt", "film.en.VTT", "film2.srt", "a.stl"] {
+        library.file(&format!("F/{name}"));
+    }
+    library.file("G/film.srt");
+    library.sidecar("F", &[("film.mp4", 1), ("film.en.VTT", 2)]);
+    library.scan();
+    library
+}
+
+#[test]
+fn move_subtitles_get_the_new_name_of_their_video_in_one_write() {
+    let library = film();
+    let writes = Cell::new(0);
+    let tools = MoveTools {
+        rename: &rename_new,
+        write: &|path, expected, bytes| {
+            writes.set(writes.get() + 1);
+            manifest::write_atomic(path, expected, bytes)
+        },
+    };
+    let subtitles = ["F/Film.srt", "F/film.en.VTT"];
+    let result = library
+        .rename_video("F/film.mp4", "trip", &subtitles, &tools)
+        .unwrap();
+    assert_eq!(
+        all_moved(&result),
+        [
+            ("F/film.mp4", "F/trip.mp4"),
+            ("F/Film.srt", "F/trip.srt"),
+            ("F/film.en.VTT", "F/trip.en.VTT"),
+        ]
+    );
+    assert_eq!(writes.get(), 1);
+    let expected = [("trip.en.VTT", 2), ("trip.mp4", 1)];
+    assert_eq!(library.entries("F"), keys(&expected));
+    let content = fs::read(library.root.join("F/trip.en.VTT")).unwrap();
+    assert_eq!(content, b"content of F/film.en.VTT");
+    assert_eq!(library.settle(), None, "nothing to clean up");
+
+    // And back, as Undo does it.
+    let subtitles = ["F/trip.srt", "F/trip.en.VTT"];
+    let result = library
+        .rename_video("F/trip.mp4", "film", &subtitles, &DISK)
+        .unwrap();
+    assert_eq!(all_moved(&result).len(), 3);
+    let expected = [("film.en.VTT", 2), ("film.mp4", 1)];
+    assert_eq!(library.entries("F"), keys(&expected));
+}
+
+#[test]
+fn move_subtitles_with_the_new_spelling_already_are_left_alone() {
+    let library = film();
+    let result = library
+        .rename_video("F/film.mp4", "Film", &["F/Film.srt"], &DISK)
+        .unwrap();
+    assert_eq!(all_moved(&result), [("F/film.mp4", "F/Film.mp4")]);
+}
+
+#[test]
+fn move_subtitles_that_cannot_go_stop_the_rename() {
+    let library = film();
+    library.file("F/trip.en.VTT");
+    library.file("F/film.en.srt");
+    let before = library.everything();
+    let refuses = |video: &str, name: &str, subtitle: &str, why| {
+        let answer = library.rename_video(video, name, &[subtitle], &DISK);
+        library.refuses(answer, &before, why);
+    };
+    let not_its = "not a subtitle file of this video";
+    refuses("F/film.mp4", "new", "F/film2.srt", not_its);
+    refuses("F/film.mp4", "new", "G/film.srt", not_its);
+    refuses("F/film.mp4", "new", "F/a.stl", not_its);
+    refuses("F/film.mp4", "new", "F/film.mp4", not_its);
+    refuses("F/film2.srt", "new", "F/film2.srt", not_its);
+    refuses("F/film.mp4", "new", "F/gone.srt", "absent during scan");
+    refuses("F/film.mp4", "trip", "F/film.en.VTT", "already used");
+    refuses("F/film.mp4", &"n".repeat(250), "F/film.en.VTT", "too long");
+    // `film.srt` would take the name of `film.en.srt`.
+    let answer = library.rename_video(
+        "F/film.mp4",
+        "film.en",
+        &["F/Film.srt", "F/film.en.srt"],
+        &DISK,
+    );
+    library.refuses(answer, &before, "already used");
+    let twice = ["F/Film.srt", "F/Film.srt"];
+    let answer = library.rename_video("F/film.mp4", "new", &twice, &DISK);
+    library.refuses(answer, &before, "selected twice");
+}
+
+#[test]
+fn move_subtitles_that_fail_after_the_video_are_named() {
+    let library = film();
+    let tools = MoveTools {
+        rename: &|from, to| match from.extension().unwrap().to_str() {
+            Some("srt") => Err(RenameError::Other("disk gone".into())),
+            _ => rename_new(from, to),
+        },
+        write: &manifest::write_atomic,
+    };
+    let subtitles = ["F/Film.srt", "F/film.en.VTT"];
+    let result = library
+        .rename_video("F/film.mp4", "trip", &subtitles, &tools)
+        .unwrap();
+    assert!(result.error.is_some());
+    assert_eq!(result.moved.len(), 1);
+    assert_eq!(result.moved[0].to, "F/trip.mp4");
+    assert_eq!(result.not_moved, ["path:F/Film.srt", "path:F/film.en.VTT"]);
+    let expected = [("film.en.VTT", 2), ("trip.mp4", 1)];
+    assert_eq!(library.entries("F"), keys(&expected));
 }
 
 #[test]

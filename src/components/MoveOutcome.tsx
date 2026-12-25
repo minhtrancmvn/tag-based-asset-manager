@@ -1,3 +1,5 @@
+import { useId } from "react";
+import type { VideoSubtitles } from "../assetName";
 import { PagedList } from "./PagedList";
 import type { Asset, AssetMoveResult } from "../types";
 
@@ -6,10 +8,22 @@ export function isComplete(result: AssetMoveResult): boolean {
   return result.error === null && result.notMoved.length === 0 && result.leftElsewhere.length === 0 && !result.oldEntriesLeft;
 }
 
-export function SubtitleNote({ names, action }: { names: readonly string[]; action: "renamed" | "moved" }) {
-  if (names.length === 0) return null;
-  const more = names.length > 3 ? ` and ${names.length - 3} more` : "";
-  return <p className="bulk-warning">The subtitles {names.slice(0, 3).join(", ")}{more} will not be {action}, so the video will no longer find them.</p>;
+const SHOWN_NAMES = 3;
+
+/** Offers to take the subtitles along with their video, and names the ones that stay. */
+export function SubtitleChoice({ subtitles, action, checked, disabled, onChange }: { subtitles: VideoSubtitles; action: "rename" | "move"; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {
+  const namesId = useId();
+  const { along, stay, several } = subtitles;
+  if (along.length + stay.length === 0) return null;
+  const list = `${along.slice(0, SHOWN_NAMES).map((asset) => asset.name).join(", ")}${along.length > SHOWN_NAMES ? ` and ${along.length - SHOWN_NAMES} more` : ""}`;
+  return (
+    <div className="subtitle-choice">
+      {along.length > 0 && <label><input type="checkbox" checked={checked} disabled={disabled} aria-describedby={namesId} onChange={(event) => onChange(event.target.checked)} /><span>Also {action} {several ? "their" : "its"} subtitles<small id={namesId}>{list}</small></span></label>}
+      {along.length > 0 && !checked && <p className="bulk-warning">{several ? "The videos" : "The video"} will no longer find {along.length === 1 ? "this file" : "these files"}.</p>}
+      {stay.slice(0, SHOWN_NAMES).map(({ name, reason }) => <p key={name} className="subtitle-stays">{name} stays, because {reason}.</p>)}
+      {stay.length > SHOWN_NAMES && <p className="subtitle-stays">{stay.length - SHOWN_NAMES} more subtitle {stay.length - SHOWN_NAMES === 1 ? "file stays" : "files stay"}.</p>}
+    </div>
+  );
 }
 
 /** What a rename or move that didn't go fully as asked did, item by item. */

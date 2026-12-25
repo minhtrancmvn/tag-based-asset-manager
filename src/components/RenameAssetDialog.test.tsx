@@ -10,7 +10,7 @@ const file = (name: string, over: Partial<Asset> = {}): Asset => ({ id: `path:F/
 const complete: AssetMoveResult = { moved: [{ assetId: "path:F/a.stl", from: "F/a.stl", to: "F/b.stl", newId: "path:F/b.stl" }], notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null };
 
 function setup(asset = file("a.stl"), over: Partial<Parameters<typeof RenameAssetDialog>[0]> = {}) {
-  const props = { asset, siblings: [asset, file("Taken.stl")], subtitles: [], busy: false, onClose: vi.fn(), onRename: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "done", result: complete })), ...over };
+  const props = { asset, siblings: [asset, file("Taken.stl")], subtitles: { several: false, along: [], stay: [] }, busy: false, onClose: vi.fn(), onRename: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "done", result: complete })), ...over };
   render(<RenameAssetDialog {...props} />);
   const input = screen.getByRole<HTMLInputElement>("textbox");
   return { ...props, input, type: (value: string) => fireEvent.change(input, { target: { value } }), enter: () => act(async () => { fireEvent.submit(input.form!); }) };
@@ -52,14 +52,14 @@ describe("RenameAssetDialog", () => {
     const { type, enter, onRename, onClose } = setup();
     type("b");
     await enter();
-    expect(onRename).toHaveBeenCalledWith("b");
+    expect(onRename).toHaveBeenCalledWith("b", []);
     expect(onClose).toHaveBeenCalledOnce();
   });
   it("allows a change of case only", async () => {
     const { type, enter, onRename } = setup();
     type("A");
     await enter();
-    expect(onRename).toHaveBeenCalledWith("A");
+    expect(onRename).toHaveBeenCalledWith("A", []);
   });
   it("stays open with the reason when native refuses", async () => {
     const { type, enter, onClose, input } = setup(undefined, { onRename: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "refused", error: { message: "An item with this name exists.", path: null, details: "“b.stl”" } })) });
@@ -90,8 +90,40 @@ describe("RenameAssetDialog", () => {
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
   });
-  it("names the subtitles that stay as they are", () => {
-    setup(undefined, { subtitles: ["film.srt", "film.en.srt"] });
-    expect(screen.getByText(/film\.srt, film\.en\.srt will not be renamed/)).toBeTruthy();
+  describe("subtitles", () => {
+    const film = file("film.mp4", { extension: "mp4" });
+    const subs = [file("film.srt"), file("film.en.srt")];
+    const open = (over: Parameters<typeof setup>[1] = {}) => setup(film, { siblings: [film, ...subs, file("taken.en.srt")], subtitles: { several: false, along: subs, stay: [] }, ...over });
+    const box = () => screen.getByRole<HTMLInputElement>("checkbox", { name: /Also rename its subtitles/ });
+
+    it("go along unless they are turned off", async () => {
+      const { type, enter, onRename } = open();
+      expect(box().checked).toBe(true);
+      expect(screen.getByText("film.srt, film.en.srt")).toBeTruthy();
+      type("trip");
+      await enter();
+      expect(onRename).toHaveBeenLastCalledWith("trip", subs);
+      fireEvent.click(box());
+      expect(screen.getByText("The video will no longer find these files.")).toBeTruthy();
+      await enter();
+      expect(onRename).toHaveBeenLastCalledWith("trip", []);
+    });
+    it("stop a name that is taken for one of them", () => {
+      const { type } = open();
+      type("taken");
+      expect(screen.getByRole("status").textContent).toBe("The subtitle name taken.en.srt is already used in this folder.");
+      expect(button("Rename").disabled).toBe(true);
+      fireEvent.click(box());
+      expect(button("Rename").disabled).toBe(false);
+      fireEvent.click(box());
+      type("n".repeat(249));
+      expect(screen.getByRole("status").textContent).toContain("can't be used. This name is too long.");
+    });
+    it("that stay are named with the reason, without a checkbox", () => {
+      open({ subtitles: { several: false, along: [], stay: ["1", "2", "3", "4"].map((name) => ({ name: `${name}.srt`, reason: "another video uses it" })) } });
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(screen.getByText("3.srt stays, because another video uses it.")).toBeTruthy();
+      expect(screen.getByText("1 more subtitle file stays.")).toBeTruthy();
+    });
   });
 });

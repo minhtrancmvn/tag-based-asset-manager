@@ -51,18 +51,60 @@ export function freeName(name: string, taken: readonly Pick<Asset, "name">[]): s
   return candidate;
 }
 
+/** A subtitle's label between the video's name and the extension (`en`), or null when the file isn't this video's. The rule of `label_for` in subtitles.rs, both pinned to fixtures/subtitle-names.json. */
+export function subtitleLabel(video: string, file: string): string | null {
+  const dot = file.lastIndexOf(".");
+  if (dot < 0 || !video.includes(".") || !/^(?:srt|vtt)$/i.test(file.slice(dot + 1))) return null;
+  const expected = [...video.slice(0, video.lastIndexOf("."))];
+  const letters = [...file.slice(0, dot)];
+  if (letters.length < expected.length || expected.some((letter, index) => letter.toLowerCase() !== letters[index]!.toLowerCase())) return null;
+  const rest = letters.slice(expected.length).join("");
+  if (rest === "") return "";
+  if (!rest.startsWith(".")) return null;
+  const parts = rest.slice(1).split(".");
+  return parts.length <= 2 && parts.every((part) => part !== "" && [...part].length <= 20) ? rest.slice(1) : null;
+}
+
+/** The subtitle's name once its video is called `newStem`, which comes without an extension. */
+export function renamedSubtitle(video: string, file: string, newStem: string): string | null {
+  const label = subtitleLabel(video, file);
+  return label === null ? null : `${newStem}${label && `.${label}`}${file.slice(file.lastIndexOf("."))}`;
+}
+
+export interface VideoSubtitles {
+  /** Whether several videos are renamed or moved. */
+  several: boolean;
+  /** Subtitle files that can go along with their video. */
+  along: Asset[];
+  /** Subtitle files that have to stay, and why. */
+  stay: { name: string; reason: string }[];
+}
+
 /**
- * Names of the subtitle files beside a video in `targets` that carry its name (`film.srt`, `film.en.srt`) and are not
- * targets themselves: the video no longer finds them once it is renamed or moved.
+ * The subtitle files the player finds for the videos in `targets`, without the ones that are targets themselves.
+ * `block` says why a file can't go along, or null.
  */
-export function subtitlesLeftBehind(targets: readonly Asset[], assets: readonly Asset[]): string[] {
+export function subtitlesOf(targets: readonly Asset[], assets: readonly Asset[], block: (asset: Asset) => string | null): VideoSubtitles {
   const chosen = new Set(targets.map((asset) => asset.id));
-  const videos = targets.filter((asset) => previewKind(asset) === "video").map((asset) => ({ folder: parentFolder(asset.relativePath), stem: splitName(asset).stem.toLowerCase() }));
-  if (videos.length === 0) return [];
-  return assets.filter((asset) => {
-    if (asset.kind !== "file" || asset.status === "missing" || chosen.has(asset.id) || !/\.(?:srt|vtt)$/i.test(asset.name)) return false;
-    const stem = splitName(asset).stem.toLowerCase();
-    const folder = parentFolder(asset.relativePath);
-    return videos.some((video) => video.folder === folder && (stem === video.stem || stem.startsWith(`${video.stem}.`)));
-  }).map((asset) => asset.name);
+  const chosenVideos = targets.filter((asset) => previewKind(asset) === "video");
+  const found: VideoSubtitles = { several: chosenVideos.length > 1, along: [], stay: [] };
+  const videos = new Map<string, Asset[]>(chosenVideos.map((asset) => [parentFolder(asset.relativePath), []]));
+  if (videos.size === 0) return found;
+  const files = assets.filter((asset) => asset.kind === "file" && asset.status !== "missing" && videos.has(parentFolder(asset.relativePath)));
+  for (const file of files) if (previewKind(file) === "video") videos.get(parentFolder(file.relativePath))!.push(file);
+  for (const file of files) {
+    if (chosen.has(file.id)) continue;
+    const labels = videos.get(parentFolder(file.relativePath))!.flatMap((video) => {
+      const label = subtitleLabel(video.name, file.name);
+      return label === null ? [] : [{ video, length: label.length }];
+    });
+    // As in the player, `film.part2.srt` belongs to `film.part2.mp4` when that is there, not to `film.mp4`.
+    const closest = Math.min(...labels.map(({ length }) => length));
+    const owners = labels.filter(({ length }) => length === closest).map(({ video }) => video);
+    if (!owners.some((video) => chosen.has(video.id))) continue;
+    const reason = owners.every((video) => chosen.has(video.id)) ? block(file) : "another video uses it";
+    if (reason === null) found.along.push(file);
+    else found.stay.push({ name: file.name, reason });
+  }
+  return found;
 }

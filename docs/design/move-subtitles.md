@@ -1,6 +1,6 @@
 # Subtitles that go along with their video
 
-Status: proposed on 2026-12-25, waiting for the owner's approval. Not built. It replaces the "Subtitles" item under "Left out" in [rename-move.md](rename-move.md).
+Status: approved by the owner on 2026-12-25, built on `feature/move-subtitles`. It replaces the "Subtitles" item under "Left out" in [rename-move.md](rename-move.md).
 
 ## Problem
 
@@ -15,7 +15,7 @@ The player finds subtitles by name: `film.srt` or `film.en.srt` in the same fold
 
 ## Decisions
 
-| Question | Proposal | Reason |
+| Question | Decision | Reason |
 |---|---|---|
 | On or off at first | A checkbox in both dialogs, on each time the dialog opens | Subtitles without their video are of no use, so taking them along is what is nearly always wanted. The files are named beside the checkbox |
 | Which files | Exactly those the player would offer for this video: `.srt` and `.vtt`, the video's name, then at most two short parts such as `.en.forced` | One rule for showing and moving. The page's rule for today's warning is looser than the player's and is brought in line |
@@ -33,7 +33,7 @@ The player finds subtitles by name: `film.srt` or `film.en.srt` in the same fold
 
 - In the Rename and the Move dialog, in place of the warning: a checkbox "Also rename its subtitles" or "Also move its subtitles" with the file names below it, three at most and then "and 4 more". With several videos: "their subtitles".
 - The Move button counts everything that will move, for example "Move 3 items".
-- With the checkbox off, today's warning is shown.
+- With the checkbox off, a warning says that the video will no longer find these files.
 - Files that can't go along are named with the reason: "film.srt stays, because another video uses it" or "film.en.srt stays, because it has a metadata problem".
 - In the Rename dialog a subtitle name that is already taken is shown while typing, like a taken name of the video.
 - Afterwards the line below the list says "Renamed film.mp4 to trip.mp4 with 2 subtitle files" or "Moved film.mp4 to Trips with 2 subtitle files". With several selected items it says "Moved 5 items to Trips", as now.
@@ -45,6 +45,7 @@ The player finds subtitles by name: `film.srt` or `film.en.srt` in the same fold
 - **Upper and lower case.** The player ignores case, so `Film.srt` belongs to `film.mp4`. After a rename it follows the video's spelling, also when that rename is undone. It then reads `film.srt`.
 - **Left out by themselves:** files marked Missing, files with a metadata problem, files with an unsaved typed tag or note, and shared files. They don't stop the video.
 - **Already selected files** are moved as selected and not listed again. The checkbox doesn't affect them.
+- **Closest name.** A file that also fits another video with a longer name belongs to that one, as in the player. It is not offered for the other.
 - **Order.** The video is renamed first. If the run stops after that, the result lists the subtitles that were not renamed, as for any selection.
 - **Native checks.** `rename_asset` accepts only row IDs of the last scan. Each one must be a file in the video's folder that the player's rule matches to the video; anything else is refused before a change. Every new name goes through the same name rules, and every file through the same checks as today.
 - **A name that moves up.** Renaming `film.mp4` to `film.en.mp4` would turn `film.srt` into `film.en.srt`. If that file exists, the rename is refused, also when it would itself get a new name in the same step.
@@ -67,7 +68,7 @@ The player finds subtitles by name: `film.srt` or `film.en.srt` in the same fold
 
 ## Risks
 
-- `film.en.srt` can belong to `film.mp4` and to `film.en.mp4`. The rule for shared files covers this as long as both videos are in the folder and the last scan saw them.
+- `film.en.srt` fits the names of `film.mp4` and `film.en.mp4`. The player gives it to the closer name, `film.en.mp4`, and so does this, as long as both videos are in the folder and the last scan saw them.
 - A rename now changes several files on one confirmation. The dialog names them, nothing is replaced, and Undo takes all of them back.
 
 ## Left out

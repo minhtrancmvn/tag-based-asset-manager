@@ -27,7 +27,7 @@ export interface LibraryClient {
   unwatchLibrary: (token: number) => Promise<void>;
   deleteAssets: (libraryId: string, targets: BulkTagTarget[]) => Promise<TrashResult>;
   /** `newName` comes without the extension, which native keeps. */
-  renameAsset: (libraryId: string, assetId: string, newName: string) => Promise<AssetMoveResult>;
+  renameAsset: (libraryId: string, assetId: string, newName: string, subtitleIds: string[]) => Promise<AssetMoveResult>;
   /** `folderId` is the row ID of a scanned folder; the library folder has one too. */
   moveAssets: (libraryId: string, assetIds: string[], folderId: string) => Promise<AssetMoveResult>;
   /** Makes an empty folder in a scanned folder and resolves to its row ID. */
@@ -125,7 +125,7 @@ export const nativeClient: LibraryClient = {
   },
   unwatchLibrary: (token) => invoke<void>("unwatch_library", { token }),
   deleteAssets: (libraryId, targets) => invoke<TrashResult>("delete_assets", { libraryId, targets }),
-  renameAsset: (libraryId, assetId, newName) => invoke<AssetMoveResult>("rename_asset", { libraryId, assetId, newName }),
+  renameAsset: (libraryId, assetId, newName, subtitleIds) => invoke<AssetMoveResult>("rename_asset", { libraryId, assetId, newName, subtitleIds }),
   moveAssets: (libraryId, assetIds, folderId) => invoke<AssetMoveResult>("move_assets", { libraryId, assetIds, folderId }),
   createFolder: (libraryId, parentId, name) => invoke<string>("create_folder", { libraryId, parentId, name }),
   previewAsset: (libraryId, assetId) => invoke<PreviewResult>("preview_asset", { libraryId, assetId }),

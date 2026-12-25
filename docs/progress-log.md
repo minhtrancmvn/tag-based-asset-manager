@@ -1128,3 +1128,13 @@ Design: `docs/design/undo-move.md`. Built on `feature/undo-move`; no native chan
 - Not offered when tags stayed behind or when the items came from several folders. Not kept after the app closes.
 
 Checks: Rust 906 + 2 and frontend 1,892 tests, format and type check pass. MOVE-21 to MOVE-25 were run in the real app on one Mac, except the library switch, which only an automated test covers; not run on Windows.
+
+## Subtitles that go along with their video (2026-12-25)
+
+Design: `docs/design/move-subtitles.md`. Built on `feature/move-subtitles`.
+
+- Renaming or moving a video takes along the `.srt` and `.vtt` files that the player finds for it. Both dialogs name them beside a checkbox, which is on at first. Undo takes them back together with the video.
+- `rename_asset` takes the subtitles' row IDs and checks each against the player's name rule. A move uses the existing command.
+- A file that another video in the folder uses stays. The page's old warning used a looser name rule than the player; both now share one, pinned by `fixtures/subtitle-names.json`.
+
+Checks: Rust 911 + 2 and frontend 1,905 tests, clippy, format and type check pass. MOVE-26 to MOVE-28 pass in the real app on one Mac; not run on Windows.

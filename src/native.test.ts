@@ -93,11 +93,11 @@ describe("native DTO bridge", () => {
     ]);
   });
   it("rename, move and new folder: sends IDs and one name, never a path", async () => {
-    await nativeClient.renameAsset("root1", "path:F/a.stl", "b");
+    await nativeClient.renameAsset("root1", "path:F/film.mp4", "b", ["path:F/film.srt"]);
     await nativeClient.moveAssets("root1", ["path:F/a.stl"], "path:.");
     await nativeClient.createFolder("root1", "path:F", "In");
     expect(mocks.invoke.mock.calls).toEqual([
-      ["rename_asset", { libraryId: "root1", assetId: "path:F/a.stl", newName: "b" }],
+      ["rename_asset", { libraryId: "root1", assetId: "path:F/film.mp4", newName: "b", subtitleIds: ["path:F/film.srt"] }],
       ["move_assets", { libraryId: "root1", assetIds: ["path:F/a.stl"], folderId: "path:." }],
       ["create_folder", { libraryId: "root1", parentId: "path:F", name: "In" }],
     ]);

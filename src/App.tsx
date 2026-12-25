@@ -28,7 +28,7 @@ import { RenameAssetDialog } from "./components/RenameAssetDialog";
 import { UndoMoveDialog, type UndoFailure } from "./components/UndoMoveDialog";
 import { isComplete } from "./components/MoveOutcome";
 import { moveNotice as noticeOf, planUndo, remainingUndo, type MoveNotice } from "./moveUndo";
-import { subtitlesLeftBehind } from "./assetName";
+import { subtitlesOf, type VideoSubtitles } from "./assetName";
 import { AssetPreview } from "./components/AssetPreview";
 import { AssetIcon } from "./components/AssetIcon";
 import { CardGrid } from "./components/CardGrid";
@@ -293,7 +293,7 @@ function App() {
   latestQuery.current = query;
   const [deleteTargets, setDeleteTargets] = useState<Asset[] | null>(null);
   /** The open Rename or Move dialog. It keeps the rows it was opened with, because a partial result still names them. */
-  const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: string[]; folder?: Asset } | null>(null);
+  const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: VideoSubtitles; folder?: Asset } | null>(null);
   /** The folder that the open New folder dialog makes one in. */
   const [newFolderIn, setNewFolderIn] = useState<Asset | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -1213,7 +1213,8 @@ function App() {
     dismissError();
     // An open preview could hold the file while its name changes.
     setPreviewTargetId(null);
-    setRelocation({ kind, targets, subtitles: subtitlesLeftBehind(targets, assets), folder });
+    const stays = (row: Asset) => row.metadataState === "blocked" ? "it has a metadata problem" : relocationBlock([row]) !== null ? "it has a typed tag or notes that aren't saved" : null;
+    setRelocation({ kind, targets, subtitles: subtitlesOf(targets, assets, stays), folder });
   }
 
   /** A drag takes the whole selection when it starts on a part of it, and otherwise selects the row it starts on. */
@@ -1256,8 +1257,8 @@ function App() {
   }
 
   /** Says what a rename or move did. One that changed nothing leaves the notice of the one before it. */
-  function noteMove(kind: "rename" | "move", targets: Asset[], result: AssetMoveResult): void {
-    if (library && result.moved.length + result.leftElsewhere.length > 0) setMoveNotice(noticeOf(kind, targets, result, library.name));
+  function noteMove(kind: "rename" | "move", targets: Asset[], subtitles: Asset[], result: AssetMoveResult): void {
+    if (library && result.moved.length + result.leftElsewhere.length > 0) setMoveNotice(noticeOf(kind, targets, subtitles, result, library.name));
   }
 
   /** Why Undo is off right now; what only shows on the disk or in the rows is said once it is tried. */
@@ -1276,7 +1277,7 @@ function App() {
     dismissError();
     setPreviewTargetId(null);
     const { targets, folder } = plan;
-    const outcome = folder ? await moveAssets(targets, folder.id, followRelocation) : await renameAsset(targets[0]!, undo.backTo, followRelocation);
+    const outcome = folder ? await moveAssets(targets, folder.id, followRelocation) : await renameAsset(targets[0]!, undo.backTo, followRelocation, targets.slice(1));
     if (outcome.status === "refused") setUndoFailure({ problem: [outcome.error.message, outcome.error.details].filter(Boolean).join(": ").replace(/[^.!?]$/, "$&.") });
     if (outcome.status !== "done") return;
     const { result } = outcome;
@@ -1653,19 +1654,20 @@ function App() {
       {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} />}
       {newFolderIn && library && <NewFolderDialog parentName={newFolderIn.relativePath === "." ? library.name : newFolderIn.relativePath} siblings={(folderTree.get(newFolderIn.relativePath === "." ? "" : newFolderIn.relativePath) ?? [])} busy={moving} onClose={() => setNewFolderIn(null)} onCreate={(name) => makeFolder(newFolderIn, name)} />}
       {undoFailure && <UndoMoveDialog failure={undoFailure} onClose={() => setUndoFailure(null)} />}
-      {relocation?.kind === "rename" && <RenameAssetDialog asset={relocation.targets[0]!} siblings={folderTree.get(parentFolder(relocation.targets[0]!.relativePath)) ?? []} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onRename={async (newName) => {
-        const outcome = await renameAsset(relocation.targets[0]!, newName, followRelocation);
-        if (outcome.status === "done") noteMove("rename", relocation.targets, outcome.result);
+      {relocation?.kind === "rename" && <RenameAssetDialog asset={relocation.targets[0]!} siblings={folderTree.get(parentFolder(relocation.targets[0]!.relativePath)) ?? []} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onRename={async (newName, subtitles) => {
+        const outcome = await renameAsset(relocation.targets[0]!, newName, followRelocation, subtitles);
+        if (outcome.status === "done") noteMove("rename", relocation.targets, subtitles, outcome.result);
         if (outcome.status === "done" && outcome.result.moved[0]) setRevealId(outcome.result.moved[0].newId);
         return outcome;
       }} />}
-      {relocation?.kind === "move" && library && <MoveAssetsDialog assets={relocation.targets} folder={relocation.folder} folders={assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing")} libraryName={library.name} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onMove={async (targets, folder) => {
+      {relocation?.kind === "move" && library && <MoveAssetsDialog assets={relocation.targets} folder={relocation.folder} folders={assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing")} libraryName={library.name} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onMove={async (targets, folder, subtitles) => {
+        const all = [...targets, ...subtitles];
         // The rows leave the list, so the focus goes to the next one that stays.
-        const gone = new Set(targets.map((asset) => asset.id));
+        const gone = new Set(all.map((asset) => asset.id));
         const last = filtered.reduce((found, asset, index) => gone.has(asset.id) ? index : found, -1);
         const next = filtered.slice(last + 1).find((asset) => !gone.has(asset.id)) ?? filtered.slice(0, Math.max(0, last)).reverse().find((asset) => !gone.has(asset.id));
-        const outcome = await moveAssets(targets, folder.id, followRelocation);
-        if (outcome.status === "done") noteMove("move", targets, outcome.result);
+        const outcome = await moveAssets(all, folder.id, followRelocation);
+        if (outcome.status === "done") noteMove("move", targets, subtitles, outcome.result);
         if (outcome.status === "done" && outcome.result.moved.length > 0) setRevealId(next?.id ?? "");
         return outcome;
       }} />}

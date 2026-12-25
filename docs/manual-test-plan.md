@@ -537,6 +537,9 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-23 | Move a file, put another file with its name in the old folder outside the app, then Undo | A dialog says the name is taken. Nothing changed, nothing was replaced, and Undo is still offered |
 | MOVE-24 | Move a file, change its tags, then Undo | It goes back with the new tags |
 | MOVE-25 | Move a file, type a tag for it without saving; also close the line, and switch the library | Undo is off with the reason while the tag is typed. After closing or switching nothing is offered, and the shortcut does nothing |
+| MOVE-26 | Rename a video with `film.srt` and a tagged `film.en.srt` beside it, turn on its subtitles in the player, then Undo | Both files get the new name in the same step with their tags, and the player offers them. Undo gives all three their old names |
+| MOVE-27 | Move the same video to another folder, once with the checkbox on and once off | On: the button counts three items, and all three move. Off: the dialog warns, and only the video moves |
+| MOVE-28 | Put `film.mkv` beside `film.mp4` and move the MP4; rename a video to a name that one of its subtitles can't take | The dialog says that another video uses the files, and they stay. The taken name is shown while typing |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
 
@@ -549,6 +552,8 @@ MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug b
 Before that, the page was driven with a mouse in Playwright's WebKit and Chromium against a made-up library, without the native part.
 
 MOVE-21 to MOVE-25 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/undo-move` with its own identifier, a throwaway library). All pass; Cmd+Z reaches the page although the Edit menu has its own Undo. Not tried in the app: switching the library (MOVE-25). In MOVE-22 the search box was checked for not undoing the rename, not for the text it undid. Not run on Windows.
+
+MOVE-26 to MOVE-28 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/move-subtitles` with its own identifier, a throwaway library). All pass. In MOVE-26 the player offered its subtitle menu after the rename; no subtitle was turned on. Not run on Windows.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|

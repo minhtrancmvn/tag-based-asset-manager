@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { nameProblem, sameName, splitName, subtitlesLeftBehind } from "./assetName";
+import { nameProblem, sameName, splitName, renamedSubtitle, subtitleLabel, subtitlesOf } from "./assetName";
 import type { Asset } from "./types";
 
 const names = JSON.parse(readFileSync(resolve("fixtures/asset-names.json"), "utf8")) as { allowed: string[]; refused: Record<string, string[]>; maxBytes: number };
@@ -37,10 +37,31 @@ it("compares names without case and Unicode form", () => {
   expect(sameName("a.stl", "b.stl")).toBe(false);
 });
 
-describe("subtitlesLeftBehind", () => {
+it("subtitle names match the fixture, which native uses too", () => {
+  const { video, newName, belongs, others } = JSON.parse(readFileSync(resolve("fixtures/subtitle-names.json"), "utf8")) as { video: string; newName: string; belongs: { file: string; label: string; renamed: string }[]; others: string[] };
+  for (const { file: name, label, renamed } of belongs) expect([subtitleLabel(video, name), renamedSubtitle(video, name, newName)]).toEqual([label, renamed]);
+  for (const name of others) expect([name, subtitleLabel(video, name), renamedSubtitle(video, name, newName)]).toEqual([name, null, null]);
+});
+
+describe("subtitlesOf", () => {
   const video = file("F/film.mp4");
   const all = [video, file("F/film.srt"), file("F/Film.en.VTT"), file("F/film2.srt"), file("G/film.srt"), file("F/film.txt"), file("F/film.de.srt", "missing")];
-  it("names only the subtitles with the video's name in its folder", () => expect(subtitlesLeftBehind([video], all)).toEqual(["film.srt", "Film.en.VTT"]));
-  it("leaves out the ones that are moved too", () => expect(subtitlesLeftBehind([video, all[1]!], all)).toEqual(["Film.en.VTT"]));
-  it("says nothing for other files", () => expect(subtitlesLeftBehind([all[5]!], all)).toEqual([]));
+  const of = (targets: Asset[], assets = all, block: (asset: Asset) => string | null = () => null) => {
+    const { several, along, stay } = subtitlesOf(targets, assets, block);
+    return { several, along: along.map((asset) => asset.name), stay };
+  };
+  it("finds only the video's own subtitles in its folder", () => expect(of([video])).toEqual({ several: false, along: ["film.srt", "Film.en.VTT"], stay: [] }));
+  it("leaves out the ones that are chosen too", () => expect(of([video, all[1]!]).along).toEqual(["Film.en.VTT"]));
+  it("finds nothing for other files", () => expect(of([all[5]!])).toEqual({ several: false, along: [], stay: [] }));
+  it("leaves a file that another video uses, unless that one goes too", () => {
+    const mkv = file("F/film.mkv");
+    expect(of([video], [...all, mkv])).toEqual({ several: false, along: [], stay: [{ name: "film.srt", reason: "another video uses it" }, { name: "Film.en.VTT", reason: "another video uses it" }] });
+    expect(of([video, mkv], [...all, mkv])).toEqual({ several: true, along: ["film.srt", "Film.en.VTT"], stay: [] });
+  });
+  it("gives a file to the video with the closest name, as the player does", () => {
+    const closer = file("F/film.en.mp4");
+    expect(of([video], [...all, closer])).toEqual({ several: false, along: ["film.srt"], stay: [] });
+    expect(of([closer], [...all, closer]).along).toEqual(["Film.en.VTT"]);
+  });
+  it("names what can't go along", () => expect(of([video], all, (asset) => asset.name === "film.srt" ? "it is broken" : null)).toEqual({ several: false, along: ["Film.en.VTT"], stay: [{ name: "film.srt", reason: "it is broken" }] }));
 });

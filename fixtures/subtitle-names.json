@@ -1,0 +1,11 @@
+{
+  "video": "Film.mp4",
+  "newName": "Trip v2",
+  "belongs": [
+    { "file": "film.srt", "label": "", "renamed": "Trip v2.srt" },
+    { "file": "Film.en.SRT", "label": "en", "renamed": "Trip v2.en.SRT" },
+    { "file": "Film.en.forced.vtt", "label": "en.forced", "renamed": "Trip v2.en.forced.vtt" },
+    { "file": "FILM.Tiếng Việt.srt", "label": "Tiếng Việt", "renamed": "Trip v2.Tiếng Việt.srt" }
+  ],
+  "others": ["Film 2.srt", "Filmen.srt", "Fil.srt", "Film..srt", "Film.a.b.c.srt", "Film.txt", "Film.this is a much longer name.srt", "srt", "Film.mp4"]
+}
