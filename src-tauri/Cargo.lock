@@ -4458,7 +4458,7 @@ dependencies = [
 
 [[package]]
 name = "tag-based-asset-manager"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "base64 0.22.1",
  "calamine",
