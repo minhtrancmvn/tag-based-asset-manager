@@ -401,9 +401,9 @@ On macOS the PC keyboard's context-menu key reaches WebKit's own menu, which off
 ### Findings not fixed here
 
 - The first Trash move asks macOS for permission to let the app control Finder, which is how the `trash` crate moves items.
-- A Trash rejection for a file changed since the scan also says "Some items may already be in Trash / Recycle Bin", even when nothing moved.
-- Quoted path search is sensitive to Unicode normalization: `"café"` typed in composed form (NFC) misses a name that macOS stores decomposed (NFD). Exact names, clipboard copies and sidecar keys keep the decomposed form.
-- One invalid saved search in settings makes startup refuse the whole settings file, so every library disappears until the file is fixed. The original bytes are preserved.
+- A Trash rejection for a file changed since the scan also says "Some items may already be in Trash / Recycle Bin", even when nothing moved. Fixed on 2026-12-25.
+- Quoted path search is sensitive to Unicode normalization: `"café"` typed in composed form (NFC) misses a name that macOS stores decomposed (NFD). Exact names, clipboard copies and sidecar keys keep the decomposed form. Fixed on 2026-12-25.
+- One invalid saved search in settings makes startup refuse the whole settings file, so every library disappears until the file is fixed. The original bytes are preserved. Fixed on 2026-12-25.
 - In the Figures test folder, "Needs attention" showed 2 while listing one row.
 - The first scan of a legacy settings file that has an active library writes `"theme": "workshop"` into the file.
 - Tab from a theme swatch closes the picker and moves focus to the page itself, not to a control.
@@ -754,7 +754,7 @@ Two behaviors were decided during T17 and fixed. At `d1bc0e4` a refresh start ca
 
 Measurement bugs found and fixed in the harness, not the app: the list is virtualized, so name lookups against rendered rows time out for rows scrolled out of view (REFRESH-01, 02 and 18 first read `null` or empty; they now count items, and the library was reset to a small baseline); the scroll anchor keeps the top visible row fixed, so rows inserted above the view stay off screen; typing a name that matches an existing tag opens the suggestion popup, so tests use new tag names; a screen lock during REFRESH-14 failed its rename step. A one-off 20 s notice clear on REFRESH-03 did not reproduce in three runs on a clean baseline and is attributed to the 40 leftover test folders from earlier rows.
 
-Follow-ups, not fixed here: after a stale recovery the focus leaves the tag input, so the retry needs a click (S5); on exFAT the catalog lists macOS AppleDouble files such as `._.asset-tags.json` as rows, which the scanner did before this branch.
+Follow-ups, not fixed here: after a stale recovery the focus leaves the tag input, so the retry needs a click (S5); on exFAT the catalog lists macOS AppleDouble files such as `._.asset-tags.json` as rows, which the scanner did before this branch (fixed on 2026-12-25).
 
 ### Windows native proof (T18, 2026-12-08 to 2026-12-09)
 
@@ -1101,3 +1101,12 @@ On Windows the app showed library folders as `\\?\C:\…`, and **Copy full path*
 - Cause: the system returns this form when the app resolves a folder, and the app stores and compares it.
 - Fix: the prefix is dropped where a path is sent to the interface or copied (`shown_path.rs`), for drives and for network shares (`\\server\share`). Stored settings and every path check keep the old form, so existing libraries need no change.
 - Three tests failed without the fix. Not yet run in the app on Windows.
+
+## Four small bugs (2026-12-25)
+
+- **Accented names in search.** The search compared a typed `é` with the two-character form that macOS can store, so it missed such names. Both sides are now compared in one form.
+- **Mac helper files.** macOS writes a file such as `._photo.jpg` beside an item on drives that can't hold its extra attributes (exFAT, FAT). The scan now leaves these files out, on every drive and also on Windows. Folders with such a name are still listed. A tag that was put on one stays in its `.asset-tags.json`.
+- **Damaged saved search.** One that could not be read, or that came from a newer version, made the app refuse the whole settings file. Now only that search is not shown. Later saves write it back unchanged, and removing its library removes it. The app does not say that a search is hidden.
+- **Delete.** When nothing moved, the dialog now says so. It keeps saying that items may be in the Trash when some moved or when the app can't be sure (`TrashResult.maybeMoved`).
+
+Automated tests only; not run in the app.

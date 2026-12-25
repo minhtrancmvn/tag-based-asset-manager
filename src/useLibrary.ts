@@ -1124,11 +1124,13 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
     return removed;
   }, [client, runRepair, applyRepairScan, trackUsage, dismissCleanupNotice]);
-  const deleteAssets = useCallback(async (targets: Asset[]): Promise<boolean | StaleRefreshed> => {
+  /** `false` means that some items may be in the Trash although the delete did not finish. */
+  const deleteAssets = useCallback(async (targets: Asset[]): Promise<boolean | "nothing-moved" | StaleRefreshed> => {
     const libraryId = stateRef.current.activeLibraryId;
-    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0) return false;
-    if (targets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return false;
-    if (new Set(targets.map((asset) => asset.id)).size !== targets.length) return false;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0) return "nothing-moved";
+    if (targets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return "nothing-moved";
+    if (new Set(targets.map((asset) => asset.id)).size !== targets.length) return "nothing-moved";
+    let answered = false;
     beginOperation();
     const generation = scanGeneration.current;
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
@@ -1136,6 +1138,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setError(null);
     try {
       const result = await client.deleteAssets(libraryId, targets.map((asset) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision! })));
+      answered = true;
       if (!current()) return false;
       const requested = new Map(targets.map((asset) => [asset.id, asset]));
       if (new Set(result.completedIds).size !== result.completedIds.length || result.completedIds.some((id) => !requested.has(id))) throw new Error("Delete response did not match selected assets.");
@@ -1153,11 +1156,15 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       setExportResult(null);
       if (result.error) {
         const partial = result.error;
-        const moved = `${result.completedIds.length} of ${targets.length} items moved to Trash / Recycle Bin.`;
+        const count = result.completedIds.length;
+        const moved = result.maybeMoved && count === 0
+          ? "Some items may be in Trash / Recycle Bin."
+          : `${result.maybeMoved ? "At least " : ""}${count} of ${targets.length} items moved to Trash / Recycle Bin.`;
         appliedToken.current = null;
         setError({ ...partial, message: withLeft(`${moved} ${partial.message}`) });
         const refreshed = await recoverStale(libraryId, partial.message, () => ({ message: withLeft(`${moved} ${targets.length === 1 ? CHANGED_ONE : CHANGED_SOME}`), path: partial.path, details: partial.message }));
-        return refreshed ? { status: "stale-refreshed" } : false;
+        if (refreshed) return { status: "stale-refreshed" };
+        return count === 0 && !result.maybeMoved ? "nothing-moved" : false;
       }
       if (result.completedIds.length !== targets.length) throw new Error("Delete response omitted selected assets.");
       if (left.length > 0) setError({ message: withLeft("Moved to Trash / Recycle Bin."), path: null, details: null });
@@ -1167,7 +1174,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       const native = toAppError(failure);
       setError(native);
       const refreshed = await recoverStale(libraryId, native.message, () => ({ message: targets.length > 1 ? CHANGED_SOME : CHANGED_ONE, path: native.path, details: native.message }));
-      return refreshed ? { status: "stale-refreshed" } : false;
+      if (refreshed) return { status: "stale-refreshed" };
+      return answered ? false : "nothing-moved";
     } finally {
       endOperation();
       if (mounted.current) setDeleting(false);

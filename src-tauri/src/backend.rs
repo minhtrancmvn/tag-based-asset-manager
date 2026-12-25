@@ -310,7 +310,7 @@ struct PersistedSettings {
     libraries: Vec<LibrarySummary>,
     active_library_id: Option<String>,
     #[serde(default)]
-    saved_searches: Vec<SavedSearch>,
+    saved_searches: Vec<StoredSearch>,
     #[serde(default)]
     pinned_categories: Vec<PinnedCategory>,
     #[serde(default)]
@@ -325,6 +325,15 @@ struct PersistedSettings {
     usage_client_id: Option<String>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// A damaged saved search, or one from a newer version, must not make the whole settings file unreadable. It isn't
+/// shown, and every save writes it back as it was.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredSearch {
+    Readable(SavedSearch),
+    Unreadable(serde_json::Value),
 }
 
 /// Reads the whole value first, so an unrecognized consent (another version's
@@ -383,6 +392,8 @@ struct Inner {
     libraries: Vec<LibrarySummary>,
     active_library_id: Option<String>,
     saved_searches: Vec<SavedSearch>,
+    /// See `StoredSearch`.
+    unreadable_searches: Vec<serde_json::Value>,
     pinned_categories: Vec<PinnedCategory>,
     theme: AppTheme,
     usage_consent: UsageConsent,
@@ -518,6 +529,7 @@ impl BackendState {
         let mut libraries = Vec::new();
         let mut active_library_id = None;
         let mut saved_searches = Vec::new();
+        let mut unreadable_searches = Vec::new();
         let mut pinned_categories = Vec::new();
         let mut theme = AppTheme::default();
         let mut usage_consent = UsageConsent::default();
@@ -552,7 +564,12 @@ impl BackendState {
                 Ok(settings) if settings.version == SETTINGS_VERSION => {
                     libraries = settings.libraries;
                     active_library_id = settings.active_library_id;
-                    saved_searches = settings.saved_searches;
+                    for search in settings.saved_searches {
+                        match search {
+                            StoredSearch::Readable(search) => saved_searches.push(search),
+                            StoredSearch::Unreadable(value) => unreadable_searches.push(value),
+                        }
+                    }
                     pinned_categories = settings.pinned_categories;
                     theme = settings.theme;
                     (usage_consent, usage_client_id) =
@@ -595,6 +612,7 @@ impl BackendState {
                 libraries,
                 active_library_id,
                 saved_searches,
+                unreadable_searches,
                 pinned_categories,
                 theme,
                 usage_consent,
@@ -742,6 +760,7 @@ struct PersistedFields {
     libraries: Vec<LibrarySummary>,
     active_library_id: Option<String>,
     saved_searches: Vec<SavedSearch>,
+    unreadable_searches: Vec<serde_json::Value>,
     pinned_categories: Vec<PinnedCategory>,
     theme: AppTheme,
     usage_consent: UsageConsent,
@@ -755,6 +774,7 @@ impl PersistedFields {
             libraries: inner.libraries.clone(),
             active_library_id: inner.active_library_id.clone(),
             saved_searches: inner.saved_searches.clone(),
+            unreadable_searches: inner.unreadable_searches.clone(),
             pinned_categories: inner.pinned_categories.clone(),
             theme: inner.theme,
             usage_consent: inner.usage_consent,
@@ -767,6 +787,7 @@ impl PersistedFields {
         inner.libraries = self.libraries;
         inner.active_library_id = self.active_library_id;
         inner.saved_searches = self.saved_searches;
+        inner.unreadable_searches = self.unreadable_searches;
         inner.pinned_categories = self.pinned_categories;
         inner.theme = self.theme;
         inner.usage_consent = self.usage_consent;
@@ -814,7 +835,10 @@ fn persist(inner: &Inner) -> Result<(), String> {
         version: SETTINGS_VERSION,
         libraries: inner.libraries.clone(),
         active_library_id: inner.active_library_id.clone(),
-        saved_searches: inner.saved_searches.clone(),
+        saved_searches: (inner.saved_searches.iter().cloned())
+            .map(StoredSearch::Readable)
+            .chain((inner.unreadable_searches.iter().cloned()).map(StoredSearch::Unreadable))
+            .collect(),
         pinned_categories: inner.pinned_categories.clone(),
         theme: inner.theme,
         usage_consent: inner.usage_consent,
@@ -1049,6 +1073,9 @@ fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResul
         inner
             .saved_searches
             .retain(|search| search.library_id != library_id);
+        inner.unreadable_searches.retain(|search| {
+            search.get("libraryId").and_then(|id| id.as_str()) != Some(library_id)
+        });
         inner
             .pinned_categories
             .retain(|pin| pin.library_id != library_id);
@@ -2470,7 +2497,15 @@ pub async fn delete_assets(
         asset_operations::delete_assets_domain(&state, &library_id, &targets)
     })
     .await
-    .map_err(|error| AppError::from(format!("Trash task failed: {error}")))?
+    .unwrap_or_else(|error| {
+        // It stopped somewhere in the middle, so this can't be an `Err`, which means that nothing moved.
+        Ok(asset_operations::TrashResult {
+            completed_ids: Vec::new(),
+            error: Some(format!("Trash task failed: {error}").into()),
+            metadata_left: Vec::new(),
+            maybe_moved: true,
+        })
+    })
 }
 
 #[tauri::command]
@@ -3025,6 +3060,10 @@ fn list_directory(
                 "Skipped non-regular filesystem entry",
                 &child_relative,
             )));
+            continue;
+        }
+        // macOS keeps an item's extra attributes in such a file on drives that can't hold them, such as exFAT.
+        if ty.is_file() && name.starts_with("._") {
             continue;
         }
         let modified_at = metadata.modified().ok().and_then(system_time_string);
@@ -4741,14 +4780,49 @@ mod tests {
     }
 
     #[test]
-    fn saved_search_settings_reject_invalid_filters_without_rewriting_original() {
+    fn a_damaged_saved_search_hides_only_itself_and_stays_in_the_file() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        let invalid = br#"{"version":1,"libraries":[],"activeLibraryId":null,"savedSearches":[{"id":"x","libraryId":"missing","name":"x","filters":{"query":"x","view":"future","matchMode":"all","kind":"all"}}]}"#;
-        fs::write(&path, invalid).unwrap();
+        let library = |id: &str| serde_json::json!({"id":id,"name":id,"rootPath":format!("/{id}"),"assetCount":0,"lastScanAt":null});
+        let search = |id: &str, library: &str, view: &str| serde_json::json!({"id":id,"libraryId":library,"name":id,"filters":{"query":"x","view":view,"matchMode":"all","kind":"all"}});
+        let damaged = [
+            search("future", "one", "future"),
+            serde_json::json!({"id":"half","libraryId":"two"}),
+            serde_json::Value::Null,
+        ];
+        let original = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "libraries": [library("one"), library("two")],
+            "activeLibraryId": "one",
+            "savedSearches": [damaged[0], search("good", "one", "all"), damaged[1], damaged[2]],
+        }))
+        .unwrap();
+        fs::write(&path, &original).unwrap();
+        let ids = |state: &BackendState| -> Vec<String> {
+            let state = state.snapshot().unwrap();
+            state.saved_searches.into_iter().map(|s| s.id).collect()
+        };
+        let stored = || -> Vec<serde_json::Value> {
+            let settings: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            settings["savedSearches"].as_array().unwrap().clone()
+        };
+
         let state = BackendState::load(path.clone()).unwrap();
-        assert!(state.snapshot().is_err());
-        assert_eq!(fs::read(path).unwrap(), invalid);
+        assert_eq!(state.snapshot().unwrap().libraries.len(), 2);
+        assert_eq!(ids(&state), ["good"]);
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        // Any later save keeps what could not be read.
+        set_app_theme_domain(&state, AppTheme::Ocean).unwrap();
+        assert_eq!(stored().len(), 4);
+        assert!(damaged.iter().all(|value| stored().contains(value)));
+        let state = BackendState::load(path.clone()).unwrap();
+        assert_eq!(ids(&state), ["good"]);
+
+        // A removed library takes its own with it.
+        remove_library_domain(&state, "one").unwrap();
+        assert_eq!(stored(), damaged[1..]);
     }
 
     #[test]
@@ -4786,6 +4860,32 @@ mod tests {
             .message
             .contains("Could not load library settings"));
         assert_eq!(fs::read(path).unwrap(), b"{broken");
+    }
+
+    /// macOS writes such a file beside an item on drives that can't hold its extra attributes, such as exFAT.
+    #[test]
+    fn scan_leaves_out_mac_helper_files_but_keeps_their_entries() {
+        let dir = tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        fs::write(root.join("photo.jpg"), b"photo").unwrap();
+        fs::write(root.join("._photo.jpg"), b"helper").unwrap();
+        fs::write(root.join("._.asset-tags.json"), b"helper").unwrap();
+        fs::create_dir(root.join("._folder")).unwrap();
+        let sidecar = br#"{"schemaVersion":1,"updatedAt":"2026-12-01T00:00:00.000Z","items":{"._photo.jpg":{"id":"76bfd01c-2055-43b1-996a-c3f9f4ab8f7e","tags":["x"]}}}"#;
+        fs::write(root.join(manifest::MANIFEST_NAME), sidecar).unwrap();
+        let result = scan_tree(&root, "library", "scan", |_| {}).unwrap();
+        let paths: Vec<_> = result
+            .assets
+            .iter()
+            .map(|asset| asset.relative_path.as_str())
+            .collect();
+        assert_eq!(paths, [".", "._folder", "photo.jpg"]);
+        assert!(result.issues.is_empty(), "{:?}", result.issues);
+        assert_eq!(fs::read(root.join("._photo.jpg")).unwrap(), b"helper");
+        assert_eq!(
+            fs::read(root.join(manifest::MANIFEST_NAME)).unwrap(),
+            sidecar
+        );
     }
 
     #[test]

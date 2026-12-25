@@ -28,6 +28,9 @@ pub struct TrashResult {
     /// Items that are in the Trash but whose tags entry could not be removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub metadata_left: Vec<String>,
+    /// An item that is not in `completed_ids` may be in the Trash too. Without it, and for an `Err`, nothing else moved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_moved: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -273,12 +276,15 @@ pub(super) fn delete_assets_with(
     let mut completed_ids = Vec::new();
     let mut trashed = Vec::new();
     let mut error = None;
+    let mut maybe_moved = false;
     for target in planned {
         if let Err(changed) = validate_planned_target_freshness(&root, &target) {
             error = Some(changed);
             break;
         }
         if let Err(details) = dispatch(&target.path) {
+            // The system can report an error for an item it did move.
+            maybe_moved = fs::symlink_metadata(&target.path).is_err();
             error = Some(AppError {
                 message: "Could not move asset to Trash; later targets were not processed".into(),
                 path: target.path.to_str().map(str::to_string),
@@ -301,6 +307,7 @@ pub(super) fn delete_assets_with(
         completed_ids,
         error,
         metadata_left,
+        maybe_moved,
     })
 }
 
@@ -1408,6 +1415,28 @@ mod tests {
         let mut expected = crate::manifest::Manifest::parse(manifest_bytes).unwrap();
         expected.items.remove("remove.txt");
         assert_eq!(manifest.items, expected.items);
+    }
+
+    #[test]
+    fn trash_tells_a_refused_item_from_one_that_is_gone_after_an_error() {
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("one.txt"), b"one").unwrap();
+        let targets = targets_for(&state, &root, &["one.txt"]);
+        let refused =
+            delete_assets_with_dispatcher(&state, "library", &targets, |_| Err("denied".into()))
+                .unwrap();
+        assert!(refused.error.is_some() && !refused.maybe_moved);
+        assert!(serde_json::to_value(&refused)
+            .unwrap()
+            .get("maybeMoved")
+            .is_none());
+        let gone = delete_assets_with_dispatcher(&state, "library", &targets, |path| {
+            fs::remove_file(path).unwrap();
+            Err("reported late".into())
+        })
+        .unwrap();
+        assert!(gone.completed_ids.is_empty() && gone.maybe_moved);
+        assert_eq!(serde_json::to_value(&gone).unwrap()["maybeMoved"], true);
     }
 
     #[test]

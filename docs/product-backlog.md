@@ -269,7 +269,7 @@ The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left
 
 ## RENAME-MOVE — Rename and move files
 
-**Status:** Implemented on 2026-12-24 on `feature/rename-move`, not merged. Tested in the app on macOS; Windows not run by hand. See the [design](design/rename-move.md), the [plan](design/rename-move-plan.md) and the [manual test plan](manual-test-plan.md#rename-and-move-acceptance).
+**Status:** Shipped in v0.24.0 (PR #45, 2026-12-25). Tested in the app on macOS and Windows 11; OneDrive and exFAT were not run on Windows. See the [design](design/rename-move.md), the [plan](design/rename-move-plan.md) and the [manual test plan](manual-test-plan.md#rename-and-move-acceptance).
 
 The owner approved the design and plan on 2026-12-24. Not included: renaming many items with a pattern, changing an extension, making a folder, dragging, moving to another library or drive, an undo command, and moving subtitles together with their video.
 
