@@ -739,14 +739,16 @@ button.tag-chip:hover { filter: brightness(.96); }
 .rename-extension { flex: 0 0 auto; color: var(--muted); font-family: var(--mono); font-size: var(--fs-small); }
 .rename-problem { min-height: 18px; margin-top: -8px; color: var(--error-ink); font-size: var(--fs-small); }
 .folder-picker { --row: 36px; --list: min(calc(var(--rows) * var(--row) + 8px), 42vh); display: grid; min-width: 0; overflow: hidden; border: 1px solid var(--control); border-radius: var(--radius-card); background: var(--input-bg); }
-.folder-picker-search { display: flex; align-items: center; height: 40px; padding: 0 12px; gap: 10px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.folder-picker-top { display: flex; align-items: center; min-width: 0; padding-right: 5px; border-bottom: 1px solid var(--line); }
+.folder-picker-top > button { flex: 0 0 auto; min-height: 30px; }
+.folder-picker-search { display: flex; flex: 1; align-items: center; min-width: 0; height: 40px; padding: 0 12px; gap: 10px; color: var(--muted); }
 .folder-picker-search > svg { flex: 0 0 auto; }
 .folder-picker-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: var(--fs-body); }
 .folder-picker-search input::placeholder { color: var(--muted); }
 .folder-picker:has(.folder-picker-search input:focus) { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
 /* The list keeps its height while the search narrows it, so the buttons don't move. */
 .folder-picker-empty, .move-folders { min-height: var(--list); margin: 0; }
-.folder-picker-empty { display: grid; place-items: center; padding: 8px 12px; color: var(--muted); font-size: var(--fs-body); }
+.folder-picker-empty { display: grid; place-content: center; justify-items: center; gap: 10px; padding: 8px 12px; color: var(--muted); font-size: var(--fs-body); }
 .move-folders { min-width: 0; padding: 0; border: 0; }
 .move-folders .rename-list-scroll { max-height: var(--list); padding: 4px; border: 0; border-radius: 0; background: transparent; scroll-padding: 4px; }
 .move-folders .rename-list-scroll:focus-visible { outline-offset: -2px; }
@@ -767,6 +769,15 @@ button.tag-chip:hover { filter: brightness(.96); }
 .move-folders li label:has(input:checked) :is(.move-folder-above, .move-folder-note) { color: inherit; }
 .move-folders li label > .move-folder-check { margin-left: auto; visibility: hidden; }
 .move-folders li label:has(input:checked) > .move-folder-check { visibility: visible; }
+.folder-picker-empty > p, .no-folders > p { margin: 0; }
+.folder-picker-empty > button { max-width: 100%; overflow-wrap: anywhere; }
+.no-folders { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--fs-body); }
+.new-folder-row { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--panel); }
+.new-folder-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.new-folder-fields > .dialog-field { align-content: start; min-width: 0; }
+.new-folder-place { padding: 8px 0; font-weight: 400; overflow-wrap: anywhere; }
+.new-folder-actions { display: flex; align-items: center; gap: 8px; }
+.new-folder-actions > .rename-problem { flex: 1; margin: 0; }
 .move-target { flex: 1 1 160px; align-self: center; min-width: 0; margin: 0; color: var(--muted); font-size: var(--fs-body); overflow-wrap: anywhere; }
 .move-target strong { color: var(--ink); font-weight: 600; }
 /* Dragging rows onto a folder. */

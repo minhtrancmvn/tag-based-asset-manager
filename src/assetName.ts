@@ -51,6 +51,17 @@ export function freeName(name: string, taken: readonly Pick<Asset, "name">[]): s
   return candidate;
 }
 
+/** Why a new folder can't have this name in a folder that holds `content`, or null. */
+export function folderNameProblem(name: string, content: readonly Asset[]): string | null {
+  const found = nameProblem(name);
+  if (found) return NAME_PROBLEM_TEXT[found];
+  const other = content.find((item) => sameName(item.name, name));
+  if (!other) return null;
+  return other.status === "missing"
+    ? "The tags of a missing item with this name are still here. Reconnect or remove that entry first."
+    : "An item in this folder already has this name.";
+}
+
 /** A subtitle's label between the video's name and the extension (`en`), or null when the file isn't this video's. The rule of `label_for` in subtitles.rs, both pinned to fixtures/subtitle-names.json. */
 export function subtitleLabel(video: string, file: string): string | null {
   const dot = file.lastIndexOf(".");

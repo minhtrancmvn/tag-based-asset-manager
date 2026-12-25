@@ -1158,3 +1158,12 @@ Design: `docs/design/batch-rename.md`. Built on `feature/batch-rename`.
 - Undo remembers the old name of each item, subtitles included.
 
 Checks: Rust 919 + 2 and frontend 1,948 tests, clippy, format and type check pass. MOVE-33 to MOVE-36 pass in the real app on one Mac; not run on Windows.
+
+## New folder inside the Move dialog (2026-12-26)
+
+Design: `docs/design/move-new-folder.md`. Built on `feature/move-new-folder`.
+
+- **New folder** beside "Find a folder" makes a folder where the items are now or in the folder chosen in the list, and chooses it. The move stays a second step, and the selection behind the dialog is kept.
+- It uses the existing `create_folder`; native code is unchanged.
+
+Checks: frontend 1,962 and Rust 919 + 2 tests, clippy, format and type check pass. MOVE-37 and MOVE-38 pass in the real app on one Mac; not run on Windows.

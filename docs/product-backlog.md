@@ -273,7 +273,7 @@ The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left
 
 The owner approved the design and plan on 2026-12-24. Renaming several items at once by a rule was added on 2026-12-26 ([design](design/batch-rename.md)). Not included: changing an extension, and moving to another library or drive.
 
-Making a folder in the app and dragging items onto a folder were left out at first and were built afterwards on `feature/new-folder-drag`. See the [design](design/new-folder-and-drag.md).
+Making a folder in the app and dragging items onto a folder were left out at first and were built afterwards on `feature/new-folder-drag`. See the [design](design/new-folder-and-drag.md). Making one inside the Move dialog followed on `feature/move-new-folder` ([design](design/move-new-folder.md)).
 
 Undo for the latest rename or move was left out at first, too, and was built afterwards on `feature/undo-move`. See the [design](design/undo-move.md). Undo for the latest tag edit followed on `feature/undo-tags`. See its [design](design/undo-tags.md). Undo for Delete, tag rename and backup import is not included.
 

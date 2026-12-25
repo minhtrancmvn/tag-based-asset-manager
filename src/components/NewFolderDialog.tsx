@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
-import { NAME_PROBLEM_TEXT, freeName, nameProblem, sameName } from "../assetName";
+import { folderNameProblem, freeName } from "../assetName";
 import type { Asset } from "../types";
 import type { NewFolderOutcome } from "../useLibrary";
 import { useDialogKeys } from "./useDialogKeys";
@@ -29,12 +29,7 @@ export function NewFolderDialog({ parentName, siblings, busy, onClose, onCreate 
   // The field is disabled while the folder is made and loses the focus with it.
   useEffect(() => { if (error && !disabled) inputRef.current?.focus(); }, [error, disabled]);
 
-  const found = nameProblem(name);
-  const other = siblings.find((item) => sameName(item.name, name));
-  const problem = found ? NAME_PROBLEM_TEXT[found]
-    : !other ? null
-      : other.status === "missing" ? "The tags of a missing item with this name are still here. Reconnect or remove that entry first."
-        : "An item in this folder already has this name.";
+  const problem = folderNameProblem(name, siblings);
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
