@@ -115,6 +115,11 @@ describe("native DTO bridge", () => {
     await nativeClient.bulkEditTags("root1", targets, ["favorite"], ["status:printed"]);
     expect(mocks.invoke).toHaveBeenCalledWith("bulk_edit_tags", { libraryId: "root1", targets, addTags: ["favorite"], removeTags: ["status:printed"] });
   });
+  it("passes each item's own tags for a tag change", async () => {
+    const changes = [{ assetId: "path:Dragon.3mf", expectedRevision: "rev1", addTags: ["old"], removeTags: ["flexi"] }];
+    await nativeClient.changeTags("root1", changes);
+    expect(mocks.invoke).toHaveBeenCalledWith("change_tags", { libraryId: "root1", changes });
+  });
   it("persists named filters locally with explicit update identity", async () => {
     const filters = { query: 'category:animal "猫"', view: "attention" as const, matchMode: "any" as const, kind: "folder" as const };
     await nativeClient.saveSearch("root1", "Animals", filters, "search1");

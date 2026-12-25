@@ -149,6 +149,8 @@ This cleanup was tested in the app on one Mac (local APFS, exFAT, OneDrive and i
 
 `bulk_edit_tags` accepts exact target IDs/revisions plus add/remove arrays after UI confirmation. Every target preflighted before first write; shared owner entries grouped into one sidecar replacement. Across directories there is no atomic transaction. Failure returns completed Asset DTOs plus AppError with completed/selected count, path and details; earlier saves remain durable. Unchanged rows may be included among completed targets. No automatic cross-directory rollback.
 
+`change_tags` is the same edit with separate add/remove lists for each target, and shares its code and its result. The page uses it to undo the latest tag edit. An undone first tag leaves the entry with an empty list of tags, as removing the last tag by hand does.
+
 `LibraryState`, `ScanResult`, `ScanProgress`, `ScanIssue` and `AppError` carry typed command/results. App-local settings remain separate from this sidecar schema.
 
 ## Tag and prefix-group rename

@@ -1,6 +1,6 @@
 # Undo for tag edits
 
-Status: proposed on 2026-12-25, waiting for the owner's approval. Not built. It extends [undo-move.md](undo-move.md), which left tag edits out.
+Status: approved by the owner on 2026-12-25, built on `feature/undo-tags`. It extends [undo-move.md](undo-move.md), which left tag edits out.
 
 ## Problem
 
@@ -15,7 +15,7 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 
 ## Decisions
 
-| Question | Proposal | Reason |
+| Question | Decision | Reason |
 |---|---|---|
 | One undo or two | One. The latest action counts, whether it was a rename, a move or a tag edit | There is one line below the list and one shortcut. The price: after moving a file and then tagging it, the move can no longer be undone with one press |
 | How many steps | Only the latest edit | The same rule as for moves. Three tags typed one after the other are three edits, and Undo takes back the last one |
@@ -42,7 +42,7 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 ## Rules
 
 - **What is remembered:** for each changed item its row ID, name, kind and metadata ID after the edit, and the tags that were added to it and removed from it. These come from comparing the row before the edit with the row native returned. Only in memory, in the page.
-- **What counts as a tag edit:** adding or removing a tag in the list or in the details panel, and the bulk edit. Tag rename, notes and backup import don't count.
+- **What counts as a tag edit:** adding or removing a tag in the list, and the bulk edit. Tag rename, notes and backup import don't count.
 - **A bulk edit that stopped halfway** can be undone for the items it did change.
 - **Before it runs:** every remembered row must still be there, not Missing or blocked, with the same kind and the same metadata ID. Otherwise nothing changes, and a dialog names the item.
 - **Native then checks as for any bulk edit:** the metadata of every item is as the page shows it, all targets are checked before the first write, and each sidecar is written once.
@@ -72,7 +72,7 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 
 ## Risks
 
-- After a tag is added in the list, the focus was in its tag box. If it is still there, Cmd+Z goes to the text field and not to Undo, which is exactly when the user is likely to press it. The box is disabled while the tag is saved, so it probably loses the focus. This has to be tried in the real app first. If the box keeps the focus, Cmd+Z in an empty tag box in which nothing was typed since should undo the tag.
+- After a tag is added in the list, the focus was in its tag box, where Cmd+Z would go to the text field and not to Undo. Tried in the real app on macOS on 2026-12-25: the box is disabled while the tag is saved and loses the focus, so the shortcut works right after adding a tag. Not tried on Windows.
 - The line now appears after every tag edit and so replaces the hint about selecting several items most of the time.
 
 ## Left out

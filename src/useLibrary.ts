@@ -18,9 +18,10 @@ import type { VideoSource } from "./videoSource";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
 import type { UsageEvent } from "./usage";
+import type { TagChangeRequest } from "./tagUndo";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
-  AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
+  AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
   ReconcileResult, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
@@ -59,6 +60,16 @@ export type AssetMoveOutcome =
   | { status: "refused"; error: AppError }
   | StaleRefreshed
   | { status: "stale" | "unavailable" };
+
+/** `done` with an `error` in the result: only the returned items were changed. `refused`: nothing was changed. */
+export type TagChangeOutcome =
+  | { status: "done"; result: BulkTagResult; refreshed: boolean }
+  | { status: "refused"; error: AppError }
+  | StaleRefreshed
+  | { status: "stale" | "unavailable" };
+
+/** Gets the rows from before a tag edit and the ones native returned, also for a bulk edit that stopped halfway. */
+export type TagsChanged = (before: Asset[], after: Asset[]) => void;
 
 /** `folderId` is the row ID of the new folder. `refused`: nothing was changed. */
 export type NewFolderOutcome =
@@ -856,7 +867,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     dismissCleanupNotice();
     await scan(id, true);
   }, [client, scan, dismissCleanupNotice]);
-  const editTags = useCallback(async (asset: Asset, addTags: string[], removeTags: string[]): Promise<boolean> => {
+  const editTags = useCallback(async (asset: Asset, addTags: string[], removeTags: string[], onChanged?: TagsChanged): Promise<boolean> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision) return false;
     beginOperation();
@@ -873,6 +884,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       appliedToken.current = null;
       dismissCleanupNotice();
       trackUsage({ name: "tag_edit" });
+      onChanged?.([asset], [updated]);
       return true;
     } catch (failure) {
       if (current()) {
@@ -920,19 +932,23 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setEditingNotesAssetId(null);
     }
   }, [client, recoverStale, dismissCleanupNotice]);
-  const bulkEditTags = useCallback(async (targets: Asset[], addTags: string[], removeTags: string[]): Promise<boolean | StaleRefreshed> => {
+  /**
+   * Runs a tag edit on several items and puts the rows it returned in the list, also when it stopped halfway (`error` in
+   * the result). `onCommitted` gets those rows, and what it sets is in the same render.
+   */
+  const runTagEdit = useCallback(async (targets: Asset[], request: (libraryId: string) => Promise<BulkTagResult>, onCommitted: (rows: Asset[]) => void, reportError: boolean): Promise<TagChangeOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0 ||
       new Set(targets.map((asset) => asset.id)).size !== targets.length ||
-      targets.some((asset) => asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return false;
+      targets.some((asset) => asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return { status: "unavailable" };
     beginOperation();
     const generation = scanGeneration.current;
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
     setBulkEditing(true);
     setError(null);
     try {
-      const result = await client.bulkEditTags(libraryId, targets.map((asset) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision! })), addTags, removeTags);
-      if (!current()) return false;
+      const result = await request(libraryId);
+      if (!current()) return { status: "stale" };
       const requested = new Map(targets.map((asset) => [asset.id, asset.relativePath]));
       if (new Set(result.assets.map((asset) => asset.id)).size !== result.assets.length || result.assets.some((asset) => requested.get(asset.id) !== asset.relativePath)) throw new Error("Bulk response did not match selected assets.");
       const updated = new Map(result.assets.map((asset) => [asset.id, asset]));
@@ -941,29 +957,48 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (result.assets.length > 0) {
         appliedToken.current = null;
         dismissCleanupNotice();
-        trackUsage({ name: "bulk_tag_edit" });
+        onCommitted(result.assets);
       }
       if (result.error) {
         const partial = result.error;
         appliedToken.current = null;
-        setError(partial);
+        if (reportError) setError(partial);
         // Native puts the stale reason for a partial batch in `details`; `message` is the partial summary.
         const refreshed = await recoverStale(libraryId, partial.details, () => ({ message: CHANGED_SOME, path: partial.path, details: partial.details ?? partial.message }));
-        return refreshed ? { status: "stale-refreshed" } : false;
+        return { status: "done", result, refreshed: refreshed !== null };
       }
       if (result.assets.length !== targets.length) throw new Error("Bulk response omitted selected assets.");
-      return true;
+      return { status: "done", result, refreshed: false };
     } catch (failure) {
-      if (!current()) return false;
+      if (!current()) return { status: "stale" };
       const native = toAppError(failure);
-      setError(native);
+      if (reportError) setError(native);
       const refreshed = await recoverStale(libraryId, native.message, () => ({ message: targets.length > 1 ? CHANGED_SOME : CHANGED_ONE, path: native.path, details: native.message }));
-      return refreshed ? { status: "stale-refreshed" } : false;
+      return refreshed ? { status: "stale-refreshed" } : { status: "refused", error: native };
     } finally {
       endOperation();
       if (mounted.current) setBulkEditing(false);
     }
-  }, [client, trackUsage, recoverStale, dismissCleanupNotice]);
+  }, [client, recoverStale, dismissCleanupNotice]);
+  const bulkEditTags = useCallback(async (targets: Asset[], addTags: string[], removeTags: string[], onChanged?: TagsChanged): Promise<boolean | StaleRefreshed> => {
+    const outcome = await runTagEdit(
+      targets,
+      (libraryId) => client.bulkEditTags(libraryId, targets.map((asset) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision! })), addTags, removeTags),
+      (rows) => { trackUsage({ name: "bulk_tag_edit" }); onChanged?.(targets, rows); },
+      true,
+    );
+    if (outcome.status === "stale-refreshed" || (outcome.status === "done" && outcome.refreshed)) return { status: "stale-refreshed" };
+    return outcome.status === "done" && !outcome.result.error;
+  }, [client, trackUsage, runTagEdit]);
+  /** Changes each item's tags by its own lists. Takes back a tag edit, so it is no usage event and its errors go to the caller. */
+  const changeTags = useCallback((changes: readonly TagChangeRequest[]): Promise<TagChangeOutcome> => (
+    runTagEdit(
+      changes.map(({ asset }) => asset),
+      (libraryId) => client.changeTags(libraryId, changes.map(({ asset, addTags, removeTags }) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision!, addTags, removeTags }))),
+      () => {},
+      false,
+    )
+  ), [client, runTagEdit]);
 
   const mutateSearch = useCallback(async (action: (libraryId: string) => Promise<LibraryState>): Promise<boolean> => {
     const libraryId = stateRef.current.activeLibraryId;
@@ -1631,7 +1666,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     state, theme: state.theme ?? "workshop", library: state.libraries.find((library) => library.id === state.activeLibraryId) ?? null,
     assets, issues, loading, scanning, scanStopped, progress, error, cancelScan, earlierRows,
     chooseLibrary, activateLibrary, removeLibrary, rescan, editTags, editingAssetId, editNotes, editingNotesAssetId,
-    bulkEditTags, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
+    bulkEditTags, changeTags, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
     pinnedCategories: (state.pinnedCategories ?? []).filter((pin) => pin.libraryId === state.activeLibraryId).map((pin) => pin.name),
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,

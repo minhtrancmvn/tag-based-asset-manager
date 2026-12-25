@@ -175,3 +175,152 @@ fn preferences_rollback_on_closure_error_and_survive_scan_summary_persistence() 
     assert_eq!(loaded.saved_searches[0].filters, filters);
     assert_eq!(loaded.libraries[0].last_scan_at, Some(result.scanned_at));
 }
+
+fn change(result: &ScanResult, path: &str, add: &[&str], remove: &[&str]) -> TagChange {
+    let target = targets(result, &[path]).remove(0);
+    let list = |tags: &[&str]| tags.iter().map(|tag| tag.to_string()).collect();
+    TagChange {
+        asset_id: target.asset_id,
+        expected_revision: target.expected_revision,
+        add_tags: list(add),
+        remove_tags: list(remove),
+    }
+}
+
+fn tags_of(root: &Path, path: &str) -> Vec<String> {
+    scan_tree(root, "library", "look", |_| {})
+        .unwrap()
+        .assets
+        .into_iter()
+        .find(|asset| asset.relative_path == path)
+        .unwrap()
+        .tags
+}
+
+/// Adds `flexi` to a and b, of which b already had it, with notes and unknown fields in the sidecar.
+fn after_bulk_edit(root: &Path, state: &BackendState) -> ScanResult {
+    for name in ["a.stl", "b.stl"] {
+        fs::write(root.join(name), name).unwrap();
+    }
+    fs::write(
+        root.join(manifest::MANIFEST_NAME),
+        r#"{"schemaVersion":1,"updatedAt":"2026-01-01T00:00:00Z","future":7,"items":{
+            "a.stl":{"id":"76bfd01c-2055-43b1-996a-c3f9f4ab8f7e","tags":["old"],"notes":"keep"},
+            "b.stl":{"id":"bb4e208d-7415-4ba7-9d7d-92192611f6f8","tags":["flexi","old"],"custom":true}}}"#,
+    )
+    .unwrap();
+    let before = scan(root, state);
+    let edited = bulk_edit_tags_domain(
+        state,
+        "library",
+        &targets(&before, &["a.stl", "b.stl"]),
+        &["flexi".into()],
+        &["old".into()],
+    )
+    .unwrap();
+    assert!(edited.error.is_none());
+    scan(root, state)
+}
+
+#[test]
+fn change_tags_gives_each_item_its_own_lists_in_one_write() {
+    let (_dir, root, state) = fixture();
+    let after = after_bulk_edit(&root, &state);
+    let mut writes = 0;
+    let result = change_tags_with_writer(
+        &state,
+        "library",
+        &[
+            change(&after, "a.stl", &["old"], &["flexi"]),
+            change(&after, "b.stl", &["old"], &[]),
+        ],
+        |path, expected, bytes| {
+            writes += 1;
+            manifest::write_atomic(path, expected, bytes)
+        },
+    )
+    .unwrap();
+    assert_eq!(writes, 1);
+    assert!(result.error.is_none());
+    assert_eq!(tags_of(&root, "a.stl"), ["old"]);
+    assert_eq!(tags_of(&root, "b.stl"), ["flexi", "old"]);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join(manifest::MANIFEST_NAME)).unwrap()).unwrap();
+    assert_eq!(saved["future"], 7);
+    assert_eq!(saved["items"]["a.stl"]["notes"], "keep");
+    assert_eq!(saved["items"]["b.stl"]["custom"], true);
+    // The rows it returns can be edited again without a scan.
+    let again = scan(&root, &state);
+    for asset in &result.assets {
+        let fresh = again.assets.iter().find(|row| row.id == asset.id).unwrap();
+        assert_eq!(fresh.metadata_revision, asset.metadata_revision);
+    }
+}
+
+#[test]
+fn change_tags_writes_nothing_when_one_item_is_stale_or_nothing_changes() {
+    let (_dir, root, state) = fixture();
+    let after = after_bulk_edit(&root, &state);
+    let bytes = fs::read(root.join(manifest::MANIFEST_NAME)).unwrap();
+    let mut stale = change(&after, "b.stl", &["old"], &[]);
+    stale.expected_revision = "stale".into();
+    let never = |_: &Path, _: Option<&[u8]>, _: &[u8]| -> Result<(), String> { panic!("wrote") };
+    let first = change(&after, "a.stl", &["old"], &["flexi"]);
+    let error =
+        change_tags_with_writer(&state, "library", &[first.clone(), stale], never).unwrap_err();
+    assert!(error.message.contains("rescan before editing"));
+    assert!(
+        change_tags_with_writer(&state, "library", &[first.clone(), first], never).is_err(),
+        "one item twice"
+    );
+    assert!(change_tags_with_writer(&state, "library", &[], never).is_err());
+    assert!(change_tags_with_writer(
+        &state,
+        "library",
+        &[change(&after, "a.stl", &[" "], &[])],
+        never
+    )
+    .is_err());
+    let same = change_tags_with_writer(
+        &state,
+        "library",
+        &[change(&after, "a.stl", &["flexi"], &["gone"])],
+        never,
+    )
+    .unwrap();
+    assert!(same.error.is_none());
+    assert_eq!(same.assets.len(), 1);
+    assert_eq!(fs::read(root.join(manifest::MANIFEST_NAME)).unwrap(), bytes);
+}
+
+#[test]
+fn change_tags_reports_the_first_folder_when_the_second_fails() {
+    let (_dir, root, state) = fixture();
+    for folder in ["A", "B"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("x.stl"), b"x").unwrap();
+    }
+    let before = scan(&root, &state);
+    let mut writes = 0;
+    let result = change_tags_with_writer(
+        &state,
+        "library",
+        &[
+            change(&before, "B/x.stl", &["two"], &[]),
+            change(&before, "A/x.stl", &["one"], &[]),
+        ],
+        |path, expected, bytes| {
+            writes += 1;
+            if writes == 2 {
+                return Err("disk full".into());
+            }
+            manifest::write_atomic(path, expected, bytes)
+        },
+    )
+    .unwrap();
+    assert_eq!(result.assets.len(), 1);
+    assert_eq!(result.assets[0].relative_path, "A/x.stl");
+    assert_eq!(result.error.unwrap().details.as_deref(), Some("disk full"));
+    assert_eq!(tags_of(&root, "A/x.stl"), ["one"]);
+    assert!(tags_of(&root, "B/x.stl").is_empty());
+}

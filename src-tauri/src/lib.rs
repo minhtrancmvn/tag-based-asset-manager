@@ -111,6 +111,7 @@ pub fn run() {
             backend::edit_tags,
             backend::edit_notes,
             backend::bulk_edit_tags,
+            backend::change_tags,
             backend::upsert_saved_search,
             backend::delete_saved_search,
             backend::set_category_pinned,

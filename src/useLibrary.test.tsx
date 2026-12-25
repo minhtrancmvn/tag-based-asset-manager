@@ -33,6 +33,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     editTags: vi.fn(async (_libraryId, _assetId, _revision, addTags) => ({ ...scanResult.assets[0], tags: addTags, metadataId: "new-uuid", metadataRevision: "rev2", metadataState: "valid" as const, status: "ready" as const })),
     editNotes: vi.fn(async (_libraryId, _assetId, _revision, notes) => ({ ...scanResult.assets[0], notes: notes || undefined, metadataId: "new-uuid", metadataRevision: "rev-notes", metadataState: "valid" as const, status: "ready" as const })),
     bulkEditTags: vi.fn().mockResolvedValue({ assets: [], error: null }),
+    changeTags: vi.fn().mockResolvedValue({ assets: [], error: null }),
     saveSearch: vi.fn().mockResolvedValue(registered), deleteSearch: vi.fn().mockResolvedValue(registered),
     setCategoryPinned: vi.fn().mockResolvedValue(registered), renamePinnedCategory: vi.fn().mockResolvedValue(registered),
     performAction: vi.fn().mockResolvedValue(undefined),
@@ -1345,6 +1346,35 @@ describe("usage events fire only after success", () => {
     const rejectedHook = await loadedHook(rejected);
     await act(async () => { expect(await rejectedHook.result.current.bulkEditTags(rejectedHook.result.current.assets, ["x"], [])).toBe(false); });
     expect(sent(rejected)).toEqual([]);
+  });
+
+  it("changes tags back item by item without a usage event, and reports a partial result to the caller only", async () => {
+    const committed = { ...scanResult.assets[0]!, tags: ["old"], metadataRevision: "rev2" };
+    const api = client({ changeTags: vi.fn().mockResolvedValueOnce({ assets: [committed], error: null }).mockResolvedValueOnce({ assets: [committed], error: failure }).mockRejectedValueOnce(failure) });
+    const { result } = await loadedHook(api);
+    const asset = result.current.assets[0]!;
+    await act(async () => { expect(await result.current.changeTags([{ asset, addTags: ["old"], removeTags: ["x"] }])).toEqual({ status: "done", result: { assets: [committed], error: null }, refreshed: false }); });
+    expect(api.changeTags).toHaveBeenCalledWith("root1", [{ assetId: asset.id, expectedRevision: asset.metadataRevision, addTags: ["old"], removeTags: ["x"] }]);
+    expect(result.current.assets[0]!.tags).toEqual(["old"]);
+    await act(async () => { expect(await result.current.changeTags([{ asset: committed, addTags: [], removeTags: ["x"] }, { asset: secondRow, addTags: [], removeTags: ["x"] }])).toMatchObject({ status: "done", result: { error: failure } }); });
+    await act(async () => { expect(await result.current.changeTags([{ asset: committed, addTags: [], removeTags: ["x"] }])).toEqual({ status: "refused", error: failure }); });
+    expect(result.current.error).toBeNull();
+    expect(sent(api)).toEqual([]);
+  });
+
+  it("tells the caller the rows before and after a tag edit, also for a partial bulk edit, but not after a failure", async () => {
+    const committed = { ...scanResult.assets[0]!, tags: ["x"] };
+    const api = client({ editTags: vi.fn().mockResolvedValueOnce(committed).mockRejectedValueOnce(failure), bulkEditTags: vi.fn().mockResolvedValueOnce({ assets: [committed], error: failure }).mockResolvedValueOnce({ assets: [], error: failure }) });
+    const { result } = await loadedHook(api);
+    const asset = result.current.assets[0]!;
+    const changed = vi.fn();
+    await act(async () => { await result.current.editTags(asset, ["x"], [], changed); });
+    expect(changed.mock.calls).toEqual([[[asset], [committed]]]);
+    await act(async () => { await result.current.bulkEditTags([asset, secondRow], ["x"], [], changed); });
+    expect(changed.mock.calls[1]).toEqual([[asset, secondRow], [committed]]);
+    await act(async () => { await result.current.editTags(asset, ["x"], [], changed); });
+    await act(async () => { await result.current.bulkEditTags([asset, secondRow], ["x"], [], changed); });
+    expect(changed).toHaveBeenCalledTimes(2);
   });
 
   it("sends tag_rename only when at least one row committed", async () => {
