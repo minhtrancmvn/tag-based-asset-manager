@@ -1,6 +1,6 @@
 [package]
 name = "tag-based-asset-manager"
-version = "0.28.0"
+version = "0.29.0"
 description = "Local-first desktop catalog for tagged files and folders"
 authors = []
 edition = "2021"
