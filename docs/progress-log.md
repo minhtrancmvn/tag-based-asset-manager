@@ -1119,3 +1119,12 @@ Design: `docs/design/new-folder-and-drag.md`. Built on `feature/new-folder-drag`
 - **Dragging.** Rows, cards or a selection can be dropped on a folder, a part of the folder path or the Up button. The drop opens the Move dialog with the folder chosen, because a move has no undo. It uses pointer events, so the configuration, the CSP and the capabilities are unchanged.
 
 Checks: Rust 906 + 2 and frontend 1,867 tests, clippy, format and type check pass. A script drove the page with a real mouse in WebKit and Chromium against a made-up library. MOVE-15 to MOVE-20 pass in the real app on one Mac; not run on Windows.
+
+## Undo for rename and move (2026-12-25)
+
+Design: `docs/design/undo-move.md`. Built on `feature/undo-move`; no native change.
+
+- The line below the list names the latest rename or move and has an Undo button. Cmd+Z or Ctrl+Z does the same while the line is shown. Undo runs the existing move or rename the other way, after the page checked that the same items are still there.
+- Not offered when tags stayed behind or when the items came from several folders. Not kept after the app closes.
+
+Checks: Rust 906 + 2 and frontend 1,892 tests, format and type check pass. MOVE-21 to MOVE-25 were run in the real app on one Mac, except the library switch, which only an automated test covers; not run on Windows.

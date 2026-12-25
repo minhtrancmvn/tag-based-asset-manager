@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { moveNotice, planUndo, remainingUndo } from "./moveUndo";
+import type { Asset, AssetMoveResult } from "./types";
+
+const row = (relativePath: string, over: Partial<Asset> = {}): Asset => ({
+  id: `path:${relativePath}`, name: relativePath.split("/").pop()!, relativePath, kind: "file", extension: "stl", modifiedAt: null, sizeBytes: 1,
+  tags: [], status: "untagged", metadataState: "none", metadataRevision: "r", ...over,
+});
+const dir = (path: string, over: Partial<Asset> = {}) => row(path, { kind: "folder", extension: null, ...over });
+const move = (from: string, to: string) => ({ assetId: `path:${from}`, from, to, newId: `path:${to}` });
+const result = (moved: ReturnType<typeof move>[], over: Partial<AssetMoveResult> = {}): AssetMoveResult => ({ moved, notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null, ...over });
+const byId = (...rows: Asset[]) => new Map(rows.map((item) => [item.id, item]));
+
+describe("moveNotice", () => {
+  it("names one item or the count, and the folder", () => {
+    const one = moveNotice("move", [row("F/a.stl", { metadataId: "u1" })], result([move("F/a.stl", "Models/a.stl")]), "Workshop")!;
+    expect(one.text).toBe("Moved a.stl to Models");
+    expect(one.undo).toEqual({ kind: "move", items: [{ id: "path:Models/a.stl", name: "a.stl", kind: "file", metadataId: "u1" }], backTo: "F", doneText: "Moved a.stl back to F" });
+    const two = moveNotice("move", [row("a.stl"), row("b.stl")], result([move("a.stl", "M/N/a.stl"), move("b.stl", "M/N/b.stl")]), "Workshop")!;
+    expect(two.text).toBe("Moved 2 items to M/N");
+    expect(two.undo!.backTo).toBe(".");
+    expect(two.undo!.doneText).toBe("Moved 2 items back to Workshop");
+    expect(moveNotice("move", [row("M/a.stl")], result([move("M/a.stl", "a.stl")]), "Workshop")!.text).toBe("Moved a.stl to Workshop");
+  });
+
+  it("remembers the old name without a file's extension, and a folder's whole name", () => {
+    expect(moveNotice("rename", [row("F/a.stl")], result([move("F/a.stl", "F/b.stl")]), "W")).toMatchObject({ text: "Renamed a.stl to b.stl", undo: { backTo: "a", doneText: "Renamed b.stl back to a.stl" } });
+    expect(moveNotice("rename", [dir("v1.2")], result([move("v1.2", "v2")]), "W")!.undo!.backTo).toBe("v1.2");
+  });
+
+  it("covers only what moved when the move stopped halfway", () => {
+    const notice = moveNotice("move", [row("a.stl"), row("b.stl")], result([move("a.stl", "M/a.stl")], { notMoved: ["path:b.stl"], error: { message: "stopped" } as never }), "W")!;
+    expect(notice.text).toBe("Moved a.stl to M");
+    expect(notice.undo!.items.map((item) => item.id)).toEqual(["path:M/a.stl"]);
+  });
+
+  it.each([
+    ["nothing moved", result([])],
+    ["tags stayed behind", result([move("a.stl", "M/a.stl")], { leftElsewhere: [move("b.stl", "M/b.stl")] })],
+    ["the old folder kept entries", result([move("a.stl", "M/a.stl")], { oldEntriesLeft: true })],
+    ["items came from several folders", result([move("a.stl", "M/a.stl"), move("X/c.stl", "M/c.stl")])],
+  ])("offers nothing when %s", (_what, done) => {
+    expect(moveNotice("move", [row("a.stl"), row("b.stl"), row("X/c.stl")], done, "W")).toBeNull();
+  });
+
+  it("offers nothing for an old name the app wouldn't accept", () => {
+    expect(moveNotice("rename", [row("what?.stl")], result([move("what?.stl", "what.stl")]), "W")).toBeNull();
+  });
+});
+
+describe("planUndo", () => {
+  const undo = moveNotice("move", [row("F/a.stl", { metadataId: "u1" })], result([move("F/a.stl", "M/a.stl")]), "W")!.undo!;
+  const there = row("M/a.stl", { metadataId: "u1" });
+
+  it("gives the current rows and the old folder", () => {
+    const tagged = { ...there, tags: ["new"] };
+    expect(planUndo(undo, byId(dir("F"), tagged))).toEqual({ targets: [tagged], folder: dir("F") });
+    const rename = moveNotice("rename", [row("a.stl")], result([move("a.stl", "b.stl")]), "W")!.undo!;
+    // It got its first tag since, and with it an ID.
+    expect(planUndo(rename, byId(row("b.stl", { metadataId: "new" })))).toMatchObject({ folder: null });
+  });
+
+  it.each([
+    ["gone", byId(dir("F")), "“a.stl” is no longer where it was put."],
+    ["missing", byId(dir("F"), { ...there, status: "missing" }), "“a.stl” is no longer where it was put."],
+    ["blocked", byId(dir("F"), { ...there, metadataState: "blocked" }), "“a.stl” has a metadata problem. Fix it first."],
+    ["another item", byId(dir("F"), { ...there, metadataId: "u2" }), "Another item is now in the place of “a.stl”."],
+    ["another kind", byId(dir("F"), { ...there, kind: "folder" }), "Another item is now in the place of “a.stl”."],
+    ["without its folder", byId(there), "The folder “F” is no longer in the library."],
+    ["with a missing folder", byId(dir("F", { status: "missing" }), there), "The folder “F” is no longer in the library."],
+  ] as const)("refuses when the item or folder is %s", (_what, rows, problem) => {
+    expect(planUndo(undo, rows)).toEqual({ problem });
+  });
+});
+
+it("keeps what didn't go back", () => {
+  const undo = moveNotice("move", [row("a.stl"), row("b.stl")], result([move("a.stl", "M/a.stl"), move("b.stl", "M/b.stl")]), "W")!.undo!;
+  const back = result([move("M/a.stl", "a.stl")], { notMoved: ["path:M/b.stl"] });
+  expect(remainingUndo(undo, back)!.items.map((item) => item.id)).toEqual(["path:M/b.stl"]);
+  expect(remainingUndo(undo, { ...back, notMoved: [] })).toBeNull();
+  expect(remainingUndo(undo, { ...back, oldEntriesLeft: true })).toBeNull();
+});

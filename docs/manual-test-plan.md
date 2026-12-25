@@ -532,6 +532,11 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-18 | Drag onto the folder path, the Up button, a file, the dragged folder itself; hold a drag at the bottom edge of a long list | Only folders the items can go to are highlighted, the list scrolls, and a drop elsewhere does nothing |
 | MOVE-19 | Press Escape during a drag; release outside the window; switch to another app during a drag | The label goes away, nothing opens and no row is stuck highlighted |
 | MOVE-20 | Drag a row with a typed tag, and one with a metadata problem | The label says why it can't move, and dropping does nothing |
+| MOVE-21 | Move three tagged files, then press **Undo** below the list | The line says what was moved and where. All three are back with tags, notes and UUIDs; the line says so and has no Undo button; the app stays in the folder on screen |
+| MOVE-22 | Rename a file and press **Cmd+Z** / **Ctrl+Z**. Rename again, type in the search box and press it there | The old name is back. In the search box only the typed text is undone |
+| MOVE-23 | Move a file, put another file with its name in the old folder outside the app, then Undo | A dialog says the name is taken. Nothing changed, nothing was replaced, and Undo is still offered |
+| MOVE-24 | Move a file, change its tags, then Undo | It goes back with the new tags |
+| MOVE-25 | Move a file, type a tag for it without saving; also close the line, and switch the library | Undo is off with the reason while the tag is typed. After closing or switching nothing is offered, and the shortcut does nothing |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
 
@@ -542,6 +547,8 @@ MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug b
 - MOVE-20: the typed tag was tried on a folder and the metadata problem on a file.
 
 Before that, the page was driven with a mouse in Playwright's WebKit and Chromium against a made-up library, without the native part.
+
+MOVE-21 to MOVE-25 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/undo-move` with its own identifier, a throwaway library). All pass; Cmd+Z reaches the page although the Edit menu has its own Undo. Not tried in the app: switching the library (MOVE-25). In MOVE-22 the search box was checked for not undoing the rename, not for the text it undid. Not run on Windows.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|
