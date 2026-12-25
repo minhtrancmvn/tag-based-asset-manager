@@ -97,7 +97,7 @@ pub fn run() {
             watch::unwatch_library,
             web_link::open_web_link,
             backend::delete_assets,
-            backend::rename_asset,
+            backend::rename_assets,
             backend::move_assets,
             backend::create_folder,
             backend::preview_asset,

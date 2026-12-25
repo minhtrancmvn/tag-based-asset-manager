@@ -19,6 +19,7 @@ import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
 import type { UsageEvent } from "./usage";
 import type { TagChangeRequest } from "./tagUndo";
+import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
@@ -1277,9 +1278,13 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setMoving(false);
     }
   }, [client, dismissCleanupNotice, refreshInOperation, recoverStale]);
-  /** Renames one item; `newName` comes without a file's extension. `subtitles` are a video's subtitle files, which get its new name in the same step. */
-  const renameAsset = useCallback((asset: Asset, newName: string, onMoved: (moves: { from: string; to: string }[]) => void, subtitles: Asset[] = []) => (
-    runMove([asset, ...subtitles], (libraryId) => client.renameAsset(libraryId, asset.id, newName, subtitles.map((item) => item.id)), onMoved)
+  /** Renames the items in one step, or none of them if one is refused. */
+  const renameAssets = useCallback((renames: readonly RenameRequest[], onMoved: (moves: { from: string; to: string }[]) => void) => (
+    runMove(
+      renames.flatMap(({ asset, subtitles }) => [asset, ...subtitles]),
+      (libraryId) => client.renameAssets(libraryId, renames.map(({ asset, newName, subtitles }) => ({ assetId: asset.id, newName, subtitleIds: subtitles.map((item) => item.id) }))),
+      onMoved,
+    )
   ), [client, runMove]);
   const moveAssets = useCallback((assets: Asset[], folderId: string, onMoved: (moves: { from: string; to: string }[]) => void) => (
     runMove(assets, (libraryId) => client.moveAssets(libraryId, assets.map((asset) => asset.id), folderId), onMoved)
@@ -1671,7 +1676,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, renameAsset, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
+    deleteAssets, deleting, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

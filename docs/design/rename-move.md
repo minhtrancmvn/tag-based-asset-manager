@@ -22,7 +22,7 @@ The owner confirmed these on 2026-12-24.
 
 | Question | Decision | Reason |
 |---|---|---|
-| How many at once | Rename one item at a time. Move any selection to one folder | Renaming many files needs name patterns and a preview list, which is a feature of its own |
+| How many at once | Rename one item at a time. Move any selection to one folder | Renaming many files needs name patterns and a preview list, which is a feature of its own. Added later: [batch-rename.md](batch-rename.md), where `rename_assets` replaced `rename_asset` |
 | The name is already taken | Refuse and say so | Replacing could destroy a file. Adding a number would give a name the user didn't choose |
 | Changing the extension | Not possible. The dialog shows it beside the field | It doesn't convert the file and can make it impossible to open |
 | Choosing the destination | A **Move to…** dialog with a searchable list of the library's folders | It works the same in List and Cards and with the keyboard. Dragging was added later, see [new folder and dragging](new-folder-and-drag.md) |

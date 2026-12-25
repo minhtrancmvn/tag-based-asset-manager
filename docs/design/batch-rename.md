@@ -1,6 +1,6 @@
 # Rename several items at once
 
-Status: proposed on 2026-12-26, waiting for the owner's approval. Not built. It extends [rename-move.md](rename-move.md), which left this out because it needs name patterns and a preview list.
+Status: approved by the owner on 2026-12-26, built on `feature/batch-rename`. It extends [rename-move.md](rename-move.md), which left this out because it needs name patterns and a preview list.
 
 ## Problem
 
@@ -15,7 +15,7 @@ Rename works on one item at a time. Downloaded models often come with names such
 
 ## Decisions
 
-| Question | Proposal | Reason |
+| Question | Decision | Reason |
 |---|---|---|
 | Which rules | Three: replace text, add text, number. One rule at a time | They cover the usual cases without a pattern language to learn. For two changes the user renames twice |
 | Upper and lower case when replacing | Ignored, as in the app's search. Every place where the text occurs is replaced | One less setting, and the preview shows the result |
@@ -45,10 +45,10 @@ So the preview marks such an item with "part 3.stl is still the name of another 
 - The dialog is called "Rename 12 items". At the top is the choice of rule, with its fields below:
   - **Replace text:** "Find" and "Replace with". An empty second field removes the text.
   - **Add text:** the text, and "Before the name" or "After the name".
-  - **Number:** "New name and number" with a text, or "Number and current name". Both have "Start at", which is 1 at first. The text and the number are separated by a space.
+  - **Number:** "Name and number" with a new text, or "Number and old name". Both have "Start at", which is 1 at first. A space separates text and number, unless the text already ends with a space, `-` or `_`.
 - Below is a list with the old and the new name of every item, updated while typing. Items with a problem come first, with the reason. Items that keep their name are grey.
 - The button says for example "Rename 8 items". It is off while there is a problem or nothing changes. Enter confirms.
-- If videos are selected, the checkbox "Also rename their subtitles" is there as in the single rename, and the subtitles are in the list. A subtitle file that two selected videos share stays when they get different names.
+- If videos are selected, the checkbox "Also rename their subtitles" is there as in the single rename, and the subtitles are in the list. A subtitle file that two selected videos share stays when they get different names. Subtitles that are selected themselves follow their video as well, so that `film.mp4` and `film.en.srt` don't get two different numbers; with the checkbox off they are items like any other.
 - Afterwards the items stay selected under their new names, and the line below the list says "Renamed 8 items" with **Undo**. After that it says "Renamed 8 items back".
 - If the run stops halfway, the dialog stays open and lists the items that kept their old names, as for a move.
 
@@ -64,7 +64,7 @@ It is off in the same cases as the single rename: while something else runs, wit
 - **Order:** the items are renamed one by one in the order of the list, a video before its subtitles. The first failure stops the run. Then the sidecar is written once. Items already renamed keep their new names and their tags.
 - **If the sidecar can't be written,** all items get their old names back, as for the single rename.
 - **If the app stops in the middle,** the renamed items show without tags and their old entries as Missing. Automatic cleanup follows them by file ID or, for files, by size and time. The more items one step has, the more of them this can concern. On a drive without file IDs, two files with the same size and time can't be told apart, and their entries stay Missing with the tags in them.
-- **Undo** is remembered in the page, as now, but with the old name of each item. It works for all items or none. After a partial undo it covers the rest. A subtitle goes back only together with its video.
+- **Undo** is remembered in the page, as now, but with the old name of each item. It works for all items or none. After a partial undo it covers the rest. Subtitles have their old names remembered like any item, so they can go back after their video did; before, a single rename lost the offer then. If one old name breaks the name rules, the line names the rename but offers no Undo.
 - No usage event.
 
 ## Changes
