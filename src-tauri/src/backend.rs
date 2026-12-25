@@ -2718,8 +2718,9 @@ mod asset_operations;
 #[path = "asset_move.rs"]
 mod asset_move;
 pub use asset_move::{
-    __cmd__move_assets, __cmd__rename_asset, __tauri_command_name_move_assets,
-    __tauri_command_name_rename_asset, move_assets, rename_asset,
+    __cmd__create_folder, __cmd__move_assets, __cmd__rename_asset,
+    __tauri_command_name_create_folder, __tauri_command_name_move_assets,
+    __tauri_command_name_rename_asset, create_folder, move_assets, rename_asset,
 };
 
 fn validate_inside_root(root: &Path, path: &Path) -> Result<(), String> {

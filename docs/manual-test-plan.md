@@ -526,6 +526,22 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-12 | Repeat 01, 02, 03 and 05 on exFAT | Same results, and no empty item is left behind |
 | MOVE-13 | Repeat 01 and 05 in OneDrive and iCloud Drive, also with an online-only file | Same results, and the app doesn't download the online-only file (OneDrive does so itself, see the results) |
 | MOVE-14 | Windows only: rename a file that another program has open | The app refuses with the reason, and the file and its tags are unchanged |
+| MOVE-15 | New folder in the library folder and in a subfolder, in List and in Cards, once with a search active | The folder is on disk and empty, no `.asset-tags.json` is written, and its row is selected, visible and focused |
+| MOVE-16 | New folder with a taken name in another case, a Missing entry's name, `a/b` and `CON` | The dialog says why and makes nothing |
+| MOVE-17 | Drag one row, a selection, and a card onto a folder; confirm with Enter | The label names the items and the folder, the folder is highlighted, nothing moves before Enter, and then tags and notes go along |
+| MOVE-18 | Drag onto the folder path, the Up button, a file, the dragged folder itself; hold a drag at the bottom edge of a long list | Only folders the items can go to are highlighted, the list scrolls, and a drop elsewhere does nothing |
+| MOVE-19 | Press Escape during a drag; release outside the window; switch to another app during a drag | The label goes away, nothing opens and no row is stuck highlighted |
+| MOVE-20 | Drag a row with a typed tag, and one with a metadata problem | The label says why it can't move, and dropping does nothing |
+
+MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
+
+- MOVE-15: the search was active in List only. The name with accents was made as typed.
+- MOVE-16: a folder that appears after the dialog opened is refused by the native side, too.
+- MOVE-17: the UUID, tags, notes and an unknown field went along. In Cards one card was dragged, not a selection.
+- MOVE-18: a folder with its own sidecar was moved as well. Edge scrolling was tried at the bottom edge.
+- MOVE-20: the typed tag was tried on a folder and the metadata problem on a file.
+
+Before that, the page was driven with a mouse in Playwright's WebKit and Chromium against a made-up library, without the native part.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|

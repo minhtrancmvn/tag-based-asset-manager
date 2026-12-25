@@ -25,8 +25,8 @@ The owner confirmed these on 2026-12-24.
 | How many at once | Rename one item at a time. Move any selection to one folder | Renaming many files needs name patterns and a preview list, which is a feature of its own |
 | The name is already taken | Refuse and say so | Replacing could destroy a file. Adding a number would give a name the user didn't choose |
 | Changing the extension | Not possible. The dialog shows it beside the field | It doesn't convert the file and can make it impossible to open |
-| Choosing the destination | A **Move to…** dialog with a searchable list of the library's folders | It works the same in List and Cards and with the keyboard. Dragging can be added later |
-| Making a new folder | Left out. A folder made in Finder or File Explorer appears in the app after the next refresh | Not requested, and it would be another way to change the library |
+| Choosing the destination | A **Move to…** dialog with a searchable list of the library's folders | It works the same in List and Cards and with the keyboard. Dragging was added later, see [new folder and dragging](new-folder-and-drag.md) |
+| Making a new folder | Left out. A folder made in Finder or File Explorer appears in the app after the next refresh | Not requested, and it would be another way to change the library. Added later, see [new folder and dragging](new-folder-and-drag.md) |
 | Moving to another library or drive | Left out | Between drives a move is a copy and a delete, with its own ways to fail halfway |
 | Undo | No undo command. Rename or move it back | Both directions work the same way and keep the tags |
 

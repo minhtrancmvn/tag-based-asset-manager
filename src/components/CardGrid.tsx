@@ -20,8 +20,8 @@ export interface CardGridProps {
   onContextMenu: (event: MouseEvent<HTMLElement>, asset: Asset) => void;
   /** Enter or Space on a card: select it alone, and with Space open its preview window. */
   onChoose: (asset: Asset, openPreview: boolean) => void;
-  /** Focus this card, because the focused row went away. A new object asks again. */
-  restoreFocus?: { id: string } | null;
+  /** Focus this card, because the focused row went away. A new object asks again. `take`: also when something else has the focus. */
+  restoreFocus?: { id: string; take?: boolean } | null;
 }
 
 /** Width assumed before the first measurement, and in tests where nothing has a size. */
@@ -89,6 +89,7 @@ export function CardGrid({
   useLayoutEffect(() => {
     if (restoreFocus === handledFocus.current) return;
     handledFocus.current = restoreFocus;
+    if (restoreFocus?.take && document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (!restoreFocus || document.activeElement !== document.body) return;
     const index = assets.findIndex((asset) => asset.id === restoreFocus.id);
     if (index < 0) return;

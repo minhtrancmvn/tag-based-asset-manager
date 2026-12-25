@@ -85,6 +85,7 @@ const actions = {
   deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
   renameAsset: vi.fn<(_: Asset, __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
   moveAssets: vi.fn<(_: Asset[], __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
+  createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
   previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
@@ -193,6 +194,7 @@ function setLibraryResult(overrides: Partial<{
     deleting: false,
     renameAsset: actions.renameAsset,
     moveAssets: actions.moveAssets,
+    createFolder: actions.createFolder,
     moving: false,
     recoveryBusy: false,
     editingAssetId: null,
@@ -5843,5 +5845,174 @@ describe("rename and move", () => {
     const items = menu("Gear.stl");
     expect(items.getByRole<HTMLButtonElement>("menuitem", { name: "Rename…" }).disabled).toBe(true);
     expect(items.getByRole("menuitem", { name: "Rename…" }).title).toBe("Save or clear the typed tag or notes first");
+  });
+
+  describe("dragging", () => {
+    const pointer = (type: "pointerDown" | "pointerMove" | "pointerUp", target: Element, x: number, y: number, over = {}) => fireEvent[type](target, { clientX: x, clientY: y, button: 0, buttons: type === "pointerUp" ? 0 : 1, pointerType: "mouse", ...over });
+    /** Presses on `from` and moves over `to`, with the button still down. */
+    const drag = (from: Element, to: Element) => { pointer("pointerDown", from, 10, 10); pointer("pointerMove", from, 12, 11); pointer("pointerMove", from, 40, 40); pointer("pointerMove", to, 60, 60); };
+    const drop = (to: Element) => { pointer("pointerUp", to, 60, 60); fireEvent.click(to); };
+    const label = () => document.querySelector(".drag-label")?.textContent ?? null;
+    const over = () => document.querySelectorAll("[data-drop-over]").length;
+    const blocked = () => vi.mocked(vi.mocked(useLibrary).mock.results.slice(-1)[0]!.value.setRefreshBlocked as (blocked: boolean) => void);
+
+    it.each(["List", "Cards"])("drops a row on a folder, and asks before it moves: %s", async (layout) => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: layout }));
+      const item = (id: string) => document.querySelector<HTMLElement>(`[data-asset-id='path:${id}']`)!;
+      drag(item("Gear.stl"), item("Models"));
+      expect(label()).toBe("Gear.stlMove to Models");
+      expect(item("Models").hasAttribute("data-drop-over")).toBe(true);
+      expect(item("Gear.stl").getAttribute("aria-selected")).toBe("true");
+      expect(blocked()).toHaveBeenLastCalledWith(true);
+      drop(item("Models"));
+      expect(label()).toBeNull();
+      expect(over()).toBe(0);
+      expect(document.body.className).not.toContain("dragging");
+      // The click after the drop must not select the folder.
+      expect(item("Gear.stl").getAttribute("aria-selected")).toBe("true");
+      expect(actions.moveAssets).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move 1 item" }));
+      actions.moveAssets.mockResolvedValue(result([]));
+      await submit("Move 1 item");
+      expect(actions.moveAssets.mock.calls[0]!.slice(0, 2)).toEqual([[tree[7]], "path:Models"]);
+    });
+
+    it("takes the whole selection along, to the folder above or a part of the path", () => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.doubleClick(rowNamed("Models"));
+      fireEvent.click(rowNamed("a.stl"));
+      fireEvent.click(rowNamed("z.stl"), { metaKey: true });
+      const up = screen.getByRole("button", { name: "Go up one folder" });
+      drag(rowNamed("z.stl"), up);
+      expect(label()).toBe("2 itemsMove to Workshop");
+      const crumbs = within(screen.getByRole("navigation", { name: "Folder path" }));
+      pointer("pointerMove", crumbs.getByRole("button", { name: "Models" }), 60, 60);
+      expect(label()).toBe("2 itemsDrop on a folder");
+      const library = crumbs.getByRole("button", { name: "Library" });
+      pointer("pointerMove", library, 60, 60);
+      drop(library);
+      // The click did not navigate either.
+      expect(path()).toContain("Models");
+      expect(document.querySelector(".move-target")!.textContent).toBe("To Workshop");
+      expect(screen.getByRole("button", { name: "Move 2 items" })).toBeTruthy();
+    });
+
+    it("has no target in a file, the folder itself or empty space", () => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      drag(rowNamed("Models"), rowNamed("Models"));
+      expect(over()).toBe(0);
+      pointer("pointerMove", rowNamed("Gear.stl"), 60, 60);
+      expect(over()).toBe(0);
+      pointer("pointerMove", rowNamed("Other"), 60, 60);
+      expect(over()).toBe(1);
+      pointer("pointerMove", document.body, 60, 60);
+      expect(over()).toBe(0);
+      drop(document.body);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("says why items can't be moved, and drops nothing", () => {
+      setLibraryResult({ assets: [...tree, row("bad.stl", { metadataState: "blocked" })] });
+      render(<App />);
+      drag(rowNamed("bad.stl"), rowNamed("Models"));
+      expect(label()).toBe("bad.stlFix the metadata problem first");
+      drop(rowNamed("Models"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it.each<[string, () => void]>([
+      ["Escape", () => { fireEvent.keyDown(document.body, { key: "Escape" }); }],
+      ["the window losing the focus", () => { fireEvent.blur(window); }],
+      ["a release outside the window", () => { pointer("pointerMove", document.body, 70, 70, { buttons: 0 }); }],
+      ["the system", () => { fireEvent.pointerCancel(document.body); }],
+    ])("is cancelled by %s", (_what, cancel) => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      drag(rowNamed("Gear.stl"), rowNamed("Models"));
+      cancel();
+      expect(label()).toBeNull();
+      expect(over()).toBe(0);
+      expect(blocked()).toHaveBeenLastCalledWith(false);
+      drop(rowNamed("Models"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("leaves clicks, modifier clicks, tag boxes and a busy app alone", () => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      const gear = rowNamed("Gear.stl");
+      pointer("pointerDown", gear, 10, 10);
+      pointer("pointerMove", gear, 13, 12);
+      pointer("pointerUp", gear, 13, 12);
+      fireEvent.click(gear);
+      expect(gear.getAttribute("aria-selected")).toBe("true");
+      pointer("pointerDown", gear, 10, 10, { shiftKey: true });
+      pointer("pointerMove", rowNamed("Models"), 60, 60);
+      expect(label()).toBeNull();
+      drag(gear.querySelector("input, button")!, rowNamed("Models"));
+      expect(label()).toBeNull();
+      setLibraryResult({ assets: tree, actionBusy: true });
+      view.rerender(<App />);
+      drag(rowNamed("Gear.stl"), rowNamed("Models"));
+      expect(label()).toBeNull();
+    });
+  });
+
+  describe("new folder", () => {
+    const button = () => screen.getByRole<HTMLButtonElement>("button", { name: "New folder" });
+    /** Native's part: the row is there when the call resolves. */
+    function willMake(view: { rerender: (ui: React.ReactElement) => void }, made: Asset) {
+      actions.createFolder.mockImplementation(async () => {
+        setLibraryResult({ assets: [...tree, made] });
+        view.rerender(<App />);
+        return { status: "done", folderId: made.id };
+      });
+    }
+
+    it.each(["List", "Cards"])("makes one in the folder on screen, selects and focuses it: %s", async (layout) => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      fireEvent.doubleClick(rowNamed("Models"));
+      fireEvent.click(screen.getByRole("button", { name: layout }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "nothing has this name" } });
+      willMake(view, dir("Models/New folder"));
+      button().focus();
+      fireEvent.click(button());
+      expect(screen.getByText("In Models")).toBeTruthy();
+      expect(blockedNow()).toBe(true);
+      await submit("Make folder");
+      expect(actions.createFolder.mock.calls[0]).toEqual([tree[1], "New folder"]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // The search would have hidden it.
+      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
+      const item = document.querySelector<HTMLElement>("[data-asset-id='path:Models/New folder']")!;
+      expect(item.getAttribute("aria-selected")).toBe("true");
+      expect(document.activeElement).toBe(item);
+    });
+
+    it("keeps filters that show the folder", async () => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "new" } });
+      willMake(view, dir("New folder"));
+      fireEvent.click(button());
+      expect(screen.getByText("In Workshop")).toBeTruthy();
+      await submit("Make folder");
+      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("new");
+    });
+
+    it("is off while busy, and absent in the browser", () => {
+      setLibraryResult({ assets: tree, actionBusy: true });
+      const view = render(<App />);
+      expect(button().disabled).toBe(true);
+      setLibraryResult({ assets: tree, isDesktop: false });
+      view.rerender(<App />);
+      expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
+    });
+    const blockedNow = () => vi.mocked(vi.mocked(useLibrary).mock.results.slice(-1)[0]!.value.setRefreshBlocked as (blocked: boolean) => void).mock.lastCall?.[0];
   });
 });

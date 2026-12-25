@@ -1110,3 +1110,12 @@ On Windows the app showed library folders as `\\?\C:\…`, and **Copy full path*
 - **Delete.** When nothing moved, the dialog now says so. It keeps saying that items may be in the Trash when some moved or when the app can't be sure (`TrashResult.maybeMoved`).
 
 Automated tests only; not run in the app.
+
+## New folder and dragging (2026-12-25)
+
+Design: `docs/design/new-folder-and-drag.md`. Built on `feature/new-folder-drag`.
+
+- **New folder.** A button above the list and the native command `create_folder`. It takes the parent's row ID and one name, writes no sidecar and never replaces anything. The new row is selected and focused.
+- **Dragging.** Rows, cards or a selection can be dropped on a folder, a part of the folder path or the Up button. The drop opens the Move dialog with the folder chosen, because a move has no undo. It uses pointer events, so the configuration, the CSP and the capabilities are unchanged.
+
+Checks: Rust 906 + 2 and frontend 1,867 tests, clippy, format and type check pass. A script drove the page with a real mouse in WebKit and Chromium against a made-up library. MOVE-15 to MOVE-20 pass in the real app on one Mac; not run on Windows.

@@ -1,20 +1,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
-import { nameProblem, sameName, splitName, type NameProblem } from "../assetName";
+import { NAME_PROBLEM_TEXT, nameProblem, sameName, splitName } from "../assetName";
 import type { Asset, AssetMoveResult } from "../types";
 import type { AssetMoveOutcome } from "../useLibrary";
 import { MoveOutcome, SubtitleNote, isComplete } from "./MoveOutcome";
 import { useDialogKeys } from "./useDialogKeys";
-
-const PROBLEM_TEXT: Record<NameProblem, string> = {
-  empty: "Type a name.",
-  character: "A name can't contain / \\ : * ? \" < > |",
-  leadingDot: "A name can't start with a dot.",
-  trailingDotOrSpace: "A name can't end with a dot or a space.",
-  hidden: "The app never shows items with this name, so it can't be used.",
-  reserved: "Windows reserves this name, so it can't be used.",
-  tooLong: "This name is too long.",
-};
 
 interface RenameAssetDialogProps {
   asset: Asset;
@@ -49,7 +39,7 @@ export function RenameAssetDialog({ asset, siblings, subtitles, busy, onClose, o
   // The stem alone must not be judged on a trailing dot or space, because the extension follows it.
   const found = nameProblem(full);
   const taken = siblings.some((other) => other.id !== asset.id && other.status !== "missing" && sameName(other.name, full));
-  const problem = found ? PROBLEM_TEXT[found] : taken ? "Another item in this folder already has this name." : null;
+  const problem = found ? NAME_PROBLEM_TEXT[found] : taken ? "Another item in this folder already has this name." : null;
   const unchanged = name === stem;
 
   async function submit(event: FormEvent): Promise<void> {

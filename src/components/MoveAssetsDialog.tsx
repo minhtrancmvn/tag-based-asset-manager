@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Check, Folder, FolderRoot, Search, X } from "lucide-react";
-import { isInsideFolder, parentFolder } from "../folderBrowse";
+import { canMoveInto, isInsideFolder } from "../folderBrowse";
 import type { Asset, AssetMoveResult } from "../types";
 import type { AssetMoveOutcome } from "../useLibrary";
 import { MoveOutcome, SubtitleNote, isComplete } from "./MoveOutcome";
@@ -40,6 +40,8 @@ interface MoveAssetsDialogProps {
   assets: Asset[];
   /** Every folder of the last scan, the library folder (`.`) included. */
   folders: readonly Asset[];
+  /** Already chosen, by dropping the items on it: the dialog then only asks for the confirmation. */
+  folder?: Asset;
   libraryName: string;
   /** Subtitle files that carry a moved video's name and stay where they are. */
   subtitles: readonly string[];
@@ -48,7 +50,7 @@ interface MoveAssetsDialogProps {
   onMove: (assets: Asset[], folder: Asset) => Promise<AssetMoveOutcome>;
 }
 
-export function MoveAssetsDialog({ assets, folders, libraryName, subtitles, busy, onClose, onMove }: MoveAssetsDialogProps) {
+export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryName, subtitles, busy, onClose, onMove }: MoveAssetsDialogProps) {
   const titleId = useId();
   const [search, setSearch] = useState("");
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -59,24 +61,21 @@ export function MoveAssetsDialog({ assets, folders, libraryName, subtitles, busy
   const { dialogRef, onKeyDown } = useDialogKeys(disabled, onClose);
   const searchRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const moveRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   // Without a folder to offer there is no search field, and the keys only work with the focus inside.
-  useEffect(() => { (searchRef.current ?? cancelRef.current)?.focus(); }, []);
+  useEffect(() => { (searchRef.current ?? (droppedOn ? moveRef : cancelRef).current)?.focus(); }, []);
   useEffect(() => { if (result) closeRef.current?.focus(); }, [result]);
-  useEffect(() => { if (error && !disabled) searchRef.current?.focus(); }, [error, disabled]);
+  useEffect(() => { if (error && !disabled) (searchRef.current ?? moveRef.current)?.focus(); }, [error, disabled]);
 
   // Left out: the folders the items are in, the items themselves and anything inside them.
-  const choices = useMemo(() => {
-    const parents = new Set(assets.map((asset) => parentFolder(asset.relativePath) || "."));
-    const inside = (path: string) => assets.some((asset) => asset.kind === "folder" && (path === asset.relativePath || isInsideFolder(path, asset.relativePath)));
-    return folders.filter((folder) => !parents.has(folder.relativePath) && !inside(folder.relativePath)).sort(byTree);
-  }, [assets, folders]);
+  const choices = useMemo(() => droppedOn ? [droppedOn] : folders.filter((folder) => canMoveInto(assets, folder.relativePath)).sort(byTree), [assets, folders, droppedOn]);
   const labelOf = (folder: Asset) => folder.relativePath === "." ? `${libraryName} (library folder)` : folder.relativePath;
   const words = search.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
   const shown = choices.filter((folder) => { const label = labelOf(folder).normalize("NFC").toLowerCase(); return words.every((word) => label.includes(word)); });
   // A folder the search hides is not chosen any more: what is confirmed is always on the list.
-  const chosen = shown.find((folder) => folder.id === chosenId) ?? null;
+  const chosen = droppedOn ?? shown.find((folder) => folder.id === chosenId) ?? null;
   const count = assets.length === 1 ? "1 item" : `${assets.length} items`;
 
   async function submit(event: FormEvent): Promise<void> {
@@ -100,7 +99,7 @@ export function MoveAssetsDialog({ assets, folders, libraryName, subtitles, busy
           <MoveOutcome targets={assets} result={result} action="moved" />
           <div className="dialog-actions"><button ref={closeRef} className="primary-button" type="button" onClick={onClose}>Close</button></div>
         </> : <form onSubmit={(event) => void submit(event)}>
-          {choices.length === 0 ? <p className="dialog-hint">This library has no other folder. Make one in your file manager; it appears here after the next check.</p> : <>
+          {droppedOn ? null : choices.length === 0 ? <p className="dialog-hint">This library has no other folder. Close this and choose New folder above the list to make one.</p> : <>
             <div className="folder-picker" style={{ "--rows": Math.min(choices.length, ROWS_IN_VIEW) } as CSSProperties}>
               <label className="folder-picker-search"><Search size={16} aria-hidden="true" /><span className="sr-only">Find a folder</span><input ref={searchRef} type="text" value={search} placeholder="Find a folder" onChange={(event) => { setSearch(event.target.value); setError(null); }} disabled={disabled} autoComplete="off" spellCheck={false} /></label>
               {shown.length === 0 ? <p className="folder-picker-empty" role="status">No folder matches.</p> : <fieldset className="move-folders" disabled={disabled}><legend className="sr-only">Move to</legend>
@@ -122,7 +121,7 @@ export function MoveAssetsDialog({ assets, folders, libraryName, subtitles, busy
           <div className="dialog-actions">
             {choices.length > 0 && <p className="move-target">{chosen ? <>To <strong>{chosen.relativePath === "." ? libraryName : chosen.relativePath}</strong></> : "Choose a folder"}</p>}
             <button ref={cancelRef} className="secondary-button" type="button" onClick={onClose} disabled={disabled}>Cancel</button>
-            <button className="primary-button" type="submit" disabled={disabled || !chosen}>{submitting ? "Moving…" : `Move ${count}`}</button>
+            <button ref={moveRef} className="primary-button" type="submit" disabled={disabled || !chosen}>{submitting ? "Moving…" : `Move ${count}`}</button>
           </div>
         </form>}
       </section>

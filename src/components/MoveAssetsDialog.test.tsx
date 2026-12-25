@@ -98,4 +98,15 @@ describe("MoveAssetsDialog", () => {
     expect(screen.getByText(/a\.srt, b\.srt, c\.srt and 1 more will not be moved/)).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   });
+  it("only asks for the confirmation when the folder is already chosen", async () => {
+    const asset = row("a.stl", "file");
+    const { onMove, onClose } = setup([asset], { folder: folders[3] });
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(document.querySelector(".move-target")!.textContent).toBe("To F/In");
+    expect(document.activeElement).toBe(button("Move 1 item"));
+    await press("Move 1 item");
+    expect(onMove).toHaveBeenCalledWith([asset], folders[3]);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });

@@ -420,6 +420,73 @@ fn refusal(asset: &Asset, why: &str) -> AppError {
     }
 }
 
+/// Reads the scanned rows under a short backend lock. The caller holds the sidecar write lock.
+fn look<T>(
+    state: &BackendState,
+    library_id: &str,
+    read: impl FnOnce(&HashMap<String, Asset>) -> CommandResult<T>,
+) -> CommandResult<(PathBuf, T)> {
+    let inner = state
+        .inner
+        .lock()
+        .map_err(|_| AppError::from("Library state unavailable"))?;
+    let root = approved_edit_root(&inner, library_id)?;
+    let snapshot = inner
+        .scan_snapshots
+        .get(library_id)
+        .filter(|snapshot| snapshot.root == root)
+        .ok_or_else(|| AppError::from("Scan library before changing files or folders"))?;
+    let found = read(&snapshot.assets)?;
+    Ok((root, found))
+}
+
+/// Makes an empty folder and returns its row ID. No sidecar is written: the folder has no metadata yet.
+pub(crate) fn create_folder_in(
+    state: &BackendState,
+    library_id: &str,
+    parent_id: &str,
+    name: &str,
+) -> CommandResult<String> {
+    check_name(name).map_err(|problem| AppError::from(problem.message()))?;
+    // Held so that no other action puts an item or an entry under this name meanwhile.
+    let _sidecar_writes = state.sidecar_write_guard();
+    let (root, folder) = look(state, library_id, |assets| {
+        let folder = find(assets, parent_id)?;
+        if folder.kind != "folder" {
+            return Err(AppError::from("Choose a folder to make the new one in"));
+        }
+        Ok(folder.relative_path)
+    })?;
+    let on_disk = root.join(&folder);
+    if root.is_dir() && !on_disk.is_dir() {
+        return Err(AppError::at_path(CHANGED, &on_disk));
+    }
+    let fresh = fresh_folder(&root, &folder, &RootVolume::read(&root))
+        .map_err(|error| AppError::from(format!("The folder can't be used: {error}")))?;
+    let path = fresh.path.join(name);
+    let is_taken = |other: &String| fold(other) == fold(name);
+    if fresh.names.iter().any(is_taken) {
+        return Err(RenameError::AlreadyExists.into_app_error(&path));
+    }
+    let sidecar = read_sidecar(&root, &folder).map_err(|error| AppError {
+        details: Some(error),
+        ..AppError::from("The folder's metadata can't be read, so the name can't be checked")
+    })?;
+    if sidecar.manifest.items.keys().any(is_taken) {
+        return Err(refusal_of_entry(name));
+    }
+    fs::create_dir(&path).map_err(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => RenameError::AlreadyExists.into_app_error(&path),
+        _ => AppError {
+            details: Some(error.to_string()),
+            ..AppError::at_path("The folder could not be made", &path)
+        },
+    })?;
+    // A refresh that listed the parent before this must not be applied after it.
+    state.note_sidecar_written();
+    Ok(format!("path:{}", item_path(&folder, name)))
+}
+
 fn run(
     state: &BackendState,
     library_id: &str,
@@ -427,20 +494,7 @@ fn run(
     requests: impl FnOnce(&HashMap<String, Asset>) -> CommandResult<Vec<Request>>,
 ) -> CommandResult<MoveResult> {
     let _sidecar_writes = state.sidecar_write_guard();
-    let (root, requests) = {
-        let inner = state
-            .inner
-            .lock()
-            .map_err(|_| AppError::from("Library state unavailable"))?;
-        let root = approved_edit_root(&inner, library_id)?;
-        let snapshot = inner
-            .scan_snapshots
-            .get(library_id)
-            .filter(|snapshot| snapshot.root == root)
-            .ok_or_else(|| AppError::from("Scan library before renaming or moving items"))?;
-        let requests = requests(&snapshot.assets)?;
-        (root, requests)
-    };
+    let (root, requests) = look(state, library_id, requests)?;
     let volume = RootVolume::read(&root);
     let planned = check(&root, &volume, requests)?;
 
@@ -998,4 +1052,20 @@ pub async fn move_assets(
     })
     .await
     .map_err(|error| AppError::from(format!("Move task failed: {error}")))?
+}
+
+/// Makes an empty folder in a scanned folder of the library.
+#[tauri::command]
+pub async fn create_folder(
+    library_id: String,
+    parent_id: String,
+    name: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        create_folder_in(&state, &library_id, &parent_id, &name)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("New folder task failed: {error}")))?
 }

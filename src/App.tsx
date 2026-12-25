@@ -3,12 +3,12 @@ import { createPortal } from "react-dom";
 import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3,
-  FolderInput, FolderOpen, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
+  FolderInput, FolderOpen, FolderPlus, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
   Pencil, Pin, PinOff, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Undo2, Upload 
 } from "lucide-react";
 import { addExcludedTag, addRequiredTag, formatDate, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
-import type { StaleRefreshed } from "./useLibrary";
+import type { NewFolderOutcome, StaleRefreshed } from "./useLibrary";
 import { isRefreshBlocked } from "./backgroundRefresh";
 import type { RefreshBlockFlags } from "./backgroundRefresh";
 import type { Asset, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
@@ -22,6 +22,8 @@ import { BulkTagDialog } from "./components/BulkTagDialog";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
 import { DeleteAssetsDialog } from "./components/DeleteAssetsDialog";
 import { MoveAssetsDialog } from "./components/MoveAssetsDialog";
+import { NewFolderDialog } from "./components/NewFolderDialog";
+import { DragToFolder } from "./components/DragToFolder";
 import { RenameAssetDialog } from "./components/RenameAssetDialog";
 import { subtitlesLeftBehind } from "./assetName";
 import { AssetPreview } from "./components/AssetPreview";
@@ -200,7 +202,7 @@ function App() {
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, editingNotesAssetId,
     bulkEditTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
-    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, renameAsset, moveAssets, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
+    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, renameAsset, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
@@ -242,7 +244,7 @@ function App() {
   const folderFilters = useRef(new Map<string, SearchFilters>());
   const pendingRowFocus = useRef<string | null>(null);
   /** The card to focus after the focused one went away; the grid focuses it once drawn. */
-  const [cardFocus, setCardFocus] = useState<{ id: string } | null>(null);
+  const [cardFocus, setCardFocus] = useState<{ id: string; take?: boolean } | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [currentFolder, setCurrentFolder] = useState("");
   const [tableHeight, setTableHeight] = useState(520);
@@ -288,8 +290,11 @@ function App() {
   latestQuery.current = query;
   const [deleteTargets, setDeleteTargets] = useState<Asset[] | null>(null);
   /** The open Rename or Move dialog. It keeps the rows it was opened with, because a partial result still names them. */
-  const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: string[] } | null>(null);
-  /** The row to show and focus once a Rename or Move dialog is gone; an ID that isn't listed means the list itself. */
+  const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: string[]; folder?: Asset } | null>(null);
+  /** The folder that the open New folder dialog makes one in. */
+  const [newFolderIn, setNewFolderIn] = useState<Asset | null>(null);
+  const [dragging, setDragging] = useState(false);
+  /** The row to show and focus once a Rename, Move or New folder dialog is gone; an ID that isn't listed means the list itself. */
   const [revealId, setRevealId] = useState<string | null>(null);
   /** Row shown in the preview window (Space); session-only, closed when the row leaves the catalog. */
   const [previewTargetId, setPreviewTargetId] = useState<string | null>(null);
@@ -324,6 +329,7 @@ function App() {
     if (savedSearchDialogOpen || savingSearch) return "Saved search dialog open. Close dialog before updating.";
     if (deleteTargets !== null || deleting) return "Delete confirmation open. Confirm or cancel delete before updating.";
     if (relocation !== null || moving) return "Rename or move open. Finish or cancel it before updating.";
+    if (newFolderIn !== null) return "New folder open. Finish or cancel it before updating.";
     if (removal !== null) return "Remove entry confirmation open. Confirm or cancel before updating.";
     if (recovery !== null || recoveryBusy) return "Metadata reconnect open. Confirm or cancel before updating.";
     if (actionBusy) return "File action in progress. Wait before updating.";
@@ -337,7 +343,7 @@ function App() {
     if (tagRenameRequest !== null) return "Tag rename dialog open. Finish or cancel the rename before updating.";
     if (renameNotices.length > 0) return "Tag rename not finished. Retry it or resolve the rename notice before updating.";
     return null;
-  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, relocation, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
+  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, relocation, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
 
   const getUpdateBlockedReason = useCallback(() => {
     if (updateBlockedReason) return updateBlockedReason;
@@ -350,7 +356,7 @@ function App() {
 
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
-  const otherDialogOpen = bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || relocation !== null || moving || libraryRemoval !== null || removal !== null
+  const otherDialogOpen = bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || relocation !== null || newFolderIn !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null;
 
@@ -360,7 +366,7 @@ function App() {
     loading, scanning, operationBusy: false, installingUpdate, updateDialogOpen, otherDialogOpen,
     usageDialogOpen: usageDialog !== null, notesDraftOpen: notesDraft !== null, notesSaving: editingNotesAssetId !== null,
     tagSaving: editingAssetId !== null, bulkEditing, deleting, recoveryBusy, actionBusy, savingTheme, savingUsage, savingSearch,
-    renamePreviewing, renameApplying, contextMenuOpen: contextTarget !== null, tagMenuOpen: tagMenu !== null,
+    renamePreviewing, renameApplying, contextMenuOpen: contextTarget !== null, tagMenuOpen: tagMenu !== null, dragging,
   };
   const refreshFlagsRef = useRef(refreshFlags);
   refreshFlagsRef.current = refreshFlags;
@@ -428,6 +434,7 @@ function App() {
     setRemoval(null);
     setDeleteTargets(null);
     setRelocation(null);
+    setNewFolderIn(null);
     setRevealId(null);
     setPreviewTargetId(null);
     setTagDrafts({});
@@ -656,13 +663,13 @@ function App() {
 
   // A renamed row can sort to another place, so bring it into view and give it the focus its old row had.
   useLayoutEffect(() => {
-    if (revealId === null || relocation !== null) return;
+    if (revealId === null || relocation !== null || newFolderIn !== null) return;
     setRevealId(null);
     const index = filtered.findIndex((asset) => asset.id === revealId);
     const scroll = tableScrollRef.current;
     if (!scroll) return;
     if (index < 0) { scroll.focus({ preventScroll: true }); return; }
-    if (layout === "cards") { setCardFocus({ id: revealId }); return; }
+    if (layout === "cards") { setCardFocus({ id: revealId, take: true }); return; }
     const viewport = Math.max(rowHeight, (scroll.clientHeight || tableHeight) - headerHeight);
     const top = index * rowHeight;
     if (top < scroll.scrollTop || top + rowHeight > scroll.scrollTop + viewport) {
@@ -670,7 +677,7 @@ function App() {
       setScrollTop(scroll.scrollTop);
     }
     pendingRowFocus.current = revealId;
-  }, [revealId, relocation, filtered, layout, tableHeight]);
+  }, [revealId, relocation, newFolderIn, filtered, layout, tableHeight]);
 
   // After the rows change (a refresh or an edit), keep the anchor row where it was on screen and put focus back
   // if the focused row's node went away. Keyed on `assets` identity only; filter and sort changes reset prevRender.
@@ -1188,7 +1195,7 @@ function App() {
     return null;
   }
 
-  function beginRelocation(kind: "rename" | "move", targets: Asset[]): void {
+  function beginRelocation(kind: "rename" | "move", targets: Asset[], folder?: Asset): void {
     if (contextTarget) {
       const row = [...(tableScrollRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === contextTarget.asset.id);
       row?.focus({ preventScroll: true });
@@ -1198,7 +1205,37 @@ function App() {
     dismissError();
     // An open preview could hold the file while its name changes.
     setPreviewTargetId(null);
-    setRelocation({ kind, targets, subtitles: subtitlesLeftBehind(targets, assets) });
+    setRelocation({ kind, targets, subtitles: subtitlesLeftBehind(targets, assets), folder });
+  }
+
+  /** A drag takes the whole selection when it starts on a part of it, and otherwise selects the row it starts on. */
+  function beginDrag(asset: Asset): { targets: Asset[]; problem: string | null } {
+    setContextTarget(null);
+    const targets = selectedIds.includes(asset.id) ? selectedAssets : [asset];
+    if (!selectedIds.includes(asset.id)) {
+      setSelectedIds([asset.id]);
+      setAnchorId(asset.id);
+    }
+    return { targets, problem: relocationBlock(targets) };
+  }
+
+  function beginNewFolder(): void {
+    const parent = foldersByPath.get(currentFolder || ".");
+    if (busy || !isDesktop || !library || !parent) return;
+    dismissError();
+    setNewFolderIn(parent);
+  }
+
+  async function makeFolder(parent: Asset, name: string): Promise<NewFolderOutcome> {
+    const outcome = await createFolder(parent, name);
+    if (outcome.status !== "done") return outcome;
+    // The new row may not be drawn yet, so the filters are judged on what it will hold.
+    const made: Asset = { ...parent, id: outcome.folderId, name, tags: [], status: "untagged", metadataState: "none" };
+    if (!matchesAsset(made, parseQuery(query), view, matchMode, kindFilter)) applyFilters(CLEARED_FILTERS);
+    setSelectedIds([made.id]);
+    setAnchorId(made.id);
+    setRevealId(made.id);
+    return outcome;
   }
 
   /** The rows on screen just got new paths: the current folder, its filters and the selection go along. */
@@ -1497,8 +1534,8 @@ function App() {
 
           <section className="catalog-panel" aria-label="Assets catalog">
             <div className="catalog-toolbar">
-              <div className="toolbar-title">{library && <button type="button" className="folder-up icon-button" onClick={navigateUp} disabled={!currentFolder || browseBlocked} aria-label="Go up one folder" title="Go up one folder"><ArrowUp size={16} /></button>}{library && <nav className="folder-breadcrumbs" aria-label="Folder path"><button type="button" onClick={() => navigateFolder("")} aria-current={!currentFolder ? "location" : undefined}>Library</button>{breadcrumbs.map((crumb) => <span key={crumb.path} className="breadcrumb-segment"><span aria-hidden="true">/</span><button type="button" onClick={() => navigateFolder(crumb.path)} aria-current={crumb.path === currentFolder ? "location" : undefined}>{crumb.name}</button></span>)}</nav>}</div>
-              <div className="toolbar-actions">{library && <div className="view-toggle" role="group" aria-label="Catalog layout"><button type="button" className="view-toggle-button" aria-pressed={layout === "list"} onClick={() => setLayout("list")} aria-label="List" title="Show as a list"><List size={15} aria-hidden="true" /></button><button type="button" className="view-toggle-button" aria-pressed={layout === "cards"} onClick={() => setLayout("cards")} aria-label="Cards" title="Show as cards with thumbnails"><LayoutGrid size={15} aria-hidden="true" /></button></div>}{library && layout === "cards" && <div className="card-sort"><SelectMenu className="filter-menu" label="Sort by" listLabel="Sort order" options={SORT_OPTIONS} value={sortKey} onChange={(value) => { setSortKey(value as SortKey); trackUsage({ name: "sort_change" }); }} disabled={busy} /><button type="button" className="quiet-button icon-button" onClick={() => { setSortDirection((current) => current === "asc" ? "desc" : "asc"); trackUsage({ name: "sort_change" }); }} aria-label={sortDirection === "asc" ? "Sorted ascending, switch to descending" : "Sorted descending, switch to ascending"} title={sortDirection === "asc" ? "Ascending" : "Descending"}>{sortDirection === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}</button></div>}{layout === "list" && <div className="column-menu-wrap"><button className="quiet-button icon-button" type="button" onClick={() => setColumnMenuOpen(!columnMenuOpen)} aria-expanded={columnMenuOpen} aria-label="Choose visible columns" title="Choose visible columns"><Columns3 size={16} aria-hidden="true" /></button>{columnMenuOpen && <div className="column-menu"><strong>Visible columns</strong><p>Name and Tags stay visible.</p>{(["path", "modified", "size", "status"] as const).map((key) => <label key={key}><input type="checkbox" checked={visibleColumns[key]} onChange={() => setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))} /> {key[0].toUpperCase() + key.slice(1)}</label>)}</div>}</div>}</div>
+              <div className="toolbar-title">{library && <button type="button" className="folder-up icon-button" data-drop-folder={currentFolder ? parentFolder(currentFolder) || "." : undefined} onClick={navigateUp} disabled={!currentFolder || browseBlocked} aria-label="Go up one folder" title="Go up one folder"><ArrowUp size={16} /></button>}{library && <nav className="folder-breadcrumbs" aria-label="Folder path"><button type="button" data-drop-folder="." onClick={() => navigateFolder("")} aria-current={!currentFolder ? "location" : undefined}>Library</button>{breadcrumbs.map((crumb) => <span key={crumb.path} className="breadcrumb-segment"><span aria-hidden="true">/</span><button type="button" data-drop-folder={crumb.path} onClick={() => navigateFolder(crumb.path)} aria-current={crumb.path === currentFolder ? "location" : undefined}>{crumb.name}</button></span>)}</nav>}</div>
+              <div className="toolbar-actions">{library && isDesktop && <button className="quiet-button new-folder-button" type="button" onClick={beginNewFolder} disabled={busy || !foldersByPath.has(currentFolder || ".")}><FolderPlus size={16} aria-hidden="true" /> New folder</button>}{library && <div className="view-toggle" role="group" aria-label="Catalog layout"><button type="button" className="view-toggle-button" aria-pressed={layout === "list"} onClick={() => setLayout("list")} aria-label="List" title="Show as a list"><List size={15} aria-hidden="true" /></button><button type="button" className="view-toggle-button" aria-pressed={layout === "cards"} onClick={() => setLayout("cards")} aria-label="Cards" title="Show as cards with thumbnails"><LayoutGrid size={15} aria-hidden="true" /></button></div>}{library && layout === "cards" && <div className="card-sort"><SelectMenu className="filter-menu" label="Sort by" listLabel="Sort order" options={SORT_OPTIONS} value={sortKey} onChange={(value) => { setSortKey(value as SortKey); trackUsage({ name: "sort_change" }); }} disabled={busy} /><button type="button" className="quiet-button icon-button" onClick={() => { setSortDirection((current) => current === "asc" ? "desc" : "asc"); trackUsage({ name: "sort_change" }); }} aria-label={sortDirection === "asc" ? "Sorted ascending, switch to descending" : "Sorted descending, switch to ascending"} title={sortDirection === "asc" ? "Ascending" : "Descending"}>{sortDirection === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}</button></div>}{layout === "list" && <div className="column-menu-wrap"><button className="quiet-button icon-button" type="button" onClick={() => setColumnMenuOpen(!columnMenuOpen)} aria-expanded={columnMenuOpen} aria-label="Choose visible columns" title="Choose visible columns"><Columns3 size={16} aria-hidden="true" /></button>{columnMenuOpen && <div className="column-menu"><strong>Visible columns</strong><p>Name and Tags stay visible.</p>{(["path", "modified", "size", "status"] as const).map((key) => <label key={key}><input type="checkbox" checked={visibleColumns[key]} onChange={() => setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))} /> {key[0].toUpperCase() + key.slice(1)}</label>)}</div>}</div>}</div>
             </div>
             <div className="filter-bar"><label className="search-field"><Search size={18} aria-hidden="true" /><span className="sr-only">Search names</span><input ref={searchInputRef} title="Search names (⌘F or Ctrl+F)" value={nameText} onChange={(event) => changeSearchText(event.target.value)} onKeyDown={(event) => { if (event.key !== "Escape" || event.nativeEvent.isComposing) return; event.preventDefault(); if (nameText) changeSearchText(""); else event.currentTarget.blur(); }} placeholder="Search names" disabled={!library} />{nameText && <button className="clear-search" type="button" onClick={() => changeSearchText("")} aria-label="Clear search"><X size={15} /></button>}</label>{queryTags.required.size >= 2 && <div className="filter-selector"><span>Match</span><SelectMenu className="filter-menu" label="Required tag match" listLabel="Required tag matching" options={[{ value: "all", label: "All tags" }, { value: "any", label: "Any tag" }]} value={matchMode} onChange={(value) => { setMatchMode(value as TagMatchMode); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>}<div className="filter-selector"><span>Kind</span><SelectMenu className="filter-menu" label="Asset kind" listLabel="Asset kinds" options={[{ value: "all", label: "Files & folders" }, { value: "file", label: "Files" }, { value: "folder", label: "Folders" }]} value={kindFilter} onChange={(value) => { setKindFilter(value as KindFilter); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>{(query || matchMode !== "all" || kindFilter !== "all") && <button className="quiet-button clear-filters-button" type="button" onClick={clearFilters}>Clear filters</button>}</div>
             {renameNotices.length > 0 && !tagRenameRequest && <section className="rename-pending" aria-label="Unfinished tag renames">{renameNotices.map((notice) => {
@@ -1559,12 +1596,14 @@ function App() {
       )}
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
       {previewTarget && library && <PreviewDialog key={`${library.id}:${previewTarget.id}`} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} onClose={() => setPreviewTargetId(null)} />}
+      {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} />}
+      {newFolderIn && library && <NewFolderDialog parentName={newFolderIn.relativePath === "." ? library.name : newFolderIn.relativePath} siblings={(folderTree.get(newFolderIn.relativePath === "." ? "" : newFolderIn.relativePath) ?? [])} busy={moving} onClose={() => setNewFolderIn(null)} onCreate={(name) => makeFolder(newFolderIn, name)} />}
       {relocation?.kind === "rename" && <RenameAssetDialog asset={relocation.targets[0]!} siblings={folderTree.get(parentFolder(relocation.targets[0]!.relativePath)) ?? []} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onRename={async (newName) => {
         const outcome = await renameAsset(relocation.targets[0]!, newName, followRelocation);
         if (outcome.status === "done" && outcome.result.moved[0]) setRevealId(outcome.result.moved[0].newId);
         return outcome;
       }} />}
-      {relocation?.kind === "move" && library && <MoveAssetsDialog assets={relocation.targets} folders={assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing")} libraryName={library.name} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onMove={async (targets, folder) => {
+      {relocation?.kind === "move" && library && <MoveAssetsDialog assets={relocation.targets} folder={relocation.folder} folders={assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing")} libraryName={library.name} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onMove={async (targets, folder) => {
         // The rows leave the list, so the focus goes to the next one that stays.
         const gone = new Set(targets.map((asset) => asset.id));
         const last = filtered.reduce((found, asset, index) => gone.has(asset.id) ? index : found, -1);

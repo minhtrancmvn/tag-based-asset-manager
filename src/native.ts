@@ -30,6 +30,8 @@ export interface LibraryClient {
   renameAsset: (libraryId: string, assetId: string, newName: string) => Promise<AssetMoveResult>;
   /** `folderId` is the row ID of a scanned folder; the library folder has one too. */
   moveAssets: (libraryId: string, assetIds: string[], folderId: string) => Promise<AssetMoveResult>;
+  /** Makes an empty folder in a scanned folder and resolves to its row ID. */
+  createFolder: (libraryId: string, parentId: string, name: string) => Promise<string>;
   previewAsset: (libraryId: string, assetId: string) => Promise<PreviewResult>;
   /** 3MF, STL or OBJ mesh as raw bytes in the native `model_mesh::encode` layout. */
   previewModel: (libraryId: string, assetId: string) => Promise<ArrayBuffer>;
@@ -125,6 +127,7 @@ export const nativeClient: LibraryClient = {
   deleteAssets: (libraryId, targets) => invoke<TrashResult>("delete_assets", { libraryId, targets }),
   renameAsset: (libraryId, assetId, newName) => invoke<AssetMoveResult>("rename_asset", { libraryId, assetId, newName }),
   moveAssets: (libraryId, assetIds, folderId) => invoke<AssetMoveResult>("move_assets", { libraryId, assetIds, folderId }),
+  createFolder: (libraryId, parentId, name) => invoke<string>("create_folder", { libraryId, parentId, name }),
   previewAsset: (libraryId, assetId) => invoke<PreviewResult>("preview_asset", { libraryId, assetId }),
   previewModel: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model", { libraryId, assetId }),
   previewModelThumbnail: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model_thumbnail", { libraryId, assetId }),

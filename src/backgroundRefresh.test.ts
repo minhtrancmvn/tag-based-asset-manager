@@ -25,6 +25,7 @@ const noFlags: RefreshBlockFlags = {
   renameApplying: false,
   contextMenuOpen: false,
   tagMenuOpen: false,
+  dragging: false,
 };
 
 function setup() {
@@ -579,8 +580,8 @@ describe("background refresh scheduler", () => {
       expect(isRefreshBlocked(noFlags)).toBe(false);
     });
 
-    it("covers the 22 required flags including notesDraftOpen", () => {
-      expect(names).toHaveLength(22);
+    it("covers the 23 required flags including notesDraftOpen", () => {
+      expect(names).toHaveLength(23);
       expect(names).toContain("notesDraftOpen");
     });
 
