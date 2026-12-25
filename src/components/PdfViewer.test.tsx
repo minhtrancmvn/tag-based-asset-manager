@@ -223,7 +223,8 @@ describe("PdfViewer in the preview window", () => {
     withText(texts);
     render(<PdfViewer data={data} label="a.pdf" large />);
     await screen.findByText("Page 1 of 3");
-    expect(fireEvent.keyDown(window, { key: "f", ctrlKey: true })).toBe(false);
+    // The key listener is added in an effect, which can run after the text shows.
+    await waitFor(() => expect(fireEvent.keyDown(window, { key: "f", ctrlKey: true })).toBe(false));
     expect(document.activeElement).toBe(screen.getByLabelText("Find in PDF"));
   });
 
