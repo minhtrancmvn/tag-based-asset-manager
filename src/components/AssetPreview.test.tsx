@@ -163,7 +163,7 @@ describe("PDF and document previews", () => {
     expect(screen.getByRole("status").textContent).toBe("Loading document…");
     expect(await screen.findByRole("heading", { name: "Quarterly report" })).toBeTruthy();
     expect(screen.getByText("Sales rose.")).toBeTruthy();
-    expect(onShown).toHaveBeenCalledWith("document");
+    await waitFor(() => expect(onShown).toHaveBeenCalledWith("document"));
     expect(loadDocument).toHaveBeenCalledWith(docx);
   });
 
@@ -172,7 +172,7 @@ describe("PDF and document previews", () => {
     const old = { ...docx, name: "Old.doc", relativePath: "Old.doc", extension: "doc" };
     render(<AssetPreview asset={old} libraryId="lib" disabled={false} load={vi.fn()} onShown={onShown} loadDocument={vi.fn().mockResolvedValue(text)} />);
     expect(await screen.findByText("Sales rose.")).toBeTruthy();
-    expect(onShown).toHaveBeenCalledWith("document");
+    await waitFor(() => expect(onShown).toHaveBeenCalledWith("document"));
   });
 
   it("shows the native reason a file can't be previewed", async () => {
