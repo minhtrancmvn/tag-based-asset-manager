@@ -83,7 +83,7 @@ const actions = {
   reconnectAsset: vi.fn<(_: Asset, __: Asset) => Promise<boolean | StaleRefreshed>>(),
   removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean | StaleRefreshed>>(),
   deleteAssets: vi.fn<(_: Asset[]) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
-  renameAsset: vi.fn<(_: Asset, __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
+  renameAsset: vi.fn<(_: Asset, __: string, ___: OnMoved, ____?: Asset[]) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
   moveAssets: vi.fn<(_: Asset[], __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
@@ -5845,6 +5845,45 @@ describe("rename and move", () => {
     const items = menu("Gear.stl");
     expect(items.getByRole<HTMLButtonElement>("menuitem", { name: "Rename…" }).disabled).toBe(true);
     expect(items.getByRole("menuitem", { name: "Rename…" }).title).toBe("Save or clear the typed tag or notes first");
+  });
+
+  describe("subtitles of a video", () => {
+    const films = [row(".", { kind: "folder", name: "Workshop" }), dir("G"), row("film.mp4", { extension: "mp4" }), row("film.srt", { extension: "srt" }), row("film.en.srt", { extension: "srt" }), row("film.de.srt", { extension: "srt", metadataState: "blocked" })];
+    const names = (calls: Asset[]) => calls.map((asset) => asset.name);
+    beforeEach(() => { actions.previewVideo.mockResolvedValue(null); });
+
+    it("go along with a rename, and back with Undo", async () => {
+      setLibraryResult({ assets: films });
+      const view = render(<App />);
+      const pairs = [["film.mp4", "trip.mp4"], ["film.srt", "trip.srt"], ["film.en.srt", "trip.en.srt"]] as const;
+      actions.renameAsset.mockImplementation(async (_asset, _name, onMoved) => {
+        setLibraryResult({ assets: pairs.reduce((rows, [from, to]) => at(rows, from, to), films) });
+        onMoved(pairs.map(([from, to]) => moved(from, to)));
+        view.rerender(<App />);
+        return result(pairs.map(([from, to]) => moved(from, to)));
+      });
+      fireEvent.click(menu("film.mp4").getByRole("menuitem", { name: "Rename…" }));
+      expect(screen.getByText("film.de.srt stays, because it has a metadata problem.")).toBeTruthy();
+      fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "trip" } });
+      await submit("Rename");
+      expect(names(actions.renameAsset.mock.calls[0]![3]!)).toEqual(["film.srt", "film.en.srt"]);
+      expect(screen.getByText("Renamed film.mp4 to trip.mp4 with 2 subtitle files")).toBeTruthy();
+      actions.renameAsset.mockResolvedValue(result(pairs.map(([from, to]) => moved(to, from))));
+      await submit("Undo");
+      const [video, name, , subtitles] = actions.renameAsset.mock.calls[1]!;
+      expect([video.name, name, names(subtitles!)]).toEqual(["trip.mp4", "film", ["trip.srt", "trip.en.srt"]]);
+      expect(screen.getByText("Renamed trip.mp4 back to film.mp4 with 2 subtitle files")).toBeTruthy();
+    });
+
+    it("go along with a move", async () => {
+      setLibraryResult({ assets: films });
+      render(<App />);
+      actions.moveAssets.mockResolvedValue(result([]));
+      fireEvent.click(menu("film.mp4").getByRole("menuitem", { name: "Move to…" }));
+      fireEvent.click(screen.getByRole("radio", { name: "G" }));
+      await submit("Move 3 items");
+      expect(names(actions.moveAssets.mock.calls[0]![0])).toEqual(["film.mp4", "film.srt", "film.en.srt"]);
+    });
   });
 
   describe("undo", () => {

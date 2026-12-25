@@ -5,7 +5,7 @@ import type { Asset, AssetMoveResult } from "./types";
 /** A finished rename or move that can be taken back: the latest one, only in memory (docs/design/undo-move.md). */
 export interface MoveUndo {
   kind: "rename" | "move";
-  /** Where the items are now, and what must still be true of them. */
+  /** Where the items are now, and what must still be true of them. For a rename the first is the renamed item, and the others are its subtitles. */
   items: { id: string; name: string; kind: Asset["kind"]; metadataId: string | null }[];
   /** The old folder's path (`.` is the library folder), or for a rename the old name without its extension. */
   backTo: string;
@@ -26,30 +26,34 @@ export type UndoPlan =
 const count = (items: readonly { name: string }[]) => items.length === 1 ? items[0]!.name : `${items.length} items`;
 const folderName = (path: string, libraryName: string) => path === "." ? libraryName : path;
 
-/** What to say, and to remember, after a rename or move; null when it can't be taken back in one step. */
-export function moveNotice(kind: MoveUndo["kind"], targets: readonly Asset[], result: AssetMoveResult, libraryName: string): MoveNotice | null {
+/** What to say, and to remember, after a rename or move; null when it can't be taken back in one step. `subtitles` went along with a video in `targets`. */
+export function moveNotice(kind: MoveUndo["kind"], targets: readonly Asset[], subtitles: readonly Asset[], result: AssetMoveResult, libraryName: string): MoveNotice | null {
   const first = result.moved[0];
   // Tags that didn't go along would make the way back refuse or lose them from view.
   if (!first || result.leftElsewhere.length > 0 || result.oldEntriesLeft) return null;
-  const byId = new Map(targets.map((asset) => [asset.id, asset]));
+  const byId = new Map([...targets, ...subtitles].map((asset) => [asset.id, asset]));
   const items = result.moved.flatMap((moved) => {
     const asset = byId.get(moved.assetId);
     return asset ? [{ id: moved.newId, name: moved.to.slice(moved.to.lastIndexOf("/") + 1), kind: asset.kind, metadataId: asset.metadataId ?? null }] : [];
   });
   if (items.length !== result.moved.length) return null;
+  // One item is named, and its subtitles are only counted.
+  const extra = result.moved.filter((moved) => subtitles.some((asset) => asset.id === moved.assetId)).length;
+  const named = extra === 0 || items.length - extra !== 1 ? null : items[0]!.name;
+  const along = extra === 0 || named === null ? "" : ` with ${extra} subtitle ${extra === 1 ? "file" : "files"}`;
   if (kind === "rename") {
     const old = byId.get(first.assetId)!;
     if (nameProblem(old.name)) return null;
     return {
-      text: `Renamed ${old.name} to ${items[0]!.name}`,
-      undo: { kind, items, backTo: splitName(old).stem, doneText: `Renamed ${items[0]!.name} back to ${old.name}` },
+      text: `Renamed ${old.name} to ${items[0]!.name}${along}`,
+      undo: { kind, items, backTo: splitName(old).stem, doneText: `Renamed ${items[0]!.name} back to ${old.name}${along}` },
     };
   }
   const from = parentFolder(first.from) || ".";
   if (result.moved.some((moved) => (parentFolder(moved.from) || ".") !== from)) return null;
   return {
-    text: `Moved ${count(items)} to ${folderName(parentFolder(first.to) || ".", libraryName)}`,
-    undo: { kind, items, backTo: from, doneText: `Moved ${count(items)} back to ${folderName(from, libraryName)}` },
+    text: `Moved ${named ?? count(items)} to ${folderName(parentFolder(first.to) || ".", libraryName)}${along}`,
+    undo: { kind, items, backTo: from, doneText: `Moved ${named ?? count(items)} back to ${folderName(from, libraryName)}${along}` },
   };
 }
 
@@ -73,5 +77,7 @@ export function planUndo(undo: MoveUndo, assetsById: ReadonlyMap<string, Asset>)
 export function remainingUndo(undo: MoveUndo, result: AssetMoveResult): MoveUndo | null {
   if (result.leftElsewhere.length > 0 || result.oldEntriesLeft) return null;
   const items = undo.items.filter((item) => result.notMoved.includes(item.id));
+  // Subtitles get their name from the video, so they can't go back without it.
+  if (undo.kind === "rename" && items[0] !== undo.items[0]) return null;
   return items.length > 0 ? { ...undo, items } : null;
 }

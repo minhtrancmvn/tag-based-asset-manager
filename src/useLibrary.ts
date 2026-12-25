@@ -1242,9 +1242,9 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setMoving(false);
     }
   }, [client, dismissCleanupNotice, refreshInOperation, recoverStale]);
-  /** Renames one item; `newName` comes without a file's extension. */
-  const renameAsset = useCallback((asset: Asset, newName: string, onMoved: (moves: { from: string; to: string }[]) => void) => (
-    runMove([asset], (libraryId) => client.renameAsset(libraryId, asset.id, newName), onMoved)
+  /** Renames one item; `newName` comes without a file's extension. `subtitles` are a video's subtitle files, which get its new name in the same step. */
+  const renameAsset = useCallback((asset: Asset, newName: string, onMoved: (moves: { from: string; to: string }[]) => void, subtitles: Asset[] = []) => (
+    runMove([asset, ...subtitles], (libraryId) => client.renameAsset(libraryId, asset.id, newName, subtitles.map((item) => item.id)), onMoved)
   ), [client, runMove]);
   const moveAssets = useCallback((assets: Asset[], folderId: string, onMoved: (moves: { from: string; to: string }[]) => void) => (
     runMove(assets, (libraryId) => client.moveAssets(libraryId, assets.map((asset) => asset.id), folderId), onMoved)

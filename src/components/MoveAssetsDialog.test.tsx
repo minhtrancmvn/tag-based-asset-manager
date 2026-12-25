@@ -13,7 +13,7 @@ const row = (relativePath: string, kind: Asset["kind"]): Asset => ({ id: `path:$
 const folders = [".", "G", "F", "F/In", "F/In/Deep", "F10", "F2"].map((path) => row(path, "folder"));
 
 function setup(assets: Asset[], over: Partial<Parameters<typeof MoveAssetsDialog>[0]> = {}) {
-  const props = { assets, folders, libraryName: "Workshop", subtitles: [], busy: false, onClose: vi.fn(), onMove: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "done", result: { ...golden, notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null } })), ...over };
+  const props = { assets, folders, libraryName: "Workshop", subtitles: { several: false, along: [], stay: [] }, busy: false, onClose: vi.fn(), onMove: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "done", result: { ...golden, notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null } })), ...over };
   render(<MoveAssetsDialog {...props} />);
   return props;
 }
@@ -60,7 +60,7 @@ describe("MoveAssetsDialog", () => {
     const { onMove, onClose } = setup([asset]);
     fireEvent.click(screen.getByRole("radio", { name: "F/In" }));
     await press("Move 1 item");
-    expect(onMove).toHaveBeenCalledWith([asset], folders[3]);
+    expect(onMove).toHaveBeenCalledWith([asset], folders[3], []);
     expect(onClose).toHaveBeenCalledOnce();
   });
   // WebKit doesn't submit from a radio button, and in the app a click on one focuses the list around it.
@@ -73,7 +73,7 @@ describe("MoveAssetsDialog", () => {
     fireEvent.keyDown(button("Cancel"), { key: "Enter" });
     expect(props.onMove).not.toHaveBeenCalled();
     await enter();
-    expect(props.onMove).toHaveBeenCalledExactlyOnceWith([row("F/a.stl", "file")], folders[1]);
+    expect(props.onMove).toHaveBeenCalledExactlyOnceWith([row("F/a.stl", "file")], folders[1], []);
     expect(props.onClose).toHaveBeenCalled();
   });
 
@@ -105,12 +105,24 @@ describe("MoveAssetsDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(button("Moving…").disabled).toBe(true);
   });
-  it("says so when there is no other folder, and names subtitles that stay", () => {
-    setup([row("a.stl", "file")], { folders: [folders[0]!], subtitles: ["a.srt", "b.srt", "c.srt", "d.srt"] });
+  it("says so when there is no other folder", () => {
+    setup([row("a.stl", "file")], { folders: [folders[0]!] });
     expect(screen.getByText(/no other folder/)).toBeTruthy();
     expect(document.activeElement).toBe(button("Cancel"));
-    expect(screen.getByText(/a\.srt, b\.srt, c\.srt and 1 more will not be moved/)).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  });
+  it("takes the subtitles along unless they are turned off, and counts them", async () => {
+    const films = [row("F/a.mp4", "file"), row("F/b.mp4", "file")];
+    const along = ["a.srt", "a.en.srt", "b.srt", "b.en.srt"].map((name) => row(`F/${name}`, "file"));
+    const { onMove } = setup(films, { folder: folders[1], subtitles: { several: true, along, stay: [] } });
+    expect(screen.getByRole("heading").textContent).toBe("Move 2 items");
+    expect(screen.getByText("a.srt, a.en.srt, b.srt and 1 more")).toBeTruthy();
+    await press("Move 6 items");
+    expect(onMove).toHaveBeenLastCalledWith(films, folders[1], along);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Also move their subtitles/ }));
+    expect(screen.getByText("The videos will no longer find these files.")).toBeTruthy();
+    await press("Move 2 items");
+    expect(onMove).toHaveBeenLastCalledWith(films, folders[1], []);
   });
   it("only asks for the confirmation when the folder is already chosen", async () => {
     const asset = row("a.stl", "file");
@@ -120,7 +132,7 @@ describe("MoveAssetsDialog", () => {
     expect(document.querySelector(".move-target")!.textContent).toBe("To F/In");
     expect(document.activeElement).toBe(button("Move 1 item"));
     await press("Move 1 item");
-    expect(onMove).toHaveBeenCalledWith([asset], folders[3]);
+    expect(onMove).toHaveBeenCalledWith([asset], folders[3], []);
     expect(onClose).toHaveBeenCalledOnce();
   });
 });

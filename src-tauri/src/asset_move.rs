@@ -14,9 +14,11 @@ use super::{
 };
 use crate::file_id::{device_and_id, ItemIds, RootVolume};
 use crate::manifest::{self, Entry};
+use crate::media_stream::is_video_extension;
 use crate::reconcile::{item_path, parent};
 use crate::reconcile_apply::{read_sidecar, Sidecar, Write};
 use crate::sightings::{uuid_key, Record, WriteGuard};
+use crate::subtitles::renamed_with_video;
 use chrono::Utc;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -349,6 +351,7 @@ pub(crate) fn rename_asset_with(
     library_id: &str,
     asset_id: &str,
     new_name: &str,
+    subtitle_ids: &[String],
     tools: &MoveTools,
 ) -> CommandResult<MoveResult> {
     run(state, library_id, tools, |assets| {
@@ -365,11 +368,39 @@ pub(crate) fn rename_asset_with(
         if to_name == asset.name {
             return Err(AppError::from("This is already the item's name"));
         }
-        Ok(vec![Request {
-            to_folder: parent(&asset.relative_path).to_string(),
+        let folder = parent(&asset.relative_path).to_string();
+        let is_video = asset.kind == "file" && extension.is_some_and(is_video_extension);
+        let mut subtitles = Vec::with_capacity(subtitle_ids.len());
+        for id in subtitle_ids {
+            let subtitle = find(assets, id)?;
+            let to_name =
+                (is_video && subtitle.kind == "file" && parent(&subtitle.relative_path) == folder)
+                    .then(|| renamed_with_video(&asset.name, &subtitle.name, new_name))
+                    .flatten()
+                    .ok_or_else(|| refusal(&subtitle, "is not a subtitle file of this video"))?;
+            if let Err(problem) = check_name(&to_name) {
+                return Err(AppError {
+                    details: Some(format!("“{to_name}”")),
+                    ..AppError::from(problem.message())
+                });
+            }
+            // It can already have the new spelling, because the player ignores case.
+            if to_name != subtitle.name {
+                subtitles.push(Request {
+                    to_folder: folder.clone(),
+                    to_name,
+                    asset: subtitle,
+                });
+            }
+        }
+        // The video goes first: a run that stops early then never leaves only the subtitles renamed.
+        let mut requests = vec![Request {
+            to_folder: folder,
             to_name,
             asset,
-        }])
+        }];
+        requests.append(&mut subtitles);
+        Ok(requests)
     })
 }
 
@@ -1022,17 +1053,26 @@ pub(crate) const DISK: MoveTools<'static> = MoveTools {
     write: &manifest::write_atomic,
 };
 
-/// Renames one file or folder. A file keeps its extension, so `new_name` comes without it.
+/// Renames one file or folder. A file keeps its extension, so `new_name` comes without it. `subtitle_ids` are the
+/// subtitle files of a video that get its new name in the same step.
 #[tauri::command]
 pub async fn rename_asset(
     library_id: String,
     asset_id: String,
     new_name: String,
+    subtitle_ids: Vec<String>,
     state: State<'_, BackendState>,
 ) -> CommandResult<MoveResult> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        rename_asset_with(&state, &library_id, &asset_id, &new_name, &DISK)
+        rename_asset_with(
+            &state,
+            &library_id,
+            &asset_id,
+            &new_name,
+            &subtitle_ids,
+            &DISK,
+        )
     })
     .await
     .map_err(|error| AppError::from(format!("Rename task failed: {error}")))?

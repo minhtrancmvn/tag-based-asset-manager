@@ -271,11 +271,13 @@ The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left
 
 **Status:** Shipped in v0.24.0 (PR #45, 2026-12-25). Tested in the app on macOS and Windows 11; OneDrive and exFAT were not run on Windows. See the [design](design/rename-move.md), the [plan](design/rename-move-plan.md) and the [manual test plan](manual-test-plan.md#rename-and-move-acceptance).
 
-The owner approved the design and plan on 2026-12-24. Not included: renaming many items with a pattern, changing an extension, moving to another library or drive, and moving subtitles together with their video.
+The owner approved the design and plan on 2026-12-24. Not included: renaming many items with a pattern, changing an extension, and moving to another library or drive.
 
 Making a folder in the app and dragging items onto a folder were left out at first and were built afterwards on `feature/new-folder-drag`. See the [design](design/new-folder-and-drag.md).
 
 Undo for the latest rename or move was left out at first, too, and was built afterwards on `feature/undo-move`. See the [design](design/undo-move.md). Undo for Delete, tag edits, tag rename and backup import is not included.
+
+Subtitles that go along with their video were left out at first, too, and were built afterwards on `feature/move-subtitles`. See the [design](design/move-subtitles.md).
 
 ## Broader deferred capabilities
 
