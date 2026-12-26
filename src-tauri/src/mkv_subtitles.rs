@@ -104,12 +104,14 @@ pub fn list<R: Read + Seek>(file: R, length: u64) -> Listed {
     }
 }
 
-/// The lines of the track `number`. `most_unasked` is the largest file passed over without `read_all`. `None` when the
-/// file has no such track or it holds no line.
+/// The lines of the track `number`. `from_start` counts their times from the film's first picture or sound, as a player
+/// that gets the MP4 index (`mkv_index`) does; one that gets the MKV itself keeps the times in the file. `most_unasked`
+/// is the largest file passed over without `read_all`. `None` when the file has no such track or it holds no line.
 pub fn load<R: Read + Seek>(
     mut file: R,
     length: u64,
     number: u64,
+    from_start: bool,
     read_all: bool,
     most_unasked: u64,
     cancelled: &dyn Fn() -> bool,
@@ -120,7 +122,11 @@ pub fn load<R: Read + Seek>(
         .subtitles
         .iter()
         .find(|one| one.track.number == number)?;
-    let start_ns = head.start_ns(&mut source).unwrap_or(0);
+    let start_ns = if from_start {
+        head.start_ns(&mut source).unwrap_or(0)
+    } else {
+        0
+    };
     let mut lines = Lines {
         subtitle,
         found: Vec::new(),

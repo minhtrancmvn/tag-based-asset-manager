@@ -1039,12 +1039,13 @@ pub(super) fn load_inside_subtitles_domain(
     read_all: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> CommandResult<crate::mkv_subtitles::Loaded> {
-    use crate::media_stream::{is_mkv, MAX_UNASKED_READ};
+    use crate::media_stream::{is_mkv, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
     let video = open_scanned_preview_file(state, library_id, asset_id, is_mkv, u64::MAX, "")?;
     crate::mkv_subtitles::load(
         &video.file,
         video.length,
         track,
+        MKV_NEEDS_INDEX,
         read_all,
         MAX_UNASKED_READ,
         cancelled,

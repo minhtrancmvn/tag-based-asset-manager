@@ -1,6 +1,6 @@
 # Subtitles stored inside MKV files
 
-Status: approved by the owner on 2026-12-27, being built on `feature/mkv-subtitles`. Reading the subtitles was tried outside the app first, see below.
+Status: approved by the owner and built on 2026-12-27 on `feature/mkv-subtitles`. Tried in the app on one Mac and one Windows 11 PC, see PREVIEW-26 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -76,7 +76,7 @@ mkvmerge packs some subtitle types with zlib by default, so blocks packed with z
 **Page**
 
 - `VideoPlayer.tsx`: the extra entries, the reading line, the question for large files, and filling a track when it is chosen.
-- The player starts a film at its first picture or sound, wherever the file puts it. The native part moves the subtitles by the same amount.
+- On macOS the MP4 index moves the film's first picture or sound to zero, and the native part moves the subtitles by the same amount. On Windows the web view gets the MKV itself and keeps the file's times, so there they stay as they are.
 
 No change to the content security policy, no new address, nothing written to disk.
 

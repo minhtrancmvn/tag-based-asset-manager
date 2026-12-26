@@ -13,6 +13,7 @@ fn read(file: &[u8], track: u64) -> Option<Loaded> {
         Cursor::new(file),
         file.len() as u64,
         track,
+        true,
         false,
         u64::MAX,
         &|| false,
@@ -201,7 +202,7 @@ fn a_large_file_is_passed_over_only_when_asked() {
         let file = film(&tracks, &clusters, table);
         let length = file.len() as u64;
         (
-            load(Cursor::new(&file), length, 2, read_all, 10, &|| stop),
+            load(Cursor::new(&file), length, 2, true, read_all, 10, &|| stop),
             length,
         )
     };
@@ -229,7 +230,15 @@ fn a_newer_request_stops_a_pass() {
         asked.set(asked.get() + 1);
         asked.get() == 2
     };
-    let answer = load(Cursor::new(&file), file.len() as u64, 2, true, 0, &stop);
+    let answer = load(
+        Cursor::new(&file),
+        file.len() as u64,
+        2,
+        true,
+        true,
+        0,
+        &stop,
+    );
     assert_eq!((answer, asked.get()), (Some(Loaded::Stopped), 2));
 }
 
@@ -293,7 +302,7 @@ fn what_cant_be_shown_is_counted() {
 }
 
 #[test]
-fn times_count_from_the_first_picture_or_sound() {
+fn times_count_from_the_first_picture_or_sound_or_stay_as_in_the_file() {
     let tracks = [
         video(H264, &[]),
         subtitle(2, "S_TEXT/UTF8", &[]),
@@ -305,9 +314,25 @@ fn times_count_from_the_first_picture_or_sound() {
         block(0xA3, 3, 300, 0x80, b"sound"),
         line(2, 1300, 700, b"after"),
     ];
-    let cues = cues(&film(&tracks, &[(5000, blocks)], Table::None), 2);
-    assert_eq!(cues.len(), 1);
-    assert_eq!((cues[0].start, cues[0].end), (1.0, 1.7));
+    let file = film(&tracks, &[(5000, blocks)], Table::None);
+    let shifted = cues(&file, 2);
+    assert_eq!(shifted.len(), 1);
+    assert_eq!((shifted[0].start, shifted[0].end), (1.0, 1.7));
+    // The web view on Windows gets the MKV itself and keeps its times.
+    let length = file.len() as u64;
+    let Some(Loaded::Cues { cues }) = load(
+        Cursor::new(&file),
+        length,
+        2,
+        false,
+        false,
+        u64::MAX,
+        &|| false,
+    ) else {
+        panic!("the track should be read");
+    };
+    let times: Vec<_> = cues.iter().map(|cue| (cue.start, cue.end)).collect();
+    assert_eq!(times, [(5.0, 5.1), (6.3, 7.0)]);
 }
 
 #[test]

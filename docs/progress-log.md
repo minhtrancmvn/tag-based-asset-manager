@@ -1264,4 +1264,4 @@ Design: `docs/design/mkv-subtitles.md`. Built on `feature/mkv-subtitles`.
 - Subtitles stored as pictures and encrypted ones are only counted. Colours, fonts and positions are left out.
 - Nothing in the content security policy changed, and nothing is written to disk.
 
-Checks: Rust 991 + 2 and frontend 2,074 tests, clippy, format and type check pass. PREVIEW-26 passes in the real app on one Mac with made-up films; Windows is still to be run.
+Checks: Rust 991 + 2 and frontend 2,074 tests, clippy, format and type check pass. PREVIEW-26 passes in the real app on one Mac and one Windows 11 PC, with made-up films. The Windows run found that WebView2 keeps the times in the file, so the subtitles are moved to the film's first picture or sound only on macOS.
