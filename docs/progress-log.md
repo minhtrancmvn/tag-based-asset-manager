@@ -1174,6 +1174,16 @@ Design: `docs/design/undo-delete.md`. Built on `feature/undo-delete`.
 
 - The line below the list now also names the latest Delete, and Undo brings the items back from the Trash with their tags, notes and unknown fields. Nothing is replaced, and nothing changes if one item can't go back.
 - The app makes the system's Trash call itself, because the `trash` crate doesn't say where an item landed. When Finder has to do it, the place is unknown and Undo isn't offered.
-- One automated test sends a throwaway file and folder through the real Trash and back. The same test covers the Recycle Bin, but has only been compiled for Windows so far.
+- One automated test sends a throwaway file and folder through the real Trash and back. The same test covers the Recycle Bin and passes on GitHub's Windows computer.
 
 Checks: Rust 932 + 2 and frontend 1,972 tests, clippy, format and type check pass. MOVE-39 to MOVE-44 pass in the real app on one Mac; not run on Windows.
+
+## Undo for tag rename (2026-12-26)
+
+Design: `docs/design/undo-rename-tag.md`. Built on `feature/undo-rename`.
+
+- The line below the list now also names the latest tag rename, and Undo gives each item back exactly what the rename changed on it. Items that had the new name before keep it. Saved searches, the current filter and the pin follow, unless they were changed since.
+- Items that are gone, Missing, blocked or replaced are left out and listed. A rename that stopped halfway can be undone, too, and its notice goes away.
+- No new native command. The shared tag writer now reads each sidecar once per run instead of once per item: undoing a rename on 4,000 items in one folder took 0.3 s on disk in a debug build. Before, the same number of changes took 21 s in an optimized build.
+
+Checks: Rust 934 + 2 and frontend 2,006 tests, clippy, format and type check pass. MOVE-45 to MOVE-49 pass in the real app on one Mac; not run on Windows.

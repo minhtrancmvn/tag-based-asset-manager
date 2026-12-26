@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { planRenameUndo, renameTagNotice } from "./renameUndo";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -1290,6 +1291,137 @@ describe("tag rename apply", () => {
     await act(async () => { pending.resolve(applyResult()); expect(await apply).toEqual({ status: "stale" }); });
     expect(binding.write).not.toHaveBeenCalled();
     expect(api.scan).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("undo of a tag rename", () => {
+  const prefixMapping = { mode: "prefix" as const, source: "old", destination: "new" };
+  const pin = (name: string) => ({ libraryId: "root1", name });
+  const otherPin = { libraryId: "other", name: "old" };
+  type Change = import("./renameUndo").RenameChange;
+  const failed = { message: "Settings file is read-only", path: null, details: null };
+
+  /** Renames with the given pins, and returns the undo the app would remember and the plan for it. */
+  async function renamed(pins: string[] = [], overrides: Partial<LibraryClient> = {}, result: Partial<RenameApplyResult> = {}) {
+    let state: LibraryState = { ...renameState, pinnedCategories: [...pins.map(pin), otherPin] };
+    const mapping = pins.length > 0 ? prefixMapping : exactMapping;
+    const rows = previewRows.slice(0, 3);
+    const api = client({
+      load: vi.fn().mockResolvedValue(state),
+      previewTagRename: readyPreview((preview) => ({ ...preview, mapping })),
+      applyTagRename: vi.fn(async () => applyResult({ mapping, savedSearches: pins.length > 0 ? [] : [migratedSearch], ...result })),
+      changeTags: vi.fn<LibraryClient["changeTags"]>(async (_library, changes) => ({ assets: rows.filter((row) => changes.some((change) => change.assetId === row.id)), error: null })),
+      renamePinnedCategory: vi.fn(async (_library, from, to) => {
+        const now = state.pinnedCategories!;
+        const kept = now.some((item) => item.libraryId === "root1" && item.name === to) ? now.filter((item) => item.libraryId !== "root1" || item.name !== from) : now.map((item) => item.libraryId === "root1" && item.name === from ? pin(to) : item);
+        return state = { ...state, pinnedCategories: kept };
+      }),
+      setCategoryPinned: vi.fn(async (_library, name) => state = { ...state, pinnedCategories: [...state.pinnedCategories!, pin(name)] }),
+      saveSearch: vi.fn(async (_library, name, filters, id) => state = { ...state, savedSearches: state.savedSearches!.map((search) => search.id === id ? { ...search, name, filters } : search) }),
+      ...overrides,
+    });
+    const hook = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(hook.result.current.assets).toHaveLength(1));
+    await previewNow(hook.result, { mode: mapping.mode, source: "old", destination: "new", activeFilters: searchFilters(pins.length > 0 ? "plain" : "old") });
+    const binding = queryBinding(pins.length > 0 ? "plain" : "old");
+    let change!: Change;
+    await act(async () => { await hook.result.current.applyTagRename("preview-1", binding, (written) => { change = written; }); });
+    const notice = renameTagNotice(change, false, null)!;
+    const run = async (undo = notice.undo!) => {
+      const plan = planRenameUndo(undo, new Map(hook.result.current.assets.map((asset) => [asset.id, asset])));
+      if ("problem" in plan) throw new Error(plan.problem);
+      let outcome!: Awaited<ReturnType<RenameHook["current"]["undoTagRename"]>>;
+      await act(async () => { outcome = await hook.result.current.undoTagRename(undo, plan.changes, binding); });
+      return outcome;
+    };
+    return { api, ...hook, binding, change, undo: notice.undo!, run };
+  }
+
+  it("puts tags, saved search and filter back, in one operation and without a usage event", async () => {
+    const { api, result, binding, change, run } = await renamed();
+    expect(change).toMatchObject({ query: { before: "old", after: "new" }, pin: null, searches: [{ id: "s1", before: searchFilters("old"), after: searchFilters("new") }] });
+    expect(change.before.map((asset) => asset.name)).toEqual(["a.stl", "b.stl", "c.stl"]);
+    const events = vi.mocked(api.trackUsage).mock.calls.length;
+    expect(await run()).toMatchObject({ status: "done", keptSearches: [], error: null, rest: null });
+    expect(api.changeTags).toHaveBeenCalledExactlyOnceWith("root1", [0, 1, 2].map((index) => ({ assetId: previewRows[index]!.id, expectedRevision: `renamed-${index}`, addTags: ["old"], removeTags: ["new"] })));
+    expect(result.current.assets.map((row) => row.tags)).toEqual(previewRows.map((row) => row.tags));
+    expect(api.saveSearch).toHaveBeenCalledExactlyOnceWith("root1", "Old things", searchFilters("old"), "s1");
+    expect(result.current.state.savedSearches).toEqual(renameSearches);
+    expect(binding.state.current).toBe("old");
+    expect(vi.mocked(api.trackUsage).mock.calls).toHaveLength(events);
+    expect(result.current.bulkEditing).toBe(false);
+  });
+
+  it("keeps a search and a filter that changed since, and ignores a deleted search", async () => {
+    const edited = await renamed();
+    await act(async () => { await edited.result.current.saveSearch("Mine", searchFilters("new x"), "s1"); });
+    edited.binding.write("new x");
+    vi.mocked(edited.api.saveSearch).mockClear();
+    expect(await edited.run()).toMatchObject({ status: "done", keptSearches: ["Mine"], error: null, rest: null });
+    expect(edited.api.saveSearch).not.toHaveBeenCalled();
+    expect(edited.binding.state.current).toBe("new x");
+    cleanup();
+
+    const deleted = await renamed([], { deleteSearch: vi.fn(async () => ({ ...renameState, savedSearches: renameSearches.slice(1) })) });
+    await act(async () => { await deleted.result.current.deleteSearch("s1"); });
+    expect(await deleted.run()).toMatchObject({ status: "done", keptSearches: [], error: null, rest: null });
+    expect(deleted.api.saveSearch).not.toHaveBeenCalled();
+  });
+
+  it("keeps a new name the user gave the search", async () => {
+    const { api, result, run } = await renamed();
+    await act(async () => { await result.current.saveSearch("Mine", searchFilters("new"), "s1"); });
+    await run();
+    expect(api.saveSearch).toHaveBeenLastCalledWith("root1", "Mine", searchFilters("old"), "s1");
+  });
+
+  it("changes no search or filter when the tags stopped halfway", async () => {
+    const { api, binding, run } = await renamed([], { changeTags: vi.fn(async () => ({ assets: [previewRows[0]!], error: failed })) });
+    expect(await run()).toMatchObject({ status: "done", error: failed, rest: { items: [{ name: "b.stl" }, { name: "c.stl" }], searches: [{ id: "s1" }], query: { before: "old" } } });
+    expect(api.saveSearch).not.toHaveBeenCalled();
+    expect(binding.state.current).toBe("new");
+  });
+
+  it("refuses with nothing changed when the tags can't be written at all", async () => {
+    const { api, run } = await renamed([], { changeTags: vi.fn().mockRejectedValue(failed) });
+    expect(await run()).toEqual({ status: "refused", error: failed });
+    expect(api.saveSearch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the rest for another try when a search can't be saved", async () => {
+    const { api, binding, run } = await renamed();
+    vi.mocked(api.saveSearch).mockRejectedValueOnce(failed);
+    const first = await run();
+    expect(first).toMatchObject({ status: "done", error: failed, rest: { items: [], searches: [{ id: "s1" }], query: { before: "old" } } });
+    expect(binding.state.current).toBe("new");
+    expect(await run((first as { rest: import("./renameUndo").RenameUndo }).rest)).toMatchObject({ status: "done", tags: null, error: null, rest: null });
+    expect(api.changeTags).toHaveBeenCalledOnce();
+    expect(binding.state.current).toBe("old");
+  });
+
+  it.each([
+    ["moves the pin back", ["old"], "moved", ["old"]],
+    ["pins the old name again when both were pinned", ["old", "new"], "merged", ["new", "old"]],
+    ["leaves pins that the rename didn't touch", ["new"], null, ["new"]],
+  ] as const)("%s", async (_name, pins, kind, after) => {
+    const { result, change, run } = await renamed([...pins]);
+    expect(change.pin).toBe(kind);
+    expect(await run()).toMatchObject({ status: "done", error: null, rest: null });
+    expect(result.current.pinnedCategories).toEqual(after);
+    expect(result.current.state.pinnedCategories).toContainEqual(otherPin);
+  });
+
+  it("pins nothing when the new name was unpinned since", async () => {
+    const { api, result, run } = await renamed(["old"], { setCategoryPinned: vi.fn(async () => ({ ...renameState, pinnedCategories: [otherPin] })) });
+    await act(async () => { await result.current.setCategoryPinned("new", false); });
+    await run();
+    expect(api.renamePinnedCategory).toHaveBeenCalledOnce();
+    expect(result.current.pinnedCategories).toEqual([]);
+  });
+
+  it("reports what a rename that stopped halfway wrote", async () => {
+    const { change } = await renamed([], {}, { committed: renamedRows.slice(0, 1), failed: previewTargets.slice(1), savedSearches: [], outcome: "partial", queryMigrated: false, error: failed });
+    expect(change).toMatchObject({ after: [{ name: "a.stl" }], searches: [], query: null, pin: null });
   });
 });
 

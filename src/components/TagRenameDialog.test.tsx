@@ -345,7 +345,7 @@ describe("TagRenameDialog confirmation and apply", () => {
     expect(confirmation.textContent).toContain('"state:printed"');
     expect(confirmation.textContent).toMatch(/12 files and 3 folders/);
     expect(confirmation.textContent).toMatch(/whole library, including subfolders/);
-    expect(confirmation.textContent).toMatch(/cannot be undone/);
+    expect(confirmation.textContent).toMatch(/undo below the list takes the rename back/i);
     expect(confirmation.textContent).toMatch(/no rollback across folders/i);
     expect(confirmation.textContent).toMatch(/Export JSON/);
 

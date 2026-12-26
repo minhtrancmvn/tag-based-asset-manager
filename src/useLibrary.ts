@@ -18,6 +18,8 @@ import type { VideoSource } from "./videoSource";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
 import type { UsageEvent } from "./usage";
+import { remainingRenameItems, sameFilters } from "./renameUndo";
+import type { RenameChange, RenameUndo } from "./renameUndo";
 import type { TagChangeRequest } from "./tagUndo";
 import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
@@ -69,6 +71,16 @@ export type TagChangeOutcome =
   | StaleRefreshed
   | { status: "stale" | "unavailable" };
 
+/**
+ * `done` with an `error`: it stopped, and `rest` is what is still to undo. `tags` is null when no tag had to change.
+ * `keptSearches` names saved searches that were edited after the rename and stay so. `refused`: nothing was changed.
+ */
+export type UndoTagRenameOutcome =
+  | { status: "done"; tags: BulkTagResult | null; keptSearches: string[]; error: AppError | null; rest: RenameUndo | null }
+  | { status: "refused"; error: AppError }
+  | StaleRefreshed
+  | { status: "stale" | "unavailable" };
+
 /** `done` with an `error` or `withoutTags` in the result: it went only partly back. `refused`: nothing was changed. */
 export type UndoDeleteOutcome =
   | { status: "done"; result: UndoDeleteResult }
@@ -80,6 +92,9 @@ export type AssetsDeleted = (moved: Asset[], undoId: string | null) => void;
 
 /** Gets the rows from before a tag edit and the ones native returned, also for a bulk edit that stopped halfway. */
 export type TagsChanged = (before: Asset[], after: Asset[]) => void;
+
+/** Gets what a tag rename wrote, also one that stopped halfway. */
+export type TagsRenamed = (change: RenameChange) => void;
 
 /** `folderId` is the row ID of the new folder. `refused`: nothing was changed. */
 export type NewFolderOutcome =
@@ -176,6 +191,8 @@ interface PendingRename {
   libraryId: string;
   mapping: RenameMapping;
   targets: RenameTargetSummary[];
+  /** The targets' rows as the preview read them. */
+  before: Asset[];
   migration: RenameMigration;
 }
 
@@ -943,19 +960,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client, recoverStale, dismissCleanupNotice]);
   /**
-   * Runs a tag edit on several items and puts the rows it returned in the list, also when it stopped halfway (`error` in
+   * Sends a tag edit of several items inside a running operation and puts the rows it returned in the list, also when it stopped halfway (`error` in
    * the result). `onCommitted` gets those rows, and what it sets is in the same render.
    */
-  const runTagEdit = useCallback(async (targets: Asset[], request: (libraryId: string) => Promise<BulkTagResult>, onCommitted: (rows: Asset[]) => void, reportError: boolean): Promise<TagChangeOutcome> => {
-    const libraryId = stateRef.current.activeLibraryId;
-    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0 ||
-      new Set(targets.map((asset) => asset.id)).size !== targets.length ||
-      targets.some((asset) => asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return { status: "unavailable" };
-    beginOperation();
-    const generation = scanGeneration.current;
-    const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
-    setBulkEditing(true);
-    setError(null);
+  const commitTagEdit = useCallback(async (libraryId: string, targets: Asset[], request: (libraryId: string) => Promise<BulkTagResult>, onCommitted: (rows: Asset[]) => void, reportError: boolean, current: () => boolean): Promise<TagChangeOutcome> => {
     try {
       const result = await request(libraryId);
       if (!current()) return { status: "stale" };
@@ -985,11 +993,25 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (reportError) setError(native);
       const refreshed = await recoverStale(libraryId, native.message, () => ({ message: targets.length > 1 ? CHANGED_SOME : CHANGED_ONE, path: native.path, details: native.message }));
       return refreshed ? { status: "stale-refreshed" } : { status: "refused", error: native };
+    }
+  }, [recoverStale, dismissCleanupNotice]);
+  const runTagEdit = useCallback(async (targets: Asset[], request: (libraryId: string) => Promise<BulkTagResult>, onCommitted: (rows: Asset[]) => void, reportError: boolean): Promise<TagChangeOutcome> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0 ||
+      new Set(targets.map((asset) => asset.id)).size !== targets.length ||
+      targets.some((asset) => asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setBulkEditing(true);
+    setError(null);
+    try {
+      return await commitTagEdit(libraryId, targets, request, onCommitted, reportError, current);
     } finally {
       endOperation();
       if (mounted.current) setBulkEditing(false);
     }
-  }, [client, recoverStale, dismissCleanupNotice]);
+  }, [client, commitTagEdit]);
   const bulkEditTags = useCallback(async (targets: Asset[], addTags: string[], removeTags: string[], onChanged?: TagsChanged): Promise<boolean | StaleRefreshed> => {
     const outcome = await runTagEdit(
       targets,
@@ -1010,6 +1032,70 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     )
   ), [client, runTagEdit]);
 
+  /** Takes over what a settings command returned. Throws if it belongs to another library. */
+  const applySettings = useCallback((next: LibraryState, libraryId: string): void => {
+    if (next.activeLibraryId !== libraryId) throw new Error("Search response changed the active library.");
+    // Settings commands can return an older scan count; preserve current catalog summary.
+    const merged = { ...next, libraries: next.libraries.map((library) => library.id === libraryId ? stateRef.current.libraries.find((current) => current.id === libraryId) ?? library : library) };
+    stateRef.current = merged;
+    setState(merged);
+  }, []);
+  /**
+   * Takes back a tag rename as one operation: the tags first, and only when all of them are back the saved searches, the
+   * current filter and the category's pin. A search or filter the user changed since stays. No usage event.
+   */
+  const undoTagRename = useCallback(async (undo: RenameUndo, changes: readonly TagChangeRequest[], activeQuery: ActiveQueryBinding): Promise<UndoTagRenameOutcome> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setBulkEditing(true);
+    setError(null);
+    try {
+      let tags: BulkTagResult | null = null;
+      if (changes.length > 0) {
+        const outcome = await commitTagEdit(
+          libraryId, changes.map(({ asset }) => asset),
+          () => client.changeTags(libraryId, changes.map(({ asset, addTags, removeTags }) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision!, addTags, removeTags }))),
+          () => {}, false, current,
+        );
+        if (outcome.status !== "done") return outcome;
+        tags = outcome.result;
+        if (tags.error) return { status: "done", tags, keptSearches: [], error: tags.error, rest: remainingRenameItems(undo, changes, tags) };
+      }
+      const keptSearches: string[] = [];
+      let rest: RenameUndo = { ...undo, items: [] };
+      try {
+        for (const [index, search] of undo.searches.entries()) {
+          rest = { ...rest, searches: undo.searches.slice(index) };
+          const now = (stateRef.current.savedSearches ?? []).find((item) => item.id === search.id && item.libraryId === libraryId);
+          if (!now || sameFilters(now.filters, search.before)) continue;
+          if (!sameFilters(now.filters, search.after)) { keptSearches.push(now.name); continue; }
+          const next = await client.saveSearch(libraryId, now.name, search.before, search.id);
+          if (!current()) return { status: "stale" };
+          applySettings(next, libraryId);
+        }
+        rest = { ...rest, searches: [] };
+        if (undo.query && activeQuery.read() === undo.query.after) activeQuery.write(undo.query.before);
+        rest = { ...rest, query: null };
+        const { source, destination } = undo.mapping;
+        const pinned = (name: string) => (stateRef.current.pinnedCategories ?? []).some((pin) => pin.libraryId === libraryId && pin.name === name);
+        if (undo.pin && !pinned(source) && (undo.pin === "merged" || pinned(destination))) {
+          const next = undo.pin === "merged" ? await client.setCategoryPinned(libraryId, source, true) : await client.renamePinnedCategory(libraryId, destination, source);
+          if (!current()) return { status: "stale" };
+          applySettings(next, libraryId);
+        }
+      } catch (failure) {
+        return current() ? { status: "done", tags, keptSearches, error: toAppError(failure), rest } : { status: "stale" };
+      }
+      return { status: "done", tags, keptSearches, error: null, rest: null };
+    } finally {
+      endOperation();
+      if (mounted.current) setBulkEditing(false);
+    }
+  }, [client, commitTagEdit, applySettings]);
+
   const mutateSearch = useCallback(async (action: (libraryId: string) => Promise<LibraryState>): Promise<boolean> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return false;
@@ -1019,11 +1105,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     try {
       const next = await action(libraryId);
       if (!mounted.current || stateRef.current.activeLibraryId !== libraryId) return false;
-      if (next.activeLibraryId !== libraryId) throw new Error("Search response changed the active library.");
-      // Settings commands can return an older scan count; preserve current catalog summary.
-      const merged = { ...next, libraries: next.libraries.map((library) => library.id === libraryId ? stateRef.current.libraries.find((current) => current.id === libraryId) ?? library : library) };
-      stateRef.current = merged;
-      setState(merged);
+      applySettings(next, libraryId);
       return true;
     } catch (failure) {
       if (mounted.current) setError(toAppError(failure));
@@ -1032,7 +1114,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       endOperation();
       if (mounted.current) setSavingSearch(false);
     }
-  }, [client]);
+  }, [client, applySettings]);
   const setCategoryPinned = useCallback((category: string, pinned: boolean): Promise<boolean> => (
     mutateSearch((libraryId) => client.setCategoryPinned(libraryId, category, pinned))
   ), [client, mutateSearch]);
@@ -1501,8 +1583,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
           setAssets(outcome.preview.scan.assets);
           setIssues(outcome.preview.scan.issues);
           appliedToken.current = outcome.preview.scan.catalogToken;
+          const targetIds = new Set(outcome.preview.targets.map((target) => target.assetId));
           pendingRename.current = {
             previewId: outcome.preview.previewId, libraryId, mapping: outcome.preview.mapping, targets: outcome.preview.targets, migration,
+            before: outcome.preview.scan.assets.filter((asset) => targetIds.has(asset.id)),
           };
           return { status: "ready", preview: outcome.preview, migration };
         }
@@ -1532,7 +1616,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client]);
 
-  const applyTagRename = useCallback(async (previewId: string, activeQuery: ActiveQueryBinding): Promise<RenameApplyHookResult> => {
+  const applyTagRename = useCallback(async (previewId: string, activeQuery: ActiveQueryBinding, onRenamed?: TagsRenamed): Promise<RenameApplyHookResult> => {
     const libraryId = stateRef.current.activeLibraryId;
     const pending = pendingRename.current;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || !pending || pending.previewId !== previewId || pending.libraryId !== libraryId) return { status: "unavailable" };
@@ -1573,15 +1657,18 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       // A prefix rename that wrote every sidecar renames the category, so its pin follows. Partial results keep the pin on
       // the old name, which still has rows; the retry that finishes the rename moves it.
       let pinFailure: string | undefined;
+      let pin: RenameChange["pin"] = null;
       const { mapping } = result;
       if (mapping.mode === "prefix" && result.failed.length === 0 && result.unattempted.length === 0
         && (stateRef.current.pinnedCategories ?? []).some((pin) => pin.libraryId === libraryId && pin.name === mapping.source)) {
+        const merged = (stateRef.current.pinnedCategories ?? []).some((item) => item.libraryId === libraryId && item.name === mapping.destination);
         try {
           const next = await client.renamePinnedCategory(libraryId, mapping.source, mapping.destination);
           if (live() && next.activeLibraryId === libraryId) {
             const updated = { ...stateRef.current, pinnedCategories: next.pinnedCategories ?? [] };
             stateRef.current = updated;
             setState(updated);
+            pin = merged ? "merged" : "moved";
           }
         } catch (failure) {
           pinFailure = `The category was renamed, but its pin could not be moved. Pin the new name again. ${toAppError(failure).message}`;
@@ -1593,6 +1680,16 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         setError(result.error);
         // The retry that finishes the rename moves the pin too.
         pinFailure = undefined;
+      }
+      if (live()) {
+        const now = new Map(result.savedSearches.map((search) => [search.id, search]));
+        onRenamed?.({
+          mapping, before: pending.before, after: result.committed, pin, query: queryUpdated ? { before, after } : null,
+          searches: pending.migration.replacements.flatMap(({ searchId, name, expectedFilters, filters }) => {
+            const saved = now.get(searchId);
+            return saved && sameFilters(saved.filters, filters) ? [{ id: searchId, name, before: expectedFilters, after: filters }] : [];
+          }),
+        });
       }
       return pinFailure ? { status: "applied", result, queryUpdated, pinFailure } : { status: "applied", result, queryUpdated };
     } catch (failure) {
@@ -1711,7 +1808,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     state, theme: state.theme ?? "workshop", library: state.libraries.find((library) => library.id === state.activeLibraryId) ?? null,
     assets, issues, loading, scanning, scanStopped, progress, error, cancelScan, earlierRows,
     chooseLibrary, activateLibrary, removeLibrary, rescan, editTags, editingAssetId, editNotes, editingNotesAssetId,
-    bulkEditTags, changeTags, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
+    bulkEditTags, changeTags, undoTagRename, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
     pinnedCategories: (state.pinnedCategories ?? []).filter((pin) => pin.libraryId === state.activeLibraryId).map((pin) => pin.name),
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,

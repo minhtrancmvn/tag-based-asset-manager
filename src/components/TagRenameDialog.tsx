@@ -661,8 +661,9 @@ function ConfirmSection({ review, mode, headingRef }: { review: Review; mode: Re
       {meaningNote && <p>{meaningNote}</p>}
       <SkippedWarning skipped={preview.skipped.length} uninspectable={preview.uninspectable.length} tense="before" />
       <div className="bulk-warning">
-        <strong>This cannot be undone, and there is no rollback across folders.</strong> If a write fails part-way, earlier folders stay renamed.
-        Only metadata sidecar files change; asset files and paths are untouched. To keep a recovery copy, close this dialog and use Export JSON in the catalog toolbar first; closing discards this preview.
+        <strong>There is no rollback across folders.</strong> If a write fails part-way, earlier folders stay renamed.
+        Undo below the list takes the rename back, but only until your next action or until the app closes.
+        Only metadata sidecar files change; asset files and paths are untouched. To keep a longer-lasting recovery copy, close this dialog and use Export JSON in the catalog toolbar first; closing discards this preview.
       </div>
     </section>
   );

@@ -176,7 +176,7 @@ Status: **Apple Silicon macOS only** (2026-11-06, see [progress log](progress-lo
 | RENAME-12 | Make one directory's sidecar unwritable in the disposable copy and confirm | Partial result lists committed, failed and unattempted rows and the failing sidecar; earlier sidecars stay renamed; saved searches and active query unchanged; notice remains after closing the dialog; **Preview remaining rows** completes after the cause is fixed |
 | RENAME-13 | After sidecars commit, make the disposable settings file unwritable | "Rename saved, search update failed"; rows stay renamed, searches keep the old name; retry updates only the searches. After quitting the app the retry is gone and the searches need hand correction |
 | RENAME-14 | With a partial or settings-failed notice open, try to install an update; then resolve it by complete retry, by library switch, and by **Dismiss notice** | Install is blocked with a rename message. The notice clears only through those routes; **Dismiss notice** appears only when a retry preview has nothing left to migrate or the retry is rejected. A partial rename that keeps failing blocks updates until library switch or app restart |
-| RENAME-15 | Read the confirmation step | States there is no undo and no rollback across folders, that only sidecars change, and points to **Export JSON** as a recovery copy; closing discards the preview |
+| RENAME-15 | Read the confirmation step | States that Undo below the list lasts only until the next action or until the app closes, that there is no rollback across folders, that only sidecars change, and points to **Export JSON** as a recovery copy; closing discards the preview |
 | RENAME-16 | Keyboard only: Tab through the dialog, press Escape while idle and during a preview, finish a rename | Focus stays inside the dialog; Escape cancels a running preview or closes the idle dialog; focus returns to the originating tag, or to the TAGS header if that tag no longer exists |
 | RENAME-17 | Run the Windows checks workflow on the rename branch | **Passed.** The Windows checks workflow (Rust tests, Clippy, frontend tests and unsigned NSIS build) was green on PR #13 before merge and on main afterwards. This is CI only, not Windows UI acceptance |
 
@@ -556,6 +556,11 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-42 | Delete a file, remove it from the Trash / Recycle Bin by hand, then Undo | The app says that it is no longer there, and nothing changes |
 | MOVE-43 | MOVE-39 on an exFAT drive, one file with an accent in its name | As MOVE-39 |
 | MOVE-44 | Delete a file, rename another one, then **Cmd+Z / Ctrl+Z** twice | Only the rename is undone. The deleted file stays in the Trash / Recycle Bin |
+| MOVE-45 | Tag files so that some have `todo`, some `open` and one both; save a search for `todo` and filter by it; rename `todo` to `open`, then **Cmd+Z / Ctrl+Z** | The line counts the renamed items. Afterwards every file has exactly its old tags, notes and unknown fields; the saved search and the filter use `todo` again |
+| MOVE-46 | Pin the group `status`, rename it to `state`, then Undo | The pin follows the rename and comes back with it |
+| MOVE-47 | Rename a tag, delete one of its files in Finder or File Explorer, edit the saved search the rename changed, then Undo; press it again if the app asks for that | The other files are back. A dialog lists the deleted file and the saved search, which stays as edited |
+| MOVE-48 | Make one folder read-only, rename a tag that is in it and in another folder, then Undo | The rename stops halfway with its notice. Undo gives the renamed files their old tag, and the notice goes away |
+| MOVE-49 | Rename a tag on 4,000 files in one folder, then Undo | Both finish within a few seconds |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
 
@@ -578,6 +583,8 @@ MOVE-33 to MOVE-36 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an e
 MOVE-37 and MOVE-38 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/move-new-folder` with its own identifier, a throwaway library). Both pass. Not run on Windows.
 
 MOVE-39 to MOVE-44 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/undo-delete` with its own identifier, throwaway libraries, the real Trash). All pass. MOVE-42 was run on the exFAT image only. In MOVE-40 both folders were deleted together. Not tried: iCloud Drive and OneDrive. Not run on Windows.
+
+MOVE-45 to MOVE-49 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-rename` with its own identifier, throwaway libraries). All pass. In MOVE-47 the edited saved search was not tried by hand; it has an automated test. In MOVE-49 the undo was on disk after 0.3 s. Not run on Windows.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|
