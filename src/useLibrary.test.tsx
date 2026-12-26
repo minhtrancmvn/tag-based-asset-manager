@@ -507,6 +507,40 @@ describe("native library lifecycle", () => {
     });
     expect(api.editNotes).toHaveBeenCalledTimes(1);
   });
+  it("reports a saved note with the rows before and after, and gives the old one back", async () => {
+    const initial = { ...scanResult.assets[0], notes: "old" };
+    const saved = { ...initial, notes: "new", metadataRevision: "rev2" };
+    const back = { ...initial, metadataRevision: "rev3" };
+    const editNotes = vi.fn().mockResolvedValueOnce(saved).mockResolvedValueOnce(back);
+    const api = client({ scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [initial] })), editNotes });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets[0].notes).toBe("old"));
+    const onSaved = vi.fn();
+    await act(async () => { await result.current.editNotes(result.current.assets[0], "new", "old", onSaved); });
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(initial, saved);
+    await act(async () => { expect(await result.current.restoreNotes(result.current.assets[0], "old")).toEqual({ status: "done" }); });
+    expect(editNotes).toHaveBeenLastCalledWith("root1", "path:a.stl", "rev2", "old");
+    expect(result.current.assets[0]).toEqual(back);
+    expect(result.current.editingNotesAssetId).toBeNull();
+  });
+  it("hands a refused restore to the caller, and updates the list first when the row was stale", async () => {
+    const initial = { ...scanResult.assets[0], notes: "new" };
+    const fresh = { ...initial, tags: ["synced"], metadataRevision: "rev9" };
+    const full = { message: "Could not write metadata", path: "/library/.asset-tags.json", details: "Disk is full" };
+    const editNotes = vi.fn().mockRejectedValueOnce(full).mockRejectedValueOnce({ message: "Metadata changed since scan; rescan before editing", path: null, details: null });
+    const refresh = vi.fn(async (libraryId: string, scanId: string) => ({ status: "changed" as const, committed: true, result: { ...scanResult, libraryId, scanId, assets: [fresh] } }));
+    const api = client({ scan: vi.fn(async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [initial] })), editNotes, refresh: refresh as unknown as LibraryClient["refresh"] });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets[0].notes).toBe("new"));
+    refresh.mockClear();
+    await act(async () => { expect(await result.current.restoreNotes(result.current.assets[0], "old")).toEqual({ status: "refused", error: full }); });
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => { expect(await result.current.restoreNotes(result.current.assets[0], "old")).toEqual({ status: "refused", error: { message: "This item changed outside the app. The list is updated; try again.", path: null, details: null } }); });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(result.current.assets[0]).toEqual(fresh);
+    expect(result.current.error).toBeNull();
+    await act(async () => { expect(await result.current.restoreNotes({ ...fresh, status: "missing" }, "old")).toEqual({ status: "unavailable" }); });
+  });
   it("ignores pending notes completion after unmount", async () => {
     const pending = deferred<ScanResult["assets"][number]>();
     const initial = { ...scanResult.assets[0], notes: "old" };

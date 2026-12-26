@@ -28,3 +28,6 @@ export function isStaleRepairMessage(message: string | null | undefined): boolea
 export function isStaleMessage(message: string | null | undefined): boolean {
   return typeof message === "string" && STALE_MESSAGES.includes(message);
 }
+
+/** Shown when notes the user is typing were also changed elsewhere. */
+export const NOTES_ALSO_CHANGED = "Notes for this item also changed outside the app. Your text is kept; Save will replace them.";

@@ -37,7 +37,7 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 - **Cmd+Z / Ctrl+Z** does the same while the line is shown, with the rules it has now: not in a text field, not with a dialog or menu open, not while the key is held.
 - Afterwards the line says "Undone: added flexi to a.stl", without an Undo button. The folder, the filters and the selection stay as they are. With a tag filter on, items can appear in the list or leave it, as after any tag edit.
 - If it is refused or stops halfway, the same dialog as for a move says why. After a partial result it says how many items were changed back.
-- Undo is off, with the reason, while a scan or another action runs. A typed tag or note that isn't saved doesn't block it, because the rows keep their paths and the typed text stays.
+- Undo is off, with the reason, while a scan or another action runs. A typed tag or note that isn't saved doesn't block it, because the rows keep their paths and the typed text stays. (Typed notes were in fact discarded until this was fixed with [undo-notes.md](undo-notes.md).)
 
 ## Rules
 
@@ -48,7 +48,7 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 - **Native then checks as for any bulk edit:** the metadata of every item is as the page shows it, all targets are checked before the first write, and each sidecar is written once.
 - **Already back:** a tag that is already gone or already there again is skipped. If nothing is left to change, nothing is written, and the line says it is undone.
 - **After a refusal** the line stays. If only some items were changed back, it covers the rest.
-- **Forgotten** on the next rename, move or tag edit, when a tag rename that wrote anything takes its place, on success, when closed, and on a library switch or removal. Notes and a backup import don't remove it; the checks decide. A Delete that moved something takes its place, see [undo-delete.md](undo-delete.md).
+- **Forgotten** on the next rename, move or tag edit, when a tag rename that wrote anything takes its place, on success, when closed, and on a library switch or removal. A saved notes edit takes its place, see [undo-notes.md](undo-notes.md). A backup import doesn't remove it; the checks decide. A Delete that moved something takes its place, see [undo-delete.md](undo-delete.md).
 - **Why a tag rename ends it:** if the edit added `flexi` and `flexi` was then renamed to `bendy`, Undo would find no `flexi` and say "Undone", although the tag is still there under its new name.
 - **First tag:** an item that had no entry in `.asset-tags.json` got one with its first tag. Undo leaves that entry with an empty list of tags, exactly as removing the last tag by hand does.
 - **Spelling:** a tag that someone wrote by hand in another case or with spaces around it is stored in the app's form after any edit. Undo doesn't bring the old spelling back.
@@ -77,5 +77,5 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 
 ## Left out
 
-- Undo for notes and backup import. Delete followed in [undo-delete.md](undo-delete.md) and tag rename in [undo-rename-tag.md](undo-rename-tag.md).
+- Undo for backup import. Notes followed in [undo-notes.md](undo-notes.md), Delete followed in [undo-delete.md](undo-delete.md) and tag rename in [undo-rename-tag.md](undo-rename-tag.md).
 - Several steps, redo, and undo after a restart.

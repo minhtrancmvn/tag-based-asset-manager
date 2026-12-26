@@ -5,7 +5,7 @@ import type { LibraryClient } from "./native";
 import { nativeClient, toAppError } from "./native";
 import { FOLDER_UNAVAILABLE_NATIVE } from "./refreshMessages";
 import { followMoves } from "./folderBrowse";
-import { isStaleMessage, isStaleRepairMessage } from "./staleMessages";
+import { isStaleMessage, isStaleRepairMessage, NOTES_ALSO_CHANGED } from "./staleMessages";
 import { cleanupFailures, cleanupSuccesses, composeCleanupNotice, tagsLeftText } from "./cleanupNotice";
 import type { CleanupMessage } from "./cleanupNotice";
 import { decodeModelMesh } from "./modelMesh";
@@ -93,6 +93,15 @@ export type AssetsDeleted = (moved: Asset[], undoId: string | null) => void;
 /** Gets the rows from before a tag edit and the ones native returned, also for a bulk edit that stopped halfway. */
 export type TagsChanged = (before: Asset[], after: Asset[]) => void;
 
+/** Gets an item's row from before a notes edit and the one native returned. */
+export type NotesSaved = (before: Asset, after: Asset) => void;
+
+/** `refused`: nothing was changed, and `error` says why. `stale`: the library changed meanwhile. */
+export type RestoreNotesOutcome =
+  | { status: "done" }
+  | { status: "refused"; error: AppError }
+  | { status: "stale" | "unavailable" };
+
 /** Gets what a tag rename wrote, also one that stopped halfway. */
 export type TagsRenamed = (change: RenameChange) => void;
 
@@ -106,7 +115,6 @@ export type NewFolderOutcome =
 const CHANGED_ONE = "This item changed outside the app. The list is updated; try again.";
 const CHANGED_SOME = "Some items changed outside the app. The list is updated; try again.";
 const CHANGED_FOLDER = "This folder changed outside the app. The list is updated; try again.";
-const NOTES_ALSO_CHANGED = "Notes for this item also changed outside the app. Your text is kept; Save will replace them.";
 const ENTRY_CHANGED = "This entry has changed. The list is updated.";
 const FOLDER_UNAVAILABLE = "Library folder unavailable, showing last scan";
 const CHECK_FAILED = "Couldn't check for changes, showing last scan";
@@ -925,10 +933,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setEditingAssetId(null);
     }
   }, [client, trackUsage, recoverStale, dismissCleanupNotice]);
-  /** `baseNotes` is the notes value the draft started from, to tell whether the notes also changed outside. */
-  const editNotes = useCallback(async (asset: Asset, notes: string, baseNotes: string = asset.notes ?? ""): Promise<boolean | StaleRefreshed> => {
+  /** Writes one item's notes as an operation. `onFailed` gets the error while the operation still runs; `stale` means the library changed meanwhile. */
+  const runNotesEdit = useCallback(async <T,>(asset: Asset, notes: string, onSaved: (updated: Asset) => T, onFailed: (error: AppError, libraryId: string) => Promise<T>): Promise<T | "stale" | "unavailable"> => {
     const libraryId = stateRef.current.activeLibraryId;
-    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision) return false;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision) return "unavailable";
     beginOperation();
     const generation = scanGeneration.current;
     const current = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
@@ -936,15 +944,22 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setError(null);
     try {
       const updated = await client.editNotes(libraryId, asset.id, asset.metadataRevision, notes);
-      if (!current()) return false;
+      if (!current()) return "stale";
       if (updated.id !== asset.id || updated.relativePath !== asset.relativePath) throw new Error("Notes response did not match the selected asset.");
       setAssets((rows) => rows.map((row) => row.id === asset.id ? updated : row));
       appliedToken.current = null;
       dismissCleanupNotice();
-      return true;
+      return onSaved(updated);
     } catch (failure) {
-      if (!current()) return false;
-      const native = toAppError(failure);
+      return current() ? await onFailed(toAppError(failure), libraryId) : "stale";
+    } finally {
+      endOperation();
+      if (mounted.current) setEditingNotesAssetId(null);
+    }
+  }, [client, dismissCleanupNotice]);
+  /** `baseNotes` is the notes value the draft started from, to tell whether the notes also changed outside. */
+  const editNotes = useCallback(async (asset: Asset, notes: string, baseNotes: string = asset.notes ?? "", onSaved?: NotesSaved): Promise<boolean | StaleRefreshed> => {
+    const outcome = await runNotesEdit<boolean | StaleRefreshed>(asset, notes, (updated) => { onSaved?.(asset, updated); return true; }, async (native, libraryId) => {
       setError(native);
       // Native omits empty notes, so both sides compare as "" when absent.
       const refreshed = await recoverStale(libraryId, native.message, (fresh) => {
@@ -954,11 +969,17 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
           : { message: CHANGED_ONE, path: native.path, details: native.message };
       });
       return refreshed ? { status: "stale-refreshed", asset: refreshed.assets.find((row) => row.id === asset.id) } : false;
-    } finally {
-      endOperation();
-      if (mounted.current) setEditingNotesAssetId(null);
-    }
-  }, [client, recoverStale, dismissCleanupNotice]);
+    });
+    return outcome === "stale" || outcome === "unavailable" ? false : outcome;
+  }, [runNotesEdit, recoverStale]);
+  /** Gives an item its old notes back. Its errors go to the caller; after a stale one the list is already updated. */
+  const restoreNotes = useCallback(async (asset: Asset, notes: string): Promise<RestoreNotesOutcome> => {
+    const outcome = await runNotesEdit<RestoreNotesOutcome>(asset, notes, () => ({ status: "done" }), async (native, libraryId) => {
+      const refreshed = isStaleMessage(native.message) ? await refreshInOperation(libraryId) : null;
+      return { status: "refused", error: refreshed ? { message: CHANGED_ONE, path: null, details: null } : native };
+    });
+    return typeof outcome === "string" ? { status: outcome } : outcome;
+  }, [runNotesEdit, refreshInOperation]);
   /**
    * Sends a tag edit of several items inside a running operation and puts the rows it returned in the list, also when it stopped halfway (`error` in
    * the result). `onCommitted` gets those rows, and what it sets is in the same render.
@@ -1807,7 +1828,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   return {
     state, theme: state.theme ?? "workshop", library: state.libraries.find((library) => library.id === state.activeLibraryId) ?? null,
     assets, issues, loading, scanning, scanStopped, progress, error, cancelScan, earlierRows,
-    chooseLibrary, activateLibrary, removeLibrary, rescan, editTags, editingAssetId, editNotes, editingNotesAssetId,
+    chooseLibrary, activateLibrary, removeLibrary, rescan, editTags, editingAssetId, editNotes, restoreNotes, editingNotesAssetId,
     bulkEditTags, changeTags, undoTagRename, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
     pinnedCategories: (state.pinnedCategories ?? []).filter((pin) => pin.libraryId === state.activeLibraryId).map((pin) => pin.name),
     setCategoryPinned,

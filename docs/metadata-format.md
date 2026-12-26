@@ -153,6 +153,8 @@ This cleanup was tested in the app on one Mac (local APFS, exFAT, OneDrive and i
 
 `change_tags` is the same edit with separate add/remove lists for each target, and shares its code and its result. The page uses it to undo the latest tag edit or tag rename. Both read and parse each sidecar once per run, however many of its items change, and compare every sidecar with what was read once more before the first write. An undone first tag leaves the entry with an empty list of tags, as removing the last tag by hand does.
 
+`edit_notes` replaces the optional `notes` of one existing entry (at most 64 KiB of UTF-8) under the same revision check, and an empty text removes the field. The page uses the same command to undo the latest notes edit, only while the notes are still the ones that edit saved.
+
 `LibraryState`, `ScanResult`, `ScanProgress`, `ScanIssue` and `AppError` carry typed command/results. App-local settings remain separate from this sidecar schema.
 
 ## Tag and prefix-group rename

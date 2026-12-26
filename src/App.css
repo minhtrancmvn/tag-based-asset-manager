@@ -602,6 +602,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .notes-editor textarea { width: 100%; min-height: 96px; max-height: 240px; padding: 8px 10px; resize: vertical; border: 1px solid var(--control); border-radius: var(--radius-control); background: var(--input-bg); color: var(--ink); font-size: var(--fs-body); line-height: 1.5; }
 .notes-editor textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .notes-editor textarea:disabled { background: var(--disabled-bg); color: var(--disabled-ink); }
+.notes-changed { margin: 0; color: var(--error-ink); font-size: var(--fs-micro); }
 .notes-editor-meta { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
 .notes-editor-meta [role=alert] { color: var(--error-ink); }
 .notes-editor-actions { display: flex; justify-content: flex-end; gap: 6px; }

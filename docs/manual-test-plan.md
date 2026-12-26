@@ -561,6 +561,10 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-47 | Rename a tag, delete one of its files in Finder or File Explorer, edit the saved search the rename changed, then Undo; press it again if the app asks for that | The other files are back. A dialog lists the deleted file and the saved search, which stays as edited |
 | MOVE-48 | Make one folder read-only, rename a tag that is in it and in another folder, then Undo | The rename stops halfway with its notice. Undo gives the renamed files their old tag, and the notice goes away |
 | MOVE-49 | Rename a tag on 4,000 files in one folder, then Undo | Both finish within a few seconds |
+| MOVE-50 | Clear a note that has several lines and save, then press **Cmd+Z** / **Ctrl+Z** | The line says that the notes were removed. The key brings the exact text back, line breaks included; tags, UUID and unknown fields are unchanged |
+| MOVE-51 | Change a note, add a tag to the same item in `.asset-tags.json` by hand, then Undo; press it again if the app asks for that | The old note is back and the tag added by hand stays |
+| MOVE-52 | Change a note, change it again in `.asset-tags.json` by hand, then Undo; press it again if the app asks for that | The app says that the notes have changed since, and nothing is written |
+| MOVE-53 | Type notes without saving, add a tag to the same item in the list, then Undo, then save the notes | The typed text stays the whole time and is saved |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
 
@@ -585,6 +589,8 @@ MOVE-37 and MOVE-38 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug 
 MOVE-39 to MOVE-44 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/undo-delete` with its own identifier, throwaway libraries, the real Trash). All pass. MOVE-42 was run on the exFAT image only. In MOVE-40 both folders were deleted together. Not tried: iCloud Drive and OneDrive. Not run on Windows.
 
 MOVE-45 to MOVE-49 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-rename` with its own identifier, throwaway libraries). All pass. In MOVE-47 the edited saved search was not tried by hand; it has an automated test. In MOVE-49 the undo was on disk after 0.3 s. Not run on Windows.
+
+MOVE-50 to MOVE-53 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-notes` with its own identifier, throwaway libraries). All pass. In MOVE-51 the first Undo changed nothing and asked to try again, and the second one worked. Not run on Windows.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|

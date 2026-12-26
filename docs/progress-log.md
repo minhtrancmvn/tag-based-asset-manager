@@ -1187,3 +1187,12 @@ Design: `docs/design/undo-rename-tag.md`. Built on `feature/undo-rename`.
 - No new native command. The shared tag writer now reads each sidecar once per run instead of once per item: undoing a rename on 4,000 items in one folder took 0.3 s on disk in a debug build. Before, the same number of changes took 21 s in an optimized build.
 
 Checks: Rust 934 + 2 and frontend 2,006 tests, clippy, format and type check pass. MOVE-45 to MOVE-49 pass in the real app on one Mac; not run on Windows.
+
+## Undo for notes edits (2026-12-26)
+
+Design: `docs/design/undo-notes.md`. Built on `feature/undo-notes`.
+
+- The line below the list now also names the latest saved notes edit, and Undo brings the old text back exactly. If the notes were changed again since, it refuses. No native change: it uses the existing `edit_notes`.
+- Fixed: typed, unsaved notes were discarded without a message when the tags of the same item changed. They now stay, and the notes field says so when the saved notes changed, too.
+
+Checks: Rust 934 + 2 and frontend 2,026 tests, clippy, format and type check pass. MOVE-50 to MOVE-53 pass in the real app on one Mac; not run on Windows.

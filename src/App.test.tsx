@@ -65,7 +65,8 @@ const thumbnailApi = {
 const actions = {
   setTheme: vi.fn<(_: import("./themes").AppTheme) => Promise<boolean>>(),
   editTags: vi.fn<ReturnType<typeof useLibrary>["editTags"]>(),
-  editNotes: vi.fn<(_: Asset, __: string, ___?: string) => Promise<boolean | import("./useLibrary").StaleRefreshed>>(),
+  editNotes: vi.fn<ReturnType<typeof useLibrary>["editNotes"]>(),
+  restoreNotes: vi.fn<ReturnType<typeof useLibrary>["restoreNotes"]>(),
   bulkEditTags: vi.fn<ReturnType<typeof useLibrary>["bulkEditTags"]>(),
   changeTags: vi.fn<ReturnType<typeof useLibrary>["changeTags"]>(),
   saveSearch: vi.fn<(_: string, __: import("./types").SearchFilters, ___?: string) => Promise<boolean>>(),
@@ -161,6 +162,7 @@ function setLibraryResult(overrides: Partial<{
     dismissError: actions.dismissError,
     editTags: actions.editTags,
     editNotes: actions.editNotes,
+    restoreNotes: actions.restoreNotes,
     editingNotesAssetId: null,
     bulkEditTags: actions.bulkEditTags,
     changeTags: actions.changeTags,
@@ -1490,7 +1492,7 @@ describe("scanned library UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
-    expect(actions.editNotes).toHaveBeenCalledWith(noted, "", noted.notes ?? "");
+    expect(actions.editNotes).toHaveBeenCalledWith(noted, "", noted.notes ?? "", expect.any(Function));
     expect(screen.queryByRole("textbox", { name: "Notes" })).toBeNull();
   });
 
@@ -4894,7 +4896,7 @@ describe("background refresh", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
       fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "My text" } });
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
-      expect(actions.editNotes).toHaveBeenLastCalledWith(noted, "My text", "Original");
+      expect(actions.editNotes).toHaveBeenLastCalledWith(noted, "My text", "Original", expect.any(Function));
       // The recovery refresh lands first (the row has a new revision while the save is still running).
       setLibraryResult({ assets: [refreshed], editingNotesAssetId: noted.id });
       await act(async () => { rerender(<App />); });
@@ -4903,7 +4905,41 @@ describe("background refresh", () => {
       expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" }).value).toBe("My text");
       actions.editNotes.mockResolvedValue(true);
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
-      expect(actions.editNotes).toHaveBeenLastCalledWith(refreshed, "My text", "Changed elsewhere");
+      expect(actions.editNotes).toHaveBeenLastCalledWith(refreshed, "My text", "Changed elsewhere", expect.any(Function));
+    });
+
+    it("keeps typed notes when only the item's tags change, and says when its notes changed too", async () => {
+      const noted: Asset = { ...assets[0], notes: "Original", metadataId: "notes-uuid", metadataRevision: "rev-1", metadataState: "valid" };
+      setLibraryResult({ assets: [noted] });
+      const { rerender } = render(<App />);
+      const show = (over: Partial<Asset>) => { setLibraryResult({ assets: [{ ...noted, ...over }] }); rerender(<App />); };
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" });
+      fireEvent.change(box, { target: { value: "My text" } });
+      show({ tags: ["added"], metadataRevision: "rev-2" });
+      // The same field, so the cursor stays where it was.
+      expect(screen.getByRole("textbox", { name: "Notes" })).toBe(box);
+      expect(box.value).toBe("My text");
+      expect(screen.queryByText(/also changed outside the app/)).toBeNull();
+      show({ notes: "Elsewhere", metadataRevision: "rev-3" });
+      expect(box.value).toBe("My text");
+      expect(screen.getByText(/also changed outside the app/)).toBeTruthy();
+      actions.editNotes.mockResolvedValue(true);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
+      expect(actions.editNotes.mock.lastCall![0].metadataRevision).toBe("rev-3");
+      expect(screen.queryByRole("textbox", { name: "Notes" })).toBeNull();
+    });
+
+    it.each<[string, Partial<Asset>]>([["another item took its place", { metadataId: "other" }], ["its metadata is blocked", { metadataState: "blocked" }], ["it is missing", { status: "missing" }]])("closes the notes field when %s", (_why, over) => {
+      const noted: Asset = { ...assets[0], notes: "Original", metadataId: "notes-uuid", metadataRevision: "rev-1", metadataState: "valid" };
+      setLibraryResult({ assets: [noted] });
+      const { rerender } = render(<App />);
+      fireEvent.click(assetRows()[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      setLibraryResult({ assets: [{ ...noted, ...over }] });
+      rerender(<App />);
+      expect(screen.queryByRole("textbox", { name: "Notes" })).toBeNull();
     });
 
     it("passes empty base notes for an item with no notes field", async () => {
@@ -4915,7 +4951,7 @@ describe("background refresh", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
       fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "Typed" } });
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
-      expect(actions.editNotes).toHaveBeenLastCalledWith(bare, "Typed", "");
+      expect(actions.editNotes).toHaveBeenLastCalledWith(bare, "Typed", "", expect.any(Function));
     });
 
     it("shows the also-changed text with the outside notes under Technical details", () => {
@@ -6435,6 +6471,124 @@ describe("rename and move", () => {
       actions.editTags.mockImplementation(async (asset, _add, _remove, onChanged) => { onChanged?.([asset], [after]); return true; });
       await act(async () => { fireEvent.click(within(rowNamed("a.stl")).getByRole("button", { name: "Remove tag old" })); });
       expect(screen.getByText("Added flexi to a.stl")).toBeTruthy();
+    });
+  });
+
+  describe("undo of notes edits", () => {
+    const noted = (notes?: string, over: Partial<Asset> = {}) => row("a.stl", { tags: [], metadataId: "id-a", metadataState: "valid", metadataRevision: "r1", ...(notes === undefined ? {} : { notes }), ...over });
+    const other = row("b.stl", { tags: [], metadataId: "id-b", metadataState: "valid" });
+    const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
+    const line = () => document.querySelector(".move-notice")!.textContent;
+    const pressZ = (target: Element = document.body) => act(async () => { fireEvent.keyDown(target, { key: "z", metaKey: true }); });
+    const show = (view: { rerender: (ui: React.ReactElement) => void }, first: Asset | null, over = {}) => { setLibraryResult({ assets: first ? [first, other] : [other], ...over }); view.rerender(<App />); };
+
+    /** Saves `after` as the notes of a.stl in the details panel; the hook answers with the saved row, as native does. */
+    async function saveNotes(before: string | undefined, after: string) {
+      setLibraryResult({ assets: [noted(before), other] });
+      const view = render(<App />);
+      const saved = noted(after || undefined, { metadataRevision: "r2" });
+      actions.editNotes.mockImplementation(async (asset, _notes, _base, onSaved) => { show(view, saved); onSaved?.(asset, saved); return true; });
+      fireEvent.click(rowNamed("a.stl"));
+      await submit("Edit notes");
+      fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: after } });
+      await submit("Save notes");
+      return { view, saved };
+    }
+
+    it("gives a cleared note back exactly with Cmd+Z", async () => {
+      const { saved } = await saveNotes("Dòng một\r\ntwo ", "");
+      expect(line()).toBe("Removed the notes of a.stl");
+      actions.restoreNotes.mockResolvedValue({ status: "done" });
+      await pressZ();
+      expect(actions.restoreNotes).toHaveBeenCalledExactlyOnceWith(saved, "Dòng một\r\ntwo ");
+      expect(line()).toBe("Undone: removed the notes of a.stl");
+      expect(undoButton()).toBeNull();
+      expect(rowNamed("a.stl").getAttribute("aria-selected")).toBe("true");
+      await pressZ();
+      expect(actions.restoreNotes).toHaveBeenCalledOnce();
+    });
+
+    it("refuses when the notes changed since, and keeps the offer", async () => {
+      const { view } = await saveNotes("old", "new");
+      show(view, noted("elsewhere"));
+      await submit("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("The notes of “a.stl” have changed since. Nothing was changed.");
+      expect(actions.restoreNotes).not.toHaveBeenCalled();
+      await submit("Close");
+      expect(undoButton()).toBeTruthy();
+    });
+
+    it("says why native refused, and works with the fresh row afterwards", async () => {
+      const { view } = await saveNotes("old", "new");
+      const synced = noted("new", { tags: ["synced"], metadataRevision: "r3" });
+      actions.restoreNotes.mockImplementationOnce(async () => { show(view, synced); return { status: "refused", error: { message: "This item changed outside the app. The list is updated; try again.", path: null, details: null } }; });
+      await submit("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("try again. Nothing was changed.");
+      await submit("Close");
+      actions.restoreNotes.mockResolvedValue({ status: "done" });
+      await submit("Undo");
+      expect(actions.restoreNotes).toHaveBeenLastCalledWith(synced, "old");
+      expect(line()).toBe("Undone: changed the notes of a.stl");
+    });
+
+    it("writes nothing when the old notes are already back", async () => {
+      const { view } = await saveNotes(undefined, "new");
+      expect(line()).toBe("Added notes to a.stl");
+      show(view, noted());
+      await submit("Undo");
+      expect(actions.restoreNotes).not.toHaveBeenCalled();
+      expect(line()).toBe("Undone: added notes to a.stl");
+    });
+
+    it("is off while that item's notes are typed, and leaves Cmd+Z to the field", async () => {
+      await saveNotes("old", "new");
+      await submit("Edit notes");
+      expect(undoButton()!.disabled).toBe(true);
+      expect(undoButton()!.title).toBe("Save or cancel the typed notes first");
+      await pressZ(screen.getByRole("textbox", { name: "Notes" }));
+      await pressZ();
+      expect(actions.restoreNotes).not.toHaveBeenCalled();
+      await submit("Cancel notes");
+      expect(undoButton()!.disabled).toBe(false);
+      fireEvent.click(rowNamed("b.stl"));
+      await submit("Edit notes");
+      expect(undoButton()!.disabled).toBe(false);
+    });
+
+    it("gives way to a later tag edit, and stays when a save changed nothing", async () => {
+      const { view, saved } = await saveNotes("old", "new");
+      actions.editNotes.mockImplementation(async (asset, _notes, _base, onSaved) => { onSaved?.(asset, saved); return true; });
+      await submit("Edit notes");
+      await submit("Save notes");
+      expect(line()).toBe("Changed the notes of a.stl");
+      const after = { ...saved, tags: ["flexi"], metadataRevision: "r3" };
+      actions.editTags.mockImplementation(async (asset, _add, _remove, onChanged) => { show(view, after); onChanged?.([asset], [after]); return true; });
+      const box = within(rowNamed("a.stl")).getByRole("combobox", { name: "Add tag" });
+      fireEvent.change(box, { target: { value: "flexi" } });
+      await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+      expect(line()).toBe("Added flexi to a.stl");
+      actions.editNotes.mockImplementation(async (asset, _notes, _base, onSaved) => { onSaved?.(asset, { ...after, notes: "newer" }); return true; });
+      await submit("Edit notes");
+      await submit("Save notes");
+      expect(line()).toBe("Changed the notes of a.stl");
+    });
+
+    it("keeps typed notes when a tag edit of the same item is undone", async () => {
+      setLibraryResult({ assets: [noted("old"), other] });
+      const view = render(<App />);
+      const after = noted("old", { tags: ["flexi"], metadataRevision: "r2" });
+      actions.editTags.mockImplementation(async (asset, _add, _remove, onChanged) => { show(view, after); onChanged?.([asset], [after]); return true; });
+      fireEvent.click(rowNamed("a.stl"));
+      await submit("Edit notes");
+      fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "typed" } });
+      const box = within(rowNamed("a.stl")).getByRole("combobox", { name: "Add tag" });
+      fireEvent.change(box, { target: { value: "flexi" } });
+      await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+      const back = noted("old", { metadataRevision: "r3" });
+      actions.changeTags.mockImplementation(async () => { show(view, back); return { status: "done", result: { assets: [back], error: null }, refreshed: false }; });
+      await submit("Undo");
+      expect(line()).toBe("Undone: added flexi to a.stl");
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" }).value).toBe("typed");
     });
   });
 
