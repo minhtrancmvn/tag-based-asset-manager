@@ -9,6 +9,8 @@ const client = { prepareVideoThumbnail: vi.fn(async () => ({ kind: "playable" as
 /** What the next draws of the video give: the brightness of every pixel, the last one repeating. */
 let frames: number[];
 let draws: number;
+/** The part of the picture that has that brightness; the rest is black. */
+let lit: number;
 /** Calls the callback the loader gave to `requestVideoFrameCallback`. */
 let showFrame: (() => void) | undefined;
 let video: HTMLVideoElement;
@@ -17,6 +19,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   frames = [128];
   draws = 0;
+  lit = 1;
   showFrame = undefined;
   const create = document.createElement.bind(document);
   vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
@@ -32,7 +35,7 @@ beforeEach(() => {
       Object.assign(element, {
         getContext: () => ({
           drawImage: () => { shown = frames[Math.min(draws, frames.length - 1)]!; draws += 1; },
-          getImageData: () => ({ data: new Uint8ClampedArray([shown, shown, shown, 255, shown, shown, shown, 255]) }),
+          getImageData: () => ({ data: new Uint8ClampedArray(400).map((_, index) => index % 4 === 3 ? 255 : index < 400 * lit ? shown : 0) }),
         }),
         toDataURL: () => `frame:${shown}`,
       });
@@ -42,15 +45,26 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
-/** Starts a thumbnail and takes the video to the end of its seek. */
+/** Starts a thumbnail and takes the video to the end of its first seek. */
 async function start() {
   let value: string | null | undefined;
   const result = loadThumbnail(client, "lib", asset, "video").then((url) => { value = url; });
   await vi.advanceTimersByTimeAsync(0);
   video.dispatchEvent(new Event("loadedmetadata"));
+  await seeked();
+  return { result, value: () => value };
+}
+
+/** Ends the seek the loader is waiting for. */
+async function seeked() {
   video.dispatchEvent(new Event("seeked"));
   await vi.advanceTimersByTimeAsync(0);
-  return { result, value: () => value };
+}
+
+/** Shows the frame after a seek, and lets the loader draw it as often as it wants. */
+async function shown() {
+  showFrame!();
+  await vi.advanceTimersByTimeAsync(450);
 }
 
 describe("video thumbnails", () => {
@@ -79,12 +93,74 @@ describe("video thumbnails", () => {
     expect(draws).toBe(2);
   });
 
-  it("keeps a frame that stays black, after a few tries", async () => {
+  it("looks at 10%, 25% and 50% of the video while the picture is dark", async () => {
+    frames = [0, 0, 0, 20, 128];
+    const thumbnail = await start();
+    await shown();
+    expect(video.currentTime).toBeCloseTo(0.6);
+    await seeked();
+    await shown();
+    expect(video.currentTime).toBe(1.5);
+    expect(thumbnail.value()).toBeUndefined();
+    await seeked();
+    await shown();
+    expect(thumbnail.value()).toBe("frame:128");
+  });
+
+  it("doesn't look further when the first picture isn't dark", async () => {
+    const thumbnail = await start();
+    await shown();
+    expect(thumbnail.value()).toBe("frame:128");
+    expect(video.currentTime).toBe(1);
+  });
+
+  it("takes white titles on black as dark, and a night scene as it is", async () => {
+    lit = 0.02;
+    frames = [255, 128];
+    const titles = await start();
+    await shown();
+    expect(titles.value()).toBeUndefined();
+    lit = 0.2;
+    await seeked();
+    await shown();
+    expect(titles.value()).toBe("frame:128");
+  });
+
+  it("shows the brightest picture when all are dark", async () => {
+    lit = 0;
+    frames = [10];
+    const thumbnail = await start();
+    await shown();
+    lit = 0.03;
+    frames = [200];
+    await seeked();
+    await shown();
+    lit = 0.01;
+    frames = [100];
+    for (let place = 0; place < 2; place += 1) {
+      await seeked();
+      await shown();
+    }
+    expect(video.currentTime).toBe(3);
+    expect(thumbnail.value()).toBe("frame:200");
+  });
+
+  it("shows a black picture when the whole video is black", async () => {
     frames = [0];
     const thumbnail = await start();
-    showFrame!();
-    await vi.advanceTimersByTimeAsync(3_000);
+    await shown();
+    for (let place = 0; place < 3; place += 1) {
+      await seeked();
+      await shown();
+    }
     expect(thumbnail.value()).toBe("frame:0");
-    expect(draws).toBeLessThanOrEqual(4);
+  });
+
+  it("shows the best picture so far when a later one takes too long", async () => {
+    frames = [10];
+    const thumbnail = await start();
+    await shown();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(thumbnail.value()).toBe("frame:10");
   });
 });

@@ -1,6 +1,6 @@
 # Thumbnails for MKV videos
 
-Status: approved by the owner and built on 2026-12-26 on `feature/mkv-thumbnails`. Tried in the app on one Mac; not run on Windows. See CARDS-07 in the [manual test plan](../manual-test-plan.md).
+Status: approved by the owner and built on 2026-12-26 on `feature/mkv-thumbnails`. Tried in the app on one Mac and, on 2026-12-27, on one Windows PC. The frame for films that start black has changed since, see [dark-thumbnails.md](dark-thumbnails.md). See CARDS-07 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 

@@ -387,6 +387,164 @@ fn a_file_without_a_picture_to_show_gives_no_thumbnail_index() {
     assert_eq!(numbers(&boxes(&index, b"stsz")[0])[2], 10);
 }
 
+/// A film of `seconds`, one cluster and one key frame per second, with a table of key frames at its end. `table` may
+/// spoil the table; `listed` is where the file says it is, counted from the real place.
+fn film(seconds: u32, listed: i64, table: impl Fn(Vec<(u64, u64)>) -> Vec<(u64, u64)>) -> Vec<u8> {
+    let head = |cues_at: u64| {
+        let entry = [
+            element(0x53AB, &0x1C53_BB6Bu32.to_be_bytes()),
+            number(0x53AC, cues_at),
+        ];
+        let length = element(0x4489, &(f64::from(seconds) * 1000.0).to_be_bytes());
+        [
+            element(0x114D_9B74, &element(0x4DBB, &entry.concat())),
+            element(0x1549_A966, &[number(0x2AD7B1, 1_000_000), length].concat()),
+            element(0x1654_AE6B, &video(H264, &[])),
+        ]
+        .concat()
+    };
+    let mut clusters = Vec::new();
+    let mut points = Vec::new();
+    for second in 0..seconds {
+        let time = u64::from(second) * 1000;
+        points.push((time, (head(0).len() + clusters.len()) as u64));
+        let body = [
+            number(0xE7, time),
+            block(0xA3, 1, 0, 0x80, format!("key {second}").as_bytes()),
+            block(0xA3, 1, 500, 0, b"between"),
+        ];
+        clusters.extend(element(0x1F43_B675, &body.concat()));
+    }
+    let cues: Vec<u8> = table(points)
+        .into_iter()
+        .flat_map(|(time, place)| {
+            let place = [number(0xF7, 1), number(0xF1, place)].concat();
+            element(0xBB, &[number(0xB3, time), element(0xB7, &place)].concat())
+        })
+        .collect();
+    let cues_at = ((head(0).len() + clusters.len()) as i64 + listed) as u64;
+    let segment = [head(cues_at), clusters, element(0x1C53_BB6B, &cues)].concat();
+    [element(0x1A45_DFA3, &[]), element(0x1853_8067, &segment)].concat()
+}
+
+/// The frames of a thumbnail's index, and how long each is shown in milliseconds.
+fn thumbnail_frames(file: &[u8]) -> (Vec<String>, Vec<u32>) {
+    let index = thumbnail_prefix(Cursor::new(file), file.len() as u64).unwrap();
+    let served = [&index[..], file].concat();
+    let sizes = numbers(&boxes(&index, b"stsz")[0])[3..].to_vec();
+    let frames = boxes(&index, b"co64")[0][8..]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(&sizes)
+        .map(|(at, size)| {
+            let at = u64::from_be_bytes(*at) as usize;
+            String::from_utf8(served[at..at + *size as usize].to_vec()).unwrap()
+        })
+        .collect();
+    let shown = numbers(&boxes(&index, b"stts")[0])[2..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .flat_map(|[count, length]| vec![length / 90; *count as usize])
+        .collect();
+    (frames, shown)
+}
+
+const FIRST_TWO_SECONDS: [&str; 5] = ["key 0", "between", "key 1", "between", "key 2"];
+
+#[test]
+fn a_thumbnail_index_has_a_key_frame_from_each_later_place() {
+    let file = film(100, 0, |points| points);
+    let (frames, shown) = thumbnail_frames(&file);
+    assert_eq!(frames[..5], FIRST_TWO_SECONDS);
+    assert_eq!(frames[5..], ["key 10", "key 25", "key 50"]);
+    // Each stays until the next one, and the last to the end of the film.
+    assert_eq!(shown, [500, 500, 500, 500, 8_000, 15_000, 25_000, 50_000]);
+    let index = thumbnail_prefix(Cursor::new(&file), file.len() as u64).unwrap();
+    assert_eq!(numbers(&boxes(&index, b"stss")[0])[2..], [1, 3, 5, 6, 7, 8]);
+    // The player's index has every frame, and none of this.
+    let whole = prefix(&file).unwrap();
+    assert_eq!(numbers(&boxes(&whole, b"stsz")[0])[2], 200);
+}
+
+#[test]
+fn a_later_key_frame_is_the_last_one_before_its_place() {
+    let sparse = |points: Vec<(u64, u64)>| points.into_iter().step_by(20).collect();
+    let (frames, shown) = thumbnail_frames(&film(100, 0, sparse));
+    // Key frames at 0, 20, 40, 60 and 80 s: none for 10%, then 20 s and 40 s.
+    assert_eq!(frames[5..], ["key 20", "key 40"]);
+    assert_eq!(shown.iter().sum::<u32>(), 100_000);
+}
+
+#[test]
+fn a_thumbnail_index_does_without_a_table_that_cant_be_used() {
+    let spoiled = [
+        film(100, 0, |_| Vec::new()),
+        film(100, 1, |points| points),
+        film(100, 1 << 40, |points| points),
+        // Places that are outside the file, inside a frame, or another frame's.
+        film(100, 0, |points| {
+            points
+                .into_iter()
+                .map(|(time, _)| (time, u64::MAX))
+                .collect()
+        }),
+        film(100, 0, |points| {
+            points
+                .into_iter()
+                .map(|(time, at)| (time, at + 3))
+                .collect()
+        }),
+        film(100, 0, |points| {
+            points
+                .iter()
+                .map(|(time, _)| (*time, points[3].1))
+                .collect()
+        }),
+        film(100, 0, |points| {
+            points
+                .into_iter()
+                .map(|(time, at)| (time + 500, at))
+                .collect()
+        }),
+        film(100, 0, |points| {
+            points.into_iter().map(|(_, at)| (u64::MAX, at)).collect()
+        }),
+    ];
+    for file in &spoiled {
+        let (frames, shown) = thumbnail_frames(file);
+        assert_eq!(frames, FIRST_TWO_SECONDS);
+        assert!(shown.iter().sum::<u32>() < 3_000);
+    }
+}
+
+#[test]
+fn a_film_length_that_makes_no_sense_is_harmless() {
+    let file = film(100, 0, |points| points);
+    let stated = 100_000f64.to_be_bytes();
+    let at = file.windows(8).position(|bytes| bytes == stated).unwrap();
+    for length in [f64::NAN, f64::INFINITY, f64::MAX, -1.0, 0.0, 1.0] {
+        let mut file = file.clone();
+        file[at..at + 8].copy_from_slice(&length.to_be_bytes());
+        assert_eq!(thumbnail_frames(&file).0[..5], FIRST_TWO_SECONDS);
+    }
+}
+
+#[test]
+fn a_damaged_film_gives_a_thumbnail_index_or_none_without_a_panic() {
+    let file = film(20, 0, |points| points);
+    for at in 0..file.len() {
+        let cut = &file[..at];
+        let _ = thumbnail_prefix(Cursor::new(cut), at as u64);
+        for value in [0, 0x01, 0x80, 0xFF] {
+            let mut file = file.clone();
+            file[at] = value;
+            let _ = thumbnail_prefix(Cursor::new(&file), file.len() as u64);
+        }
+    }
+}
+
 #[test]
 fn a_newer_request_stops_the_read() {
     let blocks: Vec<_> = (0..2000).map(|_| block(0xA3, 1, 0, 0x80, b"f")).collect();

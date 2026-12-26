@@ -18,6 +18,9 @@ const MAX_FRAMES: usize = 8_000_000;
 /// A thumbnail's index ends after this much of the video, or this many bytes into the film data.
 const THUMBNAIL_NS: i128 = 2_000_000_000;
 const THUMBNAIL_BYTES: u64 = 64 * 1024 * 1024;
+/// How far into the film, in percent, a thumbnail's index has one more frame each, for a film that starts black.
+/// `src/thumbnailLoaders.ts` looks at the same places.
+const LATER_PERCENT: [i128; 3] = [10, 25, 50];
 const VIDEO_TIMESCALE: u64 = 90_000;
 const MOVIE_TIMESCALE: u64 = 1_000;
 
@@ -396,6 +399,8 @@ struct Walk {
     sound: Option<Track>,
     video_frames: Vec<Frame>,
     sound_frames: Vec<Frame>,
+    /// The film's length in nanoseconds, when a thumbnail has frames from further in.
+    film_ns: Option<i128>,
 }
 
 /// Passes over the file once and notes where every frame of the chosen tracks is. For a `thumbnail` it stops early and
@@ -424,6 +429,7 @@ fn walk<R: Read + Seek>(
     // that was cut off) needs no special care. A broken or missing end just ends the walk.
     let mut group: Option<(u64, usize, usize, bool)> = None;
     let mut film_from: Option<u64> = None;
+    let (mut segment_from, mut cues_at, mut film_length) = (0, None, 0.0);
     while let Some(id) = source.element_id() {
         elements = elements.wrapping_add(1);
         if elements.is_multiple_of(1024) && cancelled() {
@@ -448,6 +454,9 @@ fn walk<R: Read + Seek>(
                 break;
             }
         }
+        if id == 0x1853_8067 {
+            segment_from = source.at;
+        }
         if matches!(id, 0x1853_8067 | 0x1F43_B675) {
             group = None;
             continue;
@@ -459,6 +468,19 @@ fn walk<R: Read + Seek>(
             group = None;
         }
         match id {
+            // The list of where things are. It is only needed for the table of key frames.
+            0x114D_9B74 if thumbnail && end - source.at <= MAX_HEADER_BYTES => {
+                let Some(body) = source.take(end - source.at) else {
+                    break;
+                };
+                cues_at = children(&body)
+                    .into_iter()
+                    .filter(|(id, _)| *id == 0x4DBB)
+                    .find(|(_, entry)| child_number(entry, 0x53AB) == Some(0x1C53_BB6B))
+                    .and_then(|(_, entry)| child_number(entry, 0x53AC))
+                    .and_then(|place| place.checked_add(segment_from))
+                    .or(cues_at);
+            }
             0x1549_A966 | 0x1654_AE6B => {
                 if end - source.at > MAX_HEADER_BYTES {
                     return Err(MkvError::Damaged);
@@ -470,6 +492,9 @@ fn walk<R: Read + Seek>(
                     for (id, body) in children(&body) {
                         if id == 0x2AD7B1 {
                             scale = unsigned(body).clamp(1, 1_000_000_000);
+                        }
+                        if id == 0x4489 {
+                            film_length = float(body);
                         }
                     }
                 } else if chosen.is_none() {
@@ -554,13 +579,143 @@ fn walk<R: Read + Seek>(
     if video_frames.is_empty() {
         return Err(MkvError::Damaged);
     }
+    let mut film_ns = None;
+    // A length that is not a number becomes zero, and an endless one 30 years.
+    let length_ns = (film_length * scale as f64).min(1e18) as i128;
+    if let Some(cues_at) = cues_at.filter(|_| thumbnail && length_ns > 0) {
+        let later = Later {
+            segment_from,
+            cues_at,
+            track: video.number,
+            scale: i128::from(scale),
+            length_ns,
+        };
+        let from = video_frames.len();
+        later.add_frames(source, &mut video_frames);
+        film_ns = (video_frames.len() > from).then_some(length_ns);
+    }
     Ok(Walk {
+        film_ns,
         scale,
         video,
         sound: sound.filter(|_| !sound_frames.is_empty()),
         video_frames,
         sound_frames,
     })
+}
+
+fn child_number(entry: &[u8], wanted: u32) -> Option<u64> {
+    children(entry)
+        .into_iter()
+        .find(|(id, _)| *id == wanted)
+        .map(|(_, body)| unsigned(body))
+}
+
+/// Finds single key frames further into the film through its table of key frames (`Cues`), so that nothing between them
+/// is read.
+struct Later {
+    segment_from: u64,
+    cues_at: u64,
+    track: u64,
+    scale: i128,
+    length_ns: i128,
+}
+
+impl Later {
+    /// Adds the last key frame at or before each place. The table is only a hint: one that is missing, damaged or
+    /// wrong adds nothing.
+    fn add_frames<R: Read + Seek>(&self, source: &mut Source<R>, frames: &mut Vec<Frame>) {
+        let points = self.key_frames(source).unwrap_or_default();
+        let Some(mut last) = frames.iter().filter_map(|frame| frame.time).max() else {
+            return;
+        };
+        for percent in LATER_PERCENT {
+            let wanted = self.length_ns * percent / 100;
+            let point = points
+                .iter()
+                .filter(|(time, _)| i128::from(*time) * self.scale <= wanted)
+                .max_by_key(|(time, _)| *time);
+            let Some(&(time, cluster_at)) = point.filter(|(time, _)| *time > last) else {
+                continue;
+            };
+            if let Some(frame) = self.frame(source, cluster_at, time) {
+                last = time;
+                frames.push(frame);
+            }
+        }
+    }
+
+    /// When each key frame is shown, and where its cluster starts.
+    fn key_frames<R: Read + Seek>(&self, source: &mut Source<R>) -> Option<Vec<(i64, u64)>> {
+        source.go_to(self.cues_at)?;
+        if source.element_id()? != 0x1C53_BB6B {
+            return None;
+        }
+        let size = source.number()??;
+        if size > MAX_HEADER_BYTES {
+            return None;
+        }
+        let table = source.take(size)?;
+        let mut points = Vec::new();
+        for (_, point) in children(&table).into_iter().filter(|(id, _)| *id == 0xBB) {
+            let time = child_number(point, 0xB3).and_then(|time| i64::try_from(time).ok());
+            let place = children(point)
+                .into_iter()
+                .filter(|(id, _)| *id == 0xB7)
+                .find(|(_, place)| child_number(place, 0xF7) == Some(self.track))
+                .and_then(|(_, place)| child_number(place, 0xF1))
+                .and_then(|place| place.checked_add(self.segment_from));
+            points.extend(time.zip(place));
+        }
+        Some(points)
+    }
+
+    /// The key frame shown at `wanted` in the cluster at `cluster_at`, if it is really there.
+    fn frame<R: Read + Seek>(
+        &self,
+        source: &mut Source<R>,
+        cluster_at: u64,
+        wanted: i64,
+    ) -> Option<Frame> {
+        source.go_to(cluster_at)?;
+        if source.element_id()? != 0x1F43_B675 {
+            return None;
+        }
+        source.number()?;
+        let mut cluster_time = 0;
+        while source.at - cluster_at <= THUMBNAIL_BYTES {
+            let id = source.element_id()?;
+            let size = source.number()??;
+            let end = source.at.checked_add(size)?;
+            match id {
+                0x1F43_B675 => return None,
+                0xA0 => continue,
+                0xE7 => {
+                    let body = source.take(size.min(8))?;
+                    cluster_time = i64::try_from(unsigned(&body)).ok()?;
+                }
+                0xA3 | 0xA1 if end <= source.length && source.number()?? == self.track => {
+                    let mut head = [0; 3];
+                    source.fill(&mut head)?;
+                    let time = cluster_time
+                        .saturating_add(i64::from(i16::from_be_bytes([head[0], head[1]])));
+                    if time == wanted {
+                        let (at, size) = *unlace(source, head[2] >> 1 & 3, end)?.first()?;
+                        let key = id == 0xA1 || head[2] & 0x80 != 0;
+                        return (key && size > 0).then_some(Frame {
+                            at,
+                            size,
+                            time: Some(time),
+                            key,
+                        });
+                    }
+                }
+                _ => {}
+            }
+            source.go_to(end)?;
+        }
+        None
+    }
 }
 
 fn boxed(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
@@ -605,6 +760,19 @@ struct Times {
     /// First shown time in nanoseconds.
     first_ns: i128,
     total: u64,
+}
+
+impl Times {
+    /// Keeps the last frame on screen until `end_ns`.
+    fn last_until(&mut self, end_ns: i128) {
+        let whole = (end_ns - self.first_ns) * i128::from(self.timescale) / 1_000_000_000;
+        let more = u32::try_from(whole - i128::from(self.total)).unwrap_or(0);
+        if let Some(last) = self.durations.last_mut() {
+            let longer = last.saturating_add(more);
+            self.total += u64::from(longer - *last);
+            *last = longer;
+        }
+    }
 }
 
 fn step(from: i64, to: i64) -> u32 {
@@ -922,8 +1090,9 @@ pub fn mp4_prefix<R: Read + Seek>(
     index_of(file, length, false, cancelled)
 }
 
-/// Like `mp4_prefix`, but only for the first two seconds of the picture, without sound, so that a film of any size needs
-/// a small read. To a player it is a short clip.
+/// Like `mp4_prefix`, but only for the first two seconds of the picture, without sound, and one key frame at each of
+/// `LATER_PERCENT`, so that a film of any size needs a small read. A file without a table of key frames has only the
+/// first two seconds: to a player it is a short clip.
 pub fn thumbnail_prefix<R: Read + Seek>(file: R, length: u64) -> Result<Vec<u8>, MkvError> {
     index_of(file, length, true, &|| false)
 }
@@ -942,7 +1111,10 @@ fn index_of<R: Read + Seek>(
     let walked = walk(&mut source, thumbnail, cancelled)?;
     let video = &walked.video;
     let picture = video_entry(video);
-    let video_times = video_times(&walked.video_frames, walked.scale, video.frame_ns);
+    let mut video_times = video_times(&walked.video_frames, walked.scale, video.frame_ns);
+    if let Some(film_ns) = walked.film_ns {
+        video_times.last_until(film_ns);
+    }
     let sound = match &walked.sound {
         Some(track) => {
             let first = walked.sound_frames[0];

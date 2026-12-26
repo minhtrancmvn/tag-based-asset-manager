@@ -1244,4 +1244,14 @@ Design: `docs/design/mkv-thumbnails.md`. Built on `feature/mkv-thumbnails`.
 - Sound is left out of that index, so a film whose sound can't be played, such as DTS, still gets a picture.
 - The index for playing is unchanged.
 
-Checks: Rust 974 + 2 and frontend 2,058 tests, clippy, format and type check pass. CARDS-07 passes in the real app on one Mac; not run on Windows.
+Checks: Rust 974 + 2 and frontend 2,058 tests, clippy, format and type check pass. CARDS-07 passes in the real app on one Mac and, on 2026-12-27, on one Windows 11 PC.
+
+## Thumbnails for films that start black (2026-12-27)
+
+Design: `docs/design/dark-thumbnails.md`. Built on `feature/dark-thumbnails`.
+
+- When the frame at one second is dark, the card shows a frame from 10%, 25% or 50% of the video, whichever is the first that isn't dark, or else the brightest of the four. White titles on black count as dark. Other videos keep the picture they had.
+- On macOS the short index of an MKV also gets one key frame for each of these places, found through the file's own table of key frames. A 1.2 GB film needed a read of 1.1 MB in the prototype. Without that table the card may stay black.
+- A video that doesn't state its length keeps the card it had.
+
+Checks: Rust 979 + 2 and frontend 2,063 tests, clippy, format and type check pass. CARDS-08 passes in the real app on one Mac and one Windows 11 PC, with made-up videos.
