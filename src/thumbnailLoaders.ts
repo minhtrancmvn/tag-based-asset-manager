@@ -15,6 +15,11 @@ const FRAME_WAIT_MS = 500;
 /** How often a black frame is drawn, and how long to wait in between, before it counts as the video's own. */
 const BLACK_FRAME_TRIES = 3;
 const BLACK_FRAME_WAIT_MS = 200;
+/** Where a video whose first picture is dark is looked at next. `mkv_index.rs` has frames for the same places. */
+const LATER_PARTS = [0.1, 0.25, 0.5];
+/** A pixel this dark (of 255) doesn't count as lit, and a picture with a smaller lit part than this is dark. */
+const DARK_LEVEL = 32;
+const LIT_ENOUGH = 0.05;
 /** The same neutral grey the 3D viewer uses. */
 const MODEL_COLOR = "#9aa1a8";
 
@@ -154,25 +159,50 @@ function frameShown(video: HTMLVideoElement): Promise<void> {
   return Promise.race([reported, pause(FRAME_WAIT_MS)]);
 }
 
-function isBlack(canvas: HTMLCanvasElement): boolean {
-  const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
-  if (!data) return false;
-  for (let index = 0; index < data.length; index += 4) if (data[index] || data[index + 1] || data[index + 2]) return false;
-  return true;
+interface VideoFrame {
+  canvas: HTMLCanvasElement;
+  /** Nothing but black, which WebKit also draws before the frame is there. */
+  black: boolean;
+  /** The part of the picture, 0 to 1, that is brighter than a very dark grey. */
+  lit: number;
+}
+
+function videoFrame(video: HTMLVideoElement): VideoFrame | null {
+  const canvas = coverCanvas(video, video.videoWidth, video.videoHeight);
+  const data = canvas?.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+  if (!canvas || !data) return null;
+  let black = true;
+  let lit = 0;
+  for (let index = 0; index < data.length; index += 4) {
+    const [red, green, blue] = [data[index]!, data[index + 1]!, data[index + 2]!];
+    if (red || green || blue) black = false;
+    if (0.2126 * red + 0.7152 * green + 0.0722 * blue > DARK_LEVEL) lit += 1;
+  }
+  return { canvas, black, lit: lit / (data.length / 4) };
 }
 
 /**
  * Draws the frame the video was sent to. WebKit ends a seek in an MP4 or MOV before its first frame can be drawn, and
  * draws black until then, so this waits for the frame and draws a black one again.
  */
-async function drawVideoFrame(video: HTMLVideoElement): Promise<string | null> {
+async function drawVideoFrame(video: HTMLVideoElement): Promise<VideoFrame | null> {
   await frameShown(video);
-  let canvas = coverCanvas(video, video.videoWidth, video.videoHeight);
-  for (let tries = 1; canvas && isBlack(canvas) && tries < BLACK_FRAME_TRIES; tries += 1) {
+  let frame = videoFrame(video);
+  for (let tries = 1; frame?.black && tries < BLACK_FRAME_TRIES; tries += 1) {
     await pause(BLACK_FRAME_WAIT_MS);
-    canvas = coverCanvas(video, video.videoWidth, video.videoHeight);
+    frame = videoFrame(video);
   }
-  return canvas?.toDataURL("image/jpeg", JPEG_QUALITY) ?? null;
+  return frame;
+}
+
+function seek(video: HTMLVideoElement, time: number): Promise<void> {
+  return new Promise((resolve) => {
+    video.onseeked = () => {
+      video.onseeked = null;
+      resolve();
+    };
+    video.currentTime = time;
+  });
 }
 
 async function videoThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
@@ -181,29 +211,40 @@ async function videoThumbnail(client: ThumbnailClient, libraryId: string, asset:
   return new Promise<string | null>((resolve) => {
     const video = document.createElement("video");
     let settled = false;
-    const finish = (value: string | null) => {
+    let best: VideoFrame | null = null;
+    const finish = () => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
       video.removeAttribute("src");
       video.load();
-      resolve(value);
+      resolve(best?.canvas.toDataURL("image/jpeg", JPEG_QUALITY) ?? null);
     };
-    const timer = window.setTimeout(() => finish(null), VIDEO_TIMEOUT_MS);
+    // Films often start black. While the picture is dark, look further in, and keep the brightest one.
+    const look = async () => {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      // Very short clips use their middle first.
+      const first = duration > 0 ? Math.min(1, duration / 2) : 0;
+      const later = LATER_PARTS.map((part) => duration * part).filter((time) => time > 0 && time !== first);
+      for (const time of [first, ...later]) {
+        await seek(video, time);
+        if (settled) return;
+        const frame = await drawVideoFrame(video);
+        if (settled) return;
+        if (frame && (!best || frame.lit > best.lit)) best = frame;
+        if (!frame || frame.lit >= LIT_ENOUGH) return;
+      }
+    };
+    const timer = window.setTimeout(finish, VIDEO_TIMEOUT_MS);
     // The response allows any origin, so the frame can be read back from a canvas.
     video.crossOrigin = "anonymous";
     video.muted = true;
     video.preload = "auto";
     video.playsInline = true;
-    video.onerror = () => finish(null);
+    video.onerror = finish;
     video.onloadedmetadata = () => {
-      // A frame a little in, past a black first frame. Very short clips use their middle.
-      const duration = Number.isFinite(video.duration) ? video.duration : 0;
-      video.currentTime = duration > 0 ? Math.min(1, duration / 2) : 0;
-    };
-    video.onseeked = () => {
-      video.onseeked = null;
-      drawVideoFrame(video).then(finish, () => finish(null));
+      video.onloadedmetadata = null;
+      look().then(finish, finish);
     };
     video.src = source.url;
   });

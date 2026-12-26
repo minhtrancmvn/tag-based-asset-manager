@@ -1244,4 +1244,4 @@ Design: `docs/design/mkv-thumbnails.md`. Built on `feature/mkv-thumbnails`.
 - Sound is left out of that index, so a film whose sound can't be played, such as DTS, still gets a picture.
 - The index for playing is unchanged.
 
-Checks: Rust 974 + 2 and frontend 2,058 tests, clippy, format and type check pass. CARDS-07 passes in the real app on one Mac; not run on Windows.
+Checks: Rust 974 + 2 and frontend 2,058 tests, clippy, format and type check pass. CARDS-07 passes in the real app on one Mac and, on 2026-12-27, on one Windows 11 PC.
