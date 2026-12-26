@@ -6,26 +6,41 @@ import type { BackupImportItem, BackupImportResult, UndoImportResult } from "./t
 
 const golden = JSON.parse(readFileSync(resolve("fixtures/undo-import-result.json"), "utf8")) as UndoImportResult;
 const file = (path: string): BackupImportItem => ({ path, kind: "file" });
-const imported = (written: BackupImportItem[], undoId: string | null = "u1"): BackupImportResult => ({ libraryId: "l", written, failed: [], unattempted: [], failingSidecar: null, error: null, undoId });
+const imported = (written: BackupImportItem[], undoId: string | null = "u1"): BackupImportResult => ({ libraryId: "l", written, failed: [], unattempted: [], failingSidecar: null, error: null, undoId, settings: { searches: 0, categories: 0, left: false }, libraryState: null });
+
+const nothing: UndoImportResult = { libraryId: "l", undone: [], leftAlone: [], notUndone: [], error: null, settings: { searches: 0, categories: 0, left: false }, keptSearches: [], libraryState: null };
 
 describe("importNotice", () => {
   it("names one item and counts several", () => {
     expect(importNotice(imported([file("F/a.stl")]))!.text).toBe("Imported a backup into a.stl");
     expect(importNotice(imported([file("."), file("b.stl")]))!.text).toBe("Imported a backup into 2 items");
     expect(importNotice(imported([{ path: ".", kind: "folder" }]))!.text).toBe("Imported a backup into the library folder");
-    expect(importUndoneText([file("F/a.stl")])).toBe("Undone: imported a backup into a.stl");
+    expect(importUndoneText({ ...nothing, undone: [file("F/a.stl")] })).toBe("Undone: imported a backup into a.stl");
   });
 
   it("is silent when nothing was written, and offers no undo without an ID", () => {
     expect(importNotice(imported([], null))).toBeNull();
     expect(importNotice(imported([file("a.stl")], null))).toEqual({ text: "Imported a backup into a.stl", undo: null });
   });
+
+  it("counts saved searches and pinned categories, without those that are zero", () => {
+    const notice = (written: BackupImportItem[], searches: number, categories: number) => importNotice({ ...imported(written), settings: { searches, categories, left: false } });
+    expect(notice([file("a.stl")], 3, 1)!.text).toBe("Imported a backup: 1 item, 3 saved searches, 1 pinned category");
+    expect(notice([], 1, 0)!.text).toBe("Imported a backup: 1 saved search");
+    expect(notice([], 0, 2)!.undo).toEqual({ kind: "import", undoId: "u1", items: [], searches: 0, categories: 2 });
+    expect(importUndoneText({ ...nothing, settings: { searches: 1, categories: 2, left: false } })).toBe("Undone: imported a backup: 1 saved search, 2 pinned categories");
+    expect(importUndoneText(nothing)).toBeNull();
+  });
 });
 
 it("keeps what a stopped undo did not reach", () => {
   const { undo } = importNotice(imported([file("a.stl"), file("b.stl")]))!;
-  expect(remainingImportUndo(undo!, { ...golden, notUndone: [file("b.stl")] })).toEqual({ kind: "import", undoId: "u1", items: [file("b.stl")] });
+  expect(remainingImportUndo(undo!, { ...golden, notUndone: [file("b.stl")] })).toEqual({ kind: "import", undoId: "u1", items: [file("b.stl")], searches: 0, categories: 0 });
   expect(remainingImportUndo(undo!, golden)).toBeNull();
+  const both = { ...undo!, searches: 2, categories: 1 };
+  const left = { searches: 0, categories: 0, left: true };
+  expect(remainingImportUndo(both, { ...nothing, settings: left })).toEqual({ ...both, items: [] });
+  expect(remainingImportUndo(both, { ...nothing, notUndone: [file("b.stl")], settings: left })).toEqual({ ...both, items: [file("b.stl")] });
 });
 
 it("says why an item was left alone", () => {

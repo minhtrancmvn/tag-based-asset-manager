@@ -348,6 +348,23 @@ export type BackupImportSkipReason =
 
 export interface BackupImportSkippedEntry { path: string; reason: BackupImportSkipReason; details: string | null }
 
+/** A saved search as a backup holds it. */
+export interface BackupSearch { name: string; filters: SearchFilters }
+
+export interface BackupSkippedSetting { kind: "search" | "category"; name: string | null; reason: "invalid" | "repeated" }
+
+/** What an import would do to saved searches and pinned categories. Only Replace changes those in `differing`. */
+export interface BackupSettingsPreview {
+  newSearches: BackupSearch[];
+  differing: { name: string; before: SearchFilters; after: SearchFilters }[];
+  newCategories: string[];
+  upToDate: number;
+  skipped: BackupSkippedSetting[];
+}
+
+/** How many saved searches and pinned categories were imported or taken back; `left` if they still wait. */
+export interface BackupSettingsDone { searches: number; categories: number; left: boolean }
+
 export interface BackupImportPreview {
   libraryId: string;
   scanId: string;
@@ -362,6 +379,7 @@ export interface BackupImportPreview {
   skipped: BackupImportSkippedEntry[];
   /** Folders of the library that native could not read completely. Items that moved there are not recognized. */
   unreadFolders: string[];
+  settings: BackupSettingsPreview;
 }
 
 export type BackupImportPreviewOutcome =
@@ -378,6 +396,9 @@ export interface BackupImportResult {
   error: AppError | null;
   /** For `undoBackupImport`; null when nothing was written. */
   undoId: string | null;
+  settings: BackupSettingsDone;
+  /** The app's settings afterwards, if the import changed them. */
+  libraryState: LibraryState | null;
 }
 
 export type UndoImportReason = "changed" | "gone" | "unreadable";
@@ -391,4 +412,8 @@ export interface UndoImportResult {
   /** Items not reached because a write failed; another undo continues with them. */
   notUndone: BackupImportItem[];
   error: AppError | null;
+  settings: BackupSettingsDone;
+  /** Saved searches changed since the import, left as they are. */
+  keptSearches: string[];
+  libraryState: LibraryState | null;
 }

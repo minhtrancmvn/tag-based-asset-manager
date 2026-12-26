@@ -1,15 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
 import type { SearchFilters, SavedSearch } from "../types";
-import { serializeFilters } from "../savedSearches";
-import { parseQuery, queryNameText } from "../catalog";
-
-/** The saved tags as the summary lists them: required ones, then excluded ones marked "not". */
-function describeTags(query: string): string {
-  const parsed = parseQuery(query);
-  const tags = [...parsed.requiredTags, ...parsed.excludedTags.map((tag) => `not ${tag}`)];
-  return tags.length ? tags.join(", ") : "None";
-}
+import { describeTags, serializeFilters } from "../savedSearches";
+import { queryNameText } from "../catalog";
 
 interface SavedSearchDialogProps {
   filters: SearchFilters;

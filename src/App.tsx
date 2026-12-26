@@ -1369,10 +1369,11 @@ function App() {
     if (outcome.status !== "done") return;
     const { result } = outcome;
     const rest = remainingImportUndo(undo, result);
-    // With every entry changed since, nothing was undone, and the offer stays.
+    const doneText = importUndoneText(result);
+    // With everything changed since, nothing was undone, and the offer stays.
     if (rest) setUndoNotice((notice) => notice && { ...notice, undo: rest });
-    else if (result.undone.length > 0) setUndoNotice({ text: importUndoneText(result.undone), undo: null });
-    if (result.error || result.leftAlone.length > 0) setUndoFailure({ kind: "import", total: undo.items.length, result, leftOut: importLeftOut(result) });
+    else if (doneText !== null) setUndoNotice({ text: doneText, undo: null });
+    if (result.error || result.leftAlone.length > 0 || result.keptSearches.length > 0) setUndoFailure({ kind: "import", undo, result, leftOut: importLeftOut(result) });
   }
 
   async function undoNotes(undo: NotesUndo): Promise<void> {

@@ -13,8 +13,9 @@ afterEach(cleanup);
 
 const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: BackupImportPreview }).preview;
 const done: BackupImportResult = {
-  libraryId: "library", written: [{ path: "sub/c.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1",
+  libraryId: "library", written: [{ path: "sub/c.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", settings: { searches: 0, categories: 0, left: false }, libraryState: null,
 };
+const noSettings = { newSearches: [], differing: [], newCategories: [], upToDate: 0, skipped: [] };
 const diskFull: AppError = { message: "Could not write metadata", path: "/models/sub/.asset-tags.json", details: "No space left on device" };
 
 function deferred<T>() {
@@ -150,7 +151,7 @@ describe("backup import dialog", () => {
   });
 
   it("can't import when the mode would change nothing, but the other mode still can", async () => {
-    setup({}, { newItems: [] });
+    setup({}, { newItems: [], settings: noSettings });
     await reviewed();
     const button = screen.getByRole("button", { name: "Import" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
@@ -195,12 +196,12 @@ describe("backup import dialog", () => {
 
   it("confirms Replace with the exact warning and applies the Replace preview", async () => {
     const changed = Array.from({ length: 12 }, (_, index) => ({ ...golden.replace.changed[0]!, path: `${index}.stl` }));
-    const { props } = setup({}, { newItems: [], replace: { ...golden.replace, changed } });
+    const { props } = setup({}, { newItems: [], replace: { ...golden.replace, changed }, settings: noSettings });
     await reviewed();
     await user.click(screen.getByRole("radio", { name: /Replace/ }));
     await user.click(screen.getByRole("button", { name: "Import" }));
     expect(props.onApply).not.toHaveBeenCalled();
-    expect(screen.getByText("This replaces the tags and notes of 12 items with those in the backup. Undo below the list takes this back until your next action or until the app closes. To be able to go back later, export the current metadata first. Entries added by this import would stay if you go back with such an export.")).toBeTruthy();
+    expect(screen.getByText("This replaces the tags and notes of 12 items with those in the backup. Undo below the list takes this back until your next action or until the app closes. To be able to go back later, export the current metadata first. What this import adds would stay if you go back with such an export.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Replace and import" }));
     expect(vi.mocked(props.onApply).mock.calls).toEqual([["replace-id"]]);
   });
@@ -297,5 +298,61 @@ describe("backup import dialog", () => {
     await reviewed();
     fireEvent.keyDown(dialog(), { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  describe("saved searches and pinned categories", () => {
+    const none = { newItems: [], skipped: [], keep: { ...golden.keep, changed: [], sidecarCount: 0 }, replace: { ...golden.replace, changed: [], sidecarCount: 0 } };
+    const region = (name: string) => screen.getByRole("region", { name, hidden: true }).textContent;
+    const importButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Import" });
+
+    it("lists what is added, what stays or changes, and what is skipped", async () => {
+      setup();
+      await reviewed();
+      expect(region("Added saved searches")).toContain("To printtags status:todo");
+      expect(region("Pinned categories")).toContain("status");
+      expect(region("Skipped saved searches and categories")).toContain("BrokenNot a valid saved search");
+      expect(region("Saved searches that stay, although the backup has other filters")).toContain("Now: tags red, blueBackup: tags red");
+      await user.click(screen.getByRole("radio", { name: /Replace/ }));
+      expect(region("Saved searches that change")).toContain("Before: tags red, blueAfter: tags red");
+    });
+
+    it("says nothing about them for a backup without any", async () => {
+      setup({}, { settings: noSettings });
+      await reviewed();
+      expect(dialog().textContent).not.toContain("Saved searches and pinned categories");
+    });
+
+    it("can import only these, and says what that does", async () => {
+      const { props } = setup({}, none);
+      await reviewed();
+      expect(dialog().textContent).toContain("Changes only this app's settings.");
+      await user.click(importButton());
+      expect(dialog().textContent).toContain("Adds 1 saved search and pins 1 category.");
+      expect(dialog().textContent).not.toContain("replaces");
+      await user.click(screen.getByRole("button", { name: "Confirm import" }));
+      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("keep-id");
+    });
+
+    it("offers a differing search only with Replace", async () => {
+      setup({}, { ...none, settings: { ...noSettings, differing: golden.settings.differing } });
+      await reviewed();
+      expect(dialog().textContent).toContain("Nothing to import in this mode. Replace would change some saved searches.");
+      expect(importButton().disabled).toBe(true);
+      await user.click(screen.getByRole("radio", { name: /Replace/ }));
+      await user.click(importButton());
+      expect(screen.getByRole("heading", { name: "Replace and import?" })).toBeTruthy();
+      expect(dialog().textContent).toContain("This replaces the filters of 1 saved search with those in the backup.");
+    });
+
+    it.each([
+      [{ searches: 2, categories: 1, left: false }, [], "2 saved searches, 1 pinned category imported."],
+      [{ searches: 0, categories: 0, left: true }, done.written, "1 item imported. Saved searches and pinned categories not imported."],
+    ] as const)("tells the result %#", async (settings, written, text) => {
+      setup({ onApply: vi.fn(async (): Promise<BackupImportApplyResult> => ({ status: "applied", result: { ...done, written: [...written], settings } })) });
+      await reviewed();
+      await user.click(importButton());
+      await user.click(screen.getByRole("button", { name: "Confirm import" }));
+      expect(dialog().textContent).toContain(text);
+    });
   });
 });

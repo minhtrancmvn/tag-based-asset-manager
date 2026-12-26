@@ -1206,3 +1206,15 @@ Design: `docs/design/undo-import.md`. Built on `feature/undo-import`.
 - New native command `undo_backup_import`. The old entries stay in the app's memory only.
 
 Checks: Rust 943 + 2 and frontend 2,039 tests, clippy, format and type check pass. MOVE-54 to MOVE-58 pass in the real app on one Mac; not run on Windows.
+
+## Saved searches and pinned categories in the backup (2026-12-26)
+
+Design: `docs/design/backup-settings.md`. Built on `feature/backup-settings`.
+
+- The JSON backup now also holds the saved searches and pinned categories of the exported library. The backup version stays 1; older versions of the app ignore the new fields.
+- The import adds missing ones and never deletes any. A saved search with the same name keeps its filters with Keep and add and gets those in the backup with Replace. The preview lists all of it, and an import may consist of these alone.
+- They are saved in one settings write after all metadata files. If either part fails, the result says that they are missing, and importing again finishes the job.
+- Undo takes them back too, except a search that was changed since the import.
+- The privacy policy now says what a backup contains.
+
+Checks: Rust 956 + 2 and frontend 2,049 tests, clippy, format and type check pass. MOVE-59 to MOVE-63 pass in the real app on one Mac; not run on Windows.

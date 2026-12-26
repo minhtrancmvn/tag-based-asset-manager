@@ -1,8 +1,12 @@
 use super::backup_import::*;
+use super::backup_settings::*;
 use super::milestone5::export_with_picker;
 use super::*;
 use serde_json::json;
 use tempfile::{tempdir, TempDir};
+
+#[path = "backup_settings_tests.rs"]
+mod settings_tests;
 
 const LIMIT: u64 = 1024 * 1024;
 
@@ -374,6 +378,7 @@ fn backup_of(entries: &[(&str, Option<&str>, manifest::Entry)]) -> BackupFile {
             .collect(),
         unreadable: Vec::new(),
         extras: BTreeMap::new(),
+        settings: BackupSettings::default(),
     }
 }
 
@@ -1458,7 +1463,19 @@ fn backup_apply_waits_for_other_sidecar_writers_and_tells_them() {
 #[test]
 fn backup_apply_preview_shape_matches_the_frontend() {
     let library = filled();
-    let backup = library.export();
+    let mut backup: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(library.export()).unwrap()).unwrap();
+    let filters =
+        |query: &str| json!({"query": query, "view": "all", "matchMode": "all", "kind": "all"});
+    backup["savedSearches"] = json!([
+        {"name": "To print", "filters": filters("status:todo")},
+        {"name": "Red", "filters": filters("red")},
+        {"name": "Broken", "filters": 1},
+    ]);
+    backup["pinnedCategories"] = json!(["status"]);
+    let backup = library.file(&backup.to_string());
+    let old = serde_json::from_value(filters("red blue")).unwrap();
+    upsert_saved_search_domain(&library.state, "library", "Red", old, None).unwrap();
     library.tag("a.stl", "mine");
     fs::remove_file(library.sidecar("sub")).unwrap();
     fs::remove_file(library.root.join("b.stl")).unwrap();
@@ -1802,7 +1819,9 @@ fn backup_undo_leaves_nothing_for_cleanup_to_bring_back() {
 #[test]
 fn backup_undo_result_shape_matches_the_frontend() {
     let library = filled();
+    set_category_pinned_domain(&library.state, "library", "status", true).unwrap();
     let backup = library.export();
+    set_category_pinned_domain(&library.state, "library", "status", false).unwrap();
     for path in ["a.stl", "sub/c.stl", "sub/deep", "sub/deep/d.stl"] {
         library.tag(path, "mine");
     }
@@ -1811,7 +1830,9 @@ fn backup_undo_result_shape_matches_the_frontend() {
         items.get_mut("a.stl").unwrap().notes = None;
     });
     fs::write(library.sidecar("sub/deep"), "broken").unwrap();
-    let undone = library.undo(&imports, &result.undo_id.unwrap()).unwrap();
+    let mut undone = library.undo(&imports, &result.undo_id.unwrap()).unwrap();
+    // The settings themselves have their own tests.
+    assert!(undone.library_state.take().is_some());
     let expected: serde_json::Value =
         serde_json::from_str(include_str!("../../fixtures/undo-import-result.json")).unwrap();
     assert_eq!(serde_json::to_value(&undone).unwrap(), expected);

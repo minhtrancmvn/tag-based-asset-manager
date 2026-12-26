@@ -1,4 +1,4 @@
-import { tokenizeQuery, withNameText } from "./catalog";
+import { parseQuery, queryNameText, tokenizeQuery, withNameText } from "./catalog";
 import type { SearchFilters } from "./types";
 
 export const defaultFilters: SearchFilters = { query: "", view: "all", matchMode: "all", kind: "all" };
@@ -16,6 +16,29 @@ export function deserializeFilters(json: string): SearchFilters {
     throw new Error("Saved search contains invalid filters.");
   }
   return { query: value.query, view: value.view as SearchFilters["view"], matchMode: value.matchMode as SearchFilters["matchMode"], kind: value.kind as SearchFilters["kind"] };
+}
+
+/** The saved tags as the summary lists them: required ones, then excluded ones marked "not". */
+export function describeTags(query: string): string {
+  const parsed = parseQuery(query);
+  const tags = [...parsed.requiredTags, ...parsed.excludedTags.map((tag) => `not ${tag}`)];
+  return tags.length ? tags.join(", ") : "None";
+}
+
+const viewText: Record<SearchFilters["view"], string | null> = { all: null, untagged: "untagged only", attention: "needs attention only" };
+
+/** The filters in one line, without those that let everything through. */
+export function describeFilters({ query, view, matchMode, kind }: SearchFilters): string {
+  const name = queryNameText(query).trim();
+  const tags = describeTags(query);
+  const parts = [
+    tags !== "None" && `tags ${tags}`,
+    parseQuery(query).requiredTags.length > 1 && matchMode === "any" && "any of the tags",
+    name && `name “${name}”`,
+    viewText[view],
+    kind !== "all" && `${kind}s only`,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join("; ") : "no filters";
 }
 
 /** Whether a saved query looks for folder path text, which the name search can no longer match. */

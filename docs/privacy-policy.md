@@ -1,12 +1,12 @@
 # Privacy Policy
 
-Tag-based Asset Manager. Effective December 24, 2026.
+Tag-based Asset Manager. Effective December 26, 2026.
 
 Tag-based Asset Manager is a desktop app that catalogs and tags files in folders you choose. It sends no information about how you use it unless you say yes, and even then it never sends your file names, paths, tags, notes or search text. It does not sell personal data.
 
 ## What the app stores, all on your device
 
-- App settings: the folders you add as libraries, your saved searches, your theme, your usage data choice and, if you said yes, a random ID, kept in the app's own data folder on your computer.
+- App settings: the folders you add as libraries, your saved searches and pinned categories, your theme, your usage data choice and, if you said yes, a random ID, kept in the app's own data folder on your computer.
 - A copy of each library's last catalog (the file and folder names, paths, sizes, dates, tags and notes the app shows), kept in the same data folder so the next start can show it before the scan finishes. It never leaves your computer and is deleted when you remove the library from the app.
 - Tags and notes: kept in `.asset-tags.json` files inside the folders you tag. The app also keeps copies of them in its own data folder, as described here.
 - Details of tagged items, so tags can follow a renamed, moved or returning file. One file per library, in the app's data folder. It never leaves your computer and is never written into your folders. It holds:
@@ -14,7 +14,7 @@ Tag-based Asset Manager is a desktop app that catalogs and tags files in folders
   - for each tagged item: its folder and name inside the library, whether it is a file or folder, its size, its last-changed time, the file ID your system gave it (only on drives where the app trusts that ID), everything in its tags entry (its ID, tags, notes and any other fields in the tag file), the tag file's last-edit time, whether the app has seen the item at that place, when it first found the item missing, when it first found another tagged file under its name, where the app was moving its tags if that move was interrupted, and when it first found the tag file gone;
   - for each copy of removed tags: the same details, when the copy was made, and when something was first seen again at the old place;
   - for every file and folder the app has seen, apart from those whose name, or a parent folder's name, starts with a dot: a short code calculated from its path, and when the app first saw it. The name itself is not written in this list, but someone who has this data and guesses a name could check the guess.
-- Backups: JSON files written only where you choose when you export.
+- Backups: JSON files written only where you choose when you export. A backup contains the library's name and folder path, the details of its files and folders that the app shows (names, paths, sizes, dates, tags and notes), the content of its tag files, and the names and text of the saved searches and the pinned categories you made for that library. Anyone you give a backup to can read all of this.
 
 ## Usage data, only if you say yes
 

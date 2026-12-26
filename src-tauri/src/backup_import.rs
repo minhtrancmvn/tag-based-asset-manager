@@ -2,6 +2,7 @@
 //!
 //! Reading, matching and combining touch no library file. `preview_backup_import` keeps the matched entries in
 //! [`ImportState`] and `apply_backup_import` writes them by an opaque ID. Rules: `docs/design/backup-import.md`.
+use super::backup_settings::{BackupSettings, SettingsDone, SettingsPreview, WrittenSettings};
 use super::*;
 use crate::shown_path::shown_path;
 use serde_json::value::RawValue;
@@ -22,6 +23,11 @@ struct RawBackup {
     library: RawLibrary,
     assets: Vec<RawAsset>,
     manifests: Vec<RawManifest>,
+    /// Missing in backups of older versions.
+    #[serde(default)]
+    saved_searches: serde_json::Value,
+    #[serde(default)]
+    pinned_categories: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +81,7 @@ pub(super) struct BackupFile {
     pub unreadable: Vec<(String, String)>,
     /// Unknown fields of the sidecars themselves, by folder.
     pub extras: BTreeMap<String, ExtraFields>,
+    pub settings: BackupSettings,
 }
 
 /// Unknown fields beside `items` in a sidecar.
@@ -224,6 +231,7 @@ pub(super) fn read_backup(
         entries,
         unreadable,
         extras,
+        settings: BackupSettings::read(raw.saved_searches, raw.pinned_categories),
     })
 }
 
@@ -586,6 +594,7 @@ pub struct ImportPreview {
     pub skipped: Vec<SkippedEntry>,
     /// Folders of the library that could not be read completely, so an item that moved there is not recognized.
     pub unread_folders: Vec<String>,
+    pub settings: SettingsPreview,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -618,6 +627,10 @@ pub struct ImportResult {
     pub error: Option<AppError>,
     /// For `undo_backup_import`. `None` when nothing was written.
     pub undo_id: Option<String>,
+    /// Saved searches and pinned categories. They come last, so `left` is also set when a sidecar failed.
+    pub settings: SettingsDone,
+    /// The settings after the import, if it changed them.
+    pub library_state: Option<LibraryState>,
 }
 
 /// One entry an import wrote, with everything needed to take it back.
@@ -638,6 +651,7 @@ struct LastImport {
     library_id: String,
     root: PathBuf,
     entries: Vec<WrittenEntry>,
+    settings: Option<WrittenSettings>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -669,6 +683,12 @@ pub struct UndoImportResult {
     /// Items the run did not get to because a write failed. Another undo with the same ID continues with them.
     pub not_undone: Vec<ImportedItem>,
     pub error: Option<AppError>,
+    /// Saved searches and pinned categories taken back, after all entries.
+    pub settings: SettingsDone,
+    /// Names of saved searches that were changed since the import and stay as they are.
+    pub kept_searches: Vec<String>,
+    /// The settings after the undo, if it got to them.
+    pub library_state: Option<LibraryState>,
 }
 
 struct PendingImport {
@@ -683,6 +703,7 @@ struct PendingImport {
     sources: BTreeMap<String, Option<[u8; 32]>>,
     /// Unknown fields for the sidecars that the import creates.
     extras: BTreeMap<String, ExtraFields>,
+    settings: SettingsPreview,
 }
 
 /// The one preview waiting to be applied, and the latest import that can be undone. Neither lock is ever held together
@@ -863,7 +884,7 @@ pub(super) fn preview_backup_import_domain(
         mode.count_sidecars(&targets, new_folders.clone());
     }
 
-    {
+    let settings = {
         let inner = lock(state)?;
         if is_cancelled() {
             return cancelled;
@@ -873,7 +894,9 @@ pub(super) fn preview_backup_import_domain(
         {
             return discarded;
         }
-    }
+        // Any later change of the settings moves the generation, so this still holds when the import is applied.
+        SettingsPreview::compare(backup.settings, &inner, library_id)
+    };
     let mut extras = backup.extras;
     extras.retain(|folder, _| sources.get(folder) == Some(&None));
     let preview = ImportPreview {
@@ -888,6 +911,7 @@ pub(super) fn preview_backup_import_domain(
         replace,
         skipped,
         unread_folders: library.unread_folders(),
+        settings,
     };
     imports.set(Some(PendingImport {
         keep_id: preview.keep.preview_id.clone(),
@@ -898,6 +922,7 @@ pub(super) fn preview_backup_import_domain(
         targets,
         sources,
         extras,
+        settings: preview.settings.clone(),
     }));
     Ok(Some(ImportPreviewOutcome::Ready {
         preview: Box::new(preview),
@@ -1101,7 +1126,16 @@ impl<'a> TargetCheck<'a> {
     }
 }
 
-/// Writes the previewed import. `Err` means nothing was written. After the first write the answer is always a result
+/// Names what could not be saved; the settings are as before.
+fn settings_error(message: &str, error: AppError) -> AppError {
+    AppError {
+        details: Some(error.details.unwrap_or(error.message)),
+        path: error.path,
+        ..AppError::from(message)
+    }
+}
+
+/// Writes the previewed import: the sidecars, then the settings once. `Err` means nothing was written. After the first write the answer is always a result
 /// that names every item. The sidecar lock and then the backend lock are held to the end, as in the tag rename.
 pub(super) fn apply_backup_import_domain(
     state: &BackendState,
@@ -1122,6 +1156,8 @@ pub(super) fn apply_backup_import_domain(
         return Err(stale("Metadata or the library changed"));
     }
     let prepared = prepare_import(&pending, mode)?;
+    let replace = mode == ImportMode::Replace;
+    let changes_settings = pending.settings.changes(replace);
     let mut result = ImportResult {
         library_id: library_id.into(),
         written: Vec::new(),
@@ -1130,8 +1166,10 @@ pub(super) fn apply_backup_import_domain(
         failing_sidecar: None,
         error: None,
         undo_id: None,
+        settings: SettingsDone::default(),
+        library_state: None,
     };
-    if prepared.is_empty() {
+    if prepared.is_empty() && !changes_settings {
         return Ok(result);
     }
     inner.rename.note_mutation();
@@ -1166,8 +1204,30 @@ pub(super) fn apply_backup_import_domain(
             }
         }
     }
-    drop(inner);
-    if !entries.is_empty() {
+    let mut settings = None;
+    if changes_settings && result.error.is_none() {
+        let saved = update_locked(inner, |inner| {
+            let written = pending.settings.apply(inner, library_id, replace);
+            Ok(SettingsChange::Changed((written, search_state(inner))))
+        });
+        match saved {
+            Ok((written, state)) => {
+                result.settings = written.done();
+                result.library_state = Some(state);
+                settings = Some(written);
+            }
+            Err(error) => {
+                result.error = Some(settings_error(
+                    "The saved searches and pinned categories of the backup could not be saved",
+                    error,
+                ))
+            }
+        }
+    } else {
+        drop(inner);
+    }
+    result.settings.left = changes_settings && settings.is_none();
+    if !entries.is_empty() || settings.is_some() {
         let id = Uuid::new_v4().to_string();
         result.undo_id = Some(id.clone());
         *imports.last() = Some(LastImport {
@@ -1175,6 +1235,7 @@ pub(super) fn apply_backup_import_domain(
             library_id: library_id.into(),
             root: pending.root,
             entries,
+            settings,
         });
     }
     Ok(result)
@@ -1269,7 +1330,7 @@ fn prepare_undo(
 }
 
 /// Gives every item the latest import wrote its old entry back. An entry that is no longer what the import wrote stays
-/// and is listed. `Err` means nothing was written. Locks as for the import.
+/// and is listed. The settings go back last, in one write. `Err` means nothing was written. Locks as for the import.
 pub(super) fn undo_backup_import_domain(
     state: &BackendState,
     imports: &ImportState,
@@ -1295,6 +1356,9 @@ pub(super) fn undo_backup_import_domain(
         left_alone: Vec::new(),
         not_undone: Vec::new(),
         error: None,
+        settings: SettingsDone::default(),
+        kept_searches: Vec::new(),
+        library_state: None,
     };
     let prepared = prepare_undo(&root, last.entries, &mut result)?;
     // Automatic cleanup must not bring back an entry that is removed here. This comes before the writes, so a problem
@@ -1318,7 +1382,7 @@ pub(super) fn undo_backup_import_domain(
     }
 
     let mut left = Vec::new();
-    if !prepared.is_empty() {
+    if !prepared.is_empty() || last.settings.is_some() {
         let mut inner = lock(state)?;
         // The library can be removed while the sidecars are read.
         if approved_edit_root(&inner, library_id)? != root {
@@ -1351,16 +1415,40 @@ pub(super) fn undo_backup_import_domain(
                 }
             }
         }
+        if let Some(written) = &last.settings {
+            result.settings.left = true;
+            if result.error.is_none() {
+                let saved = update_locked(inner, |inner| {
+                    let kept = written.undo(inner, library_id);
+                    Ok(SettingsChange::Changed((kept, search_state(inner))))
+                });
+                match saved {
+                    Ok((kept, state)) => {
+                        result.settings = written.done();
+                        result.settings.searches -= kept.len();
+                        result.kept_searches = kept;
+                        result.library_state = Some(state);
+                    }
+                    Err(error) => {
+                        result.error = Some(settings_error(
+                            "The saved searches and pinned categories could not be changed back",
+                            error,
+                        ))
+                    }
+                }
+            }
+        }
     }
     result
         .not_undone
         .extend(left.iter().map(|entry| entry.item.clone()));
+    let done = result.settings.searches + result.settings.categories + result.undone.len();
     let mut last = imports.last();
-    if !left.is_empty() {
+    if !left.is_empty() || result.settings.left {
         if let Some(last) = last.as_mut() {
             last.entries = left;
         }
-    } else if !result.undone.is_empty() {
+    } else if done > 0 {
         *last = None;
     }
     Ok(result)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultFilters, deserializeFilters, hasPathText, migratePathText, serializeFilters } from "./savedSearches";
+import { defaultFilters, describeFilters, deserializeFilters, hasPathText, migratePathText, serializeFilters } from "./savedSearches";
 
 describe("saved-search filter serialization", () => {
   it("round trips query, view, ANY and folder filtering", () => {
@@ -36,4 +36,9 @@ describe("saved searches with folder path text", () => {
     expect(migratePathText('"/" favorite')).toBe("favorite");
     expect(migratePathText("favorite")).toBe("favorite");
   });
+});
+
+it("describes filters in one line, without those that let everything through", () => {
+  expect(describeFilters(defaultFilters)).toBe("no filters");
+  expect(describeFilters({ query: 'red -status:done blue "big gear"', view: "untagged", matchMode: "any", kind: "file" })).toBe("tags red, blue, not status:done; any of the tags; name “big gear”; untagged only; files only");
 });

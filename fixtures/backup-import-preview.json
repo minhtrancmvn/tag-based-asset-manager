@@ -25,6 +25,21 @@
       "sidecarCount": 2
     },
     "skipped": [{ "path": "b.stl", "reason": "missing", "details": null }],
-    "unreadFolders": []
+    "unreadFolders": [],
+    "settings": {
+      "newSearches": [
+        { "name": "To print", "filters": { "query": "status:todo", "view": "all", "matchMode": "all", "kind": "all" } }
+      ],
+      "differing": [
+        {
+          "name": "Red",
+          "before": { "query": "red blue", "view": "all", "matchMode": "all", "kind": "all" },
+          "after": { "query": "red", "view": "all", "matchMode": "all", "kind": "all" }
+        }
+      ],
+      "newCategories": ["status"],
+      "upToDate": 0,
+      "skipped": [{ "kind": "search", "name": "Broken", "reason": "invalid" }]
+    }
   }
 }

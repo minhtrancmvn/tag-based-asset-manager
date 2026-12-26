@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 import type { DeletedItem } from "../deleteUndo";
+import { importUndoneText, type ImportUndo } from "../importUndo";
+import { plural } from "../plural";
 import type { LeftOut } from "../renameUndo";
 import type { AppError, Asset, AssetMoveResult, BulkTagResult, UndoDeleteResult, UndoImportResult } from "../types";
 import { MoveOutcome } from "./MoveOutcome";
@@ -13,7 +15,7 @@ export type UndoFailure =
   | { kind: "rename" | "move"; targets: Asset[]; result: AssetMoveResult }
   | { kind: "tags"; targets: Asset[]; result: BulkTagResult }
   | { kind: "tag-rename"; targets: Asset[]; tags: BulkTagResult | null; leftOut: LeftOut[]; keptSearches: string[]; error: AppError | null }
-  | { kind: "import"; total: number; result: UndoImportResult; leftOut: LeftOut[] }
+  | { kind: "import"; undo: ImportUndo; result: UndoImportResult; leftOut: LeftOut[] }
   | { kind: "delete"; targets: DeletedItem[]; result: UndoDeleteResult };
 
 /** What an undone tag edit that stopped halfway did. */
@@ -34,15 +36,26 @@ function LeftOutList({ items }: { items: readonly LeftOut[] }) {
   return items.length === 0 ? null : <div className="move-outcome-group"><strong>Left as they are</strong><PagedList label="Items left as they are" noun="items" items={items} render={(item) => <li key={item.id}><span>{item.relativePath}</span> <em>{item.reason}</em></li>} /></div>;
 }
 
+function KeptSearches({ names }: { names: readonly string[] }) {
+  return names.length === 0 ? null : <div className="move-outcome-group"><strong>Saved searches you changed since, left as they are</strong><PagedList label="Saved searches left as they are" noun="saved searches" items={names} render={(name, index) => <li key={`${name}-${index}`}><span>{name}</span></li>} /></div>;
+}
+
 /** What an undone import that didn't go back completely did, or left as it was. */
-function ImportOutcome({ total, result, leftOut }: Extract<UndoFailure, { kind: "import" }>) {
-  const { error, undone, notUndone } = result;
+function ImportOutcome({ undo, result, leftOut }: Extract<UndoFailure, { kind: "import" }>) {
+  const { error, undone, notUndone, settings, keptSearches } = result;
+  const total = undo.items.length;
+  const summary = [
+    total > 0 && `${undone.length} of ${plural(total, "item")} changed back.`,
+    !settings.left && undo.searches > 0 && `${settings.searches} of ${plural(undo.searches, "saved search", "saved searches")} changed back.`,
+    settings.left && "Saved searches and pinned categories are not changed back yet. Choose Undo again for them.",
+  ].filter(Boolean).join(" ");
   return (
     <>
-      <p className="bulk-target-summary" role="status">{undone.length === 0 && !error ? "No item could be changed back. Nothing was changed." : `${undone.length} of ${total} ${total === 1 ? "item" : "items"} changed back.`}</p>
+      <p className="bulk-target-summary" role="status">{importUndoneText(result) === null && !error ? "Nothing could be changed back. Nothing was changed." : summary}</p>
       {error && <div className="dialog-error" role="alert">{[error.message, error.details].filter(Boolean).join(": ")}{error.path && <> <code>{error.path}</code></>}</div>}
       {notUndone.length > 0 && <div className="move-outcome-group"><strong>Not changed back yet</strong><p>Choose Undo again for the rest.</p><PagedList label="Items not changed back" noun="items" items={notUndone} render={(item) => <li key={item.path}><span>{item.path}</span></li>} /></div>}
       <LeftOutList items={leftOut} />
+      <KeptSearches names={keptSearches} />
     </>
   );
 }
@@ -58,7 +71,7 @@ function TagRenameOutcome({ targets, tags, leftOut, keptSearches, error }: Extra
         </>
         : <p className="bulk-target-summary" role="status">The rename is undone, except for what is listed here.</p>}
       <LeftOutList items={leftOut} />
-      {keptSearches.length > 0 && <div className="move-outcome-group"><strong>Saved searches you changed since, left as they are</strong><PagedList label="Saved searches left as they are" noun="saved searches" items={keptSearches} render={(name, index) => <li key={`${name}-${index}`}><span>{name}</span></li>} /></div>}
+      <KeptSearches names={keptSearches} />
     </>
   );
 }
@@ -87,7 +100,7 @@ export function UndoMoveDialog({ failure, onClose }: { failure: UndoFailure; onC
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section ref={dialogRef} className="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
-        <div className="workflow-dialog-heading"><div><h2 id={titleId}>{"problem" in failure ? "Can't undo" : failure.kind === "import" && !failure.result.error ? (failure.result.undone.length > 0 ? "Undone, with exceptions" : "Can't undo") : failure.kind === "tag-rename" && !failure.error ? "Undone, with exceptions" : "Undo didn't finish"}</h2></div><button className="icon-button" type="button" aria-label="Close undo" onClick={onClose}><X size={17} /></button></div>
+        <div className="workflow-dialog-heading"><div><h2 id={titleId}>{"problem" in failure ? "Can't undo" : failure.kind === "import" && !failure.result.error ? (importUndoneText(failure.result) !== null ? "Undone, with exceptions" : "Can't undo") : failure.kind === "tag-rename" && !failure.error ? "Undone, with exceptions" : "Undo didn't finish"}</h2></div><button className="icon-button" type="button" aria-label="Close undo" onClick={onClose}><X size={17} /></button></div>
         {"problem" in failure
           ? <div className="dialog-error" role="alert">{failure.problem} Nothing was changed.</div>
           : failure.kind === "delete" ? <DeleteOutcome targets={failure.targets} result={failure.result} />
