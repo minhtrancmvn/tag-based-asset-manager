@@ -1234,4 +1234,14 @@ Checks: Rust 968 + 2 and frontend 2,057 tests, clippy, format and type check pas
 
 The features from v0.25.0 to restoring selected items were run in the app on one Windows 11 PC: new folder, dragging, Undo for all edits, subtitles, batch rename, New folder in the Move dialog, backup import and restore. Everything that was run passes; the [manual test plan](manual-test-plan.md#rename-and-move-acceptance) lists the cases and what was not tried.
 
-One fault found and fixed: Undo right after a file was deleted outside the app showed a technical message, and trying again didn't help until the list was refreshed. Nothing was lost. The code is shared, so a native test shows the same on macOS. `prepare_tag_target_with` now answers "Asset changed since scan; rescan before editing" for an item that is gone, which is on the list of messages that make the page read the list again. Rust 969 + 2 tests, frontend 2,058 tests, clippy, format and type checks pass. The fix has not been tried in the running app. Delete had the same fault and got the same answer afterwards (`validate_delete_target`), for an item that is gone before the run starts and for one that disappears during it; a native test covers both, and this has not been tried in the running app either.
+One fault found and fixed: Undo right after a file was deleted outside the app showed a technical message, and trying again didn't help until the list was refreshed. Nothing was lost. The code is shared, so a native test shows the same on macOS. `prepare_tag_target_with` now answers "Asset changed since scan; rescan before editing" for an item that is gone, which is on the list of messages that make the page read the list again. Rust 969 + 2 tests, frontend 2,058 tests, clippy, format and type checks pass. In the running app on macOS, Undo for a tag edit on a file that was just deleted says so and updates the list. Delete had the same fault and got the same answer afterwards (`validate_delete_target`), for an item that is gone before the run starts and for one that disappears during it; a native test covers both, and the first case passes in the running app on macOS.
+
+## Thumbnails for MKV videos (2026-12-26)
+
+Design: `docs/design/mkv-thumbnails.md`. Built on `feature/mkv-thumbnails`.
+
+- MKV cards show a frame like other videos. On macOS the app builds an MP4 index of only the first two seconds of the picture, so a 1.17 GB film needed a read of 2.4 MB in the prototype. On Windows the web view gets the file as it is.
+- Sound is left out of that index, so a film whose sound can't be played, such as DTS, still gets a picture.
+- The index for playing is unchanged.
+
+Checks: Rust 974 + 2 and frontend 2,058 tests, clippy, format and type check pass. CARDS-07 passes in the real app on one Mac; not run on Windows.

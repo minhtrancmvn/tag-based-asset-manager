@@ -1,6 +1,6 @@
 # Thumbnails for MKV videos
 
-Status: proposed on 2026-12-26, waiting for the owner's approval. Nothing is built yet.
+Status: approved by the owner and built on 2026-12-26 on `feature/mkv-thumbnails`. Tried in the app on one Mac; not run on Windows. See CARDS-07 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 

@@ -867,7 +867,7 @@ pub(super) fn prepare_video_domain(
 }
 
 /// Like `prepare_video_domain`, for a card thumbnail: the token goes in the registry's thumbnail list, so it can't push
-/// out the video being played. Never reads a whole file, so an MKV that needs an index gives none.
+/// out the video being played. Where an MKV needs an index, only the beginning of the file is read for it.
 pub(super) fn prepare_video_thumbnail_domain(
     state: &BackendState,
     registry: &crate::media_stream::MediaRegistry,
@@ -876,12 +876,18 @@ pub(super) fn prepare_video_thumbnail_domain(
 ) -> CommandResult<crate::media_stream::VideoSource> {
     use crate::media_stream::{is_mkv, VideoSource, MKV_NEEDS_INDEX};
     let scanned = open_scanned_video(state, library_id, asset_id)?;
-    if MKV_NEEDS_INDEX && is_mkv(&scanned.extension) {
-        return Ok(VideoSource::Unsupported {
-            message: "MKV files have no thumbnail here.".into(),
-        });
+    let mut prefix = Vec::new();
+    if MKV_NEEDS_INDEX && is_mkv(&scanned.extension) && scanned.length > 0 {
+        match crate::mkv_index::thumbnail_prefix(&scanned.file, scanned.length) {
+            Ok(index) => prefix = index,
+            Err(error) => {
+                return Ok(VideoSource::Unsupported {
+                    message: error.message(),
+                })
+            }
+        }
     }
-    Ok(playable_source(library_id, scanned, Vec::new(), |entry| {
+    Ok(playable_source(library_id, scanned, prefix, |entry| {
         registry.register_thumbnail(entry)
     }))
 }
@@ -2580,7 +2586,17 @@ mod tests {
         if MKV_NEEDS_INDEX {
             assert_eq!(mime_type, "video/mp4");
             assert_eq!(&served[4..8], b"ftyp");
-            assert!(matches!(thumbnail, VideoSource::Unsupported { .. }));
+            // A thumbnail gets its own, shorter index without the sound.
+            let VideoSource::Playable { token, mime_type } = thumbnail else {
+                panic!("film.mkv should give a thumbnail");
+            };
+            assert_eq!(mime_type, "video/mp4");
+            let short = serve_media_domain(&state, &registry, &token, None, false).body;
+            assert!(short.ends_with(sample) && short.len() < served.len());
+            let broken =
+                prepare_video_thumbnail_domain(&state, &registry, "library", "path:broken.mkv")
+                    .unwrap();
+            assert!(matches!(broken, VideoSource::Unsupported { .. }));
             assert_eq!(
                 prepare("path:long.mkv", false),
                 VideoSource::NeedsFullRead {
