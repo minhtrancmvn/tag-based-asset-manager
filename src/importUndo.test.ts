@@ -27,7 +27,7 @@ describe("importNotice", () => {
     const notice = (written: BackupImportItem[], searches: number, categories: number) => importNotice({ ...imported(written), settings: { searches, categories, left: false } });
     expect(notice([file("a.stl")], 3, 1)!.text).toBe("Imported a backup: 1 item, 3 saved searches, 1 pinned category");
     expect(notice([], 1, 0)!.text).toBe("Imported a backup: 1 saved search");
-    expect(notice([], 0, 2)!.undo).toEqual({ kind: "import", undoId: "u1", items: [], searches: 0, categories: 2 });
+    expect(notice([], 0, 2)!.undo).toEqual({ kind: "import", undoId: "u1", items: [], searches: 0, categories: 2, restored: false });
     expect(importUndoneText({ ...nothing, settings: { searches: 1, categories: 2, left: false } })).toBe("Undone: imported a backup: 1 saved search, 2 pinned categories");
     expect(importUndoneText(nothing)).toBeNull();
   });
@@ -35,7 +35,7 @@ describe("importNotice", () => {
 
 it("keeps what a stopped undo did not reach", () => {
   const { undo } = importNotice(imported([file("a.stl"), file("b.stl")]))!;
-  expect(remainingImportUndo(undo!, { ...golden, notUndone: [file("b.stl")] })).toEqual({ kind: "import", undoId: "u1", items: [file("b.stl")], searches: 0, categories: 0 });
+  expect(remainingImportUndo(undo!, { ...golden, notUndone: [file("b.stl")] })).toEqual({ kind: "import", undoId: "u1", items: [file("b.stl")], searches: 0, categories: 0, restored: false });
   expect(remainingImportUndo(undo!, golden)).toBeNull();
   const both = { ...undo!, searches: 2, categories: 1 };
   const left = { searches: 0, categories: 0, left: true };
@@ -47,4 +47,13 @@ it("says why an item was left alone", () => {
   expect(importLeftOut({ ...golden, leftAlone: [...golden.leftAlone, { path: ".", reason: "gone" }] }).map(({ relativePath, reason }) => [relativePath, reason])).toEqual([
     ["a.stl", "Changed since the import"], ["sub/deep", "Its metadata can't be read"], ["sub/deep/d.stl", "Its metadata can't be read"], ["Library folder", "Its metadata is no longer there"],
   ]);
+});
+
+it("speaks of a restore after a restore", () => {
+  const notice = importNotice(imported([file("F/a.stl")]), true)!;
+  expect(notice.text).toBe("Restored a.stl from a backup");
+  expect(notice.undo!.restored).toBe(true);
+  expect(importNotice(imported([file("a.stl"), file("b.stl")]), true)!.text).toBe("Restored 2 items from a backup");
+  expect(importUndoneText({ ...nothing, undone: [file("a.stl"), file("b.stl")] }, true)).toBe("Undone: restored 2 items from a backup");
+  expect(importLeftOut({ ...nothing, leftAlone: [{ path: "a.stl", reason: "changed" }] }, true)[0]!.reason).toBe("Changed since the restore");
 });

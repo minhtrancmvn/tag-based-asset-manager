@@ -125,6 +125,6 @@ A backup will contain the names and the text of saved searches. It stays a file 
 
 ## Left out
 
-- Restoring selected items or searches only.
+- Restoring selected searches only. Selected items followed in [restore-selected.md](restore-selected.md).
 - Theme, window layout and other settings.
 - Saved searches that follow a library to other computers without a backup.

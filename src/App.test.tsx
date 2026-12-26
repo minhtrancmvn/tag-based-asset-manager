@@ -5853,6 +5853,40 @@ describe("backup import", () => {
       return view;
     }
 
+    it("restores the row, or the selection it is part of, and speaks of a restore", async () => {
+      const noSettings = { newSearches: [], differing: [], newCategories: [], upToDate: 0, skipped: [] };
+      actions.previewBackupImport.mockResolvedValue({ status: "ready", preview: { ...golden, settings: noSettings } });
+      actions.applyBackupImport.mockResolvedValue({ status: "applied", result: { libraryId: "root1", written, failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", settings: { searches: 0, categories: 0, left: false }, libraryState: null } });
+      render(<App />);
+      // Folders sort first: Models, then Gear.stl.
+      const choose = async (index: number, name: string) => {
+        fireEvent.contextMenu(assetRows()[index]!);
+        await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name })); });
+      };
+      await choose(1, "Restore from backup…");
+      expect(actions.previewBackupImport).toHaveBeenLastCalledWith(["asset-1"]);
+      expect(screen.getByRole("dialog", { name: "Restore from backup" }).textContent).toContain("Only Gear.stl.");
+      await press("Cancel");
+      expect(document.activeElement).toBe(assetRows()[1]);
+
+      fireEvent.click(assetRows()[0]!);
+      fireEvent.click(assetRows()[1]!, { metaKey: true });
+      await choose(1, "Restore 2 items from backup…");
+      expect(actions.previewBackupImport.mock.lastCall).toEqual([expect.arrayContaining(["asset-1", "asset-2"])]);
+      await press("Restore");
+      await press("Replace and restore");
+      await press("Close");
+      expect(line()).toBe("Restored 2 items from a backup");
+      actions.undoBackupImport.mockReset().mockResolvedValue(back());
+      await press("Undo");
+      expect(line()).toBe("Undone: restored 2 items from a backup");
+
+      // The sidebar still imports into the whole library.
+      await open();
+      expect(actions.previewBackupImport).toHaveBeenLastCalledWith();
+      expect(importDialog()).toBeTruthy();
+    });
+
     it("takes the import back with Cmd+Z", async () => {
       await importIt();
       expect(line()).toBe("Imported a backup into 2 items");

@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BackupImportDialog } from "./BackupImportDialog";
 import type { BackupImportDialogProps } from "./BackupImportDialog";
-import type { AppError, BackupImportPreview, BackupImportResult, BackupImportSkipReason } from "../types";
+import type { AppError, Asset, BackupImportPreview, BackupImportResult, BackupImportSkipReason } from "../types";
 import type { BackupImportApplyResult, BackupImportPreviewResult } from "../useLibrary";
 
 afterEach(cleanup);
@@ -32,7 +32,7 @@ const user = {
 
 function setup(overrides: Partial<BackupImportDialogProps> = {}, preview: Partial<BackupImportPreview> = {}) {
   const props: BackupImportDialogProps = {
-    progress: 0, error: null, exportedTo: null,
+    restore: null, progress: 0, error: null, exportedTo: null,
     onPreview: vi.fn(async (): Promise<BackupImportPreviewResult> => ({ status: "ready", preview: { ...golden, ...preview } })),
     onCancelPreview: vi.fn(async () => {}),
     onApply: vi.fn(async (): Promise<BackupImportApplyResult> => ({ status: "applied", result: done })),
@@ -250,7 +250,7 @@ describe("backup import dialog", () => {
     const alert = screen.getByRole("alert").textContent;
     expect(alert).toContain("sub/.asset-tags.json");
     expect(alert).toContain("Could not write metadata");
-    expect(alert).toContain("Importing the same file again continues");
+    expect(alert).toContain("Importing from the same file again continues");
     expect(dialog().textContent).toContain("1 item imported");
     const list = screen.getByRole("region", { name: "Items not imported", hidden: true });
     expect(list.textContent).toContain("sub/d.stl");
@@ -353,6 +353,45 @@ describe("backup import dialog", () => {
       await user.click(importButton());
       await user.click(screen.getByRole("button", { name: "Confirm import" }));
       expect(dialog().textContent).toContain(text);
+    });
+  });
+
+  describe("restoring chosen items", () => {
+    const row = (name: string, kind: Asset["kind"] = "file") => ({ id: `path:${name}`, name, relativePath: name, kind }) as Asset;
+    const restoreDialog = () => screen.getByRole("dialog", { name: "Restore from backup" });
+    const ready = () => screen.findByRole("heading", { name: "What this restore changes" });
+
+    it.each([
+      [[row("a.stl")], "Only a.stl. Nothing else changes."],
+      [[row("Animals", "folder")], "Only the folder Animals and everything in it. Nothing else changes."],
+      [[row("a.stl"), row("b.stl")], "Only the 2 selected items. Nothing else changes."],
+      [[row("a.stl"), row("Animals", "folder")], "Only the 2 selected items; folders include everything in them. Nothing else changes."],
+    ])("says what it is limited to %#", async (restore, text) => {
+      setup({ restore }, { settings: noSettings });
+      await ready();
+      expect(restoreDialog().textContent).toContain(text);
+    });
+
+    it("starts with Replace and uses its own words to the end", async () => {
+      const { props } = setup({ restore: [row("a.stl")] }, { settings: noSettings, newItems: [] });
+      await ready();
+      expect((screen.getByRole("radio", { name: /Replace/ }) as HTMLInputElement).checked).toBe(true);
+      await user.click(screen.getByRole("button", { name: "Restore" }));
+      expect(screen.getByRole("heading", { name: "Replace and restore?" })).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Replace and restore" }));
+      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("replace-id");
+      expect(screen.getByRole("heading", { name: "Restore complete" })).toBeTruthy();
+      expect(restoreDialog().textContent).toContain("1 item restored.");
+      expect(restoreDialog().textContent).not.toMatch(/import/i);
+    });
+
+    it("names chosen items the backup doesn't have, and can't restore nothing", async () => {
+      const nothing = { ...golden.replace, changed: [], sidecarCount: 0 };
+      setup({ restore: [row("x.stl")] }, { settings: noSettings, newItems: [], skipped: [], replace: nothing, notInBackup: ["x.stl"] });
+      await ready();
+      expect(screen.getByRole("region", { name: "Not in the backup" }).textContent).toContain("x.stl");
+      expect(restoreDialog().textContent).toContain("Nothing to restore.");
+      expect((screen.getByRole("button", { name: "Restore" }) as HTMLButtonElement).disabled).toBe(true);
     });
   });
 });

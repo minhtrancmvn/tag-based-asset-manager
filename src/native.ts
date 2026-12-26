@@ -68,8 +68,8 @@ export interface LibraryClient {
   removeMissingEntry: (libraryId: string, assetId: string, expectedRevision: string) => Promise<ScanResult>;
   previewTagRename: (request: RenamePreviewRequest, onProgress: (progress: ScanProgress) => void) => Promise<RenamePreviewOutcome>;
   applyTagRename: (libraryId: string, previewId: string) => Promise<RenameApplyResult>;
-  /** Native opens the file picker, reads the backup and compares it with a fresh scan. Null when the picker is closed. `cancelScan` with the scan ID stops it. */
-  previewBackupImport: (libraryId: string, scanId: string, onProgress: (progress: ScanProgress) => void) => Promise<BackupImportPreviewOutcome | null>;
+  /** Native opens the file picker, reads the backup and compares it with a fresh scan. Null when the picker is closed. `cancelScan` with the scan ID stops it. With row IDs only those items, and what lies in them, are restored. */
+  previewBackupImport: (libraryId: string, scanId: string, onProgress: (progress: ScanProgress) => void, itemIds?: string[]) => Promise<BackupImportPreviewOutcome | null>;
   /** The preview ID also decides the mode; it is used once. */
   applyBackupImport: (libraryId: string, previewId: string) => Promise<BackupImportResult>;
   /** Takes back the latest import, named by its `BackupImportResult.undoId`. A rejection changed nothing. */
@@ -151,10 +151,10 @@ export const nativeClient: LibraryClient = {
   },
   // Native command arrives in T9/T11 backend tasks; exact IPC name and argument shape:
   applyTagRename: (libraryId, previewId) => invoke<RenameApplyResult>("apply_tag_rename", { libraryId, previewId }),
-  previewBackupImport: (libraryId, scanId, onProgress) => {
+  previewBackupImport: (libraryId, scanId, onProgress, itemIds) => {
     const channel = new Channel<ScanProgress>();
     channel.onmessage = onProgress;
-    return invoke<BackupImportPreviewOutcome | null>("preview_backup_import", { libraryId, scanId, onProgress: channel });
+    return invoke<BackupImportPreviewOutcome | null>("preview_backup_import", { libraryId, scanId, itemIds: itemIds ?? null, onProgress: channel });
   },
   applyBackupImport: (libraryId, previewId) => invoke<BackupImportResult>("apply_backup_import", { libraryId, previewId }),
   undoBackupImport: (libraryId, undoId) => invoke<UndoImportResult>("undo_backup_import", { libraryId, undoId }),

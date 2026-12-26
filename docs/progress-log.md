@@ -1218,3 +1218,14 @@ Design: `docs/design/backup-settings.md`. Built on `feature/backup-settings`.
 - The privacy policy now says what a backup contains.
 
 Checks: Rust 956 + 2 and frontend 2,049 tests, clippy, format and type check pass. MOVE-59 to MOVE-63 pass in the real app on one Mac; not run on Windows.
+
+## Restoring selected items from a backup (2026-12-26)
+
+Design: `docs/design/restore-selected.md`. Built on `feature/restore-selected`.
+
+- The row menu has "Restore from backup…" for one item or the whole selection. It opens the import dialog limited to these items; a folder includes everything in it.
+- Replace is preselected here. Items the backup doesn't know are listed and stay as they are. Saved searches and pinned categories are never touched.
+- Items are matched as in an import, so a file renamed since the backup gets its old tags under its new name. Undo works as after an import.
+- No new command: the preview takes the chosen row IDs, and writing and Undo are unchanged.
+
+Checks: Rust 968 + 2 and frontend 2,057 tests, clippy, format and type check pass. MOVE-64 to MOVE-68 pass in the real app on one Mac; not run on Windows.

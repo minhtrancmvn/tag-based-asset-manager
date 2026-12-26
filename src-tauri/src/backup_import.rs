@@ -272,6 +272,9 @@ pub struct SkippedEntry {
     pub path: String,
     pub(super) reason: SkipReason,
     pub details: Option<String>,
+    /// Where the library has it now, if it does. Decides whether it belongs to a restore of chosen items.
+    #[serde(skip)]
+    places: Vec<String>,
 }
 
 /// An item of the library that an entry may go to.
@@ -418,13 +421,16 @@ pub(super) fn match_entries(
             path: folder.clone(),
             reason: SkipReason::UnreadableInBackup,
             details: Some(error.clone()),
+            places: Vec::new(),
         })
         .collect();
     let skip = |skipped: &mut Vec<SkippedEntry>, item: &BackupEntry, reason| {
+        let places = library.by_id.get(&id_of(&item.entry));
         skipped.push(SkippedEntry {
             path: item.path.clone(),
             reason,
             details: None,
+            places: places.cloned().unwrap_or_default(),
         })
     };
     for item in &backup.entries {
@@ -447,6 +453,7 @@ pub(super) fn match_entries(
                     path: item.path.clone(),
                     reason: SkipReason::FolderNotRead,
                     details: Some(folder.into()),
+                    places: vec![path.clone()],
                 }),
                 None => skip(&mut skipped, item, absent),
             },
@@ -484,6 +491,75 @@ pub(super) fn match_entries(
     }
     skipped.sort_by(|a, b| (a.reason, &a.path).cmp(&(b.reason, &b.path)));
     (targets, skipped)
+}
+
+/// The items a restore is limited to, by their paths in the library now. A folder stands for everything in it.
+/// Rules: `docs/design/restore-selected.md`.
+struct Chosen<'a> {
+    paths: HashSet<&'a str>,
+    /// Chosen paths that the backup has something for.
+    found: HashSet<&'a str>,
+}
+
+impl<'a> Chosen<'a> {
+    /// `None` when a row is no longer in the library.
+    fn new(ids: &[String], scan: &'a ScanResult) -> Option<Self> {
+        let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let rows = scan.assets.iter();
+        let paths: HashSet<&str> = rows
+            .filter(|asset| wanted.contains(asset.id.as_str()))
+            .map(|asset| asset.relative_path.as_str())
+            .collect();
+        (paths.len() == wanted.len()).then_some(Self {
+            paths,
+            found: HashSet::new(),
+        })
+    }
+
+    /// Whether the path is a chosen item or lies in a chosen folder. Notes every chosen path it belongs to.
+    fn holds(&mut self, path: &str) -> bool {
+        let mut path = path;
+        let mut held = false;
+        while path != "." {
+            if let Some(chosen) = self.paths.get(path) {
+                self.found.insert(chosen);
+                held = true;
+            }
+            path = parent_of(path).0;
+        }
+        held
+    }
+
+    fn holds_skipped(&mut self, entry: &SkippedEntry) -> bool {
+        if entry.reason == SkipReason::UnreadableInBackup {
+            // The unreadable file also describes what lies directly in its folder.
+            let inside: Vec<&str> = self.paths.iter().copied().collect();
+            let mut held = self.holds(&entry.path);
+            for path in inside {
+                if parent_of(path).0 == entry.path {
+                    self.found.insert(path);
+                    held = true;
+                }
+            }
+            return held;
+        }
+        if entry.places.is_empty() {
+            return self.holds(&entry.path);
+        }
+        // Every place is asked, because `holds` also notes which chosen items were found.
+        let mut held = false;
+        for place in &entry.places {
+            held |= self.holds(place);
+        }
+        held
+    }
+
+    fn not_found(&self) -> Vec<String> {
+        let missing = self.paths.difference(&self.found);
+        let mut missing: Vec<String> = missing.map(|path| path.to_string()).collect();
+        missing.sort();
+        missing
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -595,6 +671,9 @@ pub struct ImportPreview {
     /// Folders of the library that could not be read completely, so an item that moved there is not recognized.
     pub unread_folders: Vec<String>,
     pub settings: SettingsPreview,
+    /// Chosen items that the backup has nothing for, neither for them nor for anything in them. Empty for an import of
+    /// the whole library.
+    pub not_in_backup: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -796,16 +875,21 @@ fn folder_path(root: &Path, folder: &str) -> PathBuf {
 }
 
 /// Lets the user pick a backup, then shows what importing it would change. Writes nothing and changes no other state:
-/// no lock is held while the picker is open, the file is read or the library is scanned.
+/// no lock is held while the picker is open, the file is read or the library is scanned. With `chosen` row IDs only
+/// those items and what lies in them are restored, and no settings.
 pub(super) fn preview_backup_import_domain(
     state: &BackendState,
     imports: &ImportState,
     library_id: &str,
     scan_id: &str,
+    chosen: Option<&[String]>,
     picker: impl FnOnce() -> CommandResult<Option<PathBuf>>,
     on_progress: impl FnMut(ScanProgress),
 ) -> CommandResult<Option<ImportPreviewOutcome>> {
     library_root(&*lock(state)?, library_id)?;
+    if chosen.is_some_and(|ids| ids.is_empty() || ids.iter().any(|id| id == "path:.")) {
+        return Err("Choose the files or folders to restore first".into());
+    }
     imports.set(None);
     let Some(selected) = picker()? else {
         return Ok(None);
@@ -823,7 +907,7 @@ pub(super) fn preview_backup_import_domain(
     let cancelled = Ok(Some(ImportPreviewOutcome::Cancelled));
     let discarded = Ok(Some(ImportPreviewOutcome::Discarded));
 
-    let backup = match read_backup(&selected, MAX_BACKUP_BYTES, &is_cancelled) {
+    let mut backup = match read_backup(&selected, MAX_BACKUP_BYTES, &is_cancelled) {
         _ if is_cancelled() => return cancelled,
         backup => backup?,
     };
@@ -835,7 +919,20 @@ pub(super) fn preview_backup_import_domain(
             Err(error) => return Err(AppError::scan(&root, error)),
         };
     let library = LibraryView::new(&scan, &observed);
-    let (targets, skipped) = match_entries(&backup, &library);
+    // Matched as a whole first, or an entry could go to a chosen item only because its own item wasn't looked at.
+    let (mut targets, mut skipped) = match_entries(&backup, &library);
+    let mut not_in_backup = Vec::new();
+    if let Some(ids) = chosen {
+        let Some(mut chosen) = Chosen::new(ids, &scan) else {
+            return discarded;
+        };
+        targets.retain(|target| chosen.holds(&target.path));
+        skipped.retain(|entry| chosen.holds_skipped(entry));
+        not_in_backup = chosen.not_found();
+        backup.settings = BackupSettings::default();
+        // These belong to a whole metadata file, not to an item.
+        backup.extras.clear();
+    }
 
     let mut new_items = Vec::new();
     let mut keep = ModePreview::empty();
@@ -912,6 +1009,7 @@ pub(super) fn preview_backup_import_domain(
         skipped,
         unread_folders: library.unread_folders(),
         settings,
+        not_in_backup,
     };
     imports.set(Some(PendingImport {
         keep_id: preview.keep.preview_id.clone(),
@@ -1191,9 +1289,7 @@ pub(super) fn apply_backup_import_domain(
             }
             Err(details) => {
                 let mut error = AppError::at_path(
-                    format!(
-                        "The import stopped: {completed} of {total} metadata files were written"
-                    ),
+                    format!("Writing stopped: {completed} of {total} metadata files were written"),
                     &path,
                 );
                 error.details = Some(details);
@@ -1339,7 +1435,7 @@ pub(super) fn undo_backup_import_domain(
     mut writer: impl FnMut(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
 ) -> CommandResult<UndoImportResult> {
     let _sidecar_writes = state.sidecar_write_guard();
-    let over = || AppError::from("This import can no longer be undone");
+    let over = || AppError::from("This can no longer be undone");
     let last = imports
         .last()
         .as_ref()
@@ -1481,6 +1577,7 @@ pub async fn preview_backup_import(
     app: tauri::AppHandle,
     library_id: String,
     scan_id: String,
+    item_ids: Option<Vec<String>>,
     on_progress: Channel<ScanProgress>,
     state: State<'_, BackendState>,
     imports: State<'_, ImportState>,
@@ -1493,6 +1590,7 @@ pub async fn preview_backup_import(
             &imports,
             &library_id,
             &scan_id,
+            item_ids.as_deref(),
             || {
                 app.dialog()
                     .file()

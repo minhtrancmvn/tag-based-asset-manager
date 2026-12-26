@@ -259,7 +259,7 @@ The effective date in [privacy-policy.md](privacy-policy.md) is the release date
 
 **Status:** Implemented on 2026-12-24. Tested in the app on one Mac (local APFS and exFAT); the app on Windows is untested. See the [design](design/backup-import.md), [plan](design/backup-import-plan.md) and [manual test plan](manual-test-plan.md#backup-import-acceptance).
 
-The owner left the open questions (conflicts, matching, missing files, other libraries, undo) to recommendations and approved the design and plan on 2026-12-23. Not included: restoring selected items only, and settings such as the theme. Undo followed on `feature/undo-import` ([design](design/undo-import.md)), saved searches and pinned categories on `feature/backup-settings` ([design](design/backup-settings.md)).
+The owner left the open questions (conflicts, matching, missing files, other libraries, undo) to recommendations and approved the design and plan on 2026-12-23. Not included: settings such as the theme. Restoring selected items only followed on `feature/restore-selected` ([design](design/restore-selected.md)). Undo followed on `feature/undo-import` ([design](design/undo-import.md)), saved searches and pinned categories on `feature/backup-settings` ([design](design/backup-settings.md)).
 
 ## PREVIEW-EXT — More preview formats and remembered layout
 

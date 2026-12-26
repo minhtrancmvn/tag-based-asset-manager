@@ -8,6 +8,9 @@ use tempfile::{tempdir, TempDir};
 #[path = "backup_settings_tests.rs"]
 mod settings_tests;
 
+#[path = "restore_selected_tests.rs"]
+mod restore_tests;
+
 const LIMIT: u64 = 1024 * 1024;
 
 struct Library {
@@ -864,6 +867,7 @@ impl Library {
             imports,
             "library",
             "import",
+            None,
             || Ok(Some(path.to_path_buf())),
             on_progress,
         )
@@ -1055,6 +1059,7 @@ fn backup_apply_preview_returns_nothing_when_the_picker_is_closed() {
         &ImportState::default(),
         "library",
         "import",
+        None,
         || {
             assert!(
                 library.state.inner.try_lock().is_ok(),

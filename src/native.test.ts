@@ -214,7 +214,9 @@ describe("native DTO bridge", () => {
     mocks.invoke.mockResolvedValueOnce(outcome);
     const progress = vi.fn();
     expect(await nativeClient.previewBackupImport("library", "import", progress)).toBe(outcome);
-    expect(mocks.invoke.mock.calls).toEqual([["preview_backup_import", { libraryId: "library", scanId: "import", onProgress: mocks.channels[0] }]]);
+    expect(mocks.invoke.mock.calls).toEqual([["preview_backup_import", { libraryId: "library", scanId: "import", itemIds: null, onProgress: mocks.channels[0] }]]);
+    await nativeClient.previewBackupImport("library", "import", progress, ["path:a.stl"]);
+    expect(mocks.invoke).toHaveBeenLastCalledWith("preview_backup_import", expect.objectContaining({ itemIds: ["path:a.stl"] }));
     mocks.channels[0]?.onmessage?.({ libraryId: "library", scanId: "import", visited: 7 });
     expect(progress).toHaveBeenCalledWith({ libraryId: "library", scanId: "import", visited: 7 });
   });
