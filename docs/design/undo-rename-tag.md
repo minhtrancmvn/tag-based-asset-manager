@@ -1,6 +1,6 @@
 # Undo for tag rename
 
-Status: draft, waiting for the owner's approval (2026-12-26). It extends [undo-tags.md](undo-tags.md) and [undo-delete.md](undo-delete.md), which left tag rename out.
+Status: approved by the owner and built on `feature/undo-rename` (2026-12-26). It extends [undo-tags.md](undo-tags.md) and [undo-delete.md](undo-delete.md), which left tag rename out.
 
 ## Problem
 
@@ -59,11 +59,11 @@ The time grows four times when the folder doubles, because the sidecar is read a
 - **What is remembered, only in the page's memory:** for each renamed item its row ID, name, kind, metadata ID and the tags added and removed; each changed saved search with its filters before and after; the current filter before and after; and what happened to the pin.
 - **Merged tags:** an item that had both names lost only the old one, so Undo adds the old one and leaves the new one.
 - **Order, as in the rename:** tags first. Only when all of them are back: saved searches, the current filter, the pin.
-- **Tags:** an item that is no longer there, Missing, blocked, of another kind or with another metadata ID is left out. A tag that is already back is skipped. Native then checks all other items before the first write. If one changed on disk since the last scan, nothing is written, the list is read again and Undo can be pressed again.
+- **Tags:** an item that is no longer there, Missing, blocked, of another kind or with another metadata ID is left out. If that is so for every item, nothing is changed at all, and the app says so. A tag that is already back is skipped. Native then checks all other items before the first write. If one changed on disk since the last scan, nothing is written, the list is read again and Undo can be pressed again.
 - **Saved searches:** the old filters return only if the search still has exactly the filters the rename gave it. A deleted search is ignored. Each one is saved on its own; a failure stops there, and Undo stays for the rest.
 - **Current filter:** goes back only if it is still exactly what the rename made of it.
 - **Pin:** if the rename moved it, it moves back, unless the new name isn't pinned any more. If both names were pinned before, the old one is pinned again and the new one stays.
-- **A rename that stopped halfway** has its own notice today, which also blocks app updates. After a full undo of the renamed items that notice goes away, because nothing is half done any more.
+- **A rename that stopped halfway** has its own notice today, which also blocks app updates. Once its undo is finished that notice goes away, also when items had to be left out. Otherwise an item deleted outside the app would block updates until a restart.
 - **Finishing such a rename** with "Preview remaining rows" adds the new items, searches and pin to the same undo. If another action took its place in between, the finished rename gets no Undo, only the line. Half an undo is harder to understand than none.
 - **When it ends:** with the next rename, move, tag edit, tag rename or Delete that changed something, on success, when the line is closed, and on a library switch or removal. A tag rename that changed no item and no search leaves the line as it was.
 - **Spelling:** as for tag edits, a tag that someone wrote by hand in another case returns in the app's form.
@@ -71,7 +71,7 @@ The time grows four times when the folder doubles, because the sidecar is read a
 
 ## Changes
 
-- `src-tauri/src/backend.rs`: the shared tag writer reads each sidecar once per run instead of once per item. All checks stay, and so does the comparison of the file's exact content right before it is replaced.
+- `src-tauri/src/backend.rs`: the shared tag writer reads each sidecar once per run instead of once per item. All checks stay, and so does the comparison of the file's exact content right before it is replaced. Before the first write every sidecar is also compared with what was read, so a change during the checks still stops everything.
 - `src/renameUndo.ts`, new and pure: builds the remembered rename, its texts, the plan against the current rows and searches, and what is left after a partial result. It normalizes tags with `normalizeTagName`, because JavaScript's `trim` removes one character more than native does.
 - `src/useLibrary.ts`: `applyTagRename` reports the rows before and after, the searches and the pin; a new `undoTagRename` does all steps as one action.
 - `src/App.tsx`: the notice and its Undo hold a tag rename, too.

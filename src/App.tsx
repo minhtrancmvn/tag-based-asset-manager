@@ -31,6 +31,7 @@ import { UndoMoveDialog, type UndoFailure } from "./components/UndoMoveDialog";
 import { isComplete } from "./components/MoveOutcome";
 import { moveNotice as noticeOf, planUndo, remainingUndo, type MoveUndo, type UndoNotice } from "./moveUndo";
 import { batchSubtitles, type RenameRequest } from "./batchRename";
+import { planRenameUndo, renameTagNotice, withoutLeftOut, type RenameChange, type RenameUndo } from "./renameUndo";
 import { planTagUndo, remainingTagUndo, tagNotice, type TagUndo } from "./tagUndo";
 import { subtitlesOf, type VideoSubtitles } from "./assetName";
 import { AssetPreview } from "./components/AssetPreview";
@@ -211,7 +212,7 @@ function App() {
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
     getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, undoDelete, renameAssets, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
-    previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
+    previewTagRename, cancelTagRenamePreview, applyTagRename, undoTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     setRefreshBlocked, setGetRefreshBlocked, setRefreshVisible, notifyRefreshFocus, cancelBackgroundRefresh,
     liveStatus, liveReason, paused, refreshProblem, refreshHeld, cleanupNotice,
@@ -301,7 +302,7 @@ function App() {
   /** The folder that the open New folder dialog makes one in. */
   const [newFolderIn, setNewFolderIn] = useState<Asset | null>(null);
   const [dragging, setDragging] = useState(false);
-  /** The latest rename, move, tag edit or Delete, named below the list with its Undo button; session-only. */
+  /** The latest rename, move, tag edit, tag rename or Delete, named below the list with its Undo button; session-only. */
   const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
   const [undoFailure, setUndoFailure] = useState<UndoFailure | null>(null);
   /** The row to show and focus once a Rename, Move or New folder dialog is gone; an ID that isn't listed means the list itself. */
@@ -1285,6 +1286,13 @@ function App() {
     setUndoNotice((notice) => tagNotice(before, after) ?? notice);
   }
 
+  /** Says what a tag rename did. One that finishes an unfinished rename adds to its undo. */
+  function noteTagRename(change: RenameChange): void {
+    const key = renameNoticeKey(change.mapping);
+    const finishes = renameNotices.some((unfinished) => unfinished.key === key);
+    setUndoNotice((notice) => renameTagNotice(change, finishes, notice?.undo) ?? notice);
+  }
+
   /** Says what a Delete moved, also one that stopped halfway. */
   function noteDelete(moved: Asset[], undoId: string | null): void {
     setUndoNotice((notice) => deleteNotice(moved, undoId) ?? notice);
@@ -1294,7 +1302,7 @@ function App() {
   function undoBlock(): string | null {
     if (!undoNotice?.undo) return null;
     if (busy) return "Wait until the current action is done";
-    if (undoNotice.undo.kind === "tags" || undoNotice.undo.kind === "delete") return null;
+    if (undoNotice.undo.kind !== "rename" && undoNotice.undo.kind !== "move") return null;
     const plan = planUndo(undoNotice.undo, assetsById);
     return "problem" in plan ? null : relocationBlock(plan.targets);
   }
@@ -1304,7 +1312,7 @@ function App() {
   async function undoLatest(): Promise<void> {
     const undo = undoNotice?.undo;
     if (!undo || !isDesktop || undoBlock() !== null) return;
-    await (undo.kind === "tags" ? undoTags(undo) : undo.kind === "delete" ? bringBack(undo) : undoMove(undo));
+    await (undo.kind === "tags" ? undoTags(undo) : undo.kind === "tag-rename" ? undoRename(undo) : undo.kind === "delete" ? bringBack(undo) : undoMove(undo));
   }
 
   async function bringBack(undo: DeleteUndo): Promise<void> {
@@ -1343,6 +1351,23 @@ function App() {
       }
     }
     setUndoNotice({ text: undo.doneText, undo: null });
+  }
+
+  async function undoRename(undo: RenameUndo): Promise<void> {
+    const plan = planRenameUndo(undo, assetsById);
+    if ("problem" in plan) { setUndoFailure(plan); return; }
+    dismissError();
+    const { changes, leftOut } = plan;
+    const doable = withoutLeftOut(undo, leftOut);
+    const outcome = await undoTagRename(doable, changes, { read: () => latestQuery.current, write: setQuery });
+    if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
+    if (outcome.status !== "done") return;
+    const { tags, keptSearches, error, rest } = outcome;
+    setUndoNotice((notice) => rest ? notice && { ...notice, undo: rest } : { text: `Undone: ${doable.what}`, undo: null });
+    if (error || leftOut.length > 0 || keptSearches.length > 0) setUndoFailure({ kind: "tag-rename", targets: changes.map(({ asset }) => asset), tags, leftOut, keptSearches, error });
+    // Nothing is half renamed any more, so there is nothing left to finish.
+    const key = renameNoticeKey(undo.mapping);
+    if (!rest) setRenameNotices((current) => current.filter((unfinished) => unfinished.key !== key));
   }
 
   async function undoMove(undo: MoveUndo): Promise<void> {
@@ -1713,9 +1738,9 @@ function App() {
           previewing={renamePreviewing} applying={renameApplying} progress={renameProgress} error={error}
           onPreview={previewTagRename} onCancelPreview={cancelTagRenamePreview}
           onApply={async (previewId) => {
-            const outcome = await applyTagRename(previewId, { read: () => latestQuery.current, write: setQuery });
-            // The tags have another name now, or may have after a failure, so a tag edit can't be taken back by name.
-            if (outcome.status === "failed" || (outcome.status === "applied" && outcome.result.committed.length > 0)) setUndoNotice((notice) => notice?.undo?.kind === "tags" ? null : notice);
+            const outcome = await applyTagRename(previewId, { read: () => latestQuery.current, write: setQuery }, noteTagRename);
+            // The tags have another name now, or may have after a failure, so an earlier edit can't be taken back by name.
+            if (outcome.status === "failed" || (outcome.status === "applied" && outcome.result.committed.length > 0)) setUndoNotice((notice) => notice?.undo?.kind === "tags" || (outcome.status === "failed" && notice?.undo?.kind === "tag-rename") ? null : notice);
             return outcome;
           }}
           onClose={closeTagRename} onOutcome={recordRenameOutcome}

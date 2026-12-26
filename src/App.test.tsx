@@ -99,7 +99,8 @@ const actions = {
   previewBackupImport: vi.fn<() => Promise<import("./useLibrary").BackupImportPreviewResult>>(),
   cancelBackupImportPreview: vi.fn<() => Promise<void>>(),
   applyBackupImport: vi.fn<(_: string) => Promise<import("./useLibrary").BackupImportApplyResult>>(),
-  applyTagRename: vi.fn<(_: string, __: import("./useLibrary").ActiveQueryBinding) => Promise<import("./useLibrary").RenameApplyHookResult>>(),
+  undoTagRename: vi.fn<ReturnType<typeof import("./useLibrary").useLibrary>["undoTagRename"]>(),
+  applyTagRename: vi.fn<(_: string, __: import("./useLibrary").ActiveQueryBinding, ___?: import("./useLibrary").TagsRenamed) => Promise<import("./useLibrary").RenameApplyHookResult>>(),
 };
 
 function setLibraryResult(overrides: Partial<{
@@ -212,6 +213,7 @@ function setLibraryResult(overrides: Partial<{
     importApplying: false,
     importProgress: 0,
     applyTagRename: actions.applyTagRename,
+    undoTagRename: actions.undoTagRename,
     renamePreviewing: false,
     renameApplying: false,
     renameProgress: 0,
@@ -2918,6 +2920,110 @@ describe("tag rename integration", () => {
     });
   });
 
+  describe("undo", () => {
+    type Undone = Extract<import("./useLibrary").UndoTagRenameOutcome, { status: "done" }>;
+    const printed = catalog.filter((asset) => asset.tags.includes("status:printed"));
+    const renamedRows = renamedCatalog().filter((asset) => asset.tags.includes("state:printed"));
+    const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
+    const line = () => document.querySelector(".move-notice")!.textContent;
+    const undone = (over: Partial<Undone> = {}): Undone => ({ status: "done", tags: null, keptSearches: [], error: null, rest: null, ...over });
+    const diskFull = { message: "Disk full", path: null, details: null };
+    const partial = (committed: Asset[]) => resultFor({ outcome: "partial", queryMigrated: false, committed, failed: [target("Models/Dragon.stl")], error: diskFull });
+
+    /** Like the hook: reports what was written, and the list then holds the new rows. */
+    function wireRename(view: { rerender: (ui: React.ReactElement) => void }, result: RenameApplyResult): void {
+      actions.applyTagRename.mockImplementation(async (_id, _binding, onRenamed) => {
+        const now = new Map(result.committed.map((asset) => [asset.id, asset]));
+        setLibraryResult({ assets: catalog.map((asset) => now.get(asset.id) ?? asset) });
+        view.rerender(<App />);
+        onRenamed?.({ mapping: result.mapping, before: printed, after: result.committed, searches: [], query: null, pin: null });
+        return { status: "applied", result, queryUpdated: false };
+      });
+    }
+    async function renameAndClose(result = resultFor()) {
+      const view = render(<App />);
+      wireRename(view, result);
+      openRename("printed2", "Rename tag status:printed");
+      await runRename();
+      await closeWithEscape();
+      return view;
+    }
+    const clickUndo = () => act(async () => { fireEvent.click(undoButton()!); });
+
+    it("takes the rename back with Cmd+Z and says so", async () => {
+      actions.undoTagRename.mockReset().mockResolvedValue(undone());
+      await renameAndClose();
+      expect(line()).toBe("Renamed status:printed to state:printed on 4 items");
+      await act(async () => { fireEvent.keyDown(document.body, { key: "z", metaKey: true }); });
+      const [undo, changes] = actions.undoTagRename.mock.calls[0]!;
+      expect(undo.total).toBe(4);
+      expect(changes.map(({ asset, addTags, removeTags }) => [asset.relativePath, addTags, removeTags])).toEqual(printed.map((asset) => [asset.relativePath, ["status:printed"], ["state:printed"]]));
+      expect(line()).toBe("Undone: renamed status:printed to state:printed on 4 items");
+      expect(undoButton()).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("lists the items left out and the searches kept, and counts only the others", async () => {
+      actions.undoTagRename.mockReset().mockResolvedValue(undone({ keptSearches: ["Printed models"] }));
+      const view = await renameAndClose();
+      setLibraryResult({ assets: renamedCatalog().filter((asset) => asset.name !== "Gear.stl") });
+      view.rerender(<App />);
+      await clickUndo();
+      const dialog = screen.getByRole("dialog", { name: "Undone, with exceptions" });
+      expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Gear.stl No longer there", "Printed models"]);
+      expect(line()).toBe("Undone: renamed status:printed to state:printed on 3 items");
+    });
+
+    it("refuses when every item is gone, and keeps the offer", async () => {
+      actions.undoTagRename.mockReset();
+      const view = await renameAndClose();
+      setLibraryResult({ assets: [folder("Else")] });
+      view.rerender(<App />);
+      await clickUndo();
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("Nothing was changed.");
+      expect(actions.undoTagRename).not.toHaveBeenCalled();
+      expect(undoButton()).toBeTruthy();
+    });
+
+    it("keeps the offer for the rest when a saved search couldn't be saved", async () => {
+      await renameAndClose();
+      actions.undoTagRename.mockReset().mockImplementation(async (undo) => undone({ error: diskFull, rest: { ...undo, items: [] } }));
+      await clickUndo();
+      const dialog = screen.getByRole("dialog", { name: "Undo didn't finish" });
+      expect(dialog.textContent).toContain("The tags are back, but not every saved search, filter or pin.");
+      expect(dialog.textContent).toContain("Disk full");
+      await pressIn(dialog, "Close");
+      actions.undoTagRename.mockResolvedValue(undone());
+      await clickUndo();
+      expect(actions.undoTagRename.mock.calls[1]![1]).toEqual([]);
+      expect(line()).toBe("Undone: renamed status:printed to state:printed on 4 items");
+    });
+
+    it("undoes a rename that stopped halfway, and its unfinished notice goes away", async () => {
+      actions.undoTagRename.mockReset().mockResolvedValue(undone());
+      await renameAndClose(partial(renamedRows.slice(0, 1)));
+      expect(notices()).toBeTruthy();
+      await clickUndo();
+      expect(actions.undoTagRename.mock.calls[0]![1].map(({ asset }) => asset.name)).toEqual(["Gear.stl"]);
+      expect(notices()).toBeNull();
+    });
+
+    it.each([[true, "covers both parts"], [false, "gives no Undo once the first part's was closed"]])("finishing a rename (first undo still there: %s) %s", async (kept) => {
+      const view = await renameAndClose(partial(renamedRows.slice(0, 1)));
+      if (!kept) fireEvent.click(screen.getByRole("button", { name: "Close this message" }));
+      wirePreview(previewFor({ previewId: "preview-2" }));
+      wireRename(view, resultFor({ previewId: "preview-2", committed: renamedRows.slice(1) }));
+      await pressIn(notices()!, /^Review outcome and retry/);
+      await press("Preview remaining rows");
+      await press("Review rename");
+      await press("Confirm rename");
+      await closeWithEscape();
+      expect(notices()).toBeNull();
+      expect(line()).toBe(`Renamed status:printed to state:printed on ${kept ? 4 : 3} items`);
+      expect(undoButton() !== null).toBe(kept);
+    });
+  });
+
   describe("skipped rows", () => {
     it("warns before confirming and after completing that skipped rows may keep the old tag", async () => {
       wirePreview(previewFor({ skipped: [skippedRow("Gone/Old.stl")] }));
@@ -3077,7 +3183,7 @@ describe("tag rename integration", () => {
       expect(within(renameDialog()).getByText(/finishes the saved-search and active-query update from a rename already saved/i)).toBeTruthy();
       await press("Review rename");
       await press("Confirm rename");
-      expect(actions.applyTagRename).toHaveBeenLastCalledWith("preview-2", expect.anything());
+      expect(actions.applyTagRename).toHaveBeenLastCalledWith("preview-2", expect.anything(), expect.any(Function));
       expect(within(renameDialog()).getByText(/Finished the saved-search update/)).toBeTruthy();
       expect(notices()).toBeNull();
     });

@@ -1,6 +1,6 @@
 # Undo for Delete
 
-Status: approved and built on `feature/undo-delete` (2026-12-26). The round trip through the real Recycle Bin is an automated test that has not run on Windows yet. It extends [undo-move.md](undo-move.md) and [undo-tags.md](undo-tags.md), which left Delete out.
+Status: approved and built on `feature/undo-delete` (2026-12-26). The round trip through the real Recycle Bin is an automated test that passes on GitHub's Windows computer. It extends [undo-move.md](undo-move.md) and [undo-tags.md](undo-tags.md), which left Delete out.
 
 ## Problem
 

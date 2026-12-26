@@ -166,14 +166,14 @@ The sidebar **TAGS** panel lists tags grouped by `prefix:` with counts; tags are
 - After rename, the TAGS panel, counts, row tags and active filters using the old tag update without a rescan of untouched directories; selection, folder, sort and layout are preserved.
 - Saved searches that reference the old tag are updated automatically to the new tag.
 - Renaming a prefix group (for example every `status:*` tag) is supported, with the same preview, merge, skip and partial-failure rules.
-- There is no undo; the explicit confirm step and the metadata backup export are the recovery path.
+- There is no undo; the explicit confirm step and the metadata backup export are the recovery path. (Undo was added on 2026-12-26, see below.)
 - Tests cover single and multi-directory rename, prefix-group rename, merge into an existing tag, saved-search update, blocked/missing skip, revision conflict, partial-failure reporting, keyboard access and focus restoration; Rust tests use fixture copies only.
 
 ### Decisions (2026-10-28)
 
 - Saved searches referencing the old tag: updated automatically.
 - Prefix-group rename (e.g. every `status:*` tag): in scope.
-- Undo: not needed; the confirm step and metadata backup export are sufficient.
+- Undo: not needed; the confirm step and metadata backup export are sufficient. Changed on 2026-12-26: Undo for the latest rename was built ([design](design/undo-rename-tag.md)).
 
 ### Implementation status (2026-11-04)
 
@@ -187,7 +187,7 @@ Delivered in source, with these differences from the criteria above:
 - Merge: renaming onto an existing tag merges without duplicate tags. The dialog discloses that migrated searches match differently afterwards, including that an excluded term also excludes rows that already had the destination.
 - Settings failure: if sidecars commit but the saved-search write fails, the app keeps an in-memory retry proof so only that half can be retried. The proof lives until the app closes, the library is removed or a later rename overwrites it. Dismissing the notice clears the in-app notice, not the proof. Nothing is persisted; after a restart the saved searches must be corrected by hand. This limit is accepted for now.
 - Updates: an unresolved partial or settings-failed notice blocks app update installation. It clears on a complete retry, a library change, or **Dismiss notice** once a retry preview shows nothing to migrate or the retry is rejected. A partial rename whose rows keep failing blocks updates until the library is switched or the app restarted. This limit is accepted for now.
-- No undo; confirmation and the user's own backup are the recovery path.
+- No undo at first. Undo for the latest rename followed on `feature/undo-rename` ([design](design/undo-rename-tag.md)). Beyond that, the user's own backup is the recovery path.
 
 Automated evidence at the last full run: frontend 897 tests across 23 files; `pnpm exec tsc --noEmit` and `pnpm build` exit 0; Rust 284 passed / 1 ignored; `cargo fmt --check` exit 0; strict Clippy with `-D warnings` clean; `git diff --check` exit 0. Interface tests run in jsdom.
 
@@ -275,7 +275,7 @@ The owner approved the design and plan on 2026-12-24. Renaming several items at 
 
 Making a folder in the app and dragging items onto a folder were left out at first and were built afterwards on `feature/new-folder-drag`. See the [design](design/new-folder-and-drag.md). Making one inside the Move dialog followed on `feature/move-new-folder` ([design](design/move-new-folder.md)).
 
-Undo for the latest rename or move was left out at first, too, and was built afterwards on `feature/undo-move`. See the [design](design/undo-move.md). Undo for the latest tag edit followed on `feature/undo-tags`. See its [design](design/undo-tags.md). Undo for the latest Delete followed on `feature/undo-delete`. See its [design](design/undo-delete.md). Undo for tag rename and backup import is not included.
+Undo for the latest rename or move was left out at first, too, and was built afterwards on `feature/undo-move`. See the [design](design/undo-move.md). Undo for the latest tag edit followed on `feature/undo-tags`. See its [design](design/undo-tags.md). Undo for the latest Delete followed on `feature/undo-delete`. See its [design](design/undo-delete.md). Undo for the latest tag rename followed on `feature/undo-rename`. See its [design](design/undo-rename-tag.md). Undo for backup import and notes is not included.
 
 Subtitles that go along with their video were left out at first, too, and were built afterwards on `feature/move-subtitles`. See the [design](design/move-subtitles.md).
 

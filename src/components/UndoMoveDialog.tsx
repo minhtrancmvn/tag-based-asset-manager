@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 import type { DeletedItem } from "../deleteUndo";
-import type { Asset, AssetMoveResult, BulkTagResult, UndoDeleteResult } from "../types";
+import type { LeftOut } from "../renameUndo";
+import type { AppError, Asset, AssetMoveResult, BulkTagResult, UndoDeleteResult } from "../types";
 import { MoveOutcome } from "./MoveOutcome";
 import { PagedList } from "./PagedList";
 import { useDialogKeys } from "./useDialogKeys";
@@ -11,6 +12,7 @@ export type UndoFailure =
   | { problem: string }
   | { kind: "rename" | "move"; targets: Asset[]; result: AssetMoveResult }
   | { kind: "tags"; targets: Asset[]; result: BulkTagResult }
+  | { kind: "tag-rename"; targets: Asset[]; tags: BulkTagResult | null; leftOut: LeftOut[]; keptSearches: string[]; error: AppError | null }
   | { kind: "delete"; targets: DeletedItem[]; result: UndoDeleteResult };
 
 /** What an undone tag edit that stopped halfway did. */
@@ -23,6 +25,22 @@ function TagOutcome({ targets, result }: { targets: readonly Asset[]; result: Bu
       <p className="bulk-target-summary" role="status">{back.size} of {targets.length} {targets.length === 1 ? "item" : "items"} changed back.</p>
       {error && <div className="dialog-error" role="alert">{error.details ?? error.message}{error.path && <> <code>{error.path}</code></>}</div>}
       {left.length > 0 && <div className="move-outcome-group"><strong>Tags not changed back</strong><PagedList label="Items not changed back" noun="items" items={left} render={(asset) => <li key={asset.id}><span>{asset.relativePath}</span></li>} /></div>}
+    </>
+  );
+}
+
+/** What an undone tag rename that didn't go back completely did, or left as it was. */
+function TagRenameOutcome({ targets, tags, leftOut, keptSearches, error }: Extract<UndoFailure, { kind: "tag-rename" }>) {
+  return (
+    <>
+      {tags?.error ? <TagOutcome targets={targets} result={tags} />
+        : error ? <>
+          <p className="bulk-target-summary" role="status">The tags are back, but not every saved search, filter or pin. Choose Undo again for the rest.</p>
+          <div className="dialog-error" role="alert">{error.details ?? error.message}{error.path && <> <code>{error.path}</code></>}</div>
+        </>
+        : <p className="bulk-target-summary" role="status">The rename is undone, except for what is listed here.</p>}
+      {leftOut.length > 0 && <div className="move-outcome-group"><strong>Left as they are</strong><PagedList label="Items left as they are" noun="items" items={leftOut} render={(item) => <li key={item.id}><span>{item.relativePath}</span> <em>{item.reason}</em></li>} /></div>}
+      {keptSearches.length > 0 && <div className="move-outcome-group"><strong>Saved searches you changed since, left as they are</strong><PagedList label="Saved searches left as they are" noun="saved searches" items={keptSearches} render={(name, index) => <li key={`${name}-${index}`}><span>{name}</span></li>} /></div>}
     </>
   );
 }
@@ -51,10 +69,11 @@ export function UndoMoveDialog({ failure, onClose }: { failure: UndoFailure; onC
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section ref={dialogRef} className="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
-        <div className="workflow-dialog-heading"><div><h2 id={titleId}>{"problem" in failure ? "Can't undo" : "Undo didn't finish"}</h2></div><button className="icon-button" type="button" aria-label="Close undo" onClick={onClose}><X size={17} /></button></div>
+        <div className="workflow-dialog-heading"><div><h2 id={titleId}>{"problem" in failure ? "Can't undo" : failure.kind === "tag-rename" && !failure.error ? "Undone, with exceptions" : "Undo didn't finish"}</h2></div><button className="icon-button" type="button" aria-label="Close undo" onClick={onClose}><X size={17} /></button></div>
         {"problem" in failure
           ? <div className="dialog-error" role="alert">{failure.problem} Nothing was changed.</div>
           : failure.kind === "delete" ? <DeleteOutcome targets={failure.targets} result={failure.result} />
+          : failure.kind === "tag-rename" ? <TagRenameOutcome {...failure} />
           : failure.kind === "tags" ? <TagOutcome targets={failure.targets} result={failure.result} />
           : <MoveOutcome targets={failure.targets} result={failure.result} action={failure.kind === "rename" ? "renamed back" : "moved back"} />}
         <div className="dialog-actions"><button ref={closeRef} className="primary-button" type="button" onClick={onClose}>Close</button></div>

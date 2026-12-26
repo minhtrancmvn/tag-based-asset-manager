@@ -1174,6 +1174,6 @@ Design: `docs/design/undo-delete.md`. Built on `feature/undo-delete`.
 
 - The line below the list now also names the latest Delete, and Undo brings the items back from the Trash with their tags, notes and unknown fields. Nothing is replaced, and nothing changes if one item can't go back.
 - The app makes the system's Trash call itself, because the `trash` crate doesn't say where an item landed. When Finder has to do it, the place is unknown and Undo isn't offered.
-- One automated test sends a throwaway file and folder through the real Trash and back. The same test covers the Recycle Bin, but has only been compiled for Windows so far.
+- One automated test sends a throwaway file and folder through the real Trash and back. The same test covers the Recycle Bin and passes on GitHub's Windows computer.
 
 Checks: Rust 932 + 2 and frontend 1,972 tests, clippy, format and type check pass. MOVE-39 to MOVE-44 pass in the real app on one Mac; not run on Windows.
