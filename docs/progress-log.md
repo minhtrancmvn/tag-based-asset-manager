@@ -1229,3 +1229,9 @@ Design: `docs/design/restore-selected.md`. Built on `feature/restore-selected`.
 - No new command: the preview takes the chosen row IDs, and writing and Undo are unchanged.
 
 Checks: Rust 968 + 2 and frontend 2,057 tests, clippy, format and type check pass. MOVE-64 to MOVE-68 pass in the real app on one Mac; not run on Windows.
+
+## App test on Windows (2026-12-26)
+
+The features from v0.25.0 to restoring selected items were run in the app on one Windows 11 PC: new folder, dragging, Undo for all edits, subtitles, batch rename, New folder in the Move dialog, backup import and restore. Everything that was run passes; the [manual test plan](manual-test-plan.md#rename-and-move-acceptance) lists the cases and what was not tried.
+
+One weak spot, probably also on macOS because the code is shared: Undo right after a file was deleted outside the app shows a technical message, and trying again doesn't help until the list is refreshed. Nothing is lost.

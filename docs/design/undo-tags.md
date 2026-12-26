@@ -72,7 +72,7 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 
 ## Risks
 
-- After a tag is added in the list, the focus was in its tag box, where Cmd+Z would go to the text field and not to Undo. Tried in the real app on macOS on 2026-12-25: the box is disabled while the tag is saved and loses the focus, so the shortcut works right after adding a tag. Not tried on Windows.
+- After a tag is added in the list, the focus was in its tag box, where Cmd+Z would go to the text field and not to Undo. Tried in the real app on macOS on 2026-12-25: the box is disabled while the tag is saved and loses the focus, so the shortcut works right after adding a tag. The same on Windows on 2026-12-26.
 - The line now appears after every tag edit and so replaces the hint about selecting several items most of the time.
 
 ## Left out
