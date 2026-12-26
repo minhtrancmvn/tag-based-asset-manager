@@ -10,12 +10,12 @@ describe("thumbnailKind", () => {
     expect(thumbnailKind(file("a.PNG"))).toBe("image");
     expect(thumbnailKind(file("a.svg"))).toBe("image");
     expect(thumbnailKind(file("a.pdf"))).toBe("pdf");
-    for (const name of ["a.mp4", "a.m4v", "a.MOV", "a.webm"]) expect(thumbnailKind(file(name))).toBe("video");
+    for (const name of ["a.mp4", "a.m4v", "a.MOV", "a.webm", "a.mkv"]) expect(thumbnailKind(file(name))).toBe("video");
     for (const name of ["a.stl", "a.3mf", "a.obj"]) expect(thumbnailKind(file(name))).toBe("model");
   });
 
   it("leaves STEP, unplayable video, documents, text, folders and missing files with the icon", () => {
-    for (const name of ["a.step", "a.stp", "a.mkv", "a.avi", "a.docx", "a.xlsx", "a.txt", "a.zip", "a.gcode"]) {
+    for (const name of ["a.step", "a.stp", "a.avi", "a.docx", "a.xlsx", "a.txt", "a.zip", "a.gcode"]) {
       expect(thumbnailKind(file(name)), name).toBeNull();
     }
     expect(thumbnailKind({ ...file("Folder"), kind: "folder", extension: null })).toBeNull();

@@ -321,6 +321,73 @@ fn damaged_files_are_refused_or_played_in_part_without_a_panic() {
 }
 
 #[test]
+fn a_thumbnail_index_holds_only_the_first_two_seconds_without_sound() {
+    let mut blocks = Vec::new();
+    for n in 0..100i16 {
+        blocks.push(block(
+            0xA3,
+            1,
+            n * 40,
+            if n % 25 == 0 { 0x80 } else { 0 },
+            b"picture",
+        ));
+        blocks.push(block(0xA3, 2, n * 40, 0x80, b"s"));
+    }
+    // Sound that can't be played doesn't matter.
+    let file = mkv(&[video(H264, &[]), sound(2, "A_DTS", &[])], &blocks);
+    assert!(prefix(&file).is_err());
+    let index = thumbnail_prefix(Cursor::new(&file), file.len() as u64).unwrap();
+    // 0 to 2,000 ms every 40 ms.
+    assert_eq!(numbers(&boxes(&index, b"stsz")[0])[2], 51);
+    assert_eq!(boxes(&index, b"trak").len(), 1);
+    assert_eq!(numbers(&boxes(&index, b"stss")[0])[2..], [1, 26, 51]);
+    // The media data still covers the whole file, which is served after the index.
+    assert_eq!(
+        index[index.len() - 8..],
+        (file.len() as u64 + 16).to_be_bytes()
+    );
+}
+
+#[test]
+fn a_thumbnail_index_ends_between_blocks_so_its_last_frame_is_marked_right() {
+    let group = |time, refers: bool| {
+        let mut body = block(0xA1, 1, time, 0, b"f");
+        if refers {
+            body.extend(element(0xFB, &[0xD8]));
+        }
+        element(0xA0, &body)
+    };
+    let blocks = [group(0, false), group(2000, true), group(4000, false)];
+    let file = mkv(&[video(H264, &[])], &blocks);
+    let index = thumbnail_prefix(Cursor::new(&file), file.len() as u64).unwrap();
+    assert_eq!(numbers(&boxes(&index, b"stsz")[0])[2], 2);
+    assert_eq!(numbers(&boxes(&index, b"stss")[0])[2..], [1]);
+}
+
+#[test]
+fn a_thumbnail_index_gives_up_when_no_picture_comes_for_a_long_time() {
+    let filler = vec![0u8; 1024 * 1024];
+    let mut blocks: Vec<_> = (0..70).map(|_| block(0xA3, 2, 0, 0x80, &filler)).collect();
+    blocks.push(block(0xA3, 1, 0, 0x80, b"late"));
+    let file = mkv(&[video(H264, &[]), sound(2, "A_AAC", &[])], &blocks);
+    assert!(prefix(&file).is_ok());
+    let late = thumbnail_prefix(Cursor::new(&file), file.len() as u64);
+    assert_eq!(late, Err(MkvError::Damaged));
+}
+
+#[test]
+fn a_file_without_a_picture_to_show_gives_no_thumbnail_index() {
+    let one = [block(0xA3, 1, 0, 0x80, b"f")];
+    let vp9 = mkv(&[video("V_VP9", &[])], &one);
+    for bad in [&vp9[..], b"", b"not an mkv file"] {
+        assert!(thumbnail_prefix(Cursor::new(bad), bad.len() as u64).is_err());
+    }
+    // A clip shorter than two seconds is taken whole.
+    let index = thumbnail_prefix(Cursor::new(SAMPLE), SAMPLE.len() as u64).unwrap();
+    assert_eq!(numbers(&boxes(&index, b"stsz")[0])[2], 10);
+}
+
+#[test]
 fn a_newer_request_stops_the_read() {
     let blocks: Vec<_> = (0..2000).map(|_| block(0xA3, 1, 0, 0x80, b"f")).collect();
     let file = mkv(&[video(H264, &[])], &blocks);

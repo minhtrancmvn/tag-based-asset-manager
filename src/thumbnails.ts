@@ -5,7 +5,7 @@ import { previewKind } from "./previewKinds";
 export type ThumbnailKind = "image" | "pdf" | "video" | "model";
 
 /** Video types the webview can play, so the only ones that can give a frame. Mirrors `playable_mime` in media_stream.rs. */
-const PLAYABLE_VIDEO = new Set(["mp4", "m4v", "mov", "webm"]);
+const PLAYABLE_VIDEO = new Set(["mp4", "m4v", "mov", "webm", "mkv"]);
 /** STEP is left out on purpose: its mesher runs in a helper process for up to 30 seconds per file. */
 const STEP_EXTENSIONS = new Set(["step", "stp"]);
 

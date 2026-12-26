@@ -15,6 +15,9 @@ const BUFFER_BYTES: usize = 256 * 1024;
 const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;
 /// Most frames indexed over all tracks: more than 24 hours of video with sound.
 const MAX_FRAMES: usize = 8_000_000;
+/// A thumbnail's index ends after this much of the video, or this many bytes into the film data.
+const THUMBNAIL_NS: i128 = 2_000_000_000;
+const THUMBNAIL_BYTES: u64 = 64 * 1024 * 1024;
 const VIDEO_TIMESCALE: u64 = 90_000;
 const MOVIE_TIMESCALE: u64 = 1_000;
 
@@ -395,9 +398,11 @@ struct Walk {
     sound_frames: Vec<Frame>,
 }
 
-/// Passes over the file once and notes where every frame of the chosen tracks is.
+/// Passes over the file once and notes where every frame of the chosen tracks is. For a `thumbnail` it stops early and
+/// leaves the sound out.
 fn walk<R: Read + Seek>(
     source: &mut Source<R>,
+    thumbnail: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Walk, MkvError> {
     if source.element_id() != Some(0x1A45_DFA3) {
@@ -418,12 +423,31 @@ fn walk<R: Read + Seek>(
     // Segments, clusters and block groups are entered, everything else is passed over, so an unknown size (a recording
     // that was cut off) needs no special care. A broken or missing end just ends the walk.
     let mut group: Option<(u64, usize, usize, bool)> = None;
+    let mut film_from: Option<u64> = None;
     while let Some(id) = source.element_id() {
         elements = elements.wrapping_add(1);
         if elements.is_multiple_of(1024) && cancelled() {
             return Err(MkvError::Cancelled);
         }
         let Some(size) = source.number() else { break };
+        if id == 0x1F43_B675 {
+            film_from.get_or_insert(source.at);
+        }
+        // Only where a new block starts: what follows a block in its group says whether a player can start there.
+        if thumbnail && matches!(id, 0xA0 | 0xA3 | 0x1F43_B675) {
+            let times = || video_frames.iter().filter_map(|frame: &Frame| frame.time);
+            let shown = times()
+                .next()
+                .zip(times().next_back())
+                .map_or(0, |(first, last)| {
+                    (i128::from(last) - i128::from(first)) * i128::from(scale)
+                });
+            if shown >= THUMBNAIL_NS
+                || film_from.is_some_and(|from| source.at - from > THUMBNAIL_BYTES)
+            {
+                break;
+            }
+        }
         if matches!(id, 0x1853_8067 | 0x1F43_B675) {
             group = None;
             continue;
@@ -453,6 +477,7 @@ fn walk<R: Read + Seek>(
                         .into_iter()
                         .filter(|(id, _)| *id == 0xAE)
                         .map(|(_, entry)| read_track(entry))
+                        .filter(|track| !thumbnail || track.kind == VIDEO)
                         .collect();
                     chosen = Some(choose(tracks)?);
                 }
@@ -894,12 +919,27 @@ pub fn mp4_prefix<R: Read + Seek>(
     length: u64,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, MkvError> {
+    index_of(file, length, false, cancelled)
+}
+
+/// Like `mp4_prefix`, but only for the first two seconds of the picture, without sound, so that a film of any size needs
+/// a small read. To a player it is a short clip.
+pub fn thumbnail_prefix<R: Read + Seek>(file: R, length: u64) -> Result<Vec<u8>, MkvError> {
+    index_of(file, length, true, &|| false)
+}
+
+fn index_of<R: Read + Seek>(
+    file: R,
+    length: u64,
+    thumbnail: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, MkvError> {
     let mut source = Source {
         inner: BufReader::with_capacity(BUFFER_BYTES, file),
         at: 0,
         length,
     };
-    let walked = walk(&mut source, cancelled)?;
+    let walked = walk(&mut source, thumbnail, cancelled)?;
     let video = &walked.video;
     let picture = video_entry(video);
     let video_times = video_times(&walked.video_frames, walked.scale, video.frame_ns);
