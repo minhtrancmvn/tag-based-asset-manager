@@ -1,6 +1,6 @@
 # Better thumbnails for films that start black
 
-Status: approved by the owner on 2026-12-27, being built on `feature/dark-thumbnails`. The idea was tried outside the app first, see below.
+Status: approved by the owner and built on 2026-12-27 on `feature/dark-thumbnails`. Tried in the app on one Mac and one Windows 11 PC, see CARDS-08 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -81,10 +81,11 @@ No new command, no change to the content security policy, nothing written to dis
 - A film with a dark first second takes longer to get its picture: up to about four seconds, and more on a slow drive.
 - Reading `Cues` means reading near the end of the file. In a cloud folder this can make the service download more of a film that is only online. The web view already reads parts of the other video types in the same way.
 - A film that is dark at all four moments keeps a dark card.
+- A file that doesn't state its length, such as a recording written as a live stream, has no 10% to look at. Its card stays as it was: black when the video starts black.
 
 ## Tests
 
-- Native: the index holds the first two seconds and the three key frames, with the film's full length; no `Cues`, a damaged table, a position outside the file and a position that points at something else each give today's index; a film shorter than two seconds is unchanged; the player's index is unchanged.
+- Native: the index holds the first two seconds and the three key frames, with the film's full length; an empty or damaged table, a position outside the file and a position that points at something else each give today's index; a film shorter than two seconds is unchanged; the player's index is unchanged.
 - Page: a bright first frame asks for nothing more; a dark one moves on; titles on black count as dark; all dark gives the brightest; when time runs out the best frame so far is used.
 - In the app on macOS and Windows: MP4, MOV, WebM and MKV files with a black start, one with titles, one that is black throughout, and a folder of ordinary videos whose cards must not change.
 
