@@ -324,3 +324,66 @@ fn change_tags_reports_the_first_folder_when_the_second_fails() {
     assert_eq!(tags_of(&root, "A/x.stl"), ["one"]);
     assert!(tags_of(&root, "B/x.stl").is_empty());
 }
+
+#[test]
+fn tag_edits_read_each_sidecar_once_however_many_items_it_has() {
+    let (_dir, root, state) = fixture();
+    // The folder's tags are still in the library folder's sidecar, so its own and its parent's are both looked at.
+    let mut paths = vec!["Legacy".to_string()];
+    for folder in ["A", "B", "Legacy"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        for index in 0..20 {
+            let path = format!("{folder}/{index}.stl");
+            fs::write(root.join(&path), b"x").unwrap();
+            paths.push(path);
+        }
+    }
+    fs::write(
+        root.join(manifest::MANIFEST_NAME),
+        r#"{"schemaVersion":1,"updatedAt":"2026-01-01T00:00:00Z","items":{
+            "Legacy":{"id":"76bfd01c-2055-43b1-996a-c3f9f4ab8f7e","tags":["old"]}}}"#,
+    )
+    .unwrap();
+    let before = scan(&root, &state);
+    let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+    let mut writes = 0;
+    SIDECAR_READS.with(|reads| reads.set(0));
+    let result = bulk_edit_tags_with_writer(
+        &state,
+        "library",
+        &targets(&before, &paths),
+        &["new".into()],
+        &[],
+        |path, expected, bytes| {
+            writes += 1;
+            manifest::write_atomic(path, expected, bytes)
+        },
+    )
+    .unwrap();
+    assert!(result.error.is_none());
+    assert_eq!(result.assets.len(), 61);
+    assert_eq!(writes, 4);
+    assert_eq!(SIDECAR_READS.with(|reads| reads.get()), 4);
+    let after = scan(&root, &state);
+    for row in &result.assets {
+        let fresh = after
+            .assets
+            .iter()
+            .find(|asset| asset.id == row.id)
+            .unwrap();
+        assert_eq!(fresh.metadata_revision, row.metadata_revision);
+        assert_eq!(fresh.tags, row.tags);
+    }
+}
+
+#[test]
+fn a_sidecar_that_changed_after_it_was_read_is_noticed() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join(manifest::MANIFEST_NAME);
+    assert!(still_holds(&path, None));
+    assert!(!still_holds(&path, Some(b"old")));
+    fs::write(&path, b"new").unwrap();
+    assert!(!still_holds(&path, None));
+    assert!(!still_holds(&path, Some(b"old")));
+    assert!(still_holds(&path, Some(b"new")));
+}

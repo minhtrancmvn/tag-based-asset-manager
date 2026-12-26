@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Component, Path, PathBuf},
+    rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard, PoisonError, TryLockError,
@@ -1458,7 +1459,7 @@ fn edit_notes_domain(
     inner.rename.note_mutation();
     let root = approved_edit_root(&inner, library_id)?;
     let prepared = prepare_tag_target(&inner, library_id, &root, asset_id, expected_revision)?;
-    let selected_entry = match &prepared.current {
+    let selected_entry = match &prepared.current.content {
         manifest::ReadManifest::Valid { manifest, .. } => {
             manifest.items.get(&prepared.key).cloned()
         }
@@ -1526,7 +1527,7 @@ fn edit_tags_domain(
     inner.rename.note_mutation();
     let root = approved_edit_root(&inner, library_id)?;
     let prepared = prepare_tag_target(&inner, library_id, &root, asset_id, expected_revision)?;
-    let selected_entry = match &prepared.current {
+    let selected_entry = match &prepared.current.content {
         manifest::ReadManifest::Valid { manifest, .. } => {
             manifest.items.get(&prepared.key).cloned()
         }
@@ -1549,7 +1550,44 @@ struct PreparedTagTarget {
     owner_dir: PathBuf,
     owner_relative: String,
     key: String,
-    current: manifest::ReadManifest,
+    current: Rc<ReadSidecar>,
+}
+
+/// One sidecar as read, with how often each metadata ID is in it.
+struct ReadSidecar {
+    content: manifest::ReadManifest,
+    id_uses: HashMap<Uuid, usize>,
+}
+
+/// The sidecars read for one command, so that many items of one folder cost one read and one parse. Only for checks
+/// made in one go: the writer still compares the file's exact bytes right before it replaces them.
+#[derive(Default)]
+struct SidecarReads(HashMap<PathBuf, Rc<ReadSidecar>>);
+
+#[cfg(test)]
+thread_local! {
+    static SIDECAR_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl SidecarReads {
+    fn get(&mut self, directory: &Path) -> Rc<ReadSidecar> {
+        if let Some(read) = self.0.get(directory) {
+            return Rc::clone(read);
+        }
+        #[cfg(test)]
+        SIDECAR_READS.with(|reads| reads.set(reads.get() + 1));
+        let content = manifest::read(directory);
+        let mut id_uses = HashMap::new();
+        if let manifest::ReadManifest::Valid { manifest, .. } = &content {
+            for entry in manifest.items.values() {
+                let id = Uuid::parse_str(&entry.id).expect("parsed manifest has valid UUIDs");
+                *id_uses.entry(id).or_default() += 1;
+            }
+        }
+        let read = Rc::new(ReadSidecar { content, id_uses });
+        self.0.insert(directory.to_path_buf(), Rc::clone(&read));
+        read
+    }
 }
 
 impl PreparedTagTarget {
@@ -1599,6 +1637,24 @@ fn prepare_tag_target(
     root: &Path,
     asset_id: &str,
     expected_revision: &str,
+) -> CommandResult<PreparedTagTarget> {
+    prepare_tag_target_with(
+        inner,
+        library_id,
+        root,
+        asset_id,
+        expected_revision,
+        &mut SidecarReads::default(),
+    )
+}
+
+fn prepare_tag_target_with(
+    inner: &Inner,
+    library_id: &str,
+    root: &Path,
+    asset_id: &str,
+    expected_revision: &str,
+    reads: &mut SidecarReads,
 ) -> CommandResult<PreparedTagTarget> {
     let snapshot = inner
         .scan_snapshots
@@ -1655,7 +1711,7 @@ fn prepare_tag_target(
     }
     let is_folder = asset_meta.is_dir();
     let (owner_dir, key) = if is_folder && relative != "." {
-        let folder_manifest = manifest::read(&asset_path);
+        let folder_manifest = reads.get(&asset_path);
         let parent = asset_path
             .parent()
             .ok_or_else(|| AppError::from("Invalid folder path"))?;
@@ -1663,22 +1719,22 @@ fn prepare_tag_target(
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| AppError::from("Asset name is not Unicode"))?;
-        let parent_manifest = manifest::read(parent);
-        let parent_has = matches!(&parent_manifest, manifest::ReadManifest::Valid { manifest, .. } if manifest.items.contains_key(basename));
-        let own_has = matches!(&folder_manifest, manifest::ReadManifest::Valid { manifest, .. } if manifest.items.contains_key("."));
+        let parent_manifest = reads.get(parent);
+        let parent_has = matches!(&parent_manifest.content, manifest::ReadManifest::Valid { manifest, .. } if manifest.items.contains_key(basename));
+        let own_has = matches!(&folder_manifest.content, manifest::ReadManifest::Valid { manifest, .. } if manifest.items.contains_key("."));
         if parent_has && own_has {
             return Err(AppError::at_path(
                 "Conflicting folder metadata ownership",
                 &asset_path,
             ));
         }
-        if let manifest::ReadManifest::Blocked { error, .. } = folder_manifest {
+        if let manifest::ReadManifest::Blocked { error, .. } = &folder_manifest.content {
             return Err(AppError::at_path(
                 format!("Folder manifest is blocked: {error}"),
                 &asset_path,
             ));
         }
-        if let manifest::ReadManifest::Blocked { error, .. } = parent_manifest {
+        if let manifest::ReadManifest::Blocked { error, .. } = &parent_manifest.content {
             return Err(AppError::at_path(
                 format!("Parent manifest is blocked: {error}"),
                 parent,
@@ -1712,8 +1768,8 @@ fn prepare_tag_target(
     validate_inside_root(root, &owner_canonical)
         .map_err(|error| AppError::at_path(error, &owner_canonical))?;
     manifest::validate_key(&key).map_err(AppError::from)?;
-    let current = manifest::read(&owner_canonical);
-    let selected_entry = match &current {
+    let current = reads.get(&owner_canonical);
+    let selected_entry = match &current.content {
         manifest::ReadManifest::Missing => None,
         manifest::ReadManifest::Valid { manifest, .. } => manifest.items.get(&key).cloned(),
         manifest::ReadManifest::Blocked { error, .. } => {
@@ -1723,17 +1779,9 @@ fn prepare_tag_target(
             ))
         }
     };
-    if let (Some(selected), manifest::ReadManifest::Valid { manifest, .. }) =
-        (&selected_entry, &current)
-    {
+    if let Some(selected) = &selected_entry {
         let selected_id = Uuid::parse_str(&selected.id).expect("parsed manifest has valid UUIDs");
-        if manifest
-            .items
-            .values()
-            .filter(|entry| Uuid::parse_str(&entry.id).ok() == Some(selected_id))
-            .count()
-            > 1
-        {
+        if current.id_uses.get(&selected_id).copied().unwrap_or(0) > 1 {
             return Err(AppError::at_path(
                 "Duplicate metadata UUID; rescan before editing",
                 &owner_canonical.join(manifest::MANIFEST_NAME),
@@ -1888,6 +1936,14 @@ fn bulk_edit_tags_with_writer(
     write_tag_edits(state, library_id, &edits, writer)
 }
 
+/// Whether the sidecar at `path` still has exactly these bytes, or is still absent.
+fn still_holds(path: &Path, original: Option<&[u8]>) -> bool {
+    match fs::read(path) {
+        Ok(bytes) => original == Some(bytes.as_slice()),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound && original.is_none(),
+    }
+}
+
 /// Checks every edit before the first write, then writes each owning sidecar once and stops at the first failure.
 fn write_tag_edits(
     state: &BackendState,
@@ -1920,24 +1976,24 @@ fn write_tag_edits(
     let root = approved_edit_root(&inner, library_id)?;
     let mut groups: BTreeMap<PathBuf, PreparedTagGroup> = BTreeMap::new();
     let mut selected_ids = HashSet::new();
+    let mut reads = SidecarReads::default();
     for edit in edits {
-        let prepared = prepare_tag_target(
+        let prepared = prepare_tag_target_with(
             &inner,
             library_id,
             &root,
             edit.asset_id,
             edit.expected_revision,
+            &mut reads,
         )?;
-        let (source_manifest, original) = match &prepared.current {
-            manifest::ReadManifest::Missing => (manifest::Manifest::empty(), None),
-            manifest::ReadManifest::Valid { manifest, bytes } => {
-                (manifest.clone(), Some(bytes.clone()))
-            }
+        let source = match &prepared.current.content {
+            manifest::ReadManifest::Missing => None,
+            manifest::ReadManifest::Valid { manifest, bytes } => Some((manifest, bytes)),
             manifest::ReadManifest::Blocked { .. } => {
                 unreachable!("preflight rejects blocked manifests")
             }
         };
-        if let Some(entry) = source_manifest.items.get(&prepared.key) {
+        if let Some(entry) = source.and_then(|(manifest, _)| manifest.items.get(&prepared.key)) {
             let id = Uuid::parse_str(&entry.id).expect("parsed manifest UUID");
             if !selected_ids.insert(id) {
                 return Err(AppError::at_path(
@@ -1949,17 +2005,12 @@ fn write_tag_edits(
         let group = groups
             .entry(prepared.owner_dir.clone())
             .or_insert_with(|| PreparedTagGroup {
-                manifest: source_manifest,
-                original: original.clone(),
+                manifest: source
+                    .map_or_else(manifest::Manifest::empty, |(manifest, _)| manifest.clone()),
+                original: source.map(|(_, bytes)| bytes.clone()),
                 assets: Vec::new(),
                 changed: false,
             });
-        if group.original != original {
-            return Err(AppError::at_path(
-                "Manifest changed during bulk preflight; rescan before editing",
-                &prepared.owner_dir.join(manifest::MANIFEST_NAME),
-            ));
-        }
         let (entry, changed) = manifest::mutate_tags(
             &mut group.manifest,
             &prepared.key,
@@ -2009,6 +2060,16 @@ fn write_tag_edits(
             Ok((directory, group, bytes))
         })
         .collect::<CommandResult<_>>()?;
+    // The checks used each sidecar as first read. One that changed since stops everything while nothing is written.
+    for (directory, group, _) in &writes {
+        let path = directory.join(manifest::MANIFEST_NAME);
+        if !still_holds(&path, group.original.as_deref()) {
+            return Err(AppError::at_path(
+                "Manifest changed during bulk preflight; rescan before editing",
+                &path,
+            ));
+        }
+    }
     let mut assets = Vec::new();
     for (directory, group, bytes) in writes {
         if let Some(bytes) = bytes {
