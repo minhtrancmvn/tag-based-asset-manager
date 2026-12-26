@@ -1,6 +1,6 @@
 # Undo for notes edits
 
-Status: design, waits for the owner's approval (2026-12-26). Nothing is built. It extends [undo-tags.md](undo-tags.md), which left notes out.
+Status: approved by the owner on 2026-12-26, built on `feature/undo-notes`. It extends [undo-tags.md](undo-tags.md), which left notes out.
 
 ## Problem
 
