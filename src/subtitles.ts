@@ -1,27 +1,65 @@
 /** Subtitles beside a video (`load_subtitles` in src-tauri/src/subtitles.rs). Cue text is WebVTT cue markup, never HTML. */
+export interface SubtitleCue { start: number; end: number; text: string }
+
 export interface SubtitleTrack {
   /** What stands between the video's name and the extension: `en` for `film.en.srt`, empty for `film.srt`. */
   label: string;
-  cues: { start: number; end: number; text: string }[];
+  cues: SubtitleCue[];
 }
 
 export interface Subtitles {
   tracks: SubtitleTrack[];
   /** Names of matching files that could not be read. */
   failed: string[];
+  /** Text subtitles stored in the video file itself, each read only when chosen, and how many others can't be shown. */
+  inside: { tracks: InsideTrack[]; pictures: number; unsupported: number };
+}
+
+/** `language` is a code such as `en` or `eng`, empty when the file doesn't know. */
+export interface InsideTrack { number: number; title: string; language: string }
+
+/** The answer to reading one track inside the video (`load_inside_subtitles`, src-tauri/src/mkv_subtitles.rs). */
+export type InsideSubtitles =
+  | { kind: "cues"; cues: SubtitleCue[] }
+  | { kind: "needsFullRead"; bytes: number }
+  | { kind: "stopped" };
+
+/** Older three-letter codes MKV files use, which `Intl` doesn't know. */
+const OLDER_CODES: Record<string, string> = {
+  alb: "sq", arm: "hy", baq: "eu", bur: "my", chi: "zh", cze: "cs", dut: "nl", fre: "fr", geo: "ka", ger: "de",
+  gre: "el", ice: "is", mac: "mk", mao: "mi", may: "ms", per: "fa", rum: "ro", slo: "sk", tib: "bo", wel: "cy",
+};
+
+function languageName(code: string): string {
+  if (!/^[a-z]{2,3}([-_][a-z0-9]{2,8})*$/i.test(code)) return code;
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code.replace(/_/g, "-")) ?? code;
+  } catch {
+    return code; // Not a language code after all.
+  }
+}
+
+/** "English (SDH)" for a track inside the video; `position` counts from 1 and names a track that says nothing. */
+export function insideLabel({ title, language }: InsideTrack, position: number): string {
+  const name = language && languageName(OLDER_CODES[language.toLowerCase()] ?? language);
+  if (!name) return title || `Track ${position}`;
+  if (!title) return name;
+  return title.toLowerCase().includes(name.toLowerCase()) ? title : `${name} (${title})`;
+}
+
+/** What is said about subtitles inside the video that can't be shown. */
+export function unshownSubtitles({ pictures, unsupported }: Subtitles["inside"]): string[] {
+  const count = (n: number) => `${n} ${n === 1 ? "subtitle" : "subtitles"} in this film`;
+  return [
+    ...(pictures ? [`${count(pictures)} ${pictures === 1 ? "is a picture" : "are pictures"} and can't be shown here.`] : []),
+    ...(unsupported ? [`${count(unsupported)} can't be shown here.`] : []),
+  ];
 }
 
 /** `en` as "English", `en.forced` as "English (forced)"; anything that isn't a language code stays as written. */
 export function subtitleLabel(label: string): string {
   if (!label) return "Subtitles";
   const [first, ...rest] = label.split(".");
-  let name = first;
-  if (/^[a-z]{2,3}([-_][a-z0-9]{2,8})*$/i.test(first)) {
-    try {
-      name = new Intl.DisplayNames(["en"], { type: "language" }).of(first.replace(/_/g, "-")) ?? first;
-    } catch {
-      // Not a language code after all.
-    }
-  }
+  const name = languageName(first);
   return rest.length ? `${name} (${rest.join(" ")})` : name;
 }

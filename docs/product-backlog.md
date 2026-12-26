@@ -265,7 +265,7 @@ The owner left the open questions (conflicts, matching, missing files, other lib
 
 **Status:** Implemented on 2026-12-24 (pull request #41). Automated tests, and most of the manual checks in the app on one Mac; the test plan names what was not run. Not run on Windows. See the [design](design/preview-extensions.md) and [manual test plan](manual-test-plan.md).
 
-The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left out. Not included: subtitles and other sound tracks stored inside a video, pictures in `.doc` and `.ppt` files, charts and Windows metafile pictures. Thumbnails for MKV on the cards were left out at first, too, and were built afterwards on `feature/mkv-thumbnails`. See the [design](design/mkv-thumbnails.md).
+The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left out. Not included: other sound tracks stored inside a video, pictures in `.doc` and `.ppt` files, charts and Windows metafile pictures. Thumbnails for MKV on the cards were left out at first, too, and were built afterwards on `feature/mkv-thumbnails`. See the [design](design/mkv-thumbnails.md). Text subtitles stored inside MKV files followed on `feature/mkv-subtitles` ([design](design/mkv-subtitles.md)).
 
 ## RENAME-MOVE — Rename and move files
 

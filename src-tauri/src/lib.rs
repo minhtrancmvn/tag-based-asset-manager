@@ -8,6 +8,7 @@ mod legacy_office;
 mod manifest;
 mod media_stream;
 mod mkv_index;
+mod mkv_subtitles;
 mod model_mesh;
 mod reconcile;
 mod reconcile_apply;
@@ -110,6 +111,7 @@ pub fn run() {
             backend::prepare_video,
             backend::prepare_video_thumbnail,
             backend::load_subtitles,
+            backend::load_inside_subtitles,
             backend::edit_tags,
             backend::edit_notes,
             backend::bulk_edit_tags,

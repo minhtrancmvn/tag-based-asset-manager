@@ -4464,6 +4464,7 @@ dependencies = [
  "calamine",
  "cfb 0.17.0",
  "chrono",
+ "flate2",
  "image",
  "libc",
  "monstertruck-assembly",

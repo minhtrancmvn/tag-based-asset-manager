@@ -52,7 +52,8 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     previewPdf: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
     previewDocument: vi.fn().mockResolvedValue({ kind: "text", blocks: [], truncated: false, picturesLeftOut: 0 }),
     prepareVideo: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/abc", mimeType: "video/mp4" }),
-    loadSubtitles: vi.fn().mockResolvedValue({ tracks: [], failed: [] }),
+    loadSubtitles: vi.fn().mockResolvedValue({ tracks: [], failed: [], inside: { tracks: [], pictures: 0, unsupported: 0 } }),
+    loadInsideSubtitles: vi.fn().mockResolvedValue({ kind: "stopped" }),
     prepareVideoThumbnail: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/thumb", mimeType: "video/mp4" }),
     previewTagRename: vi.fn().mockResolvedValue({ status: "cancelled" } satisfies RenamePreviewOutcome),
     applyTagRename: vi.fn().mockResolvedValue({
@@ -2983,6 +2984,20 @@ describe("video preparation", () => {
     // The preview window now gets the prepared video, not the question again.
     expect(await result.current.previewVideo(row)).toBe(playable);
     expect(api.prepareVideo).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads one subtitle track inside a video, but starts none during a scan, when a running one can still be stopped", async () => {
+    const scan = deferred<ScanResult | null>();
+    const api = client();
+    const { result } = await loadedHook(api);
+    const row = result.current.assets[0]!;
+    expect(await result.current.previewInsideSubtitles(row, 3)).toEqual({ kind: "stopped" });
+    vi.mocked(api.scan).mockReturnValueOnce(scan.promise);
+    act(() => { void result.current.rescan(); });
+    expect(await result.current.previewInsideSubtitles(row, 4, true)).toBeNull();
+    await result.current.previewInsideSubtitles(row, null);
+    expect(vi.mocked(api.loadInsideSubtitles).mock.calls).toEqual([["root1", row.id, 3, false], ["root1", row.id, null, false]]);
+    await act(async () => scan.resolve(null));
   });
 
   it("passes the native message on, reads nothing for a missing file or during a scan, and drops a late result", async () => {

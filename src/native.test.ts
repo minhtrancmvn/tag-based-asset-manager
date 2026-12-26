@@ -104,6 +104,14 @@ describe("native DTO bridge", () => {
       ["create_folder", { libraryId: "root1", parentId: "path:F", name: "In" }],
     ]);
   });
+  it("subtitles inside a video: sends IDs and a track number, or none to stop", async () => {
+    await nativeClient.loadInsideSubtitles("root1", "path:film.mkv", 3, true);
+    await nativeClient.loadInsideSubtitles("root1", "path:film.mkv", null, false);
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["load_inside_subtitles", { libraryId: "root1", assetId: "path:film.mkv", track: 3, readAll: true }],
+      ["load_inside_subtitles", { libraryId: "root1", assetId: "path:film.mkv", track: null, readAll: false }],
+    ]);
+  });
   it("sends only ID and revision for sidecar tag edit", async () => {
     await nativeClient.editTags("root1", "path:Figures/Dragon.3mf", "revision1", ["style:flexi"], ["status:printed"]);
     expect(mocks.invoke).toHaveBeenCalledWith("edit_tags", { libraryId: "root1", assetId: "path:Figures/Dragon.3mf", expectedRevision: "revision1", addTags: ["style:flexi"], removeTags: ["status:printed"] });

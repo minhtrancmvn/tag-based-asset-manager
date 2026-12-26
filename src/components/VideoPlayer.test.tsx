@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type { InsideSubtitles, Subtitles } from "../subtitles";
 import { VideoPlayer } from "./VideoPlayer";
+
+// Native writes the same shapes (`the_page_gets_the_shapes_in_the_fixture` in mkv_subtitles_tests.rs).
+const { inside, loaded: [cues, tooLarge, stopped] } = JSON.parse(readFileSync(resolve("fixtures/inside-subtitles.json"), "utf8")) as { inside: Subtitles["inside"]; loaded: InsideSubtitles[] };
+const nothingInside: Subtitles["inside"] = { tracks: [], pictures: 0, unsupported: 0 };
 
 // jsdom has no media engine; these stand in for the parts of a video element the player calls.
 const pause = vi.fn();
@@ -13,7 +20,26 @@ beforeEach(() => {
   Object.defineProperty(HTMLMediaElement.prototype, "pause", { configurable: true, value: pause });
   Object.defineProperty(HTMLMediaElement.prototype, "load", { configurable: true, value: load });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+/** Stands in for the text tracks jsdom lacks. `menu` is a choice in the player's own menu. */
+function textTracks() {
+  vi.stubGlobal("VTTCue", class { constructor(public startTime: number, public endTime: number, public text: string) {} });
+  const tracks: { label: string; mode: string; cues: { text: string }[] }[] = [];
+  const changed: (() => void)[] = [];
+  Object.assign(tracks, { addEventListener: (_type: string, listener: () => void) => changed.push(listener) });
+  Object.defineProperty(HTMLMediaElement.prototype, "textTracks", { configurable: true, get: () => tracks });
+  Object.defineProperty(HTMLMediaElement.prototype, "addTextTrack", { configurable: true, value: (_kind: string, label: string) => {
+    const track = { label, mode: "hidden", cues: [] as { text: string }[], addCue(cue: { text: string }) { this.cues.push(cue); } };
+    tracks.push(track);
+    return track;
+  } });
+  const menu = (index: number) => act(() => {
+    tracks.forEach((track, at) => { track.mode = at === index ? "showing" : "disabled"; });
+    changed.forEach((listener) => listener());
+  });
+  return { tracks, menu };
+}
 
 const url = "tam-media://localhost/0123456789abcdef0123456789abcdef";
 
@@ -87,17 +113,11 @@ describe("VideoPlayer", () => {
   });
 
   it("offers the subtitles beside the video, off at first, and names the ones it couldn't read", async () => {
-    vi.stubGlobal("VTTCue", class { constructor(public startTime: number, public endTime: number, public text: string) {} });
-    const tracks: { label: string; mode: string; cues: unknown[]; addCue: (cue: unknown) => void }[] = [];
-    Object.defineProperty(HTMLMediaElement.prototype, "textTracks", { configurable: true, get: () => tracks });
-    Object.defineProperty(HTMLMediaElement.prototype, "addTextTrack", { configurable: true, value: (_kind: string, label: string) => {
-      const track = { label, mode: "hidden", cues: [] as unknown[], addCue(cue: unknown) { this.cues.push(cue); } };
-      tracks.push(track);
-      return track;
-    } });
+    const { tracks } = textTracks();
     const loadSubtitles = vi.fn().mockResolvedValue({
       tracks: [{ label: "", cues: [{ start: 1, end: 2, text: "Hello" }] }, { label: "vi", cues: [{ start: 1, end: 2, text: "Xin chào" }] }],
       failed: ["film.de.srt"],
+      inside: nothingInside,
     });
     render(<VideoPlayer url={url} label="film.mp4" loadSubtitles={loadSubtitles} />);
     const video = screen.getByLabelText("Video film.mp4") as HTMLVideoElement;
@@ -112,11 +132,10 @@ describe("VideoPlayer", () => {
     fireEvent.change(select, { target: { value: "-1" } });
     expect(tracks.map((track) => track.mode)).toEqual(["disabled", "disabled"]);
     expect(screen.getByText("Subtitles couldn't be read: film.de.srt")).toBeTruthy();
-    vi.unstubAllGlobals();
   });
 
   it("plays on without a word when there are no subtitles or they can't be asked for", async () => {
-    const none = vi.fn().mockResolvedValue({ tracks: [], failed: [] });
+    const none = vi.fn().mockResolvedValue({ tracks: [], failed: [], inside: nothingInside });
     const { rerender } = render(<VideoPlayer url={url} label="a.mp4" loadSubtitles={none} />);
     metadata(screen.getByLabelText("Video a.mp4") as HTMLVideoElement, 10, 640, 360);
     await waitFor(() => expect(none).toHaveBeenCalledOnce());
@@ -126,5 +145,106 @@ describe("VideoPlayer", () => {
     await waitFor(() => expect(broken).toHaveBeenCalledOnce());
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  describe("subtitles inside the video", () => {
+    async function open(read: (track: number | null, readAll?: boolean) => Promise<InsideSubtitles | null>) {
+      const { tracks, menu } = textTracks();
+      const loadInside = vi.fn(read);
+      const loadSubtitles = vi.fn().mockResolvedValue({ tracks: [{ label: "en", cues: [{ start: 1, end: 2, text: "file" }] }], failed: [], inside });
+      const view = render(<VideoPlayer url={url} label="film.mkv" loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInside} />);
+      metadata(screen.getByLabelText("Video film.mkv") as HTMLVideoElement, 10, 640, 360);
+      const select = await screen.findByRole("combobox", { name: "Subtitles" }) as HTMLSelectElement;
+      const pick = (index: number) => act(async () => { fireEvent.change(select, { target: { value: String(index) } }); });
+      return { tracks, menu, loadInside, view, select, pick };
+    }
+    const status = () => screen.queryByText("Reading subtitles…");
+
+    it("lists them after the files, says what can't be shown and reads nothing before a choice", async () => {
+      const { select, loadInside, tracks } = await open(async () => cues!);
+      expect([...select.options].map((option) => option.text)).toEqual(["Off", "English", "English (SDH)", "Vietnamese", "Track 3"]);
+      expect(tracks.map((track) => track.mode)).toEqual(Array(4).fill("disabled"));
+      expect(screen.getByText("2 subtitles in this film are pictures and can't be shown here.")).toBeTruthy();
+      expect(screen.getByText("1 subtitle in this film can't be shown here.")).toBeTruthy();
+      expect(loadInside).not.toHaveBeenCalled();
+    });
+
+    it("reads a track once, when it is chosen", async () => {
+      let answer: (value: InsideSubtitles) => void = () => {};
+      const { tracks, loadInside, pick } = await open(() => new Promise((done) => { answer = done; }));
+      await pick(1);
+      expect(status()).toBeTruthy();
+      expect(tracks[1]!.mode).toBe("showing");
+      await act(async () => answer(cues!));
+      expect(status()).toBeNull();
+      expect(tracks[1]!.cues.map(({ text }) => text)).toEqual(["<i>Hello</i>"]);
+      await pick(0);
+      await pick(1);
+      expect(tracks.map((track) => track.mode)).toEqual(["disabled", "showing", "disabled", "disabled"]);
+      expect(tracks[1]!.cues).toHaveLength(1);
+      expect(loadInside.mock.calls).toEqual([[3, false]]);
+    });
+
+    it("follows the player's own menu", async () => {
+      const { select, tracks, menu, loadInside } = await open(async () => cues!);
+      await menu(2);
+      expect(select.value).toBe("2");
+      await waitFor(() => expect(tracks[2]!.cues).toHaveLength(1));
+      await menu(2);
+      expect(loadInside.mock.calls).toEqual([[5, false]]);
+      await menu(-1);
+      expect(select.value).toBe("-1");
+    });
+
+    it("stops reading on Off and when the video goes away, and drops a late answer", async () => {
+      const answers: ((value: InsideSubtitles) => void)[] = [];
+      const { tracks, loadInside, pick, view } = await open((track) => track === null ? Promise.resolve(stopped!) : new Promise((done) => { answers.push(done); }));
+      await pick(1);
+      await pick(-1);
+      expect(status()).toBeNull();
+      expect(loadInside.mock.calls).toEqual([[3, false], [null]]);
+      await act(async () => answers[0]!(cues!));
+      expect(tracks[1]!.cues).toHaveLength(0);
+      // Another choice takes the place of a running read by itself.
+      await pick(1);
+      await pick(2);
+      await act(async () => answers[1]!(stopped!));
+      expect(tracks[2]!.mode).toBe("showing");
+      expect(status()).toBeTruthy();
+      view.unmount();
+      expect(loadInside.mock.calls.slice(2)).toEqual([[3, false], [5, false], [null]]);
+    });
+
+    it("says when reading fails, goes back to Off and can be tried again", async () => {
+      const answers = [Promise.reject(new Error("no")), Promise.resolve(cues!)];
+      answers[0]!.catch(() => {});
+      const { select, tracks, pick } = await open(() => answers.shift()!);
+      await pick(1);
+      expect(screen.getByRole("alert").textContent).toBe("These subtitles couldn't be read.");
+      expect(select.value).toBe("-1");
+      await pick(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(tracks[1]!.cues).toHaveLength(1);
+    });
+
+    it("goes back to Off without a word when a read elsewhere stopped this one", async () => {
+      const { select, pick } = await open(async () => stopped!);
+      await pick(1);
+      expect(select.value).toBe("-1");
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("asks before reading a very large file, and Off takes the question away", async () => {
+      const { tracks, loadInside, pick } = await open(async (_track, readAll) => readAll ? cues! : tooLarge!);
+      await pick(1);
+      expect(screen.getByText(/has to read the whole file once \(5120\.0 MB\)/)).toBeTruthy();
+      await pick(-1);
+      expect(screen.queryByRole("button", { name: "Read subtitles" })).toBeNull();
+      await pick(1);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Read subtitles" })); });
+      expect(loadInside.mock.calls).toEqual([[3, false], [3, false], [3, true]]);
+      expect(tracks[1]!.cues).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Read subtitles" })).toBeNull();
+    });
   });
 });

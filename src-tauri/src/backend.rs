@@ -2782,6 +2782,7 @@ pub async fn preview_pdf(
 
 /// Latest video request; reading an MKV file for its index stops once a newer request takes this number.
 static LATEST_VIDEO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LATEST_SUBTITLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Prepares one video for playback and returns the token the webview plays it from (`media_stream`), or why it can't
 /// be played here. `read_all` allows reading a very large MKV file once.
@@ -2839,6 +2840,37 @@ pub async fn load_subtitles(
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         asset_operations::load_subtitles_domain(&state, &library_id, &asset_id)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Subtitle task failed: {error}")))?
+}
+
+/// Reads one subtitle track stored inside an MKV file (`mkv_subtitles`). A newer request stops an older one, and one
+/// without a track only does that.
+#[tauri::command]
+pub async fn load_inside_subtitles(
+    library_id: String,
+    asset_id: String,
+    track: Option<u64>,
+    read_all: bool,
+    state: State<'_, BackendState>,
+) -> CommandResult<crate::mkv_subtitles::Loaded> {
+    use std::sync::atomic::Ordering;
+    let request = LATEST_SUBTITLES.fetch_add(1, Ordering::SeqCst) + 1;
+    let Some(track) = track else {
+        return Ok(crate::mkv_subtitles::Loaded::Stopped);
+    };
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let superseded = || LATEST_SUBTITLES.load(Ordering::SeqCst) != request;
+        asset_operations::load_inside_subtitles_domain(
+            &state,
+            &library_id,
+            &asset_id,
+            track,
+            read_all,
+            &superseded,
+        )
     })
     .await
     .map_err(|error| AppError::from(format!("Subtitle task failed: {error}")))?

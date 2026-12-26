@@ -1,6 +1,6 @@
 # Subtitles stored inside MKV files
 
-Status: draft of 2026-12-27, waiting for the owner's approval. Nothing is built. Reading the subtitles was tried outside the app, see below.
+Status: approved by the owner on 2026-12-27, being built on `feature/mkv-subtitles`. Reading the subtitles was tried outside the app first, see below.
 
 ## Problem
 
@@ -26,7 +26,7 @@ The player offers subtitles only from `.srt` and `.vtt` files beside the video. 
 An MKV keeps each subtitle line as its own small block, spread over the whole film.
 
 1. **Through the file's table (`Cues`).** The common tools list every subtitle block there: FFmpeg did in the test below, and [mkvmerge](https://mkvtoolnix.download/doc/mkvmerge.html) does by its default setting, though older versions did not. The app reads the table and then only those blocks.
-2. **Through the whole film.** When the table doesn't list the chosen track, the app passes over the file once, as the macOS player's index does. For a file over 1 GiB it asks first, with the player's existing question, because in a cloud folder this means downloading all of it.
+2. **Through the whole film.** When the table doesn't list the chosen track, the app passes over the file once, as the macOS player's index does. For a file over 1 GiB it asks first, with a question like the player's own, because in a cloud folder this means downloading all of it.
 
 ## Tried first
 
@@ -70,13 +70,13 @@ mkvmerge packs some subtitle types with zlib by default, so blocks packed with z
 
 - `mkv_index.rs` shares its reader. A new module `mkv_subtitles.rs` lists the tracks and reads one, and `subtitles.rs` turns the text into cues.
 - `load_subtitles` also returns the tracks inside the file: number, title, language, and how many can't be shown. A file that can't be read this way simply has none.
-- One new command, `load_embedded_subtitles`, takes the library, the row, the track number and whether a full pass is allowed. It goes through `open_scanned_preview_file` like every preview: approved library, no link, size and time as scanned, no lock held while reading. A newer request, or a cancel, stops it.
+- One new command, `load_inside_subtitles`, takes the library, the row, the track number and whether a full pass is allowed. Without a track number it only stops a running read. It goes through `open_scanned_preview_file` like every preview: approved library, no link, size and time as scanned, no lock held while reading. A newer request, or a cancel, stops it.
 - Limits: 40 tracks, 20,000 lines per track, 64 KiB for one line also after unpacking, 16 MiB of text for one track, and every position is checked against the file. Subtitle text only ever reaches the player's own cue parser, never HTML.
 
 **Page**
 
 - `VideoPlayer.tsx`: the extra entries, the reading line, the question for large files, and filling a track when it is chosen.
-- On macOS the MP4 index moves the film's first picture or sound to zero. The subtitles must be moved by the same amount.
+- The player starts a film at its first picture or sound, wherever the file puts it. The native part moves the subtitles by the same amount.
 
 No change to the content security policy, no new address, nothing written to disk.
 

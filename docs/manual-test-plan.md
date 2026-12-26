@@ -492,6 +492,7 @@ On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own iden
 | PREVIEW-23 | Play an MKV with H.264 and AAC, one with H.265 and AC-3, one with MP3 sound and one with VP9; seek to the middle and the end. | The first three play with picture and sound in step and seek at once; on macOS the last says VP9 can't be played here. On Windows AC-3 may have no sound. |
 | PREVIEW-24 | macOS: select an MKV over 1 GiB, then press Read and play; select another video while it reads. | Nothing is read until you agree; the text says the whole file is read once; choosing another video stops it. |
 | PREVIEW-25 | Replace or delete an MKV while it plays. | Playback stops or the new file loads; no part of another file is ever shown. |
+| PREVIEW-26 | Play MKV films with text subtitles inside: one from FFmpeg with SubRip, ASS and WebVTT, one from mkvmerge that also has picture subtitles, one whose picture starts at 3 seconds, and one over 1 GiB whose table does not list the subtitles; also one with an `.en.srt` beside it. Choose each entry, in the list under the player and in the player's own menu. | Subtitles are off at first. The names show language and title. The text matches the picture at every place, also after seeking. Picture subtitles are counted in a line. The large film asks before it is read, and Off takes the question away. |
 
 | ID | Result on macOS |
 |----|-----------------|
