@@ -617,7 +617,7 @@ MOVE-15 to MOVE-62 and MOVE-64 to MOVE-68 were run on Windows 11 on 2026-12-26 (
 
 Not tried on Windows: MOVE-63; dragging cards, a drag at the edge of a long list, a drag that leaves the window, and an item with a metadata problem (MOVE-17 to MOVE-20); switching the library (MOVE-25); renaming a video in a selection (MOVE-34); editing the saved search (MOVE-47). In MOVE-43 the content of the exFAT drive's Recycle Bin was not looked at. In MOVE-55 a folder tag that was in its parent's file came back in the folder's own file, as `metadata-format.md` says for new folder tags.
 
-Found in MOVE-47 on Windows (macOS uses the same code, but this was not tried there): if a file was deleted outside the app and the list doesn't show that yet, Undo refuses with "Could not inspect path component: … (os error 2)", and trying again gives the same message until the list is refreshed, which can take up to 30 seconds. Nothing is changed. Not fixed yet.
+Found in MOVE-47 on Windows: if a file was deleted outside the app and the list didn't show that yet, Undo refused with "Could not inspect path component: … (os error 2)", and trying again gave the same message until the list was refreshed, which can take up to 30 seconds. Nothing was changed. Fixed afterwards: tag and notes edits, and their Undo, now read the list again and say that the items changed outside the app. A native test showed the same message on macOS before the fix and passes with it; the fix has not been tried in the running app on either system.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|

@@ -429,7 +429,7 @@ fn refresh_library_stale_messages_pinned() {
     let listed: Vec<String> =
         serde_json::from_str(include_str!("../../fixtures/stale-messages.json")).unwrap();
     let expected: BTreeSet<String> = listed.iter().cloned().collect();
-    assert_eq!(listed.len(), 9);
+    assert_eq!(listed.len(), 10);
     assert_eq!(expected.len(), listed.len(), "fixture has duplicates");
     assert_eq!(found, expected);
 }

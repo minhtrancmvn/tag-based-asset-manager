@@ -8,6 +8,7 @@ export const STALE_MESSAGES: readonly string[] = [
   "Asset changed since scan; rescan before deleting",
   "Asset was absent during scan; rescan before renaming or moving",
   "Asset changed since scan; rescan before renaming or moving",
+  "Asset changed since scan; rescan before editing",
   "Metadata changed since scan; rescan before editing",
   "Manifest changed since scan; rescan before editing",
   "Manifest changed before replacement; rescan before editing",
