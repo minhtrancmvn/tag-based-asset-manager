@@ -367,7 +367,7 @@ Use a disposable library with tagged files in two folders, a tagged folder, note
 | ID | Steps | Expected |
 |---|---|---|
 | IMPORT-01 | Export, delete all sidecars, Rescan, import with Keep and add | Every item has its tags, notes, UUID and unknown field again. The list shows them without a Rescan |
-| IMPORT-02 | Export, change tags on several items in bulk, import with Replace | The confirmation gives the number of changed items and says there is no undo. Tags and notes are those of the export |
+| IMPORT-02 | Export, change tags on several items in bulk, import with Replace | The confirmation gives the number of changed items and says how long Undo is offered. Tags and notes are those of the export |
 | IMPORT-03 | Export, add a tag to one item, remove a tag from another, change a note, import with Keep and add | The added tag and the changed note stay, the removed tag is back |
 | IMPORT-04 | Export, rename one file and move another, wait until their tags follow, delete their tags, import with Replace | Both get their tags at the new place |
 | IMPORT-05 | Import the same file again | Everything is up to date, **Import** is off and no sidecar changes |
@@ -565,6 +565,11 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-51 | Change a note, add a tag to the same item in `.asset-tags.json` by hand, then Undo; press it again if the app asks for that | The old note is back and the tag added by hand stays |
 | MOVE-52 | Change a note, change it again in `.asset-tags.json` by hand, then Undo; press it again if the app asks for that | The app says that the notes have changed since, and nothing is written |
 | MOVE-53 | Type notes without saving, add a tag to the same item in the list, then Undo, then save the notes | The typed text stays the whole time and is saved |
+| MOVE-54 | Import a backup with **Replace** after changing several items in different folders, then press **Cmd+Z** / **Ctrl+Z** | The line names the import. Every item has its tags, notes and unknown fields from before the import again; files are unchanged |
+| MOVE-55 | Delete all `.asset-tags.json` files, import a backup, then Undo | The entries are gone again and don't come back after a Rescan |
+| MOVE-56 | Import with **Replace**, change one imported entry by hand, then Undo | A dialog lists that item as changed since the import; it keeps its content and the others go back |
+| MOVE-57 | Import with **Replace**, make one folder read-only, then Undo; make it writable and Undo again | A dialog names the file and the items not changed back. The second Undo works |
+| MOVE-58 | Import into 4,000 items in one folder, then Undo | Both finish within a few seconds |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
 
@@ -591,6 +596,8 @@ MOVE-39 to MOVE-44 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an e
 MOVE-45 to MOVE-49 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-rename` with its own identifier, throwaway libraries). All pass. In MOVE-47 the edited saved search was not tried by hand; it has an automated test. In MOVE-49 the undo was on disk after 0.3 s. Not run on Windows.
 
 MOVE-50 to MOVE-53 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-notes` with its own identifier, throwaway libraries). All pass. In MOVE-51 the first Undo changed nothing and asked to try again, and the second one worked. Not run on Windows.
+
+MOVE-54 to MOVE-58 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-import` with its own identifier, throwaway libraries). All pass. The backup files were written by the test in the export format, not by the app's Export. In MOVE-58 the undo was on disk after 0.4 s. Not run on Windows.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|

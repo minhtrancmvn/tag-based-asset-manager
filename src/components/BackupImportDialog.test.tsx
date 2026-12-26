@@ -13,7 +13,7 @@ afterEach(cleanup);
 
 const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: BackupImportPreview }).preview;
 const done: BackupImportResult = {
-  libraryId: "library", written: [{ path: "sub/c.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null,
+  libraryId: "library", written: [{ path: "sub/c.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1",
 };
 const diskFull: AppError = { message: "Could not write metadata", path: "/models/sub/.asset-tags.json", details: "No space left on device" };
 
@@ -200,7 +200,7 @@ describe("backup import dialog", () => {
     await user.click(screen.getByRole("radio", { name: /Replace/ }));
     await user.click(screen.getByRole("button", { name: "Import" }));
     expect(props.onApply).not.toHaveBeenCalled();
-    expect(screen.getByText("This replaces the tags and notes of 12 items with those in the backup. There is no undo. To go back later, export the current metadata first. Entries added by this import would stay.")).toBeTruthy();
+    expect(screen.getByText("This replaces the tags and notes of 12 items with those in the backup. Undo below the list takes this back until your next action or until the app closes. To be able to go back later, export the current metadata first. Entries added by this import would stay if you go back with such an export.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Replace and import" }));
     expect(vi.mocked(props.onApply).mock.calls).toEqual([["replace-id"]]);
   });

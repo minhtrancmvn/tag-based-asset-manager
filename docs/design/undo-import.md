@@ -1,6 +1,6 @@
 # Undo for backup import
 
-Status: design, waits for the owner's approval (2026-12-26). Nothing is built. It extends [backup-import.md](backup-import.md), which left Undo out.
+Status: approved by the owner on 2026-12-26, built on `feature/undo-import`. It extends [backup-import.md](backup-import.md), which left Undo out.
 
 ## Problem
 
@@ -45,7 +45,7 @@ By reading the code on 2026-12-26; nothing was run or measured for this design.
 - **Cmd+Z / Ctrl+Z** does the same, with the rules it has now.
 - Afterwards the line says "Undone: imported a backup into 12 items". Folder, filters and selection stay as they are.
 - If some entries were left alone, the dialog "Undone, with exceptions" lists them with the reason: "Changed since the import", "Its metadata is no longer there" or "Its metadata can't be read". The line then counts only the items that were changed back.
-- If every entry was changed since, the dialog says so, and nothing is written.
+- If no entry could go back, the dialog says so, nothing is written, and the line stays.
 - If a write fails, the dialog names the file and lists what was not changed back. The line stays, and Undo tries the rest again.
 - While notes of an imported item are being typed, Undo is off and says "Save or cancel the typed notes first", because removing the item's entry would close the notes field.
 - The confirmation step of the import no longer says that there is no undo. It says: "Undo below the list takes this back until your next action or until the app closes. To be able to go back later, export the current metadata first." For **Replace** it still says that entries added by the import stay if you go back with such an export.
@@ -60,7 +60,7 @@ By reading the code on 2026-12-26; nothing was run or measured for this design.
 - **A sidecar that the import created stays** without entries, together with the unknown fields the import gave the file itself. The app never deletes a sidecar on its own, and an empty one has no effect.
 - **For removed entries** the app also drops what automatic cleanup remembers about them, so they can't come back by themselves.
 - **When it ends:** with the next import, rename, move, tag edit, tag rename, notes edit or Delete, on success, when the line is closed, and when the library is switched or removed. Native keeps its memory until the next import that wrote something, and checks everything again anyway.
-- **Locks** as for the import: the sidecar lock, then the backend lock, with `note_mutation`. The cleanup memory is changed only after the backend lock is released.
+- **Locks** as for the import: the sidecar lock, then the backend lock, with `note_mutation`. The cleanup memory is changed before the first write and without the backend lock, so if it can't be changed, nothing is.
 - No usage event, as for the import.
 
 ## Changes

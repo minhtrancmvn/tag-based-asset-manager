@@ -23,7 +23,7 @@ The app can export a library's tags and notes to a JSON file but can't load that
 | How an entry finds its item | By UUID first, then by exact path | A file renamed or moved since the backup keeps its UUID, so its tags land on the right file. When the sidecar is gone there is no UUID left, only the path |
 | The item no longer exists | Skip it and list it | An entry without a file would only add a Missing row that automatic cleanup never removes, because the app never saw the file |
 | Which library | Any library. The preview shows the backup's library name, folder and date, and says so when it is not the active library | Paths in the backup are relative, so moving a library to another computer works. A wrong file shows up as few or no matches |
-| Undo | No undo command. The dialog offers **Export current metadata first** | The export plus a Replace import brings back changed items. It does not remove entries that the import added, and the dialog says so |
+| Undo | No undo command at first; it followed in [undo-import.md](undo-import.md). The dialog offers **Export current metadata first** | The export plus a Replace import brings back changed items. It does not remove entries that the import added, and the dialog says so |
 
 ## Approaches
 

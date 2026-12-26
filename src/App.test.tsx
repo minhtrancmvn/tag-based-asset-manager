@@ -84,6 +84,7 @@ const actions = {
   getReconnectTargets: vi.fn<(_: Asset) => Promise<Asset[] | StaleRefreshed | null>>(),
   reconnectAsset: vi.fn<(_: Asset, __: Asset) => Promise<boolean | StaleRefreshed>>(),
   removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean | StaleRefreshed>>(),
+  undoBackupImport: vi.fn<ReturnType<typeof useLibrary>["undoBackupImport"]>(),
   undoDelete: vi.fn<(undoId: string) => Promise<import("./useLibrary").UndoDeleteOutcome>>(),
   deleteAssets: vi.fn<(_: Asset[], onDeleted?: import("./useLibrary").AssetsDeleted) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
   renameAssets: vi.fn<ReturnType<typeof useLibrary>["renameAssets"]>(),
@@ -185,6 +186,7 @@ function setLibraryResult(overrides: Partial<{
     removeMissingEntry: actions.removeMissingEntry,
     deleteAssets: actions.deleteAssets,
     undoDelete: actions.undoDelete,
+    undoBackupImport: actions.undoBackupImport,
     previewAsset: actions.previewAsset,
     previewModel: actions.previewModel,
     previewPdf: actions.previewPdf,
@@ -5829,6 +5831,111 @@ describe("backup import", () => {
     const install = screen.getByRole<HTMLButtonElement>("button", { name: /download and install/i });
     expect(install.disabled).toBe(true);
     expect(screen.getByText("Backup import open. Finish or close it before updating.")).toBeTruthy();
+  });
+
+  describe("undo", () => {
+    const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: import("./types").BackupImportPreview }).preview;
+    const written = [{ path: "Gear.stl", kind: "file" as const }, { path: "sub/c.stl", kind: "file" as const }];
+    const back = (over: Partial<import("./types").UndoImportResult> = {}) => ({ status: "done" as const, result: { libraryId: "root1", undone: written, leftAlone: [], notUndone: [], error: null, ...over } });
+    const line = () => document.querySelector(".move-notice")?.textContent;
+    const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
+    const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+
+    async function importIt(over: Partial<import("./types").BackupImportResult> = {}) {
+      actions.previewBackupImport.mockResolvedValue({ status: "ready", preview: golden });
+      actions.applyBackupImport.mockResolvedValue({ status: "applied", result: { libraryId: "root1", written, failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", ...over } });
+      const view = render(<App />);
+      await open();
+      const dialog = within(importDialog()!);
+      await act(async () => { fireEvent.click(dialog.getByRole("button", { name: /^(Review import|Import)/ })); });
+      await act(async () => { fireEvent.click(within(importDialog()!).getByRole("button", { name: "Confirm import" })); });
+      await act(async () => { fireEvent.click(within(importDialog()!).getByRole("button", { name: "Close" })); });
+      return view;
+    }
+
+    it("takes the import back with Cmd+Z", async () => {
+      await importIt();
+      expect(line()).toBe("Imported a backup into 2 items");
+      actions.undoBackupImport.mockReset().mockResolvedValue(back());
+      await act(async () => { fireEvent.keyDown(document.body, { key: "z", metaKey: true }); });
+      expect(actions.undoBackupImport).toHaveBeenCalledExactlyOnceWith("undo-1");
+      expect(line()).toBe("Undone: imported a backup into 2 items");
+      expect(undoButton()).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("says nothing after an import that wrote nothing", async () => {
+      await importIt({ written: [], undoId: null });
+      expect(line() || null).toBeNull();
+      expect(undoButton()).toBeNull();
+    });
+
+    it("lists what it left alone and counts the rest", async () => {
+      await importIt();
+      actions.undoBackupImport.mockReset().mockResolvedValue(back({ undone: [written[1]!], leftAlone: [{ path: "Gear.stl", reason: "changed" }] }));
+      await press("Undo");
+      const dialog = screen.getByRole("dialog", { name: "Undone, with exceptions" });
+      expect(dialog.textContent).toContain("1 of 2 items changed back.");
+      expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Gear.stl Changed since the import"]);
+      expect(line()).toBe("Undone: imported a backup into c.stl");
+    });
+
+    it("keeps the offer when nothing could go back", async () => {
+      await importIt();
+      actions.undoBackupImport.mockReset().mockResolvedValue(back({ undone: [], leftAlone: written.map(({ path }) => ({ path, reason: "gone" as const })) }));
+      await press("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("Nothing was changed.");
+      await press("Close");
+      expect(line()).toBe("Imported a backup into 2 items");
+      expect(undoButton()).toBeTruthy();
+    });
+
+    it("continues after a failed write, and shows a refusal", async () => {
+      await importIt();
+      const full = { message: "The undo stopped: 1 of 2 metadata files were written", path: "/x/.asset-tags.json", details: "disk full" };
+      actions.undoBackupImport.mockReset().mockResolvedValueOnce(back({ undone: [written[0]!], notUndone: [written[1]!], error: full }));
+      await press("Undo");
+      const dialog = screen.getByRole("dialog", { name: "Undo didn't finish" });
+      expect(dialog.textContent).toContain("disk full");
+      expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["sub/c.stl"]);
+      await press("Close");
+      actions.undoBackupImport.mockResolvedValueOnce({ status: "refused", error: { message: "This import can no longer be undone", path: null, details: null } });
+      await press("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("This import can no longer be undone. Nothing was changed.");
+      await press("Close");
+      actions.undoBackupImport.mockResolvedValueOnce(back({ undone: [written[1]!] }));
+      await press("Undo");
+      expect(actions.undoBackupImport).toHaveBeenLastCalledWith("undo-1");
+      expect(line()).toBe("Undone: imported a backup into c.stl");
+    });
+
+    it("is off while notes of an imported item are typed", async () => {
+      const noted: Asset = { ...assets[0]!, id: "path:Gear.stl", relativePath: "Gear.stl", notes: "n", metadataId: "id", metadataRevision: "r", metadataState: "valid" };
+      setLibraryResult({ assets: [noted] });
+      await importIt();
+      fireEvent.click(assetRows()[0]!);
+      await press("Edit notes");
+      expect(undoButton()!.disabled).toBe(true);
+      expect(undoButton()!.title).toBe("Save or cancel the typed notes first");
+      await press("Cancel notes");
+      expect(undoButton()!.disabled).toBe(false);
+    });
+
+    it("takes the place of an earlier edit, and gives way to a later one", async () => {
+      const noted: Asset = { ...assets[0]!, notes: "n", metadataId: "id", metadataRevision: "r", metadataState: "valid" };
+      setLibraryResult({ assets: [noted] });
+      await importIt();
+      actions.editNotes.mockImplementation(async (asset, notes, _base, onSaved) => { onSaved?.(asset, { ...asset, notes }); return true; });
+      fireEvent.click(assetRows()[0]!);
+      await press("Edit notes");
+      fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "later" } });
+      await press("Save notes");
+      expect(line()).toBe(`Changed the notes of ${noted.name}`);
+      await open();
+      await act(async () => { fireEvent.click(within(importDialog()!).getByRole("button", { name: /^(Review import|Import)/ })); });
+      await act(async () => { fireEvent.click(within(importDialog()!).getByRole("button", { name: "Confirm import" })); });
+      expect(line()).toBe("Imported a backup into 2 items");
+    });
   });
 
   it("shows its errors in the dialog only, and closes on a library switch", async () => {

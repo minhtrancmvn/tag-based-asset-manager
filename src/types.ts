@@ -376,4 +376,19 @@ export interface BackupImportResult {
   unattempted: BackupImportItem[];
   failingSidecar: string | null;
   error: AppError | null;
+  /** For `undoBackupImport`; null when nothing was written. */
+  undoId: string | null;
+}
+
+export type UndoImportReason = "changed" | "gone" | "unreadable";
+
+/** What undoing a backup import did. Pinned by fixtures/undo-import-result.json on both sides. */
+export interface UndoImportResult {
+  libraryId: string;
+  /** Items that have their entry from before the import again, or none if they had none. */
+  undone: BackupImportItem[];
+  leftAlone: { path: string; reason: UndoImportReason }[];
+  /** Items not reached because a write failed; another undo continues with them. */
+  notUndone: BackupImportItem[];
+  error: AppError | null;
 }

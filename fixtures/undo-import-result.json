@@ -1,0 +1,11 @@
+{
+  "libraryId": "library",
+  "undone": [{ "path": "sub/c.stl", "kind": "file" }],
+  "leftAlone": [
+    { "path": "a.stl", "reason": "changed" },
+    { "path": "sub/deep", "reason": "unreadable" },
+    { "path": "sub/deep/d.stl", "reason": "unreadable" }
+  ],
+  "notUndone": [],
+  "error": null
+}

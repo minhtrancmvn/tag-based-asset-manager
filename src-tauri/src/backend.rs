@@ -31,9 +31,10 @@ pub use milestone5::*;
 #[path = "backup_import.rs"]
 mod backup_import;
 pub use backup_import::{
-    __cmd__apply_backup_import, __cmd__preview_backup_import,
+    __cmd__apply_backup_import, __cmd__preview_backup_import, __cmd__undo_backup_import,
     __tauri_command_name_apply_backup_import, __tauri_command_name_preview_backup_import,
-    apply_backup_import, preview_backup_import, ImportState,
+    __tauri_command_name_undo_backup_import, apply_backup_import, preview_backup_import,
+    undo_backup_import, ImportState,
 };
 
 #[cfg(test)]

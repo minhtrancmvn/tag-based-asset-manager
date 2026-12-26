@@ -306,12 +306,24 @@ impl SightingsStore {
         root_path: &str,
         uuid: &str,
     ) -> Result<(), String> {
+        self.forget_all(library_id, root_path, &[uuid])
+    }
+
+    /// [`Self::forget`] for several entries, saved once.
+    pub(crate) fn forget_all(
+        &self,
+        library_id: &str,
+        root_path: &str,
+        uuids: &[&str],
+    ) -> Result<(), String> {
         let mut libraries = self.lock();
         let state = libraries.entry(library_id.to_string()).or_default();
         state.written = self.next_sequence();
         self.change(state, library_id, root_path, |sightings| {
-            sightings.records.remove(&uuid_key(uuid));
-            sightings.copies.remove(&uuid_key(uuid));
+            for uuid in uuids {
+                sightings.records.remove(&uuid_key(uuid));
+                sightings.copies.remove(&uuid_key(uuid));
+            }
         })
     }
 

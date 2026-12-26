@@ -221,6 +221,8 @@ describe("native DTO bridge", () => {
   it("applies a backup import by library ID and opaque preview ID only", async () => {
     await nativeClient.applyBackupImport("library", "keep-id");
     expect(mocks.invoke.mock.calls).toEqual([["apply_backup_import", { libraryId: "library", previewId: "keep-id" }]]);
+    await nativeClient.undoBackupImport("library", "undo-1");
+    expect(mocks.invoke).toHaveBeenCalledWith("undo_backup_import", { libraryId: "library", undoId: "undo-1" });
   });
   it("sends the consent choice and the usage event under their pinned argument names", async () => {
     mocks.invoke.mockResolvedValueOnce({ status: "busy" });

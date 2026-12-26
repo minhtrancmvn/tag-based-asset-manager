@@ -25,7 +25,7 @@ import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
-  ReconcileResult, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UndoDeleteResult, UsageConsentResult, ValidationReport,
+  ReconcileResult, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -81,11 +81,16 @@ export type UndoTagRenameOutcome =
   | StaleRefreshed
   | { status: "stale" | "unavailable" };
 
-/** `done` with an `error` or `withoutTags` in the result: it went only partly back. `refused`: nothing was changed. */
-export type UndoDeleteOutcome =
-  | { status: "done"; result: UndoDeleteResult }
+/** `refused`: nothing was changed. */
+export type NativeUndoOutcome<T> =
+  | { status: "done"; result: T }
   | { status: "refused"; error: AppError }
   | { status: "stale" | "unavailable" };
+
+/** `done` with an `error` or `withoutTags` in the result: it went only partly back. */
+export type UndoDeleteOutcome = NativeUndoOutcome<UndoDeleteResult>;
+/** `done` with an `error` or `leftAlone` in the result: it went only partly back. */
+export type UndoImportOutcome = NativeUndoOutcome<UndoImportResult>;
 
 /** Gets the rows a Delete moved, also one that stopped halfway, and the ID for its undo, if there is one. */
 export type AssetsDeleted = (moved: Asset[], undoId: string | null) => void;
@@ -1338,8 +1343,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setDeleting(false);
     }
   }, [client, trackUsage, recoverStale, dismissCleanupNotice]);
-  /** Brings back what a Delete moved and refreshes once inside the operation, so the rows return with it. */
-  const undoDelete = useCallback(async (undoId: string): Promise<UndoDeleteOutcome> => {
+  /** Runs an undo that native does by an ID, and refreshes once inside the operation if it changed anything. */
+  const runNativeUndo = useCallback(async <T,>(request: (libraryId: string) => Promise<T>, changed: (result: T) => boolean): Promise<NativeUndoOutcome<T>> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1348,9 +1353,9 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setMoving(true);
     setError(null);
     try {
-      const result = await client.undoDelete(libraryId, undoId);
+      const result = await request(libraryId);
       if (!live()) return { status: "stale" };
-      if (result.restored.length > 0) {
+      if (changed(result)) {
         appliedToken.current = null;
         dismissCleanupNotice();
         setValidation(null);
@@ -1368,6 +1373,14 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setMoving(false);
     }
   }, [client, dismissCleanupNotice, refreshInOperation]);
+  /** Brings back what a Delete moved and refreshes once inside the operation, so the rows return with it. */
+  const undoDelete = useCallback((undoId: string): Promise<UndoDeleteOutcome> => (
+    runNativeUndo((libraryId) => client.undoDelete(libraryId, undoId), (result) => result.restored.length > 0)
+  ), [client, runNativeUndo]);
+  /** Takes the latest backup import back. No usage event; its errors go to the caller. */
+  const undoBackupImport = useCallback((undoId: string): Promise<UndoImportOutcome> => (
+    runNativeUndo((libraryId) => client.undoBackupImport(libraryId, undoId), (result) => result.undone.length > 0)
+  ), [client, runNativeUndo]);
   /**
    * Runs a rename or move and refreshes once inside the operation. `onMoved` is called together with the new rows, so
    * the caller can follow the items to their new paths in the same render. If the refresh brings no rows, the ones on
@@ -1834,7 +1847,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, undoDelete, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
+    deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

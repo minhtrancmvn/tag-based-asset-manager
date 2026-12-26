@@ -61,7 +61,8 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
       savedSearches: [], error: null, outcome: "complete", queryMigrated: true,
     } satisfies RenameApplyResult),
     previewBackupImport: vi.fn().mockResolvedValue(null),
-    applyBackupImport: vi.fn(async (libraryId) => ({ libraryId, written: [], failed: [], unattempted: [], failingSidecar: null, error: null })),
+    applyBackupImport: vi.fn(async (libraryId) => ({ libraryId, written: [], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: null })),
+    undoBackupImport: vi.fn(async (libraryId) => ({ libraryId, undone: [], leftAlone: [], notUndone: [], error: null })),
     setUsageConsent: vi.fn().mockResolvedValue({ status: "saved", usage: { available: true, consent: "declined", saved: true } }),
     trackUsage: vi.fn().mockResolvedValue(undefined),
     ...overrides,
@@ -3655,7 +3656,7 @@ describe("backup import", () => {
   const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: BackupImportPreview }).preview;
   const ready = () => vi.fn<LibraryClient["previewBackupImport"]>(async (libraryId, scanId) => ({ status: "ready", preview: { ...golden, libraryId, scanId } }));
   const imported = (overrides: Partial<BackupImportResult> = {}): BackupImportResult => ({
-    libraryId: "root1", written: [{ path: "a.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, ...overrides,
+    libraryId: "root1", written: [{ path: "a.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", ...overrides,
   });
   const tagged = { ...scanResult.assets[0]!, tags: ["red"], metadataRevision: "rev-imported" };
   const changedRefresh = () => vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({
@@ -3846,6 +3847,32 @@ describe("undo of Delete", () => {
     const refused = { message: "This delete can no longer be undone", path: null, details: null };
     const { result } = await setupRefresh({ undoDelete: vi.fn(async () => { throw refused; }) });
     await act(async () => { expect(await result.current.undoDelete("undo-1")).toEqual({ status: "refused", error: refused }); });
+    expect(result.current.error).toBeNull();
+  });
+});
+
+describe("undo of a backup import", () => {
+  const golden = JSON.parse(readFileSync(resolve("fixtures/undo-import-result.json"), "utf8")) as import("./types").UndoImportResult;
+
+  it("refreshes once when something went back, and not when nothing did", async () => {
+    const refresh = vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({ status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, catalogToken: "token-back" } }));
+    const nothing = { ...golden, undone: [] };
+    const undoBackupImport = vi.fn<LibraryClient["undoBackupImport"]>().mockResolvedValueOnce(nothing).mockResolvedValueOnce(golden);
+    const { result, api } = await setupRefresh({ undoBackupImport, refresh });
+    refresh.mockClear();
+    vi.mocked(api.trackUsage).mockClear();
+    await act(async () => { expect(await result.current.undoBackupImport("undo-1")).toEqual({ status: "done", result: nothing }); });
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => { expect(await result.current.undoBackupImport("undo-1")).toEqual({ status: "done", result: golden }); });
+    expect(undoBackupImport).toHaveBeenLastCalledWith("root1", "undo-1");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(api.trackUsage).not.toHaveBeenCalled();
+  });
+
+  it("returns why native refused", async () => {
+    const refused = { message: "This import can no longer be undone", path: null, details: null };
+    const { result } = await setupRefresh({ undoBackupImport: vi.fn(async () => { throw refused; }) });
+    await act(async () => { expect(await result.current.undoBackupImport("undo-1")).toEqual({ status: "refused", error: refused }); });
     expect(result.current.error).toBeNull();
   });
 });
