@@ -584,6 +584,8 @@ MOVE-37 and MOVE-38 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug 
 
 MOVE-39 to MOVE-44 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/undo-delete` with its own identifier, throwaway libraries, the real Trash). All pass. MOVE-42 was run on the exFAT image only. In MOVE-40 both folders were deleted together. Not tried: iCloud Drive and OneDrive. Not run on Windows.
 
+MOVE-45 to MOVE-49 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-rename` with its own identifier, throwaway libraries). All pass. In MOVE-47 the edited saved search was not tried by hand; it has an automated test. In MOVE-49 the undo was on disk after 0.3 s. Not run on Windows.
+
 | ID | Result (macOS, 2026-12-24) |
 |---|---|
 | MOVE-01 to MOVE-08, MOVE-10, MOVE-11 | Pass on APFS. In MOVE-02 the empty name was not tried by hand; it has an automated test |
