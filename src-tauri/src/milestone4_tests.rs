@@ -293,6 +293,35 @@ fn change_tags_writes_nothing_when_one_item_is_stale_or_nothing_changes() {
     assert_eq!(fs::read(root.join(manifest::MANIFEST_NAME)).unwrap(), bytes);
 }
 
+/// The message makes the app read the list again, so a second try can leave the item out.
+#[test]
+fn edits_of_an_item_deleted_since_the_scan_ask_for_a_rescan() {
+    const GONE: &str = "Asset changed since scan; rescan before editing";
+    let (_dir, root, state) = fixture();
+    let after = after_bulk_edit(&root, &state);
+    let bytes = fs::read(root.join(manifest::MANIFEST_NAME)).unwrap();
+    let never = |_: &Path, _: Option<&[u8]>, _: &[u8]| -> Result<(), String> { panic!("wrote") };
+    fs::remove_file(root.join("b.stl")).unwrap();
+    let changes = [
+        change(&after, "a.stl", &["old"], &["flexi"]),
+        change(&after, "b.stl", &["old"], &[]),
+    ];
+    let error = change_tags_with_writer(&state, "library", &changes, never).unwrap_err();
+    assert_eq!(error.message, GONE);
+    assert_eq!(error.path.as_deref(), root.join("b.stl").to_str());
+    let gone = change(&after, "b.stl", &[], &[]);
+    let error = edit_notes_domain(
+        &state,
+        "library",
+        &gone.asset_id,
+        &gone.expected_revision,
+        "new",
+    )
+    .unwrap_err();
+    assert_eq!(error.message, GONE);
+    assert_eq!(fs::read(root.join(manifest::MANIFEST_NAME)).unwrap(), bytes);
+}
+
 #[test]
 fn change_tags_reports_the_first_folder_when_the_second_fails() {
     let (_dir, root, state) = fixture();

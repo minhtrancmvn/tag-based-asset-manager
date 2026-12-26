@@ -581,7 +581,7 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-67 | Rename a file in the app after the backup, then restore it | It gets its old tags under its new name |
 | MOVE-68 | Restore a folder with 4,000 items, then Undo | Both finish within a few seconds |
 
-MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
+MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. For Windows see below.
 
 - MOVE-15: the search was active in List only. The name with accents was made as typed.
 - MOVE-16: a folder that appears after the dialog opened is refused by the native side, too.
@@ -591,27 +591,33 @@ MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug b
 
 Before that, the page was driven with a mouse in Playwright's WebKit and Chromium against a made-up library, without the native part.
 
-MOVE-21 to MOVE-25 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/undo-move` with its own identifier, a throwaway library). All pass; Cmd+Z reaches the page although the Edit menu has its own Undo. Not tried in the app: switching the library (MOVE-25). In MOVE-22 the search box was checked for not undoing the rename, not for the text it undid. Not run on Windows.
+MOVE-21 to MOVE-25 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/undo-move` with its own identifier, a throwaway library). All pass; Cmd+Z reaches the page although the Edit menu has its own Undo. Not tried in the app: switching the library (MOVE-25). In MOVE-22 the search box was checked for not undoing the rename, not for the text it undid. For Windows see below.
 
-MOVE-26 to MOVE-28 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/move-subtitles` with its own identifier, a throwaway library). All pass. In MOVE-26 the player offered its subtitle menu after the rename; no subtitle was turned on. Not run on Windows.
+MOVE-26 to MOVE-28 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/move-subtitles` with its own identifier, a throwaway library). All pass. In MOVE-26 the player offered its subtitle menu after the rename; no subtitle was turned on. For Windows see below.
 
-MOVE-29 to MOVE-32 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/undo-tags` with its own identifier, a throwaway library). All pass. In MOVE-31 the first Undo changed nothing and asked to try again, and the second one worked. Not run on Windows.
+MOVE-29 to MOVE-32 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/undo-tags` with its own identifier, a throwaway library). All pass. In MOVE-31 the first Undo changed nothing and asked to try again, and the second one worked. For Windows see below.
 
-MOVE-33 to MOVE-36 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/batch-rename` with its own identifier, throwaway libraries). All pass. Add text was not confirmed in the app, only in the automated tests. Not run on Windows.
+MOVE-33 to MOVE-36 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/batch-rename` with its own identifier, throwaway libraries). All pass. Add text was not confirmed in the app, only in the automated tests. For Windows see below.
 
-MOVE-37 and MOVE-38 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/move-new-folder` with its own identifier, a throwaway library). Both pass. Not run on Windows.
+MOVE-37 and MOVE-38 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/move-new-folder` with its own identifier, a throwaway library). Both pass. For Windows see below.
 
-MOVE-39 to MOVE-44 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/undo-delete` with its own identifier, throwaway libraries, the real Trash). All pass. MOVE-42 was run on the exFAT image only. In MOVE-40 both folders were deleted together. Not tried: iCloud Drive and OneDrive. Not run on Windows.
+MOVE-39 to MOVE-44 were run on macOS on 2026-12-26 (Apple Silicon, APFS and an exFAT disk image, debug bundle of `feature/undo-delete` with its own identifier, throwaway libraries, the real Trash). All pass. MOVE-42 was run on the exFAT image only. In MOVE-40 both folders were deleted together. Not tried: iCloud Drive and OneDrive. For Windows see below.
 
-MOVE-45 to MOVE-49 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-rename` with its own identifier, throwaway libraries). All pass. In MOVE-47 the edited saved search was not tried by hand; it has an automated test. In MOVE-49 the undo was on disk after 0.3 s. Not run on Windows.
+MOVE-45 to MOVE-49 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-rename` with its own identifier, throwaway libraries). All pass. In MOVE-47 the edited saved search was not tried by hand; it has an automated test. In MOVE-49 the undo was on disk after 0.3 s. For Windows see below.
 
-MOVE-50 to MOVE-53 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-notes` with its own identifier, throwaway libraries). All pass. In MOVE-51 the first Undo changed nothing and asked to try again, and the second one worked. Not run on Windows.
+MOVE-50 to MOVE-53 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-notes` with its own identifier, throwaway libraries). All pass. In MOVE-51 the first Undo changed nothing and asked to try again, and the second one worked. For Windows see below.
 
-MOVE-54 to MOVE-58 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-import` with its own identifier, throwaway libraries). All pass. The backup files were written by the test in the export format, not by the app's Export. In MOVE-58 the undo was on disk after 0.4 s. Not run on Windows.
+MOVE-54 to MOVE-58 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-import` with its own identifier, throwaway libraries). All pass. The backup files were written by the test in the export format, not by the app's Export. In MOVE-58 the undo was on disk after 0.4 s. For Windows see below.
 
-MOVE-59 to MOVE-63 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/backup-settings` with its own identifier, throwaway libraries, backup files made by the app's own Export). All pass. In MOVE-59 and MOVE-62 the saved searches and pins were cleared in the settings file between export and import instead of removing the library in the app. In MOVE-60 the tag, the saved search and the pin were changed in the files as a rename would. In MOVE-62 the saved search was renamed. The older version in MOVE-63 was a debug bundle of `feature/undo-import`. Not run on Windows.
+MOVE-59 to MOVE-63 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/backup-settings` with its own identifier, throwaway libraries, backup files made by the app's own Export). All pass. In MOVE-59 and MOVE-62 the saved searches and pins were cleared in the settings file between export and import instead of removing the library in the app. In MOVE-60 the tag, the saved search and the pin were changed in the files as a rename would. In MOVE-62 the saved search was renamed. The older version in MOVE-63 was a debug bundle of `feature/undo-import`. For Windows see below.
 
-MOVE-64 to MOVE-68 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/restore-selected` with its own identifier, throwaway libraries). All pass. In MOVE-64 the backup came from the app's own Export; in the others it was written by a script in the same format. The changes between backup and restore were made in the sidecar files. In MOVE-68 the restore was on disk after 0.3 s and the undo after 0.5 s. After MOVE-64, 65, 67 and 68 one loop was rewritten without a change in behavior; MOVE-66 ran on the final build. Not run on Windows.
+MOVE-64 to MOVE-68 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/restore-selected` with its own identifier, throwaway libraries). All pass. In MOVE-64 the backup came from the app's own Export; in the others it was written by a script in the same format. The changes between backup and restore were made in the sidecar files. In MOVE-68 the restore was on disk after 0.3 s and the undo after 0.5 s. After MOVE-64, 65, 67 and 68 one loop was rewritten without a change in behavior; MOVE-66 ran on the final build. For Windows see below.
+
+MOVE-15 to MOVE-62 and MOVE-64 to MOVE-68 were run on Windows 11 on 2026-12-26 (NTFS, and a small virtual exFAT drive for MOVE-36 and MOVE-43; a release build of `feature/restore-selected` with its own identifier, built on that PC; throwaway libraries). The app was driven through the web view's debugging port, the native file windows were answered on the desktop, and files were checked from outside the app. Everything that was run passes. In MOVE-49 the rename took 1.8 s and the undo 3.0 s; in MOVE-68 the restore took 2.3 s and the undo 0.6 s. Read-only folders were made with a deny rule. **Copy full path** and the library's folder in the sidebar no longer show the `\\?\` prefix.
+
+Not tried on Windows: MOVE-63; dragging cards, a drag at the edge of a long list, a drag that leaves the window, and an item with a metadata problem (MOVE-17 to MOVE-20); switching the library (MOVE-25); renaming a video in a selection (MOVE-34); editing the saved search (MOVE-47). In MOVE-43 the content of the exFAT drive's Recycle Bin was not looked at. In MOVE-55 a folder tag that was in its parent's file came back in the folder's own file, as `metadata-format.md` says for new folder tags.
+
+Found in MOVE-47 on Windows: if a file was deleted outside the app and the list didn't show that yet, Undo refused with "Could not inspect path component: … (os error 2)", and trying again gave the same message until the list was refreshed, which can take up to 30 seconds. Nothing was changed. Fixed afterwards: tag and notes edits, and their Undo, now read the list again and say that the items changed outside the app. A native test showed the same message on macOS before the fix and passes with it; the fix has not been tried in the running app on either system.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|
@@ -629,6 +635,6 @@ MOVE-64 to MOVE-68 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug b
 
 Asset hashes, sizes and modification times were the same before and after on every drive.
 
-Found on Windows, older than this change: the app showed a library's folder with the `\\?\` prefix, and **Copy full path** used the same form. Fixed afterwards on its own branch, with automated tests; the fix has not been run in the app on Windows.
+Found on Windows, older than this change: the app showed a library's folder with the `\\?\` prefix, and **Copy full path** used the same form. Fixed afterwards on its own branch, with automated tests; checked in the app on Windows on 2026-12-26.
 
 Found and fixed: with no folder to offer, nothing in the Move dialog had the focus, so Escape and Tab did not work.

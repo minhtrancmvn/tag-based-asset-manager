@@ -1688,6 +1688,15 @@ fn prepare_tag_target_with(
         }
         root.join(relative_path)
     };
+    // Deleted or renamed outside the app: the page reads the list again when it gets this message.
+    if fs::symlink_metadata(&asset_path)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Err(AppError::at_path(
+            "Asset changed since scan; rescan before editing",
+            &asset_path,
+        ));
+    }
     validate_inside_root(root, &asset_path)
         .map_err(|error| AppError::at_path(error, &asset_path))?;
     let asset_meta = fs::symlink_metadata(&asset_path).map_err(|error| {
