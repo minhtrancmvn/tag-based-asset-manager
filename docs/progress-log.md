@@ -1264,4 +1264,4 @@ Design: `docs/design/mkv-subtitles.md`. Built on `feature/mkv-subtitles`.
 - Subtitles stored as pictures and encrypted ones are only counted. Colours, fonts and positions are left out.
 - Nothing in the content security policy changed, and nothing is written to disk.
 
-Checks: Rust 991 + 2 and frontend 2,074 tests, clippy, format and type check pass. PREVIEW-26 passes in part in the real app on one Mac; the rest and Windows are still to be run.
+Checks: Rust 991 + 2 and frontend 2,074 tests, clippy, format and type check pass. PREVIEW-26 passes in the real app on one Mac with made-up films; Windows is still to be run.
