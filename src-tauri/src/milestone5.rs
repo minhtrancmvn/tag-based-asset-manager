@@ -797,6 +797,9 @@ struct MetadataBackup {
     assets: Vec<Asset>,
     issues: Vec<ScanIssue>,
     manifests: Vec<BackupManifest>,
+    /// Of this library only. Older versions of the app ignore both fields.
+    saved_searches: Vec<backup_settings::BackupSearch>,
+    pinned_categories: Vec<String>,
 }
 
 fn backup_manifests(root: &Path, scan: &ScanResult) -> CommandResult<Vec<BackupManifest>> {
@@ -1035,6 +1038,7 @@ pub(super) fn export_with_picker(
     library.asset_count = scan.assets.len();
     library.last_scan_at = Some(scan.scanned_at.clone());
     let asset_count = scan.assets.len();
+    let (saved_searches, pinned_categories) = backup_settings::of_library(&inner, library_id);
     let backup = MetadataBackup {
         backup_version: BACKUP_VERSION,
         exported_at: scan.scanned_at,
@@ -1042,6 +1046,8 @@ pub(super) fn export_with_picker(
         assets: scan.assets,
         issues: scan.issues,
         manifests,
+        saved_searches,
+        pinned_categories,
     };
     let bytes = serde_json::to_vec_pretty(&backup)
         .map_err(|error| AppError::from(format!("Could not serialize metadata backup: {error}")))?;

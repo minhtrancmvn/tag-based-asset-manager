@@ -1,6 +1,6 @@
 # Saved searches and pinned categories in the backup
 
-Status: draft of 2026-12-26, waiting for the owner's approval. Nothing is built. It extends [backup-import.md](backup-import.md) and [undo-import.md](undo-import.md), which both left this out.
+Status: approved by the owner on 2026-12-26, built on `feature/backup-settings`. It extends [backup-import.md](backup-import.md) and [undo-import.md](undo-import.md), which both left this out.
 
 ## Problem
 
@@ -103,8 +103,8 @@ A backup will contain the names and the text of saved searches. It stays a file 
 ## Changes
 
 - `src-tauri/src/milestone5.rs`: the export writes the two fields.
-- `src-tauri/src/backup_import.rs`: reading, comparing for both modes, the settings write, and Undo.
-- `src-tauri/src/backend.rs`: the checks for a saved search and a category become shared functions, so that both paths use the same rules.
+- `src-tauri/src/backup_import.rs`: the settings write after the sidecars, in the import and in Undo.
+- `src-tauri/src/backup_settings.rs`: everything about the two fields that needs no disk: export, checks, comparison, changes and their undo. A category goes through the check that pinning uses. Saving a search in the app was left untouched, because much depends on it; its two rules, a name and valid filters, are checked here again.
 - `src/types.ts`, `src/useLibrary.ts`, `src/App.tsx`, `src/importUndo.ts`: the new parts of the preview and the results, and the new lists for the sidebar.
 - `src/components/BackupImportDialog.tsx`, `UndoMoveDialog.tsx`: the new part of the preview, the sentences and the exceptions.
 - The fixtures `backup-import-preview.json` and `undo-import-result.json` get the new fields, and a new one pins the two fields of the file.

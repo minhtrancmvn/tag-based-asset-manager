@@ -1,0 +1,6 @@
+{
+  "savedSearches": [
+    { "name": "To print", "filters": { "query": "status:todo", "view": "all", "matchMode": "all", "kind": "all" } }
+  ],
+  "pinnedCategories": ["status"]
+}

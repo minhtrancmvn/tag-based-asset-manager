@@ -5836,14 +5836,14 @@ describe("backup import", () => {
   describe("undo", () => {
     const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: import("./types").BackupImportPreview }).preview;
     const written = [{ path: "Gear.stl", kind: "file" as const }, { path: "sub/c.stl", kind: "file" as const }];
-    const back = (over: Partial<import("./types").UndoImportResult> = {}) => ({ status: "done" as const, result: { libraryId: "root1", undone: written, leftAlone: [], notUndone: [], error: null, ...over } });
+    const back = (over: Partial<import("./types").UndoImportResult> = {}) => ({ status: "done" as const, result: { libraryId: "root1", undone: written, leftAlone: [], notUndone: [], error: null, settings: { searches: 0, categories: 0, left: false }, keptSearches: [], libraryState: null, ...over } });
     const line = () => document.querySelector(".move-notice")?.textContent;
     const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
     const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
 
     async function importIt(over: Partial<import("./types").BackupImportResult> = {}) {
       actions.previewBackupImport.mockResolvedValue({ status: "ready", preview: golden });
-      actions.applyBackupImport.mockResolvedValue({ status: "applied", result: { libraryId: "root1", written, failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", ...over } });
+      actions.applyBackupImport.mockResolvedValue({ status: "applied", result: { libraryId: "root1", written, failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", settings: { searches: 0, categories: 0, left: false }, libraryState: null, ...over } });
       const view = render(<App />);
       await open();
       const dialog = within(importDialog()!);
@@ -5878,6 +5878,22 @@ describe("backup import", () => {
       expect(dialog.textContent).toContain("1 of 2 items changed back.");
       expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Gear.stl Changed since the import"]);
       expect(line()).toBe("Undone: imported a backup into c.stl");
+    });
+
+    it("covers saved searches and pins, and names those changed since", async () => {
+      await importIt({ written: [], settings: { searches: 2, categories: 1, left: false } });
+      expect(line()).toBe("Imported a backup: 2 saved searches, 1 pinned category");
+      actions.undoBackupImport.mockReset().mockResolvedValueOnce(back({ undone: [], settings: { searches: 0, categories: 0, left: true }, error: { message: "The saved searches and pinned categories could not be changed back", path: null, details: "disk full" } }));
+      await press("Undo");
+      expect(screen.getByRole("dialog", { name: "Undo didn't finish" }).textContent).toContain("Choose Undo again for them.");
+      await press("Close");
+      actions.undoBackupImport.mockResolvedValueOnce(back({ undone: [], settings: { searches: 1, categories: 1, left: false }, keptSearches: ["To print"] }));
+      await press("Undo");
+      const dialog = screen.getByRole("dialog", { name: "Undone, with exceptions" });
+      expect(dialog.textContent).toContain("1 of 2 saved searches changed back.");
+      expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["To print"]);
+      expect(line()).toBe("Undone: imported a backup: 1 saved search, 1 pinned category");
+      expect(undoButton()).toBeNull();
     });
 
     it("keeps the offer when nothing could go back", async () => {

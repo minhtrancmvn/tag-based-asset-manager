@@ -61,8 +61,8 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
       savedSearches: [], error: null, outcome: "complete", queryMigrated: true,
     } satisfies RenameApplyResult),
     previewBackupImport: vi.fn().mockResolvedValue(null),
-    applyBackupImport: vi.fn(async (libraryId) => ({ libraryId, written: [], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: null })),
-    undoBackupImport: vi.fn(async (libraryId) => ({ libraryId, undone: [], leftAlone: [], notUndone: [], error: null })),
+    applyBackupImport: vi.fn(async (libraryId) => ({ libraryId, written: [], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: null, settings: { searches: 0, categories: 0, left: false }, libraryState: null })),
+    undoBackupImport: vi.fn(async (libraryId) => ({ libraryId, undone: [], leftAlone: [], notUndone: [], error: null, settings: { searches: 0, categories: 0, left: false }, keptSearches: [], libraryState: null })),
     setUsageConsent: vi.fn().mockResolvedValue({ status: "saved", usage: { available: true, consent: "declined", saved: true } }),
     trackUsage: vi.fn().mockResolvedValue(undefined),
     ...overrides,
@@ -3656,7 +3656,7 @@ describe("backup import", () => {
   const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: BackupImportPreview }).preview;
   const ready = () => vi.fn<LibraryClient["previewBackupImport"]>(async (libraryId, scanId) => ({ status: "ready", preview: { ...golden, libraryId, scanId } }));
   const imported = (overrides: Partial<BackupImportResult> = {}): BackupImportResult => ({
-    libraryId: "root1", written: [{ path: "a.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", ...overrides,
+    libraryId: "root1", written: [{ path: "a.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", settings: { searches: 0, categories: 0, left: false }, libraryState: null, ...overrides,
   });
   const tagged = { ...scanResult.assets[0]!, tags: ["red"], metadataRevision: "rev-imported" };
   const changedRefresh = () => vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({
@@ -3708,6 +3708,26 @@ describe("backup import", () => {
     });
     expect(api.applyBackupImport).not.toHaveBeenCalled();
     await act(async () => { pending.resolve(null); await first; });
+  });
+
+  it("takes over imported and undone settings without another scan", async () => {
+    const search = { id: "s1", libraryId: "root1", name: "Red", filters: { query: "red", view: "all" as const, matchMode: "all" as const, kind: "all" as const } };
+    const refresh = changedRefresh();
+    const api = client({ refresh });
+    const { result } = await loadedHook(api);
+    const settings = { searches: 1, categories: 1, left: false };
+    const state = { libraries: result.current.state.libraries, activeLibraryId: "root1" };
+    vi.mocked(api.applyBackupImport).mockResolvedValue(imported({ written: [], settings, libraryState: { ...state, savedSearches: [search], pinnedCategories: [{ libraryId: "root1", name: "status" }] } }));
+    vi.mocked(api.undoBackupImport).mockResolvedValue({ libraryId: "root1", undone: [], leftAlone: [], notUndone: [], error: null, settings, keptSearches: [], libraryState: { ...state, savedSearches: [], pinnedCategories: [] } });
+    // Loading the library may have asked once already.
+    refresh.mockClear();
+    await act(async () => { await result.current.applyBackupImport("keep-id"); });
+    expect(result.current.savedSearches).toEqual([search]);
+    expect(result.current.pinnedCategories).toEqual(["status"]);
+    await act(async () => { expect((await result.current.undoBackupImport("undo-1")).status).toBe("done"); });
+    expect(result.current.savedSearches).toEqual([]);
+    expect(result.current.pinnedCategories).toEqual([]);
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("stops the preview with its scan ID, and asks again if native only starts afterwards", async () => {

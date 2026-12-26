@@ -7,5 +7,8 @@
     { "path": "sub/deep/d.stl", "reason": "unreadable" }
   ],
   "notUndone": [],
-  "error": null
+  "error": null,
+  "settings": { "searches": 0, "categories": 1, "left": false },
+  "keptSearches": [],
+  "libraryState": null
 }

@@ -1,9 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { X } from "lucide-react";
+import { settingsParts } from "../importUndo";
+import { plural } from "../plural";
+import { describeFilters } from "../savedSearches";
 import { PagedList } from "./PagedList";
 import type { BackupImportApplyResult, BackupImportPreviewResult } from "../useLibrary";
 import type {
-  AppError, BackupEntryValues, BackupImportChangedItem, BackupImportItem, BackupImportPreview, BackupImportResult, BackupImportSkipReason,
+  AppError, BackupEntryValues, BackupImportChangedItem, BackupImportItem, BackupImportPreview, BackupImportResult, BackupImportSkipReason, BackupSettingsPreview,
 } from "../types";
 
 /** Presentation and choices of a backup import. Every effect arrives as a callback; the file's path never does. */
@@ -46,10 +49,6 @@ const skipText: Record<BackupImportSkipReason, string> = {
 };
 
 const UNDO_TEXT = "Undo below the list takes this back until your next action or until the app closes. To be able to go back later, export the current metadata first.";
-
-function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
 
 function exportDate(value: string): string {
   const date = new Date(value);
@@ -99,6 +98,56 @@ function SkippedSection({ skipped }: { skipped: BackupImportPreview["skipped"] }
           </details>
         );
       })}
+    </div>
+  );
+}
+
+/** Whether a mode would change any saved search or pin. */
+function changesSettings({ newSearches, newCategories, differing }: BackupSettingsPreview, mode: Mode): boolean {
+  return newSearches.length > 0 || newCategories.length > 0 || (mode === "replace" && differing.length > 0);
+}
+
+function SettingsSection({ settings, mode }: { settings: BackupSettingsPreview; mode: Mode }) {
+  const { newSearches, differing, newCategories, upToDate, skipped } = settings;
+  if (newSearches.length + differing.length + newCategories.length + upToDate + skipped.length === 0) return null;
+  const differingText = mode === "replace" ? "Saved searches that change" : "Saved searches that stay, although the backup has other filters";
+  return (
+    <div className="rename-subsection">
+      <h4>Saved searches and pinned categories</h4>
+      {newSearches.length > 0 && (
+        <details className="import-list">
+          <summary>Saved searches that are added ({newSearches.length})</summary>
+          <PagedList label="Added saved searches" noun="saved searches" items={newSearches} render={({ name, filters }) => (
+            <li key={name}><span className="rename-path">{name}</span><em className="import-values">{describeFilters(filters)}</em></li>
+          )} />
+        </details>
+      )}
+      {differing.length > 0 && (
+        <details className="import-list">
+          <summary>{differingText} ({differing.length})</summary>
+          <PagedList label={differingText} noun="saved searches" items={differing} render={({ name, before, after }) => (
+            <li key={name}><span className="rename-path">{name}</span>
+              <em className="import-values">{mode === "replace" ? "Before" : "Now"}: {describeFilters(before)}</em>
+              <em className="import-values">{mode === "replace" ? "After" : "Backup"}: {describeFilters(after)}</em></li>
+          )} />
+        </details>
+      )}
+      {newCategories.length > 0 && (
+        <details className="import-list">
+          <summary>Categories that get pinned ({newCategories.length})</summary>
+          <PagedList label="Pinned categories" noun="categories" items={newCategories} render={(name) => <li key={name}><span className="rename-path">{name}</span></li>} />
+        </details>
+      )}
+      {skipped.length > 0 && (
+        <details className="import-list">
+          <summary>Skipped ({skipped.length})</summary>
+          <PagedList label="Skipped saved searches and categories" noun="entries" items={skipped} render={({ kind, name, reason }, index) => (
+            <li key={index}><span className="rename-path">{name || (kind === "search" ? "Saved search without a name" : "Category without a name")}</span>
+              <em>{reason === "repeated" ? "More than once in the backup; the first one counts" : kind === "search" ? "Not a valid saved search" : "Not a valid category"}</em></li>
+          )} />
+        </details>
+      )}
+      {upToDate > 0 && <p className="rename-note">{upToDate} already the same.</p>}
     </div>
   );
 }
@@ -293,7 +342,8 @@ interface ReviewProps {
 
 function Review({ preview, mode, modeName, headingRef, exportRef, busy, error, exportedTo, onMode, onExport, onImport, onClose }: ReviewProps) {
   const chosen = preview[mode];
-  const nothing = preview.newItems.length === 0 && chosen.changed.length === 0;
+  const nothing = preview.newItems.length === 0 && chosen.changed.length === 0 && !changesSettings(preview.settings, mode);
+  const onlyReplace = preview.replace.changed.length > 0 ? "some items" : preview.settings.differing.length > 0 ? "some saved searches" : null;
   return <>
     <section className="rename-review">
       <p>Backup of <strong>{preview.backupName}</strong>, exported {exportDate(preview.exportedAt)}<span className="rename-native-detail">{preview.backupRoot}</span></p>
@@ -324,8 +374,8 @@ function Review({ preview, mode, modeName, headingRef, exportRef, busy, error, e
         <div><dt>Skipped</dt><dd>{preview.skipped.length}</dd></div>
       </dl>
       {nothing
-        ? <p>Nothing to import{mode === "keep" && preview.replace.changed.length > 0 ? " in this mode. Replace would change some items" : ""}.</p>
-        : <p className="rename-scope">Writes {plural(chosen.sidecarCount, "sidecar file")}. Files and folders themselves are not changed.</p>}
+        ? <p>Nothing to import{mode === "keep" && onlyReplace ? ` in this mode. Replace would change ${onlyReplace}` : ""}.</p>
+        : <p className="rename-scope">{chosen.sidecarCount > 0 ? `Writes ${plural(chosen.sidecarCount, "sidecar file")}.` : "Changes only this app's settings."} Files and folders themselves are not changed.</p>}
       {preview.newItems.length > 0 && (
         <details className="import-list">
           <summary>Items that get a new entry ({preview.newItems.length})</summary>
@@ -341,6 +391,7 @@ function Review({ preview, mode, modeName, headingRef, exportRef, busy, error, e
         </details>
       )}
       {preview.skipped.length > 0 && <SkippedSection skipped={preview.skipped} />}
+      <SettingsSection settings={preview.settings} mode={mode} />
     </section>
     {error && <div className="dialog-error rename-notice" role="alert"><ErrorText error={error} /></div>}
     {exportedTo && <p className="rename-note" role="status">Current metadata exported to {exportedTo}</p>}
@@ -357,13 +408,23 @@ interface ConfirmProps { preview: BackupImportPreview; mode: Mode; headingRef: H
 function Confirm({ preview, mode, headingRef, onBack, onConfirm }: ConfirmProps) {
   const added = preview.newItems.length;
   const changed = preview[mode].changed.length;
-  const replaces = mode === "replace" && changed > 0;
+  const { newSearches, newCategories, differing } = preview.settings;
+  const replaced = mode === "replace" ? [
+    ...(changed > 0 ? [`the tags and notes of ${plural(changed, "item")}`] : []),
+    ...(differing.length > 0 ? [`the filters of ${plural(differing.length, "saved search", "saved searches")}`] : []),
+  ] : [];
+  const replaces = replaced.length > 0;
+  const adds = [
+    ...(newSearches.length > 0 ? [`adds ${plural(newSearches.length, "saved search", "saved searches")}`] : []),
+    ...(newCategories.length > 0 ? [`pins ${plural(newCategories.length, "category", "categories")}`] : []),
+  ].join(" and ");
   return <>
     <section className="rename-confirm">
       <h3 ref={headingRef} tabIndex={-1}>{replaces ? "Replace and import?" : "Import?"}</h3>
       {added > 0 && <p>{plural(added, "item")} without an entry {added === 1 ? "gets" : "get"} the one from the backup.</p>}
+      {adds && <p>{adds[0]!.toUpperCase() + adds.slice(1)}.</p>}
       {replaces
-        ? <div className="bulk-warning"><span>This replaces the tags and notes of {plural(changed, "item")} with those in the backup. {UNDO_TEXT} Entries added by this import would stay if you go back with such an export.</span></div>
+        ? <div className="bulk-warning"><span>This replaces {replaced.join(" and ")} with those in the backup. {UNDO_TEXT} What this import adds would stay if you go back with such an export.</span></div>
         : <p>{changed > 0 && `${plural(changed, "item")} ${changed === 1 ? "gets" : "get"} information added from the backup. `}No tag or note is removed. {UNDO_TEXT}</p>}
     </section>
     <div className="dialog-actions">
@@ -375,10 +436,14 @@ function Confirm({ preview, mode, headingRef, onBack, onConfirm }: ConfirmProps)
 
 function Result({ result, headingRef }: { result: BackupImportResult; headingRef: HeadingRef }) {
   const left = [...result.failed, ...result.unattempted];
+  const { searches, categories, left: settingsLeft } = result.settings;
+  const settings = settingsParts(searches, categories);
+  // An import of only searches or pins has no items to count.
+  const imported = [...(result.written.length > 0 || settings.length === 0 ? [plural(result.written.length, "item")] : []), ...settings];
   return (
     <section className="rename-outcome">
       <h3 ref={headingRef} tabIndex={-1}>{result.error ? "Import not finished" : "Import complete"}</h3>
-      <p>{plural(result.written.length, "item")} imported.{left.length > 0 && ` ${plural(left.length, "item")} not imported.`}</p>
+      <p>{imported.join(", ")} imported.{left.length > 0 && ` ${plural(left.length, "item")} not imported.`}{settingsLeft && " Saved searches and pinned categories not imported."}</p>
       {result.error && (
         <div className="dialog-error rename-notice" role="alert">
           {result.failingSidecar && <span>Could not write <code>{result.failingSidecar}</code>.</span>}

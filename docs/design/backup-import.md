@@ -129,7 +129,7 @@ None is started without the owner's approval of the plan.
 - Undo by re-importing is incomplete: entries that the import added stay.
 - Files renamed after their sidecar was lost can't be found, because neither UUID nor path matches. They are listed as not found.
 - A name stored in another Unicode form does not match and is listed.
-- Saved searches, pinned categories and settings are not in the backup, so they are not imported.
+- Settings are not in the backup, so they are not imported. Saved searches and pinned categories were added later: [backup-settings.md](backup-settings.md).
 
 ## Open questions
 

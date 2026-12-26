@@ -1344,7 +1344,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client, trackUsage, recoverStale, dismissCleanupNotice]);
   /** Runs an undo that native does by an ID, and refreshes once inside the operation if it changed anything. */
-  const runNativeUndo = useCallback(async <T,>(request: (libraryId: string) => Promise<T>, changed: (result: T) => boolean): Promise<NativeUndoOutcome<T>> => {
+  const runNativeUndo = useCallback(async <T,>(request: (libraryId: string) => Promise<T>, changed: (result: T) => boolean, settings?: (result: T) => LibraryState | null): Promise<NativeUndoOutcome<T>> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1355,6 +1355,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     try {
       const result = await request(libraryId);
       if (!live()) return { status: "stale" };
+      const next = settings?.(result);
+      if (next) applySettings(next, libraryId);
       if (changed(result)) {
         appliedToken.current = null;
         dismissCleanupNotice();
@@ -1372,14 +1374,14 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       endOperation();
       if (mounted.current) setMoving(false);
     }
-  }, [client, dismissCleanupNotice, refreshInOperation]);
+  }, [client, applySettings, dismissCleanupNotice, refreshInOperation]);
   /** Brings back what a Delete moved and refreshes once inside the operation, so the rows return with it. */
   const undoDelete = useCallback((undoId: string): Promise<UndoDeleteOutcome> => (
     runNativeUndo((libraryId) => client.undoDelete(libraryId, undoId), (result) => result.restored.length > 0)
   ), [client, runNativeUndo]);
   /** Takes the latest backup import back. No usage event; its errors go to the caller. */
   const undoBackupImport = useCallback((undoId: string): Promise<UndoImportOutcome> => (
-    runNativeUndo((libraryId) => client.undoBackupImport(libraryId, undoId), (result) => result.undone.length > 0)
+    runNativeUndo((libraryId) => client.undoBackupImport(libraryId, undoId), (result) => result.undone.length > 0, (result) => result.libraryState)
   ), [client, runNativeUndo]);
   /**
    * Runs a rename or move and refreshes once inside the operation. `onMoved` is called together with the new rows, so
@@ -1797,6 +1799,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       const result = await client.applyBackupImport(libraryId, previewId);
       if (!live()) return { status: "stale" };
       if (result.libraryId !== libraryId) throw new Error("Import result did not match the active library.");
+      if (result.libraryState) applySettings(result.libraryState, libraryId);
       if (result.written.length > 0) {
         // The rows shown are from before the import, so no later refresh may call them unchanged.
         appliedToken.current = null;
@@ -1815,7 +1818,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       endOperation();
       if (mounted.current) setImportApplying(false);
     }
-  }, [client, dismissCleanupNotice, refreshInOperation]);
+  }, [client, applySettings, dismissCleanupNotice, refreshInOperation]);
   const dismissError = useCallback(() => setError(null), []);
 
   const setRefreshBlocked = useCallback((blocked: boolean) => {
