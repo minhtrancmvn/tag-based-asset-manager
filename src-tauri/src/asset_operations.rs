@@ -237,7 +237,7 @@ pub(super) fn delete_assets_with(
             return Err(AppError::from("Invalid asset ID path"));
         }
         let path = root.join(relative_path);
-        validate_fresh_target(&root, &path)?;
+        validate_delete_target(&root, &path)?;
         let current = fs::symlink_metadata(&path)
             .map_err(|error| AppError::at_path(format!("Asset is unavailable: {error}"), &path))?;
         let current_modified = current.modified().ok().and_then(super::system_time_string);
@@ -490,7 +490,7 @@ fn drop_from_sidecar(
 }
 
 fn validate_planned_target_freshness(root: &Path, target: &PlannedTarget) -> CommandResult<()> {
-    validate_fresh_target(root, &target.path)?;
+    validate_delete_target(root, &target.path)?;
     let metadata = fs::symlink_metadata(&target.path).map_err(|error| {
         AppError::at_path(format!("Asset is unavailable: {error}"), &target.path)
     })?;
@@ -538,6 +538,18 @@ pub(super) fn invalidate_completed_snapshot_targets(
             snapshot.editable_ids.remove(&asset_id);
         }
     }
+}
+
+/// `validate_fresh_target` for Delete. An item that is already gone gets the message that makes the page read the list
+/// again.
+fn validate_delete_target(root: &Path, path: &Path) -> CommandResult<()> {
+    if fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+        return Err(AppError::at_path(
+            "Asset changed since scan; rescan before deleting",
+            path,
+        ));
+    }
+    validate_fresh_target(root, path)
 }
 
 fn validate_fresh_target(root: &Path, path: &Path) -> CommandResult<()> {
@@ -1732,6 +1744,38 @@ mod tests {
             fs::read(root.join("two.txt")).unwrap(),
             b"replacement has different bytes"
         );
+    }
+
+    #[test]
+    fn trash_asks_for_a_rescan_when_an_item_is_already_gone() {
+        let gone = "Asset changed since scan; rescan before deleting";
+        let (_dir, root, state) = tag_test_library();
+        for name in ["one.txt", "two.txt", "three.txt"] {
+            fs::write(root.join(name), b"bytes").unwrap();
+        }
+        let targets = targets_for(&state, &root, &["one.txt", "two.txt", "three.txt"]);
+
+        // Gone before the run starts: nothing is moved.
+        fs::remove_file(root.join("three.txt")).unwrap();
+        let error = delete_assets_with_dispatcher(&state, "library", &targets, |_| {
+            panic!("nothing may be moved")
+        })
+        .unwrap_err();
+        assert_eq!(error.message, gone);
+        assert_eq!(
+            error.path,
+            Some(root.join("three.txt").display().to_string())
+        );
+
+        // Gone while the run is under way: what was moved counts, the rest stays.
+        let result = delete_assets_with_dispatcher(&state, "library", &targets[..2], |path| {
+            fs::remove_file(path).unwrap();
+            fs::remove_file(root.join("two.txt")).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(result.completed_ids, vec!["path:one.txt"]);
+        assert_eq!(result.error.unwrap().message, gone);
     }
 
     #[cfg(unix)]
