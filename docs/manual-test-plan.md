@@ -575,6 +575,11 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-61 | Give a saved search other filters than in the backup, then import with **Keep and add** | The preview says that it stays, and it does |
 | MOVE-62 | Import saved searches, change one of them, then Undo | The changed one stays and is listed; the others are gone |
 | MOVE-63 | Open a backup with saved searches in an older version of the app | Tags and notes can be imported as before |
+| MOVE-64 | Change the tags of several items in one folder, restore one of them from an older backup, then Undo | Only that item gets its old tags and notes; the others in the same folder stay. Undo takes it back |
+| MOVE-65 | Do the same with a folder that has folders in it | The folder's own tags and everything in it are restored, nothing outside it |
+| MOVE-66 | Select a file and a folder and restore both; also choose an item that is newer than the backup | Both are restored. The newer item is listed as not in the backup and keeps its tags |
+| MOVE-67 | Rename a file in the app after the backup, then restore it | It gets its old tags under its new name |
+| MOVE-68 | Restore a folder with 4,000 items, then Undo | Both finish within a few seconds |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. Not run on Windows.
 
@@ -605,6 +610,8 @@ MOVE-50 to MOVE-53 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug b
 MOVE-54 to MOVE-58 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/undo-import` with its own identifier, throwaway libraries). All pass. The backup files were written by the test in the export format, not by the app's Export. In MOVE-58 the undo was on disk after 0.4 s. Not run on Windows.
 
 MOVE-59 to MOVE-63 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/backup-settings` with its own identifier, throwaway libraries, backup files made by the app's own Export). All pass. In MOVE-59 and MOVE-62 the saved searches and pins were cleared in the settings file between export and import instead of removing the library in the app. In MOVE-60 the tag, the saved search and the pin were changed in the files as a rename would. In MOVE-62 the saved search was renamed. The older version in MOVE-63 was a debug bundle of `feature/undo-import`. Not run on Windows.
+
+MOVE-64 to MOVE-68 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug bundle of `feature/restore-selected` with its own identifier, throwaway libraries). All pass. In MOVE-64 the backup came from the app's own Export; in the others it was written by a script in the same format. The changes between backup and restore were made in the sidecar files. In MOVE-68 the restore was on disk after 0.3 s and the undo after 0.5 s. After MOVE-64, 65, 67 and 68 one loop was rewritten without a change in behavior; MOVE-66 ran on the final build. Not run on Windows.
 
 | ID | Result (macOS, 2026-12-24) |
 |---|---|

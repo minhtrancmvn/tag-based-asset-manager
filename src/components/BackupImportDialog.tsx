@@ -6,11 +6,13 @@ import { describeFilters } from "../savedSearches";
 import { PagedList } from "./PagedList";
 import type { BackupImportApplyResult, BackupImportPreviewResult } from "../useLibrary";
 import type {
-  AppError, BackupEntryValues, BackupImportChangedItem, BackupImportItem, BackupImportPreview, BackupImportResult, BackupImportSkipReason, BackupSettingsPreview,
+  AppError, Asset, BackupEntryValues, BackupImportChangedItem, BackupImportItem, BackupImportPreview, BackupImportResult, BackupImportSkipReason, BackupSettingsPreview,
 } from "../types";
 
 /** Presentation and choices of a backup import. Every effect arrives as a callback; the file's path never does. */
 export interface BackupImportDialogProps {
+  /** The rows to restore, or null to import into the whole library. */
+  restore: readonly Asset[] | null;
   /** Items the preview's scan has visited. */
   progress: number;
   /** The hook's error: why a preview, an export or an import failed. */
@@ -26,6 +28,23 @@ export interface BackupImportDialogProps {
 }
 
 type Mode = "keep" | "replace";
+
+/** The words that differ between an import of the whole library and a restore of chosen items. */
+const IMPORT = {
+  title: "Import JSON backup", close: "Close import dialog", verb: "Import", confirm: "Confirm import", replace: "Replace and import", noun: "import", done: "imported", doing: "Importing", start: "keep" as Mode,
+};
+const RESTORE: typeof IMPORT = {
+  title: "Restore from backup", close: "Close restore dialog", verb: "Restore", confirm: "Confirm restore", replace: "Replace and restore", noun: "restore", done: "restored", doing: "Restoring", start: "replace",
+};
+type Words = typeof IMPORT;
+
+/** What a restore is limited to. */
+function scopeText(targets: readonly Asset[]): string {
+  const only = targets.length === 1 ? targets[0]! : null;
+  if (only) return only.kind === "folder" ? `Only the folder ${only.name} and everything in it.` : `Only ${only.name}.`;
+  const folders = targets.some((asset) => asset.kind === "folder");
+  return `Only the ${targets.length} selected items${folders ? "; folders include everything in them" : ""}.`;
+}
 
 type Stage =
   | { kind: "reading" }
@@ -156,7 +175,8 @@ function pathRow(item: BackupImportItem) {
   return <li key={item.path}><span className="rename-path">{item.path}</span></li>;
 }
 
-export function BackupImportDialog({ progress, error, exportedTo, onPreview, onCancelPreview, onApply, onExport, onClose }: BackupImportDialogProps) {
+export function BackupImportDialog({ restore, progress, error, exportedTo, onPreview, onCancelPreview, onApply, onExport, onClose }: BackupImportDialogProps) {
+  const words = restore ? RESTORE : IMPORT;
   const titleId = useId();
   const modeName = useId();
   const dialogRef = useRef<HTMLElement>(null);
@@ -168,7 +188,7 @@ export function BackupImportDialog({ progress, error, exportedTo, onPreview, onC
   const mounted = useRef(true);
   const started = useRef(false);
   const [stage, setStage] = useState<Stage>({ kind: "reading" });
-  const [mode, setMode] = useState<Mode>("keep");
+  const [mode, setMode] = useState<Mode>(words.start);
   const [cancelling, setCancelling] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState(false);
@@ -179,7 +199,7 @@ export function BackupImportDialog({ progress, error, exportedTo, onPreview, onC
 
   async function runPreview(): Promise<void> {
     setStage({ kind: "reading" });
-    setMode("keep");
+    setMode(words.start);
     setCancelling(false);
     setExported(false);
     const outcome = await onPreview().catch((): BackupImportPreviewResult => ({ status: "failed" }));
@@ -199,12 +219,12 @@ export function BackupImportDialog({ progress, error, exportedTo, onPreview, onC
 
   async function runImport(previewId: string): Promise<void> {
     setStage({ kind: "applying" });
-    setAnnouncement("Importing.");
+    setAnnouncement(`${words.doing}.`);
     const outcome = await onApply(previewId).catch((): BackupImportApplyResult => ({ status: "failed" }));
     if (!mounted.current) return;
     if (outcome.status === "applied") {
       setStage({ kind: "result", result: outcome.result });
-      setAnnouncement(outcome.result.error ? "Import not finished." : "Import complete.");
+      setAnnouncement(`${words.verb} ${outcome.result.error ? "not finished" : "complete"}.`);
     } else if (outcome.status === "stale") onClose();
     else setStage({ kind: "problem", during: "import", status: outcome.status });
   }
@@ -269,10 +289,11 @@ export function BackupImportDialog({ progress, error, exportedTo, onPreview, onC
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
       <section ref={dialogRef} className="workflow-dialog rename-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={handleKeyDown}>
         <div className="workflow-dialog-heading">
-          <div><h2 id={titleId}>Import JSON backup</h2></div>
-          <button className="icon-button" type="button" aria-label="Close import dialog" onClick={onClose} disabled={busy}><X size={17} /></button>
+          <div><h2 id={titleId}>{words.title}</h2></div>
+          <button className="icon-button" type="button" aria-label={words.close} onClick={onClose} disabled={busy}><X size={17} /></button>
         </div>
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</div>
+        {restore && stage.kind !== "result" && <p className="rename-scope">{scopeText(restore)} Nothing else changes.</p>}
 
         {stage.kind === "reading" && <>
           <div ref={busyRef} className="rename-busy" tabIndex={-1}>
@@ -287,14 +308,14 @@ export function BackupImportDialog({ progress, error, exportedTo, onPreview, onC
         {stage.kind === "applying" && (
           <div ref={busyRef} className="rename-busy" tabIndex={-1}>
             <span className="progress-spinner" aria-hidden="true" />
-            <span>Importing, then reading the library again. Controls are disabled until it finishes.</span>
+            <span>{words.doing}, then reading the library again. Controls are disabled until it finishes.</span>
           </div>
         )}
 
         {stage.kind === "problem" && <>
           <div className="dialog-error rename-notice" role="alert">
             {stage.status === "failed" && error ? <ErrorText error={error} />
-              : stage.status === "failed" ? <span>{stage.during === "preview" ? "The backup could not be read." : "The import could not finish."}</span>
+              : stage.status === "failed" ? <span>{stage.during === "preview" ? "The backup could not be read." : `The ${words.noun} could not finish.`}</span>
               : stage.status === "discarded" ? <span>The library changed while the backup was compared with it. Nothing was written.</span>
               : <span>Another library operation is running, or no library is open. Nothing was written.</span>}
           </div>
@@ -305,14 +326,14 @@ export function BackupImportDialog({ progress, error, exportedTo, onPreview, onC
         </>}
 
         {stage.kind === "review" && (stage.confirming
-          ? <Confirm preview={stage.preview} mode={mode} headingRef={headingRef}
+          ? <Confirm words={words} preview={stage.preview} mode={mode} headingRef={headingRef}
               onBack={() => setStage({ ...stage, confirming: false })} onConfirm={() => void runImport(stage.preview[mode].previewId)} />
-          : <Review preview={stage.preview} mode={mode} modeName={modeName} headingRef={headingRef} exportRef={exportRef} busy={exporting}
+          : <Review words={words} preview={stage.preview} mode={mode} modeName={modeName} headingRef={headingRef} exportRef={exportRef} busy={exporting}
               error={error} exportedTo={exported ? exportedTo : null} onMode={setMode} onExport={() => void runExport()} onClose={onClose}
               onImport={() => setStage({ ...stage, confirming: true })} />)}
 
         {stage.kind === "result" && <>
-          <Result result={stage.result} headingRef={headingRef} />
+          <Result words={words} result={stage.result} headingRef={headingRef} />
           <div className="dialog-actions">
             <button className="secondary-button" type="button" onClick={onClose}>Close</button>
             {stage.result.error && again}
@@ -326,6 +347,7 @@ export function BackupImportDialog({ progress, error, exportedTo, onPreview, onC
 type HeadingRef = RefObject<HTMLHeadingElement | null>;
 
 interface ReviewProps {
+  words: Words;
   preview: BackupImportPreview;
   mode: Mode;
   modeName: string;
@@ -340,7 +362,7 @@ interface ReviewProps {
   onClose: () => void;
 }
 
-function Review({ preview, mode, modeName, headingRef, exportRef, busy, error, exportedTo, onMode, onExport, onImport, onClose }: ReviewProps) {
+function Review({ words, preview, mode, modeName, headingRef, exportRef, busy, error, exportedTo, onMode, onExport, onImport, onClose }: ReviewProps) {
   const chosen = preview[mode];
   const nothing = preview.newItems.length === 0 && chosen.changed.length === 0 && !changesSettings(preview.settings, mode);
   const onlyReplace = preview.replace.changed.length > 0 ? "some items" : preview.settings.differing.length > 0 ? "some saved searches" : null;
@@ -366,7 +388,7 @@ function Review({ preview, mode, modeName, headingRef, exportRef, busy, error, e
         <label><input type="radio" name={modeName} checked={mode === "replace"} onChange={() => onMode("replace")} />
           <span><strong>Replace</strong><span>Tags and notes become those in the backup.</span></span></label>
       </fieldset>
-      <h3 ref={headingRef} tabIndex={-1}>What this import changes</h3>
+      <h3 ref={headingRef} tabIndex={-1}>What this {words.noun} changes</h3>
       <dl className="rename-counts">
         <div><dt>New</dt><dd>{preview.newItems.length}</dd></div>
         <div><dt>Changed</dt><dd>{chosen.changed.length}</dd></div>
@@ -374,7 +396,7 @@ function Review({ preview, mode, modeName, headingRef, exportRef, busy, error, e
         <div><dt>Skipped</dt><dd>{preview.skipped.length}</dd></div>
       </dl>
       {nothing
-        ? <p>Nothing to import{mode === "keep" && onlyReplace ? ` in this mode. Replace would change ${onlyReplace}` : ""}.</p>
+        ? <p>Nothing to {words.noun}{mode === "keep" && onlyReplace ? ` in this mode. Replace would change ${onlyReplace}` : ""}.</p>
         : <p className="rename-scope">{chosen.sidecarCount > 0 ? `Writes ${plural(chosen.sidecarCount, "sidecar file")}.` : "Changes only this app's settings."} Files and folders themselves are not changed.</p>}
       {preview.newItems.length > 0 && (
         <details className="import-list">
@@ -390,6 +412,12 @@ function Review({ preview, mode, modeName, headingRef, exportRef, busy, error, e
           <PagedList key={mode} label="Changed items" noun="items" items={chosen.changed} render={(item) => <ChangedRow key={item.path} item={item} />} />
         </details>
       )}
+      {preview.notInBackup.length > 0 && (
+        <details className="import-list" open>
+          <summary>Not in the backup, stays as it is ({preview.notInBackup.length})</summary>
+          <PagedList label="Not in the backup" noun="items" items={preview.notInBackup} render={(path) => <li key={path}><span className="rename-path">{path}</span></li>} />
+        </details>
+      )}
       {preview.skipped.length > 0 && <SkippedSection skipped={preview.skipped} />}
       <SettingsSection settings={preview.settings} mode={mode} />
     </section>
@@ -398,14 +426,14 @@ function Review({ preview, mode, modeName, headingRef, exportRef, busy, error, e
     <div className="dialog-actions">
       <button ref={exportRef} className="secondary-button" type="button" disabled={busy} onClick={onExport}>Export current metadata first</button>
       <button className="secondary-button" type="button" disabled={busy} onClick={onClose}>Cancel</button>
-      <button className="primary-button dialog-confirm" type="button" disabled={busy || nothing} onClick={onImport}>Import</button>
+      <button className="primary-button dialog-confirm" type="button" disabled={busy || nothing} onClick={onImport}>{words.verb}</button>
     </div>
   </>;
 }
 
-interface ConfirmProps { preview: BackupImportPreview; mode: Mode; headingRef: HeadingRef; onBack: () => void; onConfirm: () => void }
+interface ConfirmProps { words: Words; preview: BackupImportPreview; mode: Mode; headingRef: HeadingRef; onBack: () => void; onConfirm: () => void }
 
-function Confirm({ preview, mode, headingRef, onBack, onConfirm }: ConfirmProps) {
+function Confirm({ words, preview, mode, headingRef, onBack, onConfirm }: ConfirmProps) {
   const added = preview.newItems.length;
   const changed = preview[mode].changed.length;
   const { newSearches, newCategories, differing } = preview.settings;
@@ -420,21 +448,21 @@ function Confirm({ preview, mode, headingRef, onBack, onConfirm }: ConfirmProps)
   ].join(" and ");
   return <>
     <section className="rename-confirm">
-      <h3 ref={headingRef} tabIndex={-1}>{replaces ? "Replace and import?" : "Import?"}</h3>
+      <h3 ref={headingRef} tabIndex={-1}>{replaces ? `${words.replace}?` : `${words.verb}?`}</h3>
       {added > 0 && <p>{plural(added, "item")} without an entry {added === 1 ? "gets" : "get"} the one from the backup.</p>}
       {adds && <p>{adds[0]!.toUpperCase() + adds.slice(1)}.</p>}
       {replaces
-        ? <div className="bulk-warning"><span>This replaces {replaced.join(" and ")} with those in the backup. {UNDO_TEXT} What this import adds would stay if you go back with such an export.</span></div>
+        ? <div className="bulk-warning"><span>This replaces {replaced.join(" and ")} with those in the backup. {UNDO_TEXT} What this {words.noun} adds would stay if you go back with such an export.</span></div>
         : <p>{changed > 0 && `${plural(changed, "item")} ${changed === 1 ? "gets" : "get"} information added from the backup. `}No tag or note is removed. {UNDO_TEXT}</p>}
     </section>
     <div className="dialog-actions">
       <button className="secondary-button" type="button" onClick={onBack}>Back</button>
-      <button className="primary-button dialog-confirm" type="button" onClick={onConfirm}>{replaces ? "Replace and import" : "Confirm import"}</button>
+      <button className="primary-button dialog-confirm" type="button" onClick={onConfirm}>{replaces ? words.replace : words.confirm}</button>
     </div>
   </>;
 }
 
-function Result({ result, headingRef }: { result: BackupImportResult; headingRef: HeadingRef }) {
+function Result({ words, result, headingRef }: { words: Words; result: BackupImportResult; headingRef: HeadingRef }) {
   const left = [...result.failed, ...result.unattempted];
   const { searches, categories, left: settingsLeft } = result.settings;
   const settings = settingsParts(searches, categories);
@@ -442,19 +470,19 @@ function Result({ result, headingRef }: { result: BackupImportResult; headingRef
   const imported = [...(result.written.length > 0 || settings.length === 0 ? [plural(result.written.length, "item")] : []), ...settings];
   return (
     <section className="rename-outcome">
-      <h3 ref={headingRef} tabIndex={-1}>{result.error ? "Import not finished" : "Import complete"}</h3>
-      <p>{imported.join(", ")} imported.{left.length > 0 && ` ${plural(left.length, "item")} not imported.`}{settingsLeft && " Saved searches and pinned categories not imported."}</p>
+      <h3 ref={headingRef} tabIndex={-1}>{`${words.verb} ${result.error ? "not finished" : "complete"}`}</h3>
+      <p>{imported.join(", ")} {words.done}.{left.length > 0 && ` ${plural(left.length, "item")} not ${words.done}.`}{settingsLeft && " Saved searches and pinned categories not imported."}</p>
       {result.error && (
         <div className="dialog-error rename-notice" role="alert">
           {result.failingSidecar && <span>Could not write <code>{result.failingSidecar}</code>.</span>}
           <ErrorText error={result.error} />
-          <span>Importing the same file again continues with what is left.</span>
+          <span>{words.doing} from the same file again continues with what is left.</span>
         </div>
       )}
       {left.length > 0 && (
         <details className="import-list">
-          <summary>Items not imported ({left.length})</summary>
-          <PagedList label="Items not imported" noun="items" items={left} render={pathRow} />
+          <summary>Items not {words.done} ({left.length})</summary>
+          <PagedList label={`Items not ${words.done}`} noun="items" items={left} render={pathRow} />
         </details>
       )}
     </section>

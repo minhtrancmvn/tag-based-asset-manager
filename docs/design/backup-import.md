@@ -29,7 +29,7 @@ The app can export a library's tags and notes to a JSON file but can't load that
 
 1. **Copy the sidecars back byte for byte.** Simple, but it overwrites every change made since the backup, ignores files that moved, and brings back entries for deleted files. Rejected.
 2. **Merge entry by entry, with a native preview and apply.** Selected. It follows the pattern of the whole-library tag rename: native code owns the list of changes, and the interface confirms it by an opaque ID.
-3. **Restore selected items only.** Useful, but it needs a list with its own selection and filters. Not requested, so left out.
+3. **Restore selected items only.** Useful, but it needs a list with its own selection and filters. Not requested, so left out. It followed later, with the selection made in the list of the app: [restore-selected.md](restore-selected.md).
 
 ## Rules
 

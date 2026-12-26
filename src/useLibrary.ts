@@ -1740,7 +1740,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   }, [client, trackUsage, dismissCleanupNotice]);
 
   /** Native asks for the file, then compares it with a fresh scan. Nothing is written and the rows stay as they are. */
-  const previewBackupImport = useCallback(async (): Promise<BackupImportPreviewResult> => {
+  const previewBackupImport = useCallback(async (itemIds?: string[]): Promise<BackupImportPreviewResult> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1760,7 +1760,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         if (askedAgain) return;
         askedAgain = true;
         void client.cancelScan(libraryId, request.scanId).catch(() => {});
-      });
+      }, itemIds);
       if (!live()) return { status: "stale" };
       if (request.cancelled) return { status: "cancelled" };
       if (outcome === null) return { status: "closed" };

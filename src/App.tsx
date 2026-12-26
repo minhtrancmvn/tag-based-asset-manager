@@ -274,9 +274,11 @@ function App() {
   // Key of the tag or group action that should regain focus once it is enabled, or the TAGS header if it is gone.
   const pendingTagFocus = useRef<string | null>(null);
   const [backupImportOpen, setBackupImportOpen] = useState(false);
+  /** The rows the open import dialog restores; null for an import of the whole library. */
+  const [restoreTargets, setRestoreTargets] = useState<Asset[] | null>(null);
   const importButtonRef = useRef<HTMLButtonElement>(null);
   /** The import dialog just closed; its button takes the focus back once it is enabled again. */
-  const pendingImportFocus = useRef(false);
+  const pendingImportFocus = useRef<string | null>(null);
   const [recovery, setRecovery] = useState<{ source: Asset; targets: Asset[]; libraryId: string } | null>(null);
   const [removal, setRemoval] = useState<{ asset: Asset; libraryId: string } | null>(null);
   const [libraryRemoval, setLibraryRemoval] = useState<LibrarySummary | null>(null);
@@ -443,7 +445,8 @@ function App() {
     keyboardTagMenu.current = null;
     pendingTagFocus.current = null;
     setBackupImportOpen(false);
-    pendingImportFocus.current = false;
+    setRestoreTargets(null);
+    pendingImportFocus.current = null;
     setRecovery(null);
     setRemoval(null);
     setDeleteTargets(null);
@@ -818,9 +821,12 @@ function App() {
     (target ?? tagsHeaderRef.current)?.focus({ preventScroll: true });
   });
   useLayoutEffect(() => {
-    if (!pendingImportFocus.current || backupImportOpen || busy) return;
-    pendingImportFocus.current = false;
-    importButtonRef.current?.focus({ preventScroll: true });
+    const rowId = pendingImportFocus.current;
+    if (rowId === null || backupImportOpen || busy) return;
+    pendingImportFocus.current = null;
+    // A restore began at a row, an import at its button.
+    const row = [...(tableScrollRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === rowId);
+    (row ?? importButtonRef.current)?.focus({ preventScroll: true });
   });
   const librarySavedSearches = (savedSearches ?? []).filter((search) => search.libraryId === library?.id);
   const notesEditorOpen = Boolean(selected && notesDraft && notesDraft.libraryId === library?.id && notesDraft.assetId === selected.id);
@@ -1369,11 +1375,11 @@ function App() {
     if (outcome.status !== "done") return;
     const { result } = outcome;
     const rest = remainingImportUndo(undo, result);
-    const doneText = importUndoneText(result);
+    const doneText = importUndoneText(result, undo.restored);
     // With everything changed since, nothing was undone, and the offer stays.
     if (rest) setUndoNotice((notice) => notice && { ...notice, undo: rest });
     else if (doneText !== null) setUndoNotice({ text: doneText, undo: null });
-    if (result.error || result.leftAlone.length > 0 || result.keptSearches.length > 0) setUndoFailure({ kind: "import", undo, result, leftOut: importLeftOut(result) });
+    if (result.error || result.leftAlone.length > 0 || result.keptSearches.length > 0) setUndoFailure({ kind: "import", undo, result, leftOut: importLeftOut(result, undo.restored) });
   }
 
   async function undoNotes(undo: NotesUndo): Promise<void> {
@@ -1473,16 +1479,26 @@ function App() {
     setTagRenameRequest({ libraryId: library.id, mode, source, originKey, origin });
   }
 
+  /** Restores only these items from a backup. */
+  function beginRestore(targets: Asset[]): void {
+    setContextTarget(null);
+    if (busy || !isDesktop || !library || targets.length === 0) return;
+    dismissError();
+    setRestoreTargets(targets);
+    setBackupImportOpen(true);
+  }
+
   async function importBackup(previewId: string): Promise<BackupImportApplyResult> {
     const outcome = await applyBackupImport(previewId);
-    if (outcome.status === "applied") setUndoNotice((notice) => importNotice(outcome.result) ?? notice);
+    if (outcome.status === "applied") setUndoNotice((notice) => importNotice(outcome.result, restoreTargets !== null) ?? notice);
     return outcome;
   }
 
   function closeBackupImport(): void {
-    pendingImportFocus.current = true;
+    pendingImportFocus.current = restoreTargets?.[0]?.id ?? "";
     dismissError();
     setBackupImportOpen(false);
+    setRestoreTargets(null);
   }
 
   function closeTagRename(): void {
@@ -1754,7 +1770,7 @@ function App() {
                 ? <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><PinOff size={14} /><span>Unpin category {tagMenuPrefix}</span></button>
                 : <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><Pin size={14} /><span>Pin category {tagMenuPrefix}</span></button>)}
             </div>, document.body)}
-            {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {navigator.platform.toLowerCase().includes("mac") ? "Finder" : "File Explorer"}</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("rename", menuTargets)}><Pencil size={14} /> Rename…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("move", menuTargets)}><FolderInput size={14} /> Move{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} to…</button><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
+            {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {navigator.platform.toLowerCase().includes("mac") ? "Finder" : "File Explorer"}</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("rename", menuTargets)}><Pencil size={14} /> Rename…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("move", menuTargets)}><FolderInput size={14} /> Move{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} to…</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginRestore(menuTargets)}><Upload size={14} /> Restore{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} from backup…</button><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
             {exportResult && <div className="operation-notice" role="status"><strong>JSON backup exported</strong><code title={exportResult.path}>{exportResult.path}</code><span>{exportResult.assetCount} metadata item{exportResult.assetCount === 1 ? "" : "s"} included.</span></div>}
             {scanning && <div className="scan-progress" role="status"><span className="progress-spinner" /><span>Scanning library…</span>{earlierRows && assets.length > 0 && <span className="scan-earlier-rows">{earlierRows.kind === "saved" ? `Showing the catalog saved ${earlierRows.scannedAt ? formatDate(earlierRows.scannedAt) : "earlier"}; changes appear when the scan finishes` : "Showing the earlier results until the scan finishes"}</span>}<strong>{progress.toLocaleString()} entries visited</strong><button type="button" className="scan-cancel-button" onClick={() => void cancelScan()} aria-label="Stop scanning" title="Stop scanning"><X size={14} /> Stop</button></div>}
             <div className="table-scroll" tabIndex={-1} ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}>{layout === "cards" ? <CardGrid restoreFocus={cardFocus} assets={filtered} selectedIds={selectedIds} folderTree={folderTree} thumbnails={thumbnails} scrollRef={tableScrollRef} scrollTop={scrollTop} viewportHeight={tableHeight} onSelect={(event, asset) => { setContextTarget(null); selectRow(event, asset.id); }} onOpen={openAsset} onContextMenu={openContextMenu} onChoose={chooseCard} /> : <table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
@@ -1791,7 +1807,7 @@ function App() {
       {backupImportOpen && library && (
         <BackupImportDialog
           key={library.id} progress={importProgress} error={error} exportedTo={exportResult?.path ?? null}
-          onPreview={previewBackupImport} onCancelPreview={cancelBackupImportPreview} onApply={importBackup}
+          restore={restoreTargets} onPreview={() => restoreTargets ? previewBackupImport(restoreTargets.map((asset) => asset.id)) : previewBackupImport()} onCancelPreview={cancelBackupImportPreview} onApply={importBackup}
           onExport={exportMetadata} onClose={closeBackupImport}
         />
       )}

@@ -380,6 +380,8 @@ export interface BackupImportPreview {
   /** Folders of the library that native could not read completely. Items that moved there are not recognized. */
   unreadFolders: string[];
   settings: BackupSettingsPreview;
+  /** Chosen items the backup has nothing for; empty for an import of the whole library. */
+  notInBackup: string[];
 }
 
 export type BackupImportPreviewOutcome =

@@ -88,4 +88,4 @@ By reading the code on 2026-12-26; nothing was run or measured for this design.
 
 ## Left out
 
-- Restoring selected items only. Saved searches and pinned categories were added later: [backup-settings.md](backup-settings.md).
+- Restoring selected items only was added later: [restore-selected.md](restore-selected.md). Saved searches and pinned categories were added later: [backup-settings.md](backup-settings.md).

@@ -1,6 +1,6 @@
 # Restoring selected items from a backup
 
-Status: draft of 2026-12-26, waiting for the owner's approval. Nothing is built. It extends [backup-import.md](backup-import.md), which left this out.
+Status: approved by the owner on 2026-12-26, built on `feature/restore-selected`. It extends [backup-import.md](backup-import.md), which left this out.
 
 ## Problem
 
