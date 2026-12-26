@@ -9,7 +9,7 @@ import {
 import { addExcludedTag, addRequiredTag, formatDate, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
 import { NOTES_ALSO_CHANGED } from "./staleMessages";
-import type { AssetMoveOutcome, NewFolderOutcome, StaleRefreshed } from "./useLibrary";
+import type { AssetMoveOutcome, BackupImportApplyResult, NewFolderOutcome, StaleRefreshed } from "./useLibrary";
 import { isRefreshBlocked } from "./backgroundRefresh";
 import type { RefreshBlockFlags } from "./backgroundRefresh";
 import type { AppError, Asset, AssetMoveResult, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
@@ -33,6 +33,7 @@ import { isComplete } from "./components/MoveOutcome";
 import { moveNotice as noticeOf, planUndo, remainingUndo, type MoveUndo, type UndoNotice } from "./moveUndo";
 import { batchSubtitles, type RenameRequest } from "./batchRename";
 import { planRenameUndo, renameTagNotice, withoutLeftOut, type RenameChange, type RenameUndo } from "./renameUndo";
+import { importLeftOut, importNotice, importUndoneText, remainingImportUndo, type ImportUndo } from "./importUndo";
 import { notesNotice, planNotesUndo, type NotesUndo } from "./notesUndo";
 import { planTagUndo, remainingTagUndo, tagNotice, type TagUndo } from "./tagUndo";
 import { subtitlesOf, type VideoSubtitles } from "./assetName";
@@ -212,7 +213,7 @@ function App() {
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, restoreNotes, editingNotesAssetId,
     bulkEditTags, changeTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
-    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, undoDelete, renameAssets, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
+    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, undoTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
@@ -1308,6 +1309,8 @@ function App() {
     if (busy) return "Wait until the current action is done";
     // Both would change the same text.
     if (undoNotice.undo.kind === "notes") return notesDraft?.assetId === undoNotice.undo.item.id ? "Save or cancel the typed notes first" : null;
+    // An entry the import added goes away, and its notes field with it.
+    if (undoNotice.undo.kind === "import") return undoNotice.undo.items.some((item) => notesDraft?.assetId === `path:${item.path}`) ? "Save or cancel the typed notes first" : null;
     if (undoNotice.undo.kind !== "rename" && undoNotice.undo.kind !== "move") return null;
     const plan = planUndo(undoNotice.undo, assetsById);
     return "problem" in plan ? null : relocationBlock(plan.targets);
@@ -1318,7 +1321,7 @@ function App() {
   async function undoLatest(): Promise<void> {
     const undo = undoNotice?.undo;
     if (!undo || !isDesktop || undoBlock() !== null) return;
-    await (undo.kind === "tags" ? undoTags(undo) : undo.kind === "notes" ? undoNotes(undo) : undo.kind === "tag-rename" ? undoRename(undo) : undo.kind === "delete" ? bringBack(undo) : undoMove(undo));
+    await (undo.kind === "tags" ? undoTags(undo) : undo.kind === "notes" ? undoNotes(undo) : undo.kind === "tag-rename" ? undoRename(undo) : undo.kind === "delete" ? bringBack(undo) : undo.kind === "import" ? undoImport(undo) : undoMove(undo));
   }
 
   async function bringBack(undo: DeleteUndo): Promise<void> {
@@ -1357,6 +1360,19 @@ function App() {
       }
     }
     setUndoNotice({ text: undo.doneText, undo: null });
+  }
+
+  async function undoImport(undo: ImportUndo): Promise<void> {
+    dismissError();
+    const outcome = await undoBackupImport(undo.undoId);
+    if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
+    if (outcome.status !== "done") return;
+    const { result } = outcome;
+    const rest = remainingImportUndo(undo, result);
+    // With every entry changed since, nothing was undone, and the offer stays.
+    if (rest) setUndoNotice((notice) => notice && { ...notice, undo: rest });
+    else if (result.undone.length > 0) setUndoNotice({ text: importUndoneText(result.undone), undo: null });
+    if (result.error || result.leftAlone.length > 0) setUndoFailure({ kind: "import", total: undo.items.length, result, leftOut: importLeftOut(result) });
   }
 
   async function undoNotes(undo: NotesUndo): Promise<void> {
@@ -1454,6 +1470,12 @@ function App() {
     // Start clean: the dialog shows any error raised while it is open, and closing it dismisses that error.
     dismissError();
     setTagRenameRequest({ libraryId: library.id, mode, source, originKey, origin });
+  }
+
+  async function importBackup(previewId: string): Promise<BackupImportApplyResult> {
+    const outcome = await applyBackupImport(previewId);
+    if (outcome.status === "applied") setUndoNotice((notice) => importNotice(outcome.result) ?? notice);
+    return outcome;
   }
 
   function closeBackupImport(): void {
@@ -1768,7 +1790,7 @@ function App() {
       {backupImportOpen && library && (
         <BackupImportDialog
           key={library.id} progress={importProgress} error={error} exportedTo={exportResult?.path ?? null}
-          onPreview={previewBackupImport} onCancelPreview={cancelBackupImportPreview} onApply={applyBackupImport}
+          onPreview={previewBackupImport} onCancelPreview={cancelBackupImportPreview} onApply={importBackup}
           onExport={exportMetadata} onClose={closeBackupImport}
         />
       )}

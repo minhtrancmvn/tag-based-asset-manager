@@ -616,6 +616,59 @@ pub struct ImportResult {
     pub unattempted: Vec<ImportedItem>,
     pub failing_sidecar: Option<String>,
     pub error: Option<AppError>,
+    /// For `undo_backup_import`. `None` when nothing was written.
+    pub undo_id: Option<String>,
+}
+
+/// One entry an import wrote, with everything needed to take it back.
+#[derive(Clone)]
+struct WrittenEntry {
+    item: ImportedItem,
+    folder: String,
+    key: String,
+    before: Option<manifest::Entry>,
+    /// As it reads from the disk.
+    after: manifest::Entry,
+}
+
+/// The latest import that wrote something. Only in memory. Rules: `docs/design/undo-import.md`.
+#[derive(Clone)]
+struct LastImport {
+    id: String,
+    library_id: String,
+    root: PathBuf,
+    entries: Vec<WrittenEntry>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LeftAloneReason {
+    /// The entry is no longer what the import wrote.
+    Changed,
+    /// The entry or its sidecar is not there any more.
+    Gone,
+    /// The sidecar can't be read.
+    Unreadable,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftAlone {
+    pub path: String,
+    pub reason: LeftAloneReason,
+}
+
+/// What undoing an import did. Shape pinned by `fixtures/undo-import-result.json`.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoImportResult {
+    pub library_id: String,
+    /// Items that have the entry from before the import again, or none if they had none.
+    pub undone: Vec<ImportedItem>,
+    pub left_alone: Vec<LeftAlone>,
+    /// Items the run did not get to because a write failed. Another undo with the same ID continues with them.
+    pub not_undone: Vec<ImportedItem>,
+    pub error: Option<AppError>,
 }
 
 struct PendingImport {
@@ -632,18 +685,26 @@ struct PendingImport {
     extras: BTreeMap<String, ExtraFields>,
 }
 
-/// The one preview waiting to be applied. Its lock is never held together with the backend lock.
+/// The one preview waiting to be applied, and the latest import that can be undone. Neither lock is ever held together
+/// with the backend lock.
 #[derive(Clone, Default)]
-pub struct ImportState(Arc<Mutex<Option<PendingImport>>>);
+pub struct ImportState {
+    pending: Arc<Mutex<Option<PendingImport>>>,
+    last: Arc<Mutex<Option<LastImport>>>,
+}
 
 impl ImportState {
     fn set(&self, pending: Option<PendingImport>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = pending;
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = pending;
+    }
+
+    fn last(&self) -> MutexGuard<'_, Option<LastImport>> {
+        self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Removes the preview with this ID, so it is used once. Another ID leaves it alone.
     fn take(&self, library_id: &str, preview_id: &str) -> Option<(PendingImport, ImportMode)> {
-        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         let pending = slot
             .as_ref()
             .filter(|pending| pending.library_id == library_id)?;
@@ -892,7 +953,13 @@ struct PreparedSidecar {
     folder: PathBuf,
     original: Option<Vec<u8>>,
     bytes: Vec<u8>,
-    items: Vec<ImportedItem>,
+    entries: Vec<WrittenEntry>,
+}
+
+impl PreparedSidecar {
+    fn items(self) -> impl Iterator<Item = ImportedItem> {
+        self.entries.into_iter().map(|entry| entry.item)
+    }
 }
 
 /// Checks everything the preview was based on and builds each changed sidecar in memory. Writes nothing.
@@ -932,21 +999,36 @@ fn prepare_import(
         if pending.sources.get(folder) != Some(&digest) {
             return Err(stale(format!("Metadata changed in {folder}")));
         }
-        let mut items = Vec::with_capacity(changes.len());
+        let mut written = Vec::with_capacity(changes.len());
         for (target, next) in changes {
             check.target(target)?;
-            metadata.items.insert(target.key.clone(), next);
-            items.push(ImportedItem {
-                path: target.path.clone(),
-                kind: target.kind.clone(),
-            });
+            let before = metadata.items.insert(target.key.clone(), next);
+            written.push((target, before));
         }
         metadata.updated_at = manifest::now();
+        let bytes = metadata.serialize().map_err(stale)?;
+        // An undo compares with what it reads from the disk, and a number can change a little on the way there.
+        let mut stored = manifest::Manifest::parse(&bytes).map_err(stale)?.items;
+        let entries = written
+            .into_iter()
+            .filter_map(|(target, before)| {
+                Some(WrittenEntry {
+                    item: ImportedItem {
+                        path: target.path.clone(),
+                        kind: target.kind.clone(),
+                    },
+                    folder: folder.to_string(),
+                    key: target.key.clone(),
+                    before,
+                    after: stored.remove(&target.key)?,
+                })
+            })
+            .collect();
         prepared.push(PreparedSidecar {
             folder: directory,
             original,
-            bytes: metadata.serialize().map_err(stale)?,
-            items,
+            bytes,
+            entries,
         });
     }
     Ok(prepared)
@@ -1047,22 +1129,28 @@ pub(super) fn apply_backup_import_domain(
         unattempted: Vec::new(),
         failing_sidecar: None,
         error: None,
+        undo_id: None,
     };
     if prepared.is_empty() {
         return Ok(result);
     }
     inner.rename.note_mutation();
     let total = prepared.len();
+    let mut entries = Vec::new();
     for (completed, sidecar) in prepared.into_iter().enumerate() {
         if result.error.is_some() {
-            result.unattempted.extend(sidecar.items);
+            result.unattempted.extend(sidecar.items());
             continue;
         }
         let path = sidecar.folder.join(manifest::MANIFEST_NAME);
         let written = validate_inside_root(&pending.root, &sidecar.folder)
             .and_then(|()| writer(&path, sidecar.original.as_deref(), &sidecar.bytes));
         match written {
-            Ok(()) => result.written.extend(sidecar.items),
+            Ok(()) => {
+                let items = sidecar.entries.iter().map(|entry| entry.item.clone());
+                result.written.extend(items);
+                entries.extend(sidecar.entries);
+            }
             Err(details) => {
                 let mut error = AppError::at_path(
                     format!(
@@ -1074,11 +1162,230 @@ pub(super) fn apply_backup_import_domain(
                 result.error = Some(error);
                 result.failing_sidecar =
                     path.strip_prefix(&pending.root).ok().and_then(path_string);
-                result.failed = sidecar.items;
+                result.failed = sidecar.items().collect();
             }
         }
     }
+    drop(inner);
+    if !entries.is_empty() {
+        let id = Uuid::new_v4().to_string();
+        result.undo_id = Some(id.clone());
+        *imports.last() = Some(LastImport {
+            id,
+            library_id: library_id.into(),
+            root: pending.root,
+            entries,
+        });
+    }
     Ok(result)
+}
+
+/// One sidecar of an undo, ready to write.
+struct UndoneSidecar {
+    folder: PathBuf,
+    original: Vec<u8>,
+    bytes: Vec<u8>,
+    entries: Vec<WrittenEntry>,
+}
+
+/// Sorts out what can go back and builds each changed sidecar in memory. Writes nothing.
+fn prepare_undo(
+    root: &Path,
+    entries: Vec<WrittenEntry>,
+    result: &mut UndoImportResult,
+) -> CommandResult<Vec<UndoneSidecar>> {
+    let mut by_folder: BTreeMap<String, Vec<WrittenEntry>> = BTreeMap::new();
+    for entry in entries {
+        by_folder
+            .entry(entry.folder.clone())
+            .or_default()
+            .push(entry);
+    }
+    let mut prepared = Vec::with_capacity(by_folder.len());
+    for (folder, entries) in by_folder {
+        let directory = folder_path(root, &folder);
+        let gone = fs::symlink_metadata(&directory)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        let found = if gone {
+            Some(None)
+        } else if validate_inside_root(root, &directory).is_err() {
+            None
+        } else {
+            match manifest::read(&directory) {
+                manifest::ReadManifest::Missing => Some(None),
+                manifest::ReadManifest::Valid { manifest, bytes } => Some(Some((manifest, bytes))),
+                manifest::ReadManifest::Blocked { .. } => None,
+            }
+        };
+        let mut leave = |entry: WrittenEntry, reason| {
+            result.left_alone.push(LeftAlone {
+                path: entry.item.path,
+                reason,
+            });
+        };
+        let Some(sidecar) = found else {
+            for entry in entries {
+                leave(entry, LeftAloneReason::Unreadable);
+            }
+            continue;
+        };
+        let (mut metadata, original) = match sidecar {
+            Some((metadata, bytes)) => (metadata, bytes),
+            None => (manifest::Manifest::empty(), Vec::new()),
+        };
+        let mut changing = Vec::new();
+        for entry in entries {
+            let current = metadata.items.get(&entry.key);
+            if current == entry.before.as_ref() {
+                result.undone.push(entry.item);
+            } else if current == Some(&entry.after) {
+                changing.push(entry);
+            } else {
+                let reason = match current {
+                    Some(_) => LeftAloneReason::Changed,
+                    None => LeftAloneReason::Gone,
+                };
+                leave(entry, reason);
+            }
+        }
+        if changing.is_empty() {
+            continue;
+        }
+        for entry in &changing {
+            match &entry.before {
+                Some(before) => metadata.items.insert(entry.key.clone(), before.clone()),
+                None => metadata.items.remove(&entry.key),
+            };
+        }
+        metadata.updated_at = manifest::now();
+        prepared.push(UndoneSidecar {
+            folder: directory,
+            original,
+            bytes: metadata.serialize()?,
+            entries: changing,
+        });
+    }
+    Ok(prepared)
+}
+
+/// Gives every item the latest import wrote its old entry back. An entry that is no longer what the import wrote stays
+/// and is listed. `Err` means nothing was written. Locks as for the import.
+pub(super) fn undo_backup_import_domain(
+    state: &BackendState,
+    imports: &ImportState,
+    library_id: &str,
+    undo_id: &str,
+    mut writer: impl FnMut(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
+) -> CommandResult<UndoImportResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
+    let over = || AppError::from("This import can no longer be undone");
+    let last = imports
+        .last()
+        .as_ref()
+        .filter(|last| last.id == undo_id && last.library_id == library_id)
+        .cloned()
+        .ok_or_else(over)?;
+    let root = approved_edit_root(&*lock(state)?, library_id)?;
+    if root != last.root {
+        return Err(over());
+    }
+    let mut result = UndoImportResult {
+        library_id: library_id.into(),
+        undone: Vec::new(),
+        left_alone: Vec::new(),
+        not_undone: Vec::new(),
+        error: None,
+    };
+    let prepared = prepare_undo(&root, last.entries, &mut result)?;
+    // Automatic cleanup must not bring back an entry that is removed here. This comes before the writes, so a problem
+    // with it still means that nothing changed; if a write fails, the next scan only sees the entry anew.
+    let removed: Vec<&str> = prepared
+        .iter()
+        .flat_map(|sidecar| &sidecar.entries)
+        .filter(|entry| entry.before.is_none())
+        .map(|entry| entry.after.id.as_str())
+        .collect();
+    if !removed.is_empty() {
+        state
+            .sightings()
+            .forget_all(library_id, &root.to_string_lossy(), &removed)
+            .map_err(|details| AppError {
+                details: Some(details),
+                ..AppError::from(
+                    "What this computer remembers about the imported entries could not be deleted",
+                )
+            })?;
+    }
+
+    let mut left = Vec::new();
+    if !prepared.is_empty() {
+        let mut inner = lock(state)?;
+        // The library can be removed while the sidecars are read.
+        if approved_edit_root(&inner, library_id)? != root {
+            return Err(over());
+        }
+        inner.rename.note_mutation();
+        let total = prepared.len();
+        for (completed, sidecar) in prepared.into_iter().enumerate() {
+            if result.error.is_some() {
+                left.extend(sidecar.entries);
+                continue;
+            }
+            let path = sidecar.folder.join(manifest::MANIFEST_NAME);
+            let written = validate_inside_root(&root, &sidecar.folder)
+                .and_then(|()| writer(&path, Some(&sidecar.original), &sidecar.bytes));
+            match written {
+                Ok(()) => result
+                    .undone
+                    .extend(sidecar.entries.into_iter().map(|entry| entry.item)),
+                Err(details) => {
+                    let mut error = AppError::at_path(
+                        format!(
+                            "The undo stopped: {completed} of {total} metadata files were written"
+                        ),
+                        &path,
+                    );
+                    error.details = Some(details);
+                    result.error = Some(error);
+                    left = sidecar.entries;
+                }
+            }
+        }
+    }
+    result
+        .not_undone
+        .extend(left.iter().map(|entry| entry.item.clone()));
+    let mut last = imports.last();
+    if !left.is_empty() {
+        if let Some(last) = last.as_mut() {
+            last.entries = left;
+        }
+    } else if !result.undone.is_empty() {
+        *last = None;
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn undo_backup_import(
+    library_id: String,
+    undo_id: String,
+    state: State<'_, BackendState>,
+    imports: State<'_, ImportState>,
+) -> CommandResult<UndoImportResult> {
+    let state = state.inner().clone();
+    let imports = imports.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        undo_backup_import_domain(
+            &state,
+            &imports,
+            &library_id,
+            &undo_id,
+            manifest::write_atomic,
+        )
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Undo task failed: {error}")))?
 }
 
 #[tauri::command]

@@ -1196,3 +1196,13 @@ Design: `docs/design/undo-notes.md`. Built on `feature/undo-notes`.
 - Fixed: typed, unsaved notes were discarded without a message when the tags of the same item changed. They now stay, and the notes field says so when the saved notes changed, too.
 
 Checks: Rust 934 + 2 and frontend 2,026 tests, clippy, format and type check pass. MOVE-50 to MOVE-53 pass in the real app on one Mac; not run on Windows.
+
+## Undo for backup import (2026-12-26)
+
+Design: `docs/design/undo-import.md`. Built on `feature/undo-import`.
+
+- The line below the list now also names the latest backup import, and Undo gives each item back exactly the entry it had, unknown fields included. Entries the import added are removed again, and cleanup doesn't bring them back.
+- An entry that changed since the import is left as it is and listed. After a failed write Undo can be tried again for the rest.
+- New native command `undo_backup_import`. The old entries stay in the app's memory only.
+
+Checks: Rust 943 + 2 and frontend 2,039 tests, clippy, format and type check pass. MOVE-54 to MOVE-58 pass in the real app on one Mac; not run on Windows.

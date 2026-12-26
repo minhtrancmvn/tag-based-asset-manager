@@ -1480,3 +1480,339 @@ fn backup_apply_preview_shape_matches_the_frontend() {
         serde_json::to_string_pretty(&actual).unwrap()
     );
 }
+
+impl Library {
+    fn undo(&self, imports: &ImportState, undo_id: &str) -> CommandResult<UndoImportResult> {
+        undo_backup_import_domain(
+            &self.state,
+            imports,
+            "library",
+            undo_id,
+            manifest::write_atomic,
+        )
+    }
+
+    /// Imports the file and returns what is needed to undo it.
+    fn import_to_undo(&self, path: &Path, mode: ImportMode) -> (ImportState, ImportResult) {
+        let imports = ImportState::default();
+        let preview = self.preview(&imports, path);
+        let id = match mode {
+            ImportMode::Keep => preview.keep.preview_id,
+            ImportMode::Replace => preview.replace.preview_id,
+        };
+        let result = self.apply(&imports, &id).unwrap();
+        (imports, result)
+    }
+
+    fn all_items(&self) -> Vec<BTreeMap<String, manifest::Entry>> {
+        FOLDERS.iter().map(|folder| self.items(folder)).collect()
+    }
+
+    /// Changes one sidecar as another program would.
+    fn change(&self, folder: &str, edit: impl FnOnce(&mut BTreeMap<String, manifest::Entry>)) {
+        let mut metadata = match manifest::read(&self.root.join(folder)) {
+            manifest::ReadManifest::Valid { manifest, .. } => manifest,
+            other => panic!("{other:?}"),
+        };
+        edit(&mut metadata.items);
+        fs::write(self.sidecar(folder), metadata.serialize().unwrap()).unwrap();
+    }
+}
+
+fn paths(items: &[ImportedItem]) -> Vec<&str> {
+    items.iter().map(|item| item.path.as_str()).collect()
+}
+
+#[test]
+fn backup_undo_gives_every_changed_item_its_old_entry_back() {
+    for mode in [ImportMode::Keep, ImportMode::Replace] {
+        let library = filled();
+        let backup = library.export();
+        for path in ["a.stl", "sub", "sub/c.stl", "sub/deep"] {
+            library.tag(path, "mine");
+        }
+        library.change("sub", |items| {
+            let entry = items.get_mut("c.stl").unwrap();
+            entry.notes = None;
+            entry.tags = vec!["  Typed By Hand".into()];
+            entry
+                .extra
+                .insert("ratio".into(), json!(0.1234567890123456));
+        });
+        let before = library.all_items();
+        let assets = library.assets();
+        let (imports, result) = library.import_to_undo(&backup, mode);
+        assert_ne!(library.all_items(), before);
+        let generation = library.generation();
+
+        let undone = library.undo(&imports, &result.undo_id.unwrap()).unwrap();
+        assert_eq!(undone.undone.len(), result.written.len());
+        assert_eq!(undone.left_alone, []);
+        assert_eq!(undone.not_undone, []);
+        assert_eq!(undone.error, None);
+        assert_eq!(library.all_items(), before);
+        assert_eq!(library.assets(), assets);
+        assert_ne!(library.generation(), generation);
+    }
+}
+
+#[test]
+fn backup_undo_removes_entries_the_import_added_and_leaves_the_rest_of_the_sidecar() {
+    let library = filled();
+    let backup = library.export();
+    fs::remove_file(library.sidecar("sub")).unwrap();
+    fs::remove_file(library.sidecar("sub/deep")).unwrap();
+    library.change(".", |items| {
+        items.remove("b.stl");
+    });
+    let before = library.items(".");
+    let (imports, result) = library.import_to_undo(&backup, ImportMode::Keep);
+    assert_eq!(result.written.len(), 4);
+    library.change("sub/deep", |items| {
+        items.insert("new.stl".into(), entry(40, &["later"], None));
+    });
+
+    let undone = library.undo(&imports, &result.undo_id.unwrap()).unwrap();
+    assert_eq!(undone.undone.len(), 4);
+    assert_eq!(library.items("."), before);
+    assert!(library.sidecar("sub").exists(), "never deletes a sidecar");
+    assert_eq!(library.items("sub"), BTreeMap::new());
+    assert_eq!(
+        library.items("sub/deep"),
+        BTreeMap::from([("new.stl".to_string(), entry(40, &["later"], None))])
+    );
+}
+
+#[test]
+fn backup_undo_leaves_what_changed_since_and_says_why() {
+    let library = filled();
+    let backup = library.export();
+    for path in [
+        "a.stl",
+        "b.stl",
+        "sub",
+        "sub/c.stl",
+        "sub/deep",
+        "sub/deep/d.stl",
+    ] {
+        library.tag(path, "mine");
+    }
+    let old = library.items(".");
+    let (imports, result) = library.import_to_undo(&backup, ImportMode::Replace);
+    assert_eq!(result.written.len(), 6);
+    // Changed, gone, already back, a sidecar that is gone and one that can't be read.
+    library.change(".", |items| {
+        items.get_mut("a.stl").unwrap().tags.push("synced".into());
+        items.remove("b.stl");
+        items.insert("sub".into(), old["sub"].clone());
+    });
+    fs::remove_file(library.sidecar("sub")).unwrap();
+    fs::write(library.sidecar("sub/deep"), "broken").unwrap();
+    let files = library.files();
+
+    let undone = library.undo(&imports, &result.undo_id.unwrap()).unwrap();
+    assert_eq!(paths(&undone.undone), ["sub"]);
+    let left: Vec<_> = undone
+        .left_alone
+        .iter()
+        .map(|item| (item.path.as_str(), item.reason))
+        .collect();
+    assert_eq!(
+        left,
+        [
+            ("a.stl", LeftAloneReason::Changed),
+            ("b.stl", LeftAloneReason::Gone),
+            ("sub/c.stl", LeftAloneReason::Gone),
+            ("sub/deep", LeftAloneReason::Unreadable),
+            ("sub/deep/d.stl", LeftAloneReason::Unreadable),
+        ]
+    );
+    assert_eq!(library.files(), files, "nothing was left to write");
+}
+
+#[test]
+fn backup_undo_works_for_an_item_whose_folder_or_file_is_gone() {
+    let library = filled();
+    let backup = library.export();
+    for path in ["a.stl", "sub/deep/d.stl"] {
+        library.tag(path, "mine");
+    }
+    let before = library.items(".");
+    let (imports, result) = library.import_to_undo(&backup, ImportMode::Replace);
+    fs::remove_file(library.root.join("a.stl")).unwrap();
+    fs::remove_dir_all(library.root.join("sub/deep")).unwrap();
+    let undone = library.undo(&imports, &result.undo_id.unwrap()).unwrap();
+    assert_eq!(paths(&undone.undone), ["a.stl"]);
+    assert_eq!(undone.left_alone[0].reason, LeftAloneReason::Gone);
+    assert_eq!(library.items("."), before);
+}
+
+#[test]
+fn backup_undo_continues_after_a_failed_write() {
+    let library = filled();
+    let backup = library.export();
+    for path in ["a.stl", "sub/c.stl", "sub/deep/d.stl"] {
+        library.tag(path, "mine");
+    }
+    let before = library.all_items();
+    let (imports, result) = library.import_to_undo(&backup, ImportMode::Replace);
+    let undo_id = result.undo_id.unwrap();
+    let mut calls = 0;
+    let stopped = undo_backup_import_domain(
+        &library.state,
+        &imports,
+        "library",
+        &undo_id,
+        |path, expected, bytes| {
+            calls += 1;
+            if calls == 2 {
+                return Err("disk full".into());
+            }
+            manifest::write_atomic(path, expected, bytes)
+        },
+    )
+    .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(paths(&stopped.undone), ["a.stl"]);
+    assert_eq!(paths(&stopped.not_undone), ["sub/c.stl", "sub/deep/d.stl"]);
+    let error = stopped.error.unwrap();
+    assert!(error.message.contains("1 of 3"));
+    assert_eq!(error.details.as_deref(), Some("disk full"));
+
+    let rest = library.undo(&imports, &undo_id).unwrap();
+    assert_eq!(paths(&rest.undone), ["sub/c.stl", "sub/deep/d.stl"]);
+    assert_eq!(library.all_items(), before);
+    assert!(library.undo(&imports, &undo_id).is_err(), "used");
+}
+
+#[test]
+fn backup_undo_covers_only_what_a_stopped_import_wrote() {
+    let library = filled();
+    let backup = library.export();
+    for path in ["a.stl", "sub/c.stl"] {
+        library.tag(path, "mine");
+    }
+    let before = library.all_items();
+    let imports = ImportState::default();
+    let preview = library.preview(&imports, &backup);
+    let mut calls = 0;
+    let result = apply_backup_import_domain(
+        &library.state,
+        &imports,
+        "library",
+        &preview.replace.preview_id,
+        |path, expected, bytes| {
+            calls += 1;
+            if calls == 2 {
+                return Err("disk full".into());
+            }
+            manifest::write_atomic(path, expected, bytes)
+        },
+    )
+    .unwrap();
+    let undone = library.undo(&imports, &result.undo_id.unwrap()).unwrap();
+    assert_eq!(paths(&undone.undone), ["a.stl"]);
+    assert_eq!(library.all_items(), before);
+}
+
+#[test]
+fn backup_undo_accepts_only_the_latest_import_of_its_library() {
+    let library = filled();
+    let backup = library.export();
+    library.tag("a.stl", "mine");
+    let imports = ImportState::default();
+    let import = |mode: fn(&ImportPreview) -> &str| {
+        let preview = library.preview(&imports, &backup);
+        library.apply(&imports, mode(&preview)).unwrap()
+    };
+    let first = import(|preview| &preview.replace.preview_id);
+    // One that writes nothing leaves the offer of the one before.
+    assert_eq!(import(|preview| &preview.replace.preview_id).undo_id, None);
+    library.tag("a.stl", "again");
+    let second = import(|preview| &preview.replace.preview_id);
+    let files = library.files();
+    assert!(library.undo(&imports, &first.undo_id.unwrap()).is_err());
+    let undo_id = second.undo_id.unwrap();
+    assert!(undo_backup_import_domain(
+        &library.state,
+        &imports,
+        "other",
+        &undo_id,
+        manifest::write_atomic
+    )
+    .is_err());
+    library
+        .state
+        .mutate(|inner| {
+            inner.libraries.clear();
+            Ok(())
+        })
+        .unwrap();
+    assert!(library.undo(&imports, &undo_id).is_err());
+    assert_eq!(library.files(), files);
+}
+
+#[test]
+fn backup_undo_leaves_nothing_for_cleanup_to_bring_back() {
+    let library = filled();
+    let backup = library.export();
+    let entry = library.items("sub")["c.stl"].clone();
+    fs::remove_file(library.sidecar("sub")).unwrap();
+    let (imports, result) = library.import_to_undo(&backup, ImportMode::Keep);
+    let root = library.root.to_string_lossy();
+    let store = library.state.sightings();
+    let record = crate::sightings::Record {
+        folder: "sub".into(),
+        key: "c.stl".into(),
+        kind: "file".into(),
+        size_bytes: None,
+        modified_at: None,
+        file_id: None,
+        entry,
+        sidecar_updated_at: "2026-01-01T00:00:00.000Z".into(),
+        missing_since: None,
+        displaced_since: None,
+        moving_to: None,
+        seen_here: true,
+        no_sidecar_since: None,
+    };
+    let copy = crate::sightings::SavedCopy {
+        record,
+        removed_at: 1,
+        back_since: None,
+    };
+    store
+        .begin_write("library", &root)
+        .save_copies(vec![copy])
+        .unwrap();
+    let copies = || {
+        let sequence = store.next_sequence();
+        store
+            .update("library", &root, None, sequence, |sightings| {
+                sightings.copies.len()
+            })
+            .unwrap()
+    };
+    assert!(matches!(copies(), crate::sightings::Update::Applied(1)));
+    let undone = library.undo(&imports, &result.undo_id.unwrap()).unwrap();
+    assert_eq!(paths(&undone.undone), ["sub/c.stl"]);
+    assert!(matches!(copies(), crate::sightings::Update::Applied(0)));
+}
+
+#[test]
+fn backup_undo_result_shape_matches_the_frontend() {
+    let library = filled();
+    let backup = library.export();
+    for path in ["a.stl", "sub/c.stl", "sub/deep", "sub/deep/d.stl"] {
+        library.tag(path, "mine");
+    }
+    let (imports, result) = library.import_to_undo(&backup, ImportMode::Replace);
+    library.change(".", |items| {
+        items.get_mut("a.stl").unwrap().notes = None;
+    });
+    fs::write(library.sidecar("sub/deep"), "broken").unwrap();
+    let undone = library.undo(&imports, &result.undo_id.unwrap()).unwrap();
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../../fixtures/undo-import-result.json")).unwrap();
+    assert_eq!(serde_json::to_value(&undone).unwrap(), expected);
+}

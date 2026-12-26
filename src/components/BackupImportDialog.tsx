@@ -45,6 +45,8 @@ const skipText: Record<BackupImportSkipReason, string> = {
   unreadableInBackup: "Whole metadata files that can't be read in the backup, with all their entries",
 };
 
+const UNDO_TEXT = "Undo below the list takes this back until your next action or until the app closes. To be able to go back later, export the current metadata first.";
+
 function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -361,8 +363,8 @@ function Confirm({ preview, mode, headingRef, onBack, onConfirm }: ConfirmProps)
       <h3 ref={headingRef} tabIndex={-1}>{replaces ? "Replace and import?" : "Import?"}</h3>
       {added > 0 && <p>{plural(added, "item")} without an entry {added === 1 ? "gets" : "get"} the one from the backup.</p>}
       {replaces
-        ? <div className="bulk-warning"><span>This replaces the tags and notes of {plural(changed, "item")} with those in the backup. There is no undo. To go back later, export the current metadata first. Entries added by this import would stay.</span></div>
-        : <p>{changed > 0 && `${plural(changed, "item")} ${changed === 1 ? "gets" : "get"} information added from the backup. `}No tag or note is removed. There is no undo.</p>}
+        ? <div className="bulk-warning"><span>This replaces the tags and notes of {plural(changed, "item")} with those in the backup. {UNDO_TEXT} Entries added by this import would stay if you go back with such an export.</span></div>
+        : <p>{changed > 0 && `${plural(changed, "item")} ${changed === 1 ? "gets" : "get"} information added from the backup. `}No tag or note is removed. {UNDO_TEXT}</p>}
     </section>
     <div className="dialog-actions">
       <button className="secondary-button" type="button" onClick={onBack}>Back</button>

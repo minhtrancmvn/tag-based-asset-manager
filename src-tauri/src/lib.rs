@@ -126,6 +126,7 @@ pub fn run() {
             backend::export_metadata,
             backend::preview_backup_import,
             backend::apply_backup_import,
+            backend::undo_backup_import,
             backend::preview_tag_rename,
             backend::apply_tag_rename,
             usage::track_usage,

@@ -2,7 +2,7 @@ import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
-  AssetMoveResult, SearchFilters, TagChange, TrashResult, UndoDeleteResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
+  AssetMoveResult, SearchFilters, TagChange, TrashResult, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
 import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
@@ -72,6 +72,8 @@ export interface LibraryClient {
   previewBackupImport: (libraryId: string, scanId: string, onProgress: (progress: ScanProgress) => void) => Promise<BackupImportPreviewOutcome | null>;
   /** The preview ID also decides the mode; it is used once. */
   applyBackupImport: (libraryId: string, previewId: string) => Promise<BackupImportResult>;
+  /** Takes back the latest import, named by its `BackupImportResult.undoId`. A rejection changed nothing. */
+  undoBackupImport: (libraryId: string, undoId: string) => Promise<UndoImportResult>;
   setUsageConsent: (consent: "granted" | "declined") => Promise<UsageConsentResult>;
   trackUsage: (event: UsageEvent) => Promise<void>;
 }
@@ -155,6 +157,7 @@ export const nativeClient: LibraryClient = {
     return invoke<BackupImportPreviewOutcome | null>("preview_backup_import", { libraryId, scanId, onProgress: channel });
   },
   applyBackupImport: (libraryId, previewId) => invoke<BackupImportResult>("apply_backup_import", { libraryId, previewId }),
+  undoBackupImport: (libraryId, undoId) => invoke<UndoImportResult>("undo_backup_import", { libraryId, undoId }),
   setUsageConsent: (consent) => invoke<UsageConsentResult>("set_usage_consent", { consent }),
   trackUsage: (event) => invoke<void>("track_usage", { event }),
 };
