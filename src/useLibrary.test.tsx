@@ -54,6 +54,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     prepareVideo: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/abc", mimeType: "video/mp4", sounds: [] }),
     loadSubtitles: vi.fn().mockResolvedValue({ tracks: [], failed: [], inside: { tracks: [], pictures: 0, unsupported: 0 } }),
     loadInsideSubtitles: vi.fn().mockResolvedValue({ kind: "stopped" }),
+    loadSavedThumbnail: vi.fn().mockResolvedValue(null), saveThumbnail: vi.fn().mockResolvedValue(true),
     prepareVideoThumbnail: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/thumb", mimeType: "video/mp4", sounds: [] }),
     previewTagRename: vi.fn().mockResolvedValue({ status: "cancelled" } satisfies RenamePreviewOutcome),
     applyTagRename: vi.fn().mockResolvedValue({

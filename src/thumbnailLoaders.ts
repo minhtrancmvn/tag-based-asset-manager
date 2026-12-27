@@ -26,13 +26,14 @@ const MODEL_COLOR = "#9aa1a8";
 /**
  * Draws one asset's thumbnail as a data URL (the content security policy allows `data:` images, not `blob:`), or
  * returns null when it can't be drawn. Every read goes through the same checked native preview commands the details
- * panel uses; the result is a small picture, never the file.
+ * panel uses; the result is a small picture, never the file. `onUnfinished` is called when another try could give a
+ * better picture, so this one shouldn't be kept.
  */
-export async function loadThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset, kind: ThumbnailKind): Promise<string | null> {
+export async function loadThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset, kind: ThumbnailKind, onUnfinished: () => void = () => {}): Promise<string | null> {
   switch (kind) {
     case "image": return imageThumbnail(client, libraryId, asset);
     case "pdf": return pdfThumbnail(client, libraryId, asset);
-    case "video": return videoThumbnail(client, libraryId, asset);
+    case "video": return videoThumbnail(client, libraryId, asset, onUnfinished);
     case "model": return modelThumbnail(client, libraryId, asset);
   }
 }
@@ -205,7 +206,7 @@ function seek(video: HTMLVideoElement, time: number): Promise<void> {
   });
 }
 
-async function videoThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
+async function videoThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset, onUnfinished: () => void): Promise<string | null> {
   const source = await client.prepareVideoThumbnail(libraryId, asset.id);
   if (source.kind !== "playable") return null;
   return new Promise<string | null>((resolve) => {
@@ -235,7 +236,10 @@ async function videoThumbnail(client: ThumbnailClient, libraryId: string, asset:
         if (!frame || frame.lit >= LIT_ENOUGH) return;
       }
     };
-    const timer = window.setTimeout(finish, VIDEO_TIMEOUT_MS);
+    const timer = window.setTimeout(() => {
+      if (!settled) onUnfinished();
+      finish();
+    }, VIDEO_TIMEOUT_MS);
     // The response allows any origin, so the frame can be read back from a canvas.
     video.crossOrigin = "anonymous";
     video.muted = true;

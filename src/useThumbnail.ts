@@ -6,7 +6,7 @@ import type { Asset } from "./types";
 const noUnsubscribe = () => {};
 
 /**
- * The thumbnail of `asset`, asked for while the calling card is mounted and `enabled`. A file with no thumbnail kind
+ * The thumbnail of `asset`, kept or drawn, asked for while the calling card is mounted and `enabled`. A file with no thumbnail kind
  * stays `idle` and nothing is read.
  */
 export function useThumbnail(api: ThumbnailApi, asset: Asset, enabled = true): ThumbnailState {
@@ -14,10 +14,10 @@ export function useThumbnail(api: ThumbnailApi, asset: Asset, enabled = true): T
   const subscribe = useCallback((listener: () => void) => (key ? api.subscribe(key, listener) : noUnsubscribe), [api, key]);
   const getSnapshot = useCallback(() => (key ? api.get(key) : IDLE_THUMBNAIL), [api, key]);
   const state = useSyncExternalStore(subscribe, getSnapshot);
-  // Read at render: the card renders again when a scan ends, and then asks.
+  // Read at render: the card renders again when a scan ends, and then asks again for one that wasn't kept.
   const live = api.live();
   useEffect(() => {
-    if (!key || !live) return undefined;
+    if (!key) return undefined;
     return api.request(asset);
     // The key names the file's scanned size and time; a re-scan that changes neither asks for nothing new.
   }, [api, key, live]);

@@ -48,11 +48,12 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 /** Starts a thumbnail and takes the video to the end of its first seek. */
 async function start() {
   let value: string | null | undefined;
-  const result = loadThumbnail(client, "lib", asset, "video").then((url) => { value = url; });
+  const unfinished = vi.fn();
+  const result = loadThumbnail(client, "lib", asset, "video", unfinished).then((url) => { value = url; });
   await vi.advanceTimersByTimeAsync(0);
   video.dispatchEvent(new Event("loadedmetadata"));
   await seeked();
-  return { result, value: () => value };
+  return { result, unfinished, value: () => value };
 }
 
 /** Ends the seek the loader is waiting for. */
@@ -154,6 +155,7 @@ describe("video thumbnails", () => {
       await shown();
     }
     expect(thumbnail.value()).toBe("frame:0");
+    expect(thumbnail.unfinished).not.toHaveBeenCalled();
   });
 
   it("shows the best picture so far when a later one takes too long", async () => {
@@ -162,5 +164,7 @@ describe("video thumbnails", () => {
     await shown();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(thumbnail.value()).toBe("frame:10");
+    // Another try may get further, so this one isn't kept for the next start.
+    expect(thumbnail.unfinished).toHaveBeenCalledTimes(1);
   });
 });

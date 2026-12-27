@@ -1,0 +1,62 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createThumbnailApi, type ThumbnailApiOptions } from "./thumbnailApi";
+import { ThumbnailStore } from "./thumbnails";
+import type { Asset } from "./types";
+
+const loadThumbnail = vi.hoisted(() => vi.fn());
+vi.mock("./thumbnailLoaders", () => ({ loadThumbnail }));
+
+const asset: Asset = { id: "path:a.png", name: "a.png", relativePath: "a.png", kind: "file", extension: "png", modifiedAt: "2026-12-27T00:00:00.000Z", sizeBytes: 5, tags: [], status: "ready" };
+const file = { assetId: "path:a.png", sizeBytes: 5, modifiedAt: "2026-12-27T00:00:00.000Z" };
+const flush = () => new Promise((done) => setTimeout(done, 0));
+
+function setup(kept: string | null, live = () => true) {
+  const client = { isDesktop: true, loadSavedThumbnail: vi.fn(async () => kept), saveThumbnail: vi.fn(async () => true) };
+  const api = createThumbnailApi({ store: new ThumbnailStore(), client: client as unknown as ThumbnailApiOptions["client"], activeLibraryId: () => "lib", live });
+  return { api, client, state: (of = asset) => api.get(api.keyFor(of) as string) };
+}
+
+describe("createThumbnailApi", () => {
+  beforeEach(() => { loadThumbnail.mockReset(); loadThumbnail.mockResolvedValue("data:drawn"); });
+
+  it("shows a kept picture during a scan and neither draws nor keeps one", async () => {
+    const { api, client, state } = setup("data:kept", () => false);
+    api.request(asset);
+    await flush();
+    expect(state()).toEqual({ status: "ready", url: "data:kept" });
+    expect(client.loadSavedThumbnail).toHaveBeenCalledWith("lib", file);
+    expect(loadThumbnail).not.toHaveBeenCalled();
+    expect(client.saveThumbnail).not.toHaveBeenCalled();
+  });
+
+  it("draws a missing one and keeps it once, whether or not keeping works", async () => {
+    const { api, client, state } = setup(null);
+    client.saveThumbnail.mockRejectedValue(new Error("changed"));
+    api.request(asset);
+    await flush();
+    expect(state()).toEqual({ status: "ready", url: "data:drawn" });
+    expect(client.saveThumbnail).toHaveBeenCalledTimes(1);
+    expect(client.saveThumbnail).toHaveBeenCalledWith("lib", file, "data:drawn");
+  });
+
+  it("keeps nothing for a file without a picture or one that wasn't finished", async () => {
+    const { api, client } = setup(null);
+    loadThumbnail.mockResolvedValueOnce(null);
+    api.request(asset);
+    await flush();
+    loadThumbnail.mockImplementationOnce(async (_client, _library, _asset, _kind, onUnfinished: () => void) => { onUnfinished(); return "data:dark"; });
+    api.request({ ...asset, id: "path:b.png" });
+    await flush();
+    expect(client.saveThumbnail).not.toHaveBeenCalled();
+  });
+
+  it("neither looks for nor keeps a picture of a file whose time isn't known", async () => {
+    const { api, client, state } = setup("data:kept");
+    const unknown = { ...asset, modifiedAt: null };
+    api.request(unknown);
+    await flush();
+    expect(state(unknown)).toEqual({ status: "ready", url: "data:drawn" });
+    expect(client.loadSavedThumbnail).not.toHaveBeenCalled();
+    expect(client.saveThumbnail).not.toHaveBeenCalled();
+  });
+});

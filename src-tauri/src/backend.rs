@@ -397,6 +397,8 @@ pub struct BackendState {
     inner: Arc<Mutex<Inner>>,
     /// Saved catalogs for the next start. Its own lock; never taken with `inner` held.
     catalogs: crate::catalog_cache::CatalogCache,
+    /// Card pictures for the next start. Its own lock; never taken with `inner` held.
+    thumbnails: crate::thumbnail_cache::ThumbnailCache,
     /// Held by every sidecar writer. Always taken before `inner`, never while `inner` is held.
     sidecar_writes: Arc<Mutex<()>>,
     /// The latest Delete, for its undo. Its own lock; never held together with `inner`.
@@ -628,6 +630,7 @@ impl BackendState {
         let sightings = crate::sightings::SightingsStore::new(app_data);
         Ok(Self {
             catalogs,
+            thumbnails: crate::thumbnail_cache::ThumbnailCache::new(app_data),
             sightings,
             sidecar_writes: Arc::new(Mutex::new(())),
             last_delete: Arc::default(),
@@ -1110,6 +1113,7 @@ fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResul
     })?;
     // After the backend lock is released: the saved catalog lives in app data, and goes with the registration.
     state.catalogs.remove(library_id);
+    state.thumbnails.remove_in_background(library_id);
     state.sightings.delete(library_id);
     Ok(removed)
 }
@@ -2155,6 +2159,84 @@ pub(crate) fn load_saved_catalog_domain(
     Ok(state.catalogs.load(library_id, &root_text))
 }
 
+/// The kept card picture of one file with this size and time, as a `data:` address, or none. The row may come from a
+/// saved catalog, so this also works before the first scan. Reads only the app's cache folder, never the library.
+#[tauri::command]
+pub async fn load_saved_thumbnail(
+    library_id: String,
+    asset_id: String,
+    size_bytes: u64,
+    modified_at: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<Option<String>> {
+    let state = state.inner().clone();
+    let drawing = crate::thumbnail_cache::Drawing {
+        asset_id,
+        size_bytes,
+        modified_at,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        load_saved_thumbnail_domain(&state, &library_id, &drawing)
+    })
+    .await
+    .map_err(|e| AppError::from(format!("Saved thumbnail task failed: {e}")))?
+}
+
+fn load_saved_thumbnail_domain(
+    state: &BackendState,
+    library_id: &str,
+    drawing: &crate::thumbnail_cache::Drawing,
+) -> CommandResult<Option<String>> {
+    let root = {
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        let mut libraries = inner.libraries.iter();
+        libraries
+            .find(|library| library.id == library_id)
+            .map(|library| library.root_path.clone())
+    };
+    Ok(root.and_then(|root| state.thumbnails.load(library_id, &root, drawing)))
+}
+
+/// Keeps the card picture the page drew of one scanned file, if the file still has the size and time it had in the
+/// scan. Returns whether it was kept. Writes only to the app's cache folder.
+#[tauri::command]
+pub async fn save_thumbnail(
+    library_id: String,
+    asset_id: String,
+    size_bytes: u64,
+    modified_at: String,
+    picture: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<bool> {
+    let state = state.inner().clone();
+    let drawing = crate::thumbnail_cache::Drawing {
+        asset_id,
+        size_bytes,
+        modified_at,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        save_thumbnail_domain(&state, &library_id, &drawing, &picture)
+    })
+    .await
+    .map_err(|e| AppError::from(format!("Thumbnail task failed: {e}")))?
+}
+
+fn save_thumbnail_domain(
+    state: &BackendState,
+    library_id: &str,
+    drawing: &crate::thumbnail_cache::Drawing,
+    picture: &str,
+) -> CommandResult<bool> {
+    let Some(bytes) = crate::thumbnail_cache::picture_bytes(picture) else {
+        return Ok(false);
+    };
+    let root = asset_operations::root_of_unchanged_file(state, library_id, drawing)?;
+    Ok(state.thumbnails.save(library_id, &root, drawing, &bytes))
+}
+
 /// What `scan_library` returns: the scan, and in how many milliseconds `reconcile_missing` has something to do.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2231,6 +2313,7 @@ pub async fn scan_library(
                 backend
                     .catalogs
                     .save_in_background(catalog_sequence, &root_text, &result);
+                backend.prune_thumbnails(catalog_sequence, &root_text, &result, &seen);
                 let now = Utc::now().timestamp_millis();
                 reconcile_in_ms = record_scan(&backend, &root_text, sequence, &result, &seen, now);
             }
@@ -2473,6 +2556,7 @@ fn refresh_blocking_at(
         state
             .catalogs
             .save_in_background(catalog_sequence, &root_text, &result);
+        state.prune_thumbnails(catalog_sequence, &root_text, &result, &seen);
     } else {
         drop(inner);
     }
@@ -2559,15 +2643,44 @@ impl BackendState {
     /// Deletes leftovers of libraries that are no longer in the app. Call it once, at the start. Without readable
     /// settings nobody knows which libraries those are, so nothing is deleted.
     pub(crate) fn sweep_sightings(&self) {
-        let library_ids: Vec<String> = {
-            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            if inner.startup_issue.is_some() {
-                return;
-            }
-            let libraries = inner.libraries.iter();
-            libraries.map(|library| library.id.clone()).collect()
-        };
-        self.sightings.sweep(&library_ids);
+        if let Some(library_ids) = self.known_libraries() {
+            self.sightings.sweep(&library_ids);
+        }
+    }
+
+    /// Every library's ID, or none while the settings can't be read.
+    fn known_libraries(&self) -> Option<Vec<String>> {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if inner.startup_issue.is_some() {
+            return None;
+        }
+        let libraries = inner.libraries.iter();
+        Some(libraries.map(|library| library.id.clone()).collect())
+    }
+
+    /// Keeps card pictures in `cache_folder` from now on, and deletes leftovers there on a thread of its own, by the
+    /// same rule as `sweep_sightings`. Call it once, at the start.
+    pub(crate) fn keep_thumbnails_in(&mut self, cache_folder: &Path) {
+        self.thumbnails = crate::thumbnail_cache::ThumbnailCache::new(cache_folder);
+        if let Some(library_ids) = self.known_libraries() {
+            let thumbnails = self.thumbnails.clone();
+            std::thread::spawn(move || thumbnails.sweep(&library_ids));
+        }
+    }
+
+    /// Deletes pictures of files that are gone or changed, unless some folder couldn't be read in this scan.
+    fn prune_thumbnails(
+        &self,
+        sequence: u64,
+        root: &str,
+        result: &ScanResult,
+        seen: &ScanObservations,
+    ) {
+        let mut folders = seen.folders.iter();
+        if folders.all(|(path, folder)| folder.listed || in_system_folder(path)) {
+            self.thumbnails
+                .prune_in_background(sequence, &result.library_id, root, &result.assets);
+        }
     }
 
     /// Voids rename previews and scans that started before a sidecar was written.
@@ -4019,6 +4132,10 @@ fn system_time_string(time: SystemTime) -> Option<String> {
     let dt: DateTime<Utc> = time.into();
     Some(dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
+
+#[cfg(test)]
+#[path = "kept_thumbnail_tests.rs"]
+mod kept_thumbnail_tests;
 
 #[cfg(test)]
 #[path = "theme_tests.rs"]

@@ -1573,7 +1573,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     store: thumbnailStore.current as ThumbnailStore,
     client,
     activeLibraryId: () => stateRef.current.activeLibraryId,
-    // Saved and pre-Rescan rows are not in native's scan yet, so their thumbnails wait for the scan.
+    // Saved and pre-Rescan rows are not in native's scan yet: a kept picture shows, any other waits for the scan.
     live: () => !scanBusy.current,
   }), [client]);
   useEffect(() => { thumbnailStore.current?.clear(); }, [state.activeLibraryId]);
