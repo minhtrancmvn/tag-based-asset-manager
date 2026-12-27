@@ -1,6 +1,6 @@
 # Choosing the sound track of a video
 
-Status: approved by the owner on 2026-12-27, being built on `feature/sound-tracks`.
+Status: approved by the owner and built on 2026-12-27 on `feature/sound-tracks`. Tried in the app on one Mac and one Windows 11 PC, see PREVIEW-27 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -85,7 +85,7 @@ No change to the content security policy or the frontend's permissions, no new k
 
 ## Limits
 
-- DTS and Dolby TrueHD, common on Blu-ray, don't play in either web view. A film with only those stays as it is today.
+- DTS and Dolby TrueHD, common on Blu-ray, don't play in either web view, and AC-3 didn't on the Windows PC. A film with only those stays as it is today.
 - After a switch the player loads the start of the film again, so over a slow network the gap is longer.
 
 ## Tests
