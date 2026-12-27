@@ -1,15 +1,15 @@
 {
-  "version": "0.38.0",
-  "notes": "Automated unsigned prerelease built from `0fd546f57b1f510663b649cfc36a800c76d89ffb` after Windows checks passed on `b81e99c61df0c7c91aa0dafcfaf34c53b7138147`.\n\nmacOS packages (Apple Silicon) have no Developer ID signing or notarization, and the Windows x64 installer is unsigned; platform warnings may block installation. Verify downloads against `SHA256SUMS.txt`.\n\n[Code signing policy](https://github.com/minhtrancmvn/tag-based-asset-manager#code-signing-policy) · [MIT License](https://github.com/minhtrancmvn/tag-based-asset-manager/blob/0fd546f57b1f510663b649cfc36a800c76d89ffb/LICENSE)\n## What's Changed\n* feat: show a later frame on the card of a film that starts black by @minhtrancmvn in https://github.com/minhtrancmvn/tag-based-asset-manager/pull/66\n\n\n**Full Changelog**: https://github.com/minhtrancmvn/tag-based-asset-manager/compare/v0.37.0...v0.38.0",
-  "pub_date": "2026-12-26T20:12:08.108Z",
+  "version": "0.39.0",
+  "notes": "Automated unsigned prerelease built from `5a9a1afc48d9f48fa1863e7b7623c6084388620f` after Windows checks passed on `6edd7c09a9825b2cde47a33e05ea9fb3e35e321e`.\n\nmacOS packages (Apple Silicon) have no Developer ID signing or notarization, and the Windows x64 installer is unsigned; platform warnings may block installation. Verify downloads against `SHA256SUMS.txt`.\n\n[Code signing policy](https://github.com/minhtrancmvn/tag-based-asset-manager#code-signing-policy) · [MIT License](https://github.com/minhtrancmvn/tag-based-asset-manager/blob/5a9a1afc48d9f48fa1863e7b7623c6084388620f/LICENSE)\n## What's Changed\n* feat: show text subtitles stored inside MKV files by @minhtrancmvn in https://github.com/minhtrancmvn/tag-based-asset-manager/pull/67\n\n\n**Full Changelog**: https://github.com/minhtrancmvn/tag-based-asset-manager/compare/v0.38.0...v0.39.0",
+  "pub_date": "2026-12-27T01:15:54.123Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSekx2RXhjTDNXZXJMM1k4bERUTm9qZE5JKzU5QjluTEtBVzNkSmhiSWY4VlJmY29KczJoSzJwblM1QTlpV05HRmZhVVNySk03WVE3S0dQVXFwZ1U1aHN1bGhyczd0ckF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzE1ODkzCWZpbGU6VGFnLUJhc2VkLUFzc2V0LU1hbmFnZXJfMC4zOC4wX2FhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMzguMApNa2ZEWCs0NnVycmQxemM0WHY4RlQ4endYZHlGK1dlSE5sOUw3VVJ2d1V3NU9SS0c5d3ZjYkI0M1o3TlRRRStXclVDSVhoR1BZd2FFMnh0YllhVHNBdz09",
-      "url": "https://github.com/minhtrancmvn/tag-based-asset-manager/releases/download/v0.38.0/Tag-Based-Asset-Manager_0.38.0_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSekx2RXhjTDNXZW10WktENHdwUGxUR3R5NGJmWGhWRUlsVWg4MGFPSXgzcmNtVUNJMnYrTURwekI3Y2wweDNkdU5QTHZ5ZXliVjRwMVFrOXpBeUNRcm8zcjd2K3dTRVFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzMzOTEwCWZpbGU6VGFnLUJhc2VkLUFzc2V0LU1hbmFnZXJfMC4zOS4wX2FhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMzkuMApucW5ZcDBXcEZXTDU3V0ErZ1ZaQVRIc05kelBsblNFKzFMWGJnOE5hMThmbUJ0cmc5RmJxWDAwVDhIOG42dW5sYTNTc0dlejJ0L1BUZCs5alRocEVDZz09",
+      "url": "https://github.com/minhtrancmvn/tag-based-asset-manager/releases/download/v0.39.0/Tag-Based-Asset-Manager_0.39.0_aarch64.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSekx2RXhjTDNXZXRDOGZTSTlmcTFDTm9ZT3NWbUJZbG1DeVhUeTRHSVNLOEhUZUFBTlE4dkpoaWRmRmV3b0t6bUJjTGQ5eDNNS1hWTXBybVBkRm9GVHJwMDExZ29BUkE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzEzOTQ4CWZpbGU6VGFnLUJhc2VkLUFzc2V0LU1hbmFnZXJfMC4zOC4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjM4LjAKdGRDdXdRd043ZlVBRy9SalZGdDcvR0I4ZTVRVzNwNU15eW9DTmkzSjVHQ3Bhb1RwSlk3UThlc3ZWUnJ4KzBJOGc1SUFuU2EzZWlJdm5XM09Wc1FUQlE9PQ==",
-      "url": "https://github.com/minhtrancmvn/tag-based-asset-manager/releases/download/v0.38.0/Tag-Based-Asset-Manager_0.38.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSekx2RXhjTDNXZWgreGRHdUcxbnRpZFVpTXp4ZGRGWWZ6d2hvUWttR2s2b3ZtcjhzOWwybDNyK25aUU1MYnQwQXp2ZGlyZVc1dmFZQ1lEdFFraTZ0UlpRa0NWdFNGeGdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzM0MTEzCWZpbGU6VGFnLUJhc2VkLUFzc2V0LU1hbmFnZXJfMC4zOS4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjM5LjAKMjdwak9GWWdIUzdrTklMWWVwNnd6U0NZcHI3aHJzd2FCMGlFWmh5em1Yekx3TjkxWCtKU2xrNEdpSFBYckd3TEZHM2RSMzBLekQzMmFJKzRaSGdZQ3c9PQ==",
+      "url": "https://github.com/minhtrancmvn/tag-based-asset-manager/releases/download/v0.39.0/Tag-Based-Asset-Manager_0.39.0_x64-setup.exe"
     }
   }
 }
