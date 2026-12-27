@@ -4,7 +4,7 @@ import { loadThumbnail, type ThumbnailClient } from "./thumbnailLoaders";
 import type { Asset } from "./types";
 
 const asset: Asset = { id: "v", name: "a.mp4", relativePath: "a.mp4", kind: "file", extension: "mp4", modifiedAt: null, sizeBytes: 1, tags: [], status: "ready" };
-const client = { prepareVideoThumbnail: vi.fn(async () => ({ kind: "playable" as const, url: "tam-media://localhost/t", mimeType: "video/mp4" })) } as unknown as ThumbnailClient;
+const client = { prepareVideoThumbnail: vi.fn(async () => ({ kind: "playable" as const, url: "tam-media://localhost/t", mimeType: "video/mp4", sounds: [] })) } as unknown as ThumbnailClient;
 
 /** What the next draws of the video give: the brightness of every pixel, the last one repeating. */
 let frames: number[];

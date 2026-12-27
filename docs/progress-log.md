@@ -1265,3 +1265,14 @@ Design: `docs/design/mkv-subtitles.md`. Built on `feature/mkv-subtitles`.
 - Nothing in the content security policy changed, and nothing is written to disk.
 
 Checks: Rust 991 + 2 and frontend 2,074 tests, clippy, format and type check pass. PREVIEW-26 passes in the real app on one Mac and one Windows 11 PC, with made-up films. The Windows run found that WebView2 keeps the times in the file, so the subtitles are moved to the film's first picture or sound only on macOS.
+
+## Choosing the sound track of a video (2026-12-27)
+
+Design: `docs/design/sound-tracks.md`. Built on `feature/sound-tracks`.
+
+- A video with two or more sound tracks gets a Sound list under the player, named by title and language. It starts with the track the file marks as default, on macOS and Windows alike.
+- The app changes a few bytes on the way to the player, so that the player finds only the chosen track. The file on disk is never changed. A switch loads the video again at the same moment, speed and volume, with its subtitles.
+- On macOS the index of an MKV now holds every sound track that plays, so a switch doesn't read the film again.
+- Tracks this computer can't play, such as DTS, are named and left out.
+
+Checks: Rust 1,002 + 2 and frontend 2,080 tests, clippy, format and type check pass. PREVIEW-27 passes in the real app on one Mac and one Windows 11 PC, with made-up films.

@@ -205,7 +205,7 @@ describe("PDF and document previews", () => {
 
 describe("video previews", () => {
   const clip: Asset = { ...asset, id: "path:Clip.mp4", name: "Clip.mp4", relativePath: "Clip.mp4", extension: "mp4", modifiedAt: "2026-12-01T00:00:00Z", sizeBytes: 900 };
-  const playable = { kind: "playable" as const, url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4" };
+  const playable = { kind: "playable" as const, url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4", sounds: [] };
 
   beforeEach(() => {
     Object.defineProperty(HTMLMediaElement.prototype, "pause", { configurable: true, value: vi.fn() });

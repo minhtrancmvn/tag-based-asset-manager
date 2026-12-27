@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
+import type { SoundTrack } from "../videoSource";
 import { VideoPlayer } from "./VideoPlayer";
 
 // Native writes the same shapes (`the_page_gets_the_shapes_in_the_fixture` in mkv_subtitles_tests.rs).
@@ -245,6 +246,112 @@ describe("VideoPlayer", () => {
       expect(loadInside.mock.calls).toEqual([[3, false], [3, false], [3, true]]);
       expect(tracks[1]!.cues).toHaveLength(1);
       expect(screen.queryByRole("button", { name: "Read subtitles" })).toBeNull();
+    });
+  });
+
+  describe("sound tracks", () => {
+    // Native writes the same shape (`real_files_give_the_list_in_the_fixture` in sound_tracks_tests.rs).
+    const sounds = JSON.parse(readFileSync(resolve("fixtures/sound-tracks.json"), "utf8")) as SoundTrack[];
+    const play = vi.fn(async () => {});
+
+    function open(cannot: string[] = [], tracks = sounds) {
+      Object.defineProperty(HTMLMediaElement.prototype, "canPlayType", { configurable: true, value: (type: string) => cannot.some((one) => type.includes(one)) ? "" : "probably" });
+      Object.defineProperty(HTMLMediaElement.prototype, "play", { configurable: true, value: play });
+      play.mockClear();
+      const onShown = vi.fn();
+      const view = render(<VideoPlayer url={url} label="film.mkv" sounds={tracks} onShown={onShown} />);
+      const video = screen.getByLabelText("Video film.mkv", { selector: "video" }) as HTMLVideoElement;
+      const at = (seconds: number, playing: boolean, rate = 1) => {
+        video.currentTime = seconds;
+        video.playbackRate = rate;
+        Object.defineProperty(video, "paused", { configurable: true, value: !playing });
+      };
+      const list = () => screen.queryByRole("combobox", { name: "Sound" }) as HTMLSelectElement | null;
+      const pick = (index: number) => fireEvent.change(list()!, { target: { value: String(index) } });
+      // What a player does when it gets another address.
+      const loaded = () => { video.currentTime = 0; video.playbackRate = 1; metadata(video, 100, 640, 360); };
+      return { view, video, at, list, pick, loaded, onShown };
+    }
+
+    it("starts with the track the file prefers and names them all", () => {
+      const { video, list } = open();
+      expect([...list()!.options].map((option) => option.text)).toEqual(["English (Main)", "Vietnamese", "Commentary"]);
+      expect(list()!.value).toBe("1");
+      expect(video.getAttribute("src")).toBe(`${url}-1`);
+      expect(screen.queryByText(/can't be played here/)).toBeNull();
+    });
+
+    it("goes on from the same moment and speed, playing or paused, without counting as shown again", () => {
+      const { video, at, pick, loaded, onShown } = open();
+      loaded();
+      at(42.5, true, 1.5);
+      pick(2);
+      expect(video.getAttribute("src")).toBe(`${url}-2`);
+      loaded();
+      expect([video.currentTime, video.playbackRate]).toEqual([42.5, 1.5]);
+      expect(play).toHaveBeenCalledOnce();
+      at(50, false);
+      pick(0);
+      loaded();
+      expect(video.currentTime).toBe(50);
+      expect(play).toHaveBeenCalledOnce();
+      expect(onShown).toHaveBeenCalledOnce();
+      expect(screen.getByLabelText("Video film.mkv", { selector: "video" })).toBe(video);
+    });
+
+    it("keeps the moment when a second track is chosen before the first has loaded", () => {
+      const { video, at, pick, loaded } = open();
+      loaded();
+      at(30, true);
+      pick(2);
+      at(0, false);
+      pick(0);
+      loaded();
+      expect(video.getAttribute("src")).toBe(`${url}-0`);
+      expect(video.currentTime).toBe(30);
+      expect(play).toHaveBeenCalledOnce();
+    });
+
+    it("goes back to the track before when one can't be played, and gives up when that fails too", () => {
+      const { video, at, list, pick, loaded } = open();
+      loaded();
+      at(30, true);
+      pick(2);
+      fireEvent.error(video);
+      expect(video.getAttribute("src")).toBe(`${url}-1`);
+      expect(screen.getByRole("alert").textContent).toBe("This sound track couldn't be played.");
+      loaded();
+      expect(video.currentTime).toBe(30);
+      expect(list()!.value).toBe("1");
+      pick(0);
+      expect(screen.queryByRole("alert")).toBeNull();
+      fireEvent.error(video);
+      fireEvent.error(video);
+      expect(screen.getByRole("alert").textContent).toContain("This video can't be played here");
+    });
+
+    it("leaves out what this computer can't play and names it", () => {
+      const { video, list } = open(["ac-3", "mpeg"]);
+      expect(list()).toBeNull();
+      expect(video.getAttribute("src")).toBe(`${url}-0`);
+      expect(screen.getByText("2 sound tracks can't be played here: MP3, AC-3.")).toBeTruthy();
+      cleanup();
+      const dts = { ...sounds[1]!, format: "DTS", mimeType: "" };
+      const some = open([], [sounds[0]!, dts, dts, sounds[2]!]);
+      expect([...some.list()!.options].map((option) => option.value)).toEqual(["0", "3"]);
+      expect(some.video.getAttribute("src")).toBe(`${url}-0`);
+      expect(screen.getByText("2 sound tracks can't be played here: DTS.")).toBeTruthy();
+      cleanup();
+      const none = open([], [dts, dts]);
+      expect(none.list()).toBeNull();
+      expect(none.video.getAttribute("src")).toBe(url);
+    });
+
+    it("starts another video with its own track", () => {
+      const { view, pick } = open();
+      pick(2);
+      view.rerender(<VideoPlayer url={`${url}1`} label="b.mkv" sounds={sounds} />);
+      expect(screen.getByLabelText("Video b.mkv").getAttribute("src")).toBe(`${url}1-1`);
     });
   });
 });

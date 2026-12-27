@@ -7,6 +7,7 @@
 //! Reading the frame positions means passing over the whole file once. Every size in the file is untrusted: sizes are
 //! checked before anything is read into memory, and frames that end past the file are left out.
 
+use crate::sound_tracks::{mkv_track, SoundTrack, Sounds};
 use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
 
 /// Read at a time; frames smaller than this cost no seek.
@@ -185,6 +186,29 @@ pub(crate) fn unsigned(bytes: &[u8]) -> u64 {
         .fold(0, |value, byte| value << 8 | u64::from(*byte))
 }
 
+/// A short text in `entry`, without control characters.
+pub(crate) fn text_of(entry: &[u8], wanted: u32) -> Option<String> {
+    let found = children(entry).into_iter().find(|(id, _)| *id == wanted);
+    found.map(|(_, body)| {
+        let text = String::from_utf8_lossy(body);
+        let shown = text.chars().filter(|letter| !letter.is_control());
+        shown.take(200).collect::<String>().trim().to_string()
+    })
+}
+
+/// A track's language, empty when the file doesn't know it.
+pub(crate) fn language_of(entry: &[u8]) -> String {
+    // The newer kind of language entry first. A file without any means English, says the format.
+    let language = text_of(entry, 0x22B59D)
+        .or_else(|| text_of(entry, 0x22B59C))
+        .unwrap_or_else(|| "eng".into());
+    if matches!(language.as_str(), "und" | "mis" | "mul" | "zxx") {
+        String::new()
+    } else {
+        language
+    }
+}
+
 fn float(bytes: &[u8]) -> f64 {
     match bytes.len() {
         4 => f64::from(f32::from_bits(unsigned(bytes) as u32)),
@@ -194,12 +218,12 @@ fn float(bytes: &[u8]) -> f64 {
 }
 
 #[derive(Default)]
-struct Track {
+pub(crate) struct Track {
     number: u64,
-    kind: u64,
-    codec: String,
+    pub(crate) kind: u64,
+    pub(crate) codec: String,
     private: Vec<u8>,
-    preferred: bool,
+    pub(crate) preferred: bool,
     /// Frame length in nanoseconds, when the file states it.
     frame_ns: u64,
     encoded: bool,
@@ -211,7 +235,7 @@ struct Track {
     channels: u64,
 }
 
-fn read_track(entry: &[u8]) -> Track {
+pub(crate) fn read_track(entry: &[u8]) -> Track {
     let mut track = Track {
         preferred: true,
         rate: 8000.0,
@@ -263,9 +287,9 @@ fn read_track(entry: &[u8]) -> Track {
 }
 
 const VIDEO: u64 = 1;
-const AUDIO: u64 = 2;
+pub(crate) const AUDIO: u64 = 2;
 
-fn plays(track: &Track) -> bool {
+pub(crate) fn plays(track: &Track) -> bool {
     if track.encoded {
         return false;
     }
@@ -281,9 +305,8 @@ fn plays(track: &Track) -> bool {
     }
 }
 
-/// What a track holds, in words for the message.
-fn codec_name(track: &Track) -> String {
-    let codec = track.codec.as_str();
+/// What a track of this kind holds, in words for the message.
+pub(crate) fn codec_name(codec: &str, kind: u64) -> &'static str {
     let known = [
         ("V_MPEG4/ISO/AVC", "H.264 video"),
         ("V_MPEGH/ISO/HEVC", "H.265 video"),
@@ -305,14 +328,18 @@ fn codec_name(track: &Track) -> String {
         ("A_VORBIS", "Vorbis sound"),
         ("A_PCM", "uncompressed sound"),
     ];
-    let name = known.iter().find(|(id, _)| codec.starts_with(id)).map_or(
-        if track.kind == VIDEO {
+    known.iter().find(|(id, _)| codec.starts_with(id)).map_or(
+        if kind == VIDEO {
             "video in an unknown format"
         } else {
             "sound in an unknown format"
         },
         |(_, name)| name,
-    );
+    )
+}
+
+fn described(track: &Track) -> String {
+    let name = codec_name(&track.codec, track.kind);
     if track.encoded {
         format!("{name} stored compressed or encrypted")
     } else {
@@ -320,27 +347,32 @@ fn codec_name(track: &Track) -> String {
     }
 }
 
-/// The video track and sound track to play: the file's preferred ones among those that play.
-fn choose(tracks: Vec<Track>) -> Result<(Track, Option<Track>), MkvError> {
-    let pick = |tracks: Vec<Track>| -> Result<Option<Track>, MkvError> {
-        let Some(first) = tracks.first() else {
-            return Ok(None);
+/// The first track the file prefers, or simply the first.
+fn first_preferred<'a>(mut tracks: impl Iterator<Item = &'a Track> + Clone) -> usize {
+    tracks.position(|track| track.preferred).unwrap_or(0)
+}
+
+/// The video track to play, the file's preferred one among those that play, and every sound track that plays.
+fn choose(tracks: Vec<Track>) -> Result<(Track, Vec<Track>), MkvError> {
+    let playable = |tracks: Vec<Track>| -> Result<Vec<Track>, MkvError> {
+        let Some(first) = tracks.first().map(described) else {
+            return Ok(Vec::new());
         };
-        let first_name = codec_name(first);
-        let mut playable: Vec<Track> = tracks.into_iter().filter(plays).collect();
+        let playable: Vec<Track> = tracks.into_iter().filter(plays).collect();
         if playable.is_empty() {
-            return unsupported(&first_name);
+            return unsupported(&first);
         }
-        let at = playable.iter().position(|track| track.preferred);
-        Ok(Some(playable.swap_remove(at.unwrap_or(0))))
+        Ok(playable)
     };
     let (videos, rest): (Vec<Track>, Vec<Track>) =
         tracks.into_iter().partition(|track| track.kind == VIDEO);
-    let sounds = rest.into_iter().filter(|t| t.kind == AUDIO).collect();
-    let Some(video) = pick(videos)? else {
+    let mut videos = playable(videos)?;
+    if videos.is_empty() {
         return unsupported("no video");
-    };
-    Ok((video, pick(sounds)?))
+    }
+    let video = videos.swap_remove(first_preferred(videos.iter()));
+    let sounds = rest.into_iter().filter(|t| t.kind == AUDIO).collect();
+    Ok((video, playable(sounds)?))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -405,9 +437,11 @@ fn unlace<R: Read + Seek>(source: &mut Source<R>, lacing: u8, end: u64) -> Optio
 struct Walk {
     scale: u64,
     video: Track,
-    sound: Option<Track>,
     video_frames: Vec<Frame>,
-    sound_frames: Vec<Frame>,
+    /// The sound tracks that play and have frames, in file order.
+    sounds: Vec<(Track, Vec<Frame>)>,
+    /// Every sound track of the file and its number; empty when only one could be kept.
+    listed: Vec<(u64, SoundTrack)>,
     /// The film's length in nanoseconds, when a thumbnail has frames from further in.
     film_ns: Option<i128>,
 }
@@ -417,6 +451,7 @@ struct Walk {
 fn walk<R: Read + Seek>(
     source: &mut Source<R>,
     thumbnail: bool,
+    max_frames: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Walk, MkvError> {
     if source.element_id() != Some(0x1A45_DFA3) {
@@ -430,13 +465,16 @@ fn walk<R: Read + Seek>(
         .and_then(|end| source.go_to(end))
         .ok_or(MkvError::Damaged)?;
     let mut scale = 1_000_000;
-    let mut chosen: Option<(Track, Option<Track>)> = None;
-    let (mut video_frames, mut sound_frames) = (Vec::new(), Vec::new());
+    let mut chosen: Option<Track> = None;
+    let mut video_frames = Vec::new();
+    let mut sounds: Vec<(Track, Vec<Frame>)> = Vec::new();
+    let mut listed = Vec::new();
+    let mut sound_count = 0;
     let mut cluster_time = 0i64;
     let mut elements = 0u32;
     // Segments, clusters and block groups are entered, everything else is passed over, so an unknown size (a recording
     // that was cut off) needs no special care. A broken or missing end just ends the walk.
-    let mut group: Option<(u64, usize, usize, bool)> = None;
+    let mut group: Option<(u64, usize)> = None;
     let mut film_from: Option<u64> = None;
     let (mut segment_from, mut cues_at, mut film_length) = (0, None, 0.0);
     while let Some(id) = source.element_id() {
@@ -473,7 +511,7 @@ fn walk<R: Read + Seek>(
         let Some(end) = size.and_then(|size| source.at.checked_add(size)) else {
             break;
         };
-        if group.is_some_and(|(group_end, ..)| source.at > group_end) {
+        if group.is_some_and(|(group_end, _)| source.at > group_end) {
             group = None;
         }
         match id {
@@ -507,13 +545,19 @@ fn walk<R: Read + Seek>(
                         }
                     }
                 } else if chosen.is_none() {
-                    let tracks = children(&body)
-                        .into_iter()
-                        .filter(|(id, _)| *id == 0xAE)
-                        .map(|(_, entry)| read_track(entry))
-                        .filter(|track| !thumbnail || track.kind == VIDEO)
-                        .collect();
-                    chosen = Some(choose(tracks)?);
+                    let mut tracks = Vec::new();
+                    for (_, entry) in children(&body).into_iter().filter(|(id, _)| *id == 0xAE) {
+                        let track = read_track(entry);
+                        if track.kind == AUDIO && !thumbnail {
+                            listed.push((track.number, mkv_track(entry)));
+                        }
+                        if track.kind == VIDEO || !thumbnail {
+                            tracks.push(track);
+                        }
+                    }
+                    let (video, playable) = choose(tracks)?;
+                    chosen = Some(video);
+                    sounds = playable.into_iter().map(|t| (t, Vec::new())).collect();
                 }
             }
             0xE7 => {
@@ -523,20 +567,19 @@ fn walk<R: Read + Seek>(
                 cluster_time = i64::try_from(unsigned(&body)).unwrap_or(0);
             }
             0xA0 => {
-                group = Some((end, video_frames.len(), sound_frames.len(), true));
+                group = Some((end, video_frames.len()));
                 continue;
             }
             // A frame that refers to another one is not a place to start from.
             0xFB => {
-                if let Some((_, video_from, sound_from, _)) = group {
+                if let Some((_, video_from)) = group {
                     video_frames[video_from..]
                         .iter_mut()
-                        .chain(&mut sound_frames[sound_from..])
                         .for_each(|frame: &mut Frame| frame.key = false);
                 }
             }
             0xA3 | 0xA1 => {
-                let Some((video, sound)) = &chosen else {
+                let Some(video) = &chosen else {
                     return Err(MkvError::Damaged);
                 };
                 if end > source.length {
@@ -545,12 +588,12 @@ fn walk<R: Read + Seek>(
                 let Some(Some(number)) = source.number() else {
                     break;
                 };
-                let frames = if number == video.number {
+                let is_video = number == video.number;
+                let frames = if is_video {
                     Some(&mut video_frames)
-                } else if sound.as_ref().is_some_and(|track| track.number == number) {
-                    Some(&mut sound_frames)
                 } else {
-                    None
+                    let sound = sounds.iter_mut().find(|(track, _)| track.number == number);
+                    sound.map(|(_, frames)| frames)
                 };
                 if let Some(frames) = frames {
                     let mut head = [0; 3];
@@ -559,6 +602,7 @@ fn walk<R: Read + Seek>(
                     }
                     let time = cluster_time
                         .saturating_add(i64::from(i16::from_be_bytes([head[0], head[1]])));
+                    let before = frames.len();
                     let Some(places) = unlace(source, head[2] >> 1 & 3, end) else {
                         break;
                     };
@@ -573,8 +617,18 @@ fn walk<R: Read + Seek>(
                             });
                         }
                     }
-                    if video_frames.len() + sound_frames.len() > MAX_FRAMES {
-                        return Err(MkvError::TooLong);
+                    if !is_video {
+                        sound_count += frames.len() - before;
+                    }
+                    if video_frames.len() + sound_count > max_frames {
+                        if sounds.len() < 2 {
+                            return Err(MkvError::TooLong);
+                        }
+                        // Too long for a choice: only the sound that plays first is kept.
+                        let first = first_preferred(sounds.iter().map(|(track, _)| track));
+                        sounds = vec![sounds.swap_remove(first)];
+                        sound_count = sounds[0].1.len();
+                        listed.clear();
                     }
                 }
             }
@@ -584,7 +638,8 @@ fn walk<R: Read + Seek>(
             break;
         }
     }
-    let (video, sound) = chosen.ok_or(MkvError::Damaged)?;
+    let video = chosen.ok_or(MkvError::Damaged)?;
+    sounds.retain(|(_, frames)| !frames.is_empty());
     if video_frames.is_empty() {
         return Err(MkvError::Damaged);
     }
@@ -607,9 +662,9 @@ fn walk<R: Read + Seek>(
         film_ns,
         scale,
         video,
-        sound: sound.filter(|_| !sound_frames.is_empty()),
         video_frames,
-        sound_frames,
+        sounds,
+        listed,
     })
 }
 
@@ -994,15 +1049,15 @@ fn stream_config(object_type: u8, setup: &[u8]) -> Vec<u8> {
 
 const MATRIX: [u32; 9] = [0x1_0000, 0, 0, 0, 0x1_0000, 0, 0, 0, 0x4000_0000];
 
-/// One `trak`. `offset` is added to each frame's place; `start_ns` is the first shown time of the whole film.
+/// One `trak`, which a player uses by itself when it is `on`. `offset` is added to each frame's place; `start_ns` is the first shown time of the whole film.
 fn track_box(
     id: u32,
     track: &Track,
     entry: &[u8],
-    frames: &[Frame],
-    times: &Times,
+    (frames, times): (&[Frame], &Times),
     offset: u64,
     start_ns: i128,
+    on: bool,
 ) -> (Vec<u8>, u32) {
     let is_video = track.kind == VIDEO;
     let movie_units =
@@ -1017,7 +1072,7 @@ fn track_box(
     edits[1] = (edits.len() as u32 - 2) / 3;
     let whole = length.saturating_add(wait);
 
-    let mut header = vec![3, 0, 0, id, 0, whole, 0, 0, 0];
+    let mut header = vec![if on { 3 } else { 2 }, 0, 0, id, 0, whole, 0, 0, 0];
     header.push(if is_video { 0 } else { 0x0100_0000 });
     header.extend(MATRIX);
     let (width, height) = if is_video {
@@ -1090,80 +1145,88 @@ fn track_box(
     )
 }
 
-/// The bytes to serve before the MKV file so that both together are an MP4 file. `length` is the file's length.
+/// What `mp4_prefix` makes of an MKV file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Index {
+    /// The bytes to serve before the MKV file so that both together are an MP4 file.
+    pub bytes: Vec<u8>,
+    pub sounds: Sounds,
+}
+
+/// Makes the MP4 index of a whole film with all its sound tracks that play. `length` is the file's length.
 pub fn mp4_prefix<R: Read + Seek>(
     file: R,
     length: u64,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<u8>, MkvError> {
-    index_of(file, length, false, cancelled)
+) -> Result<Index, MkvError> {
+    index_of(file, length, false, MAX_FRAMES, cancelled)
 }
 
 /// Like `mp4_prefix`, but only for the first two seconds of the picture, without sound, and one key frame at each of
 /// `LATER_PERCENT`, so that a film of any size needs a small read. A file without a table of key frames has only the
 /// first two seconds: to a player it is a short clip.
 pub fn thumbnail_prefix<R: Read + Seek>(file: R, length: u64) -> Result<Vec<u8>, MkvError> {
-    index_of(file, length, true, &|| false)
+    index_of(file, length, true, MAX_FRAMES, &|| false).map(|index| index.bytes)
 }
 
 fn index_of<R: Read + Seek>(
     file: R,
     length: u64,
     thumbnail: bool,
+    max_frames: usize,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<u8>, MkvError> {
+) -> Result<Index, MkvError> {
     let mut source = Source::new(file, length, BUFFER_BYTES);
-    let walked = walk(&mut source, thumbnail, cancelled)?;
+    let walked = walk(&mut source, thumbnail, max_frames, cancelled)?;
     let video = &walked.video;
     let picture = video_entry(video);
     let mut video_times = video_times(&walked.video_frames, walked.scale, video.frame_ns);
     if let Some(film_ns) = walked.film_ns {
         video_times.last_until(film_ns);
     }
-    let sound = match &walked.sound {
-        Some(track) => {
-            let first = walked.sound_frames[0];
-            source
-                .inner
-                .seek(SeekFrom::Start(first.at))
-                .map_err(|_| MkvError::Damaged)?;
-            source.at = first.at;
-            let start = source
-                .take(u64::from(first.size.min(8)))
-                .ok_or(MkvError::Damaged)?;
-            let sound = sound_entry(track, &start)?;
-            let times = sound_times(
-                &walked.sound_frames,
-                walked.scale,
-                sound.rate,
-                sound.samples,
-            );
-            Some((track, sound, times))
+    let mut sounds = Vec::new();
+    for (track, frames) in &walked.sounds {
+        let first = frames[0];
+        source
+            .inner
+            .seek(SeekFrom::Start(first.at))
+            .map_err(|_| MkvError::Damaged)?;
+        source.at = first.at;
+        let start = source
+            .take(u64::from(first.size.min(8)))
+            .ok_or(MkvError::Damaged)?;
+        // One damaged track among several is left out.
+        if let Ok(sound) = sound_entry(track, &start) {
+            let times = sound_times(frames, walked.scale, sound.rate, sound.samples);
+            sounds.push((track, frames, sound.entry, times));
         }
-        None => None,
-    };
-    let start_ns = sound
-        .as_ref()
-        .map_or(video_times.first_ns, |(_, _, times)| {
-            times.first_ns.min(video_times.first_ns)
-        });
+    }
+    if sounds.is_empty() && !walked.sounds.is_empty() {
+        return Err(MkvError::Damaged);
+    }
+    let start_ns = sounds
+        .iter()
+        .map(|(.., times)| times.first_ns)
+        .fold(video_times.first_ns, i128::min);
+    let plays_first = first_preferred(sounds.iter().map(|(track, ..)| *track));
     let build = |offset: u64| -> Vec<u8> {
-        let (first, mut whole) = track_box(
+        let (mut tracks, mut whole) = track_box(
             1,
             video,
             &picture,
-            &walked.video_frames,
-            &video_times,
+            (&walked.video_frames, &video_times),
             offset,
             start_ns,
+            true,
         );
-        let second = sound.as_ref().map_or(Vec::new(), |(track, sound, times)| {
-            let frames = &walked.sound_frames;
+        for (nth, (track, frames, entry, times)) in sounds.iter().enumerate() {
+            let on = nth == plays_first;
+            let id = nth as u32 + 2;
             let (bytes, length) =
-                track_box(2, track, &sound.entry, frames, times, offset, start_ns);
+                track_box(id, track, entry, (frames, times), offset, start_ns, on);
             whole = whole.max(length);
-            bytes
-        });
+            tracks.extend(bytes);
+        }
         let mut header = vec![
             0,
             0,
@@ -1175,10 +1238,10 @@ fn index_of<R: Read + Seek>(
         ];
         header.extend([0, 0]);
         header.extend(MATRIX);
-        header.extend([0, 0, 0, 0, 0, 0, 3]);
+        header.extend([0, 0, 0, 0, 0, 0, sounds.len() as u32 + 2]);
         [
             boxed(b"ftyp", &[b"isom\0\0\x02\0isomiso2mp41"]),
-            boxed(b"moov", &[&words(b"mvhd", &header), &first, &second]),
+            boxed(b"moov", &[&words(b"mvhd", &header), &tracks]),
             // The long form of the size: the MKV file may be larger than 4 GiB.
             [
                 &1u32.to_be_bytes()[..],
@@ -1191,7 +1254,18 @@ fn index_of<R: Read + Seek>(
     };
     // Places are stored at a fixed width, so the prefix is as long as the first try whatever they are.
     let size = build(0).len() as u64;
-    Ok(build(size))
+    let bytes = build(size);
+    let listed = walked.listed.iter().map(|(number, track)| {
+        let inside = sounds.iter().any(|(sound, ..)| sound.number == *number);
+        let mut track = track.clone();
+        if !inside {
+            track.mime_type.clear();
+        }
+        (track, inside)
+    });
+    // Without the last box, whose size counts the MKV file too.
+    let sounds = Sounds::in_index(listed.collect(), &bytes[..bytes.len() - 16]);
+    Ok(Index { bytes, sounds })
 }
 
 #[cfg(test)]

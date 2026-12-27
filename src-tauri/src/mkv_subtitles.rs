@@ -5,7 +5,10 @@
 //! every subtitle block, or else by passing over the whole file. Every size and position in the file is untrusted, and
 //! the text only ever becomes WebVTT cue markup (`subtitles`), never HTML.
 
-use crate::mkv_index::{child_number, children, unsigned, Source, MAX_HEADER_BYTES};
+use crate::mkv_index::{
+    child_number, children, language_of, plays, read_track, text_of, unsigned, Source,
+    MAX_HEADER_BYTES,
+};
 use crate::subtitles::{decode, srt_markup, Cue, MAX_CUES};
 use serde::Serialize;
 use std::io::{Read, Seek};
@@ -85,7 +88,7 @@ struct Head {
     cues_at: Option<u64>,
     scale: i128,
     subtitles: Vec<Subtitle>,
-    /// Numbers of the picture and sound tracks.
+    /// Numbers of the picture and sound tracks that play.
     played: Vec<u64>,
     pictures: usize,
     unsupported: usize,
@@ -220,19 +223,17 @@ impl Head {
     fn add_track(&mut self, entry: &[u8]) {
         let number = child_number(entry, 0xD7).unwrap_or(0);
         match child_number(entry, 0x83) {
-            Some(1 | 2) => return self.played.push(number),
+            Some(1 | 2) => {
+                // The others are not in the index (`mkv_index`), so they don't count for its start.
+                if plays(&read_track(entry)) {
+                    self.played.push(number);
+                }
+                return;
+            }
             Some(17) => {}
             _ => return,
         }
-        let text = |wanted: u32| {
-            let found = children(entry).into_iter().find(|(id, _)| *id == wanted);
-            found.map(|(_, body)| {
-                let text = String::from_utf8_lossy(body);
-                let shown = text.chars().filter(|letter| !letter.is_control());
-                shown.take(200).collect::<String>().trim().to_string()
-            })
-        };
-        let codec = text(0x86).unwrap_or_default();
+        let codec = text_of(entry, 0x86).unwrap_or_default();
         let format = match codec.as_str() {
             "S_TEXT/UTF8" | "S_TEXT/ASCII" => Format::SubRip,
             "S_TEXT/ASS" | "S_TEXT/SSA" | "S_ASS" | "S_SSA" => Format::Ass,
@@ -253,16 +254,11 @@ impl Head {
             self.unsupported += 1;
             return;
         };
-        // The newer kind of language entry first. A file without any means English, says the format.
-        let language = text(0x22B59D)
-            .or_else(|| text(0x22B59C))
-            .unwrap_or_else(|| "eng".into());
-        let known = !matches!(language.as_str(), "und" | "mis" | "mul" | "zxx");
         self.subtitles.push(Subtitle {
             track: Track {
                 number,
-                title: text(0x536E).unwrap_or_default(),
-                language: if known { language } else { String::new() },
+                title: text_of(entry, 0x536E).unwrap_or_default(),
+                language: language_of(entry),
             },
             format,
             packing,

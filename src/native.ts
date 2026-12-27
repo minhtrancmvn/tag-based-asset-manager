@@ -7,7 +7,7 @@ import type {
 import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
-import type { VideoSource } from "./videoSource";
+import type { SoundTrack, VideoSource } from "./videoSource";
 
 export interface LibraryClient {
   isDesktop: boolean;
@@ -92,9 +92,9 @@ export function toAppError(value: unknown): AppError {
 }
 
 async function prepareVideoWith(command: string, args: { libraryId: string; assetId: string; readAll?: boolean }): Promise<VideoSource> {
-  const source = await invoke<{ kind: "playable"; token: string; mimeType: string } | { kind: "needsFullRead"; bytes: number } | { kind: "unsupported"; message: string }>(command, args);
+  const source = await invoke<{ kind: "playable"; token: string; mimeType: string; sounds: SoundTrack[] } | { kind: "needsFullRead"; bytes: number } | { kind: "unsupported"; message: string }>(command, args);
   // The token is the whole path of the address; `convertFileSrc` makes the platform's form of it.
-  return source.kind === "playable" ? { kind: "playable", url: convertFileSrc(source.token, "tam-media"), mimeType: source.mimeType } : source;
+  return source.kind === "playable" ? { kind: "playable", url: convertFileSrc(source.token, "tam-media"), mimeType: source.mimeType, sounds: source.sounds } : source;
 }
 
 export const nativeClient: LibraryClient = {

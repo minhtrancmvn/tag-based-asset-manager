@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatSize } from "../catalog";
 import { insideLabel, subtitleLabel, unshownSubtitles, type InsideSubtitles, type SubtitleCue, type Subtitles } from "../subtitles";
+import { soundAddress, soundChoices, type SoundTrack } from "../videoSource";
 
 interface VideoPlayerProps {
   /** The app's private streaming address for this video. */
@@ -8,6 +9,8 @@ interface VideoPlayerProps {
   /** File name, for the player's accessible name. */
   label: string;
   large?: boolean;
+  /** The sound tracks of a video that has more than one. */
+  sounds?: SoundTrack[];
   /** Reads the subtitle files beside the video and lists those inside it; asked once per video, when its first frame is known. */
   loadSubtitles?: () => Promise<Subtitles | null>;
   /** Reads one subtitle track inside the video, once it is chosen. A `null` track stops a running read. */
@@ -21,6 +24,11 @@ interface Entry { name: string; track: TextTrack; number: number | null }
 
 /** Where reading a chosen track stands: running, waiting for the person's word (with the file's size), or failed. */
 type Reading = { kind: "running" } | { kind: "ask"; index: number; bytes: number } | { kind: "failed" };
+
+/** A change of the sound track under way: where the video goes on, and the track that played before. */
+interface SoundSwitch { at: number; playing: boolean; rate: number; back: number | null }
+
+const NO_SOUNDS: SoundTrack[] = [];
 
 function addCues(track: TextTrack, cues: SubtitleCue[]) {
   for (const cue of cues) track.addCue(new VTTCue(cue.start, cue.end, cue.text));
@@ -39,10 +47,21 @@ function duration(seconds: number): string {
  * The webview's own video player. It never starts by itself and loads only the start of the file until it is played,
  * so selecting a large video reads next to nothing. A video the webview can't decode (a codec it lacks) says so.
  */
-export function VideoPlayer({ url, label, large = false, loadSubtitles, loadInsideSubtitles, onShown }: VideoPlayerProps) {
+export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loadSubtitles, loadInsideSubtitles, onShown }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  /** Which sound tracks this computer plays; asked once per video. */
+  const { choices, first, unplayable } = useMemo(() => {
+    const probe = sounds.length ? document.createElement("video") : null;
+    return soundChoices(sounds, (type) => (probe?.canPlayType(type) ?? "") !== "");
+  }, [sounds]);
+  const [picked, setPicked] = useState<{ url: string; sound: number } | null>(null);
+  const sound = picked?.url === url ? picked.sound : first;
+  const soundSwitch = useRef<SoundSwitch | null>(null);
+  const [soundFailed, setSoundFailed] = useState(false);
   const [facts, setFacts] = useState<string>("");
   const [failed, setFailed] = useState(false);
+  /** The video reported as shown; loading it again with another sound track doesn't count. */
+  const shownFor = useRef<string | null>(null);
   const onShownRef = useRef(onShown);
   onShownRef.current = onShown;
   const [subtitles, setSubtitles] = useState<Subtitles | null>(null);
@@ -136,7 +155,38 @@ export function VideoPlayer({ url, label, large = false, loadSubtitles, loadInsi
     });
   }
 
+  /** Loads the video again with another sound track; it goes on where it was once it is there (`continueAfterSwitch`). */
+  function chooseSound(index: number) {
+    const video = videoRef.current;
+    if (!video || index === sound) return;
+    // A second choice before the first has loaded still goes back to where the video really was.
+    soundSwitch.current ??= { at: video.currentTime, playing: !video.paused && !video.ended, rate: video.playbackRate, back: sound };
+    setSoundFailed(false);
+    setPicked({ url, sound: index });
+  }
+
+  function continueAfterSwitch(video: HTMLVideoElement) {
+    const from = soundSwitch.current;
+    if (!from) return;
+    soundSwitch.current = null;
+    video.currentTime = from.at;
+    video.playbackRate = from.rate;
+    if (from.playing) void video.play().catch(() => {});
+  }
+
+  function loadFailed() {
+    const from = soundSwitch.current;
+    if (from && from.back !== null && from.back !== sound) {
+      setSoundFailed(true);
+      setPicked({ url, sound: from.back });
+    } else {
+      setFailed(true);
+    }
+  }
+
   useEffect(() => {
+    soundSwitch.current = null;
+    setSoundFailed(false);
     setFacts("");
     setFailed(false);
     setSubtitles(null);
@@ -161,7 +211,7 @@ export function VideoPlayer({ url, label, large = false, loadSubtitles, loadInsi
       <video
         ref={videoRef}
         key={url}
-        src={url}
+        src={soundAddress(url, sound)}
         controls
         preload="metadata"
         playsInline
@@ -169,18 +219,30 @@ export function VideoPlayer({ url, label, large = false, loadSubtitles, loadInsi
         aria-label={`Video ${label}`}
         onLoadedMetadata={(event) => {
           const video = event.currentTarget;
+          continueAfterSwitch(video);
           const size = video.videoWidth > 0 ? `${video.videoWidth} × ${video.videoHeight}` : "";
           setFacts([duration(video.duration), size].filter(Boolean).join(" · "));
-          onShownRef.current?.();
+          if (shownFor.current !== url) onShownRef.current?.();
+          shownFor.current = url;
           askForSubtitles(video);
         }}
-        onError={() => setFailed(true)}
+        onError={loadFailed}
       />
       {failed
         ? <p className="video-player-status" role="alert">This video can't be played here. Its video or audio format may not be supported by this computer's web view.</p>
         : facts && <p className="video-player-meta"><span>{facts}</span></p>}
+      {!failed && choices.length > 1 && (
+        <label className="video-player-choice">
+          <span>Sound</span>
+          <select value={sound ?? undefined} onChange={(event) => chooseSound(Number(event.target.value))}>
+            {choices.map(({ index, name }) => <option key={index} value={index}>{name}</option>)}
+          </select>
+        </label>
+      )}
+      {!failed && soundFailed && <p className="video-player-status" role="alert">This sound track couldn't be played.</p>}
+      {!failed && unplayable && <p className="video-player-status">{unplayable}</p>}
       {!failed && entries.length > 0 && (
-        <label className="video-player-subtitles">
+        <label className="video-player-choice">
           <span>Subtitles</span>
           <select value={chosen} onChange={(event) => choose(Number(event.target.value))}>
             <option value={-1}>Off</option>
