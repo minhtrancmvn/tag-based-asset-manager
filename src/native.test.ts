@@ -156,9 +156,9 @@ describe("native DTO bridge", () => {
     ]);
   });
   it("prepares a video by library and asset ID and turns its token into the platform's streaming address", async () => {
-    mocks.invoke.mockResolvedValueOnce({ kind: "playable", token: "0123456789abcdef0123456789abcdef", mimeType: "video/mp4" });
+    mocks.invoke.mockResolvedValueOnce({ kind: "playable", token: "0123456789abcdef0123456789abcdef", mimeType: "video/mp4", sounds: [] });
     expect(await nativeClient.prepareVideo("root1", "path:Clip.mp4")).toEqual({
-      kind: "playable", url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4",
+      kind: "playable", url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4", sounds: [],
     });
     mocks.invoke.mockResolvedValueOnce({ kind: "unsupported", message: "This video format (.mkv) can't be played here." });
     expect(await nativeClient.prepareVideo("root1", "path:Old.mkv")).toEqual({ kind: "unsupported", message: "This video format (.mkv) can't be played here." });

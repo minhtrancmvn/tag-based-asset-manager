@@ -7,6 +7,7 @@
 //! address names no path, accepts nothing but a token this process issued, and serves only the video it was issued for.
 //! The content security policy allows this address for media only.
 
+use crate::sound_tracks::{SoundTrack, Sounds};
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -65,10 +66,12 @@ pub fn playable_mime(extension: &str) -> Option<&'static str> {
     rename_all_fields = "camelCase"
 )]
 pub enum VideoSource {
-    /// Play `tam-media://localhost/<token>`.
+    /// Play `tam-media://localhost/<token>`, or `<token>-<n>` with only the nth of `sounds`, counted from 0.
     Playable {
         token: String,
         mime_type: String,
+        /// The sound tracks of a video that has more than one, else empty.
+        sounds: Vec<SoundTrack>,
     },
     /// An MKV file so large that reading it once for its index waits for the person's word.
     NeedsFullRead {
@@ -90,6 +93,8 @@ pub struct MediaEntry {
     pub mime: &'static str,
     /// Served before the file's own bytes: the MP4 index of an MKV file (`mkv_index`), empty for every other video.
     pub prefix: Arc<Vec<u8>>,
+    /// The sound tracks to choose from (`sound_tracks`).
+    pub sounds: Arc<Sounds>,
 }
 
 impl MediaEntry {
@@ -153,6 +158,19 @@ pub fn is_token(candidate: &str) -> bool {
         && candidate
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The token in an address, and which sound track to play when it names one: `<token>` or `<token>-<n>`.
+pub fn parse_address(address: &str) -> Option<(&str, Option<usize>)> {
+    let (token, sound) = match address.split_once('-') {
+        None => (address, None),
+        Some((token, digits)) => {
+            let plain =
+                (1..=2).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit());
+            (token, Some(plain.then(|| digits.parse().ok())??))
+        }
+    };
+    is_token(token).then_some((token, sound))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -240,9 +258,11 @@ fn common_headers(content_type: &str, length: u64) -> Vec<(&'static str, String)
 }
 
 /// The response to one request for `entry`: a part of its prefix and file, one after the other. `read(start, end)`
-/// returns bytes `start..=end` of the file. `head` sends the headers only.
+/// returns bytes `start..=end` of the file. `head` sends the headers only. `changes` are put in place of the bytes at
+/// their positions: that is how one sound track is chosen (`sound_tracks`).
 pub fn respond(
     entry: &MediaEntry,
+    changes: &[(u64, Vec<u8>)],
     range_header: Option<&str>,
     head: bool,
     read: impl FnOnce(u64, u64) -> std::io::Result<Vec<u8>>,
@@ -280,11 +300,20 @@ pub fn respond(
                 read(start.max(own) - own, end - own)
             };
             match from_file.map(|bytes| [from_prefix, &bytes].concat()) {
-                Ok(body) if body.len() as u64 == count => MediaResponse {
-                    status: 206,
-                    headers,
-                    body,
-                },
+                Ok(mut body) if body.len() as u64 == count => {
+                    for (at, bytes) in changes {
+                        for (position, byte) in (*at..).zip(bytes) {
+                            if (start..=end).contains(&position) {
+                                body[(position - start) as usize] = *byte;
+                            }
+                        }
+                    }
+                    MediaResponse {
+                        status: 206,
+                        headers,
+                        body,
+                    }
+                }
                 // The file got shorter or couldn't be read: say so rather than send part of it.
                 _ => MediaResponse::plain(410, "The file changed or can't be read"),
             }

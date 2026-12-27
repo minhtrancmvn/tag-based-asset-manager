@@ -5262,7 +5262,7 @@ describe("preview window", () => {
   });
 
   it("opens a video with Space, plays nothing by itself, and keeps Space for the player", async () => {
-    actions.previewVideo.mockResolvedValue({ kind: "playable", url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4" });
+    actions.previewVideo.mockResolvedValue({ kind: "playable", url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4", sounds: [] });
     render(<App />);
     fireEvent.click(row("Clip.mp4"));
     const details = screen.getByRole("complementary", { name: "Asset details" });
@@ -5280,7 +5280,7 @@ describe("preview window", () => {
   });
 
   it("closes on Escape when the player keeps the key press to itself, as WebKit does once a video has played", async () => {
-    actions.previewVideo.mockResolvedValue({ kind: "playable", url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4" });
+    actions.previewVideo.mockResolvedValue({ kind: "playable", url: "tam-media://localhost/0123456789abcdef0123456789abcdef", mimeType: "video/mp4", sounds: [] });
     render(<App />);
     fireEvent.keyDown(row("Clip.mp4"), { key: " " });
     const dialog = await screen.findByRole("dialog", { name: "Clip.mp4" });

@@ -4,7 +4,7 @@ use std::io::Cursor;
 const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/sample.mkv");
 
 fn prefix(file: &[u8]) -> Result<Vec<u8>, MkvError> {
-    mp4_prefix(Cursor::new(file), file.len() as u64, &|| false)
+    mp4_prefix(Cursor::new(file), file.len() as u64, &|| false).map(|index| index.bytes)
 }
 
 pub(crate) fn element(id: u32, body: &[u8]) -> Vec<u8> {
@@ -296,6 +296,42 @@ fn what_cant_be_played_is_named() {
 }
 
 #[test]
+fn every_sound_track_that_plays_is_in_the_index_until_there_are_too_many_frames() {
+    let not_preferred = number(0x88, 0);
+    let tracks = [
+        video(H264, &[]),
+        sound(2, "A_AAC", &not_preferred),
+        sound(3, "A_AAC", &[]),
+    ];
+    let blocks: Vec<_> = (0..6)
+        .flat_map(|nth| {
+            [(1, b"p"), (2, b"a"), (3, b"b")]
+                .map(|(track, body)| block(0xA3, track, nth * 40, 0x80, body))
+        })
+        .collect();
+    let file = mkv(&tracks, &blocks);
+    let found = frames(&file);
+    assert_eq!(found[1], [b"a"; 6]);
+    assert_eq!(found[2], [b"b"; 6]);
+    let limited = |most| {
+        index_of(Cursor::new(&file), file.len() as u64, false, most, &|| {
+            false
+        })
+    };
+    assert_eq!(limited(18).unwrap().sounds.tracks.len(), 2);
+    let one = limited(12).unwrap();
+    assert_eq!(one.sounds, Sounds::default());
+    let sizes = boxes(&one.bytes, b"stsz");
+    assert_eq!(sizes.len(), 2);
+    assert_eq!(numbers(&sizes[1])[2], 6);
+    // The one kept is the preferred one: its first frame is the third block.
+    let place = &boxes(&one.bytes, b"co64")[1][8..16];
+    let at = u64::from_be_bytes(place.try_into().unwrap()) as usize - one.bytes.len();
+    assert_eq!(&file[at..=at], b"b");
+    assert_eq!(limited(11), Err(MkvError::TooLong));
+}
+
+#[test]
 fn damaged_files_are_refused_or_played_in_part_without_a_panic() {
     for bad in [&b""[..], b"not an mkv file", &SAMPLE[..60]] {
         assert_eq!(prefix(bad), Err(MkvError::Damaged));
@@ -553,8 +589,9 @@ fn a_newer_request_stops_the_read() {
     assert_eq!(stopped, Err(MkvError::Cancelled));
 }
 
-/// Writes `<name>.mp4` (index and file joined) beside each MKV in the folder `TAM_MKV_SAMPLES`, for a look with other
-/// players: `TAM_MKV_SAMPLES=/folder cargo test --lib -- --ignored mkv_samples --nocapture`.
+/// Writes `<name>.mp4` (index and file joined), and `<name>.<n>.mp4` for each sound track, beside each MKV in the
+/// folder `TAM_MKV_SAMPLES`, for a look with other players:
+/// `TAM_MKV_SAMPLES=/folder cargo test --lib -- --ignored mkv_samples --nocapture`.
 #[test]
 #[ignore]
 fn mkv_samples() {
@@ -570,10 +607,24 @@ fn mkv_samples() {
         let length = file.metadata().unwrap().len();
         let started = std::time::Instant::now();
         match mp4_prefix(file, length, &|| false) {
-            Ok(index) => {
+            Ok(Index {
+                bytes: index,
+                sounds,
+            }) => {
                 println!("{path:?}: {} bytes, {:?}", index.len(), started.elapsed());
                 if length < 100_000_000 {
                     let whole = [index, std::fs::read(&path).unwrap()].concat();
+                    // As served with one sound track chosen.
+                    for nth in 0..sounds.tracks.len() {
+                        let Some(changes) = sounds.changes(nth) else {
+                            continue;
+                        };
+                        let mut one = whole.clone();
+                        for (at, bytes) in changes {
+                            one[at as usize..][..bytes.len()].copy_from_slice(&bytes);
+                        }
+                        std::fs::write(path.with_extension(format!("{nth}.mp4")), one).unwrap();
+                    }
                     std::fs::write(path.with_extension("mp4"), whole).unwrap();
                 }
             }

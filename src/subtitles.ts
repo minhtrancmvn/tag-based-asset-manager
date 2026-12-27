@@ -39,8 +39,8 @@ function languageName(code: string): string {
   }
 }
 
-/** "English (SDH)" for a track inside the video; `position` counts from 1 and names a track that says nothing. */
-export function insideLabel({ title, language }: InsideTrack, position: number): string {
+/** "English (SDH)" for a subtitle or sound track inside the video; `position` counts from 1 and names a track that says nothing. */
+export function insideLabel({ title, language }: Omit<InsideTrack, "number"> & Partial<InsideTrack>, position: number): string {
   const name = language && languageName(OLDER_CODES[language.toLowerCase()] ?? language);
   if (!name) return title || `Track ${position}`;
   if (!title) return name;

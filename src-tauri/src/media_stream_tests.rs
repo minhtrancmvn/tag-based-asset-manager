@@ -11,6 +11,7 @@ fn entry(length: u64) -> MediaEntry {
         modified: Some("2026-12-14T00:00:00.000Z".into()),
         mime: "video/mp4",
         prefix: Default::default(),
+        sounds: Default::default(),
     }
 }
 
@@ -117,9 +118,13 @@ fn header<'a>(response: &'a MediaResponse, name: &str) -> Option<&'a str> {
 #[test]
 fn a_satisfiable_request_gets_206_the_bytes_and_headers_a_player_needs() {
     let bytes: Vec<u8> = (0..=255).collect();
-    let response = respond(&entry(256), Some("bytes=10-19"), false, |start, end| {
-        Ok(bytes[start as usize..=end as usize].to_vec())
-    });
+    let response = respond(
+        &entry(256),
+        &[],
+        Some("bytes=10-19"),
+        false,
+        |start, end| Ok(bytes[start as usize..=end as usize].to_vec()),
+    );
     assert_eq!(response.status, 206);
     assert_eq!(response.body, bytes[10..=19].to_vec());
     assert_eq!(header(&response, "Content-Type"), Some("video/mp4"));
@@ -132,7 +137,7 @@ fn a_satisfiable_request_gets_206_the_bytes_and_headers_a_player_needs() {
 
 #[test]
 fn a_request_without_a_range_gets_the_first_part_as_206_never_the_whole_file() {
-    let response = respond(&entry(10 * MIB), None, false, |start, end| {
+    let response = respond(&entry(10 * MIB), &[], None, false, |start, end| {
         Ok(vec![7; (end - start + 1) as usize])
     });
     assert_eq!(response.status, 206);
@@ -145,7 +150,7 @@ fn a_request_without_a_range_gets_the_first_part_as_206_never_the_whole_file() {
 
 #[test]
 fn an_unsatisfiable_range_gets_416_and_the_length_and_nothing_is_read() {
-    let response = respond(&entry(100), Some("bytes=500-"), false, |_, _| {
+    let response = respond(&entry(100), &[], Some("bytes=500-"), false, |_, _| {
         panic!("must not read")
     });
     assert_eq!(response.status, 416);
@@ -155,11 +160,11 @@ fn an_unsatisfiable_range_gets_416_and_the_length_and_nothing_is_read() {
 
 #[test]
 fn an_empty_file_answers_200_with_no_body_and_refuses_ranges() {
-    let empty = respond(&entry(0), None, false, |_, _| panic!("must not read"));
+    let empty = respond(&entry(0), &[], None, false, |_, _| panic!("must not read"));
     assert_eq!((empty.status, empty.body.len()), (200, 0));
     assert_eq!(header(&empty, "Content-Type"), Some("video/mp4"));
     assert_eq!(
-        respond(&entry(0), Some("bytes=0-"), false, |_, _| panic!(
+        respond(&entry(0), &[], Some("bytes=0-"), false, |_, _| panic!(
             "must not read"
         ))
         .status,
@@ -169,7 +174,7 @@ fn an_empty_file_answers_200_with_no_body_and_refuses_ranges() {
 
 #[test]
 fn head_sends_the_headers_without_reading_or_a_body() {
-    let response = respond(&entry(256), Some("bytes=0-9"), true, |_, _| {
+    let response = respond(&entry(256), &[], Some("bytes=0-9"), true, |_, _| {
         panic!("must not read")
     });
     assert_eq!(response.status, 206);
@@ -180,9 +185,11 @@ fn head_sends_the_headers_without_reading_or_a_body() {
 
 #[test]
 fn a_file_that_changed_under_the_read_is_gone_never_a_short_body() {
-    let short = respond(&entry(100), Some("bytes=0-9"), false, |_, _| Ok(vec![1; 4]));
+    let short = respond(&entry(100), &[], Some("bytes=0-9"), false, |_, _| {
+        Ok(vec![1; 4])
+    });
     assert_eq!(short.status, 410);
-    let failed = respond(&entry(100), Some("bytes=0-9"), false, |_, _| {
+    let failed = respond(&entry(100), &[], Some("bytes=0-9"), false, |_, _| {
         Err(std::io::Error::other("disk error"))
     });
     assert_eq!(failed.status, 410);
@@ -276,10 +283,11 @@ fn sources_serialize_with_a_kind_tag_and_camel_case_fields() {
     let playable = VideoSource::Playable {
         token: "t".into(),
         mime_type: "video/mp4".into(),
+        sounds: Vec::new(),
     };
     assert_eq!(
         serde_json::to_value(playable).unwrap(),
-        serde_json::json!({ "kind": "playable", "token": "t", "mimeType": "video/mp4" })
+        serde_json::json!({ "kind": "playable", "token": "t", "mimeType": "video/mp4", "sounds": [] })
     );
     let unsupported = VideoSource::Unsupported {
         message: "m".into(),
@@ -337,7 +345,7 @@ fn serve_over_http() {
                 mime,
                 ..entry(length)
             };
-            let response = respond(&entry, range.as_deref(), head, |start, end| {
+            let response = respond(&entry, &[], range.as_deref(), head, |start, end| {
                 let mut input = std::fs::File::open(&file)?;
                 input.seek(SeekFrom::Start(start))?;
                 let mut bytes = Vec::new();
@@ -392,7 +400,7 @@ fn a_prefix_and_the_file_are_served_as_one() {
         ("bytes=-3", 102, 104),
         ("bytes=0-", 0, 104),
     ] {
-        let response = respond(&entry, Some(range), false, |start, end| {
+        let response = respond(&entry, &[], Some(range), false, |start, end| {
             Ok(file[start as usize..=end as usize].to_vec())
         });
         assert_eq!(response.status, 206);
@@ -400,6 +408,52 @@ fn a_prefix_and_the_file_are_served_as_one() {
         let stated = format!("bytes {from}-{to}/105");
         assert!(response.headers.contains(&("Content-Range", stated)));
     }
-    let past = respond(&entry, Some("bytes=105-"), false, |_, _| unreachable!());
+    let past = respond(
+        &entry,
+        &[],
+        Some("bytes=105-"),
+        false,
+        |_, _| unreachable!(),
+    );
     assert_eq!(past.status, 416);
+}
+
+#[test]
+fn changed_bytes_are_put_into_every_part_that_holds_them() {
+    let file: Vec<u8> = (100..200u8).collect();
+    let entry = MediaEntry {
+        prefix: Arc::new(vec![1, 2, 3, 4, 5]),
+        ..entry(100)
+    };
+    let changes = [(3, b"free".to_vec()), (104, vec![9])];
+    let mut whole = [vec![1, 2, 3, 4, 5], file.clone()].concat();
+    whole[3..7].copy_from_slice(b"free");
+    whole[104] = 9;
+    for from in 0..12u64 {
+        for to in from..12 {
+            let range = format!("bytes={from}-{to}");
+            let part = respond(&entry, &changes, Some(&range), false, |start, end| {
+                Ok(file[start as usize..=end as usize].to_vec())
+            });
+            assert_eq!(part.body, whole[from as usize..=to as usize], "{range}");
+        }
+    }
+    let last = respond(&entry, &changes, Some("bytes=-1"), false, |_, _| {
+        Ok(vec![199])
+    });
+    assert_eq!(last.body, [9]);
+}
+
+#[test]
+fn an_address_is_a_token_and_maybe_a_sound_track() {
+    let token = "0123456789abcdef0123456789abcdef";
+    assert_eq!(parse_address(token), Some((token, None)));
+    for (end, sound) in [("-0", 0), ("-7", 7), ("-39", 39)] {
+        let address = format!("{token}{end}");
+        assert_eq!(parse_address(&address), Some((token, Some(sound))));
+    }
+    for end in ["-", "-100", "-+1", "--1", "-1-2", "-1/", "/1", "-a", "0"] {
+        assert_eq!(parse_address(&format!("{token}{end}")), None, "{end}");
+    }
+    assert_eq!(parse_address("-1"), None);
 }

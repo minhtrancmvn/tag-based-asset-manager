@@ -71,7 +71,7 @@ export function PreviewBody(props: PreviewBodyProps) {
   }
   if (props.loadVideo && kind === "video") {
     return <VideoPreviewBody key={`${libraryId}\u0000${asset.id}`} asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo}
-      render={(url) => <VideoPlayer url={url} label={asset.name} large={large} loadSubtitles={props.loadSubtitles && (() => props.loadSubtitles!(asset))} loadInsideSubtitles={props.loadInsideSubtitles && ((track, readAll) => props.loadInsideSubtitles!(asset, track, readAll))} onShown={() => onShown?.("video")} />} />;
+      render={({ url, sounds }) => <VideoPlayer url={url} sounds={sounds} label={asset.name} large={large} loadSubtitles={props.loadSubtitles && (() => props.loadSubtitles!(asset))} loadInsideSubtitles={props.loadInsideSubtitles && ((track, readAll) => props.loadInsideSubtitles!(asset, track, readAll))} onShown={() => onShown?.("video")} />} />;
   }
   return <FilePreviewBody {...props} />;
 }
@@ -118,13 +118,13 @@ function VideoPreviewBody({ asset, libraryId, disabled, load, render }: {
   libraryId: string;
   disabled: boolean;
   load: (asset: Asset, readAll?: boolean) => Promise<VideoSource | null>;
-  render: (url: string) => ReactNode;
+  render: (source: Extract<VideoSource, { kind: "playable" }>) => ReactNode;
 }) {
   const [readAll, setReadAll] = useState(false);
   const loadAll = useCallback((file: Asset) => load(file, true), [load]);
   return <LoadedPreviewBody key={String(readAll)} asset={asset} libraryId={libraryId} disabled={disabled} load={readAll ? loadAll : load}
     loading={readAll ? "Reading the whole video once…" : "Preparing video…"}
-    render={(source) => source.kind === "playable" ? render(source.url)
+    render={(source) => source.kind === "playable" ? render(source)
       : source.kind === "unsupported" ? <p>{source.message}</p>
         : <div className="video-ask">
           <p>{`To play this MKV, the app has to read the whole file once (${formatSize(source.bytes)}). If the file is in a cloud folder, that downloads it.`}</p>

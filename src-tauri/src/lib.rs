@@ -14,6 +14,7 @@ mod reconcile;
 mod reconcile_apply;
 mod shown_path;
 mod sightings;
+mod sound_tracks;
 mod step_helper;
 mod step_mesh;
 mod subtitles;

@@ -846,6 +846,7 @@ pub(super) fn prepare_video_domain(
     use crate::media_stream::{is_mkv, VideoSource, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
     let scanned = open_scanned_video(state, library_id, asset_id)?;
     let mut prefix = Vec::new();
+    let sounds;
     if MKV_NEEDS_INDEX && is_mkv(&scanned.extension) && scanned.length > 0 {
         if scanned.length > MAX_UNASKED_READ && !read_all {
             return Ok(VideoSource::NeedsFullRead {
@@ -853,17 +854,23 @@ pub(super) fn prepare_video_domain(
             });
         }
         match crate::mkv_index::mp4_prefix(&scanned.file, scanned.length, cancelled) {
-            Ok(index) => prefix = index,
+            Ok(index) => (prefix, sounds) = (index.bytes, index.sounds),
             Err(error) => {
                 return Ok(VideoSource::Unsupported {
                     message: error.message(),
                 })
             }
         }
+    } else {
+        sounds = crate::sound_tracks::list(&scanned.file, scanned.length, &scanned.extension);
     }
-    Ok(playable_source(library_id, scanned, prefix, |entry| {
-        registry.register(entry)
-    }))
+    Ok(playable_source(
+        library_id,
+        scanned,
+        prefix,
+        sounds,
+        |entry| registry.register(entry),
+    ))
 }
 
 /// Like `prepare_video_domain`, for a card thumbnail: the token goes in the registry's thumbnail list, so it can't push
@@ -887,9 +894,13 @@ pub(super) fn prepare_video_thumbnail_domain(
             }
         }
     }
-    Ok(playable_source(library_id, scanned, prefix, |entry| {
-        registry.register_thumbnail(entry)
-    }))
+    Ok(playable_source(
+        library_id,
+        scanned,
+        prefix,
+        Default::default(),
+        |entry| registry.register_thumbnail(entry),
+    ))
 }
 
 fn open_scanned_video(
@@ -912,6 +923,7 @@ fn playable_source(
     library_id: &str,
     scanned: ScannedFile,
     prefix: Vec<u8>,
+    sounds: crate::sound_tracks::Sounds,
     register: impl FnOnce(crate::media_stream::MediaEntry) -> String,
 ) -> crate::media_stream::VideoSource {
     use crate::media_stream::{playable_mime, MediaEntry, VideoSource};
@@ -929,6 +941,7 @@ fn playable_source(
         };
     }
     VideoSource::Playable {
+        sounds: sounds.tracks.clone(),
         token: register(MediaEntry {
             library_id: library_id.to_string(),
             root: scanned.root,
@@ -937,6 +950,7 @@ fn playable_source(
             modified: scanned.modified,
             mime,
             prefix: std::sync::Arc::new(prefix),
+            sounds: std::sync::Arc::new(sounds),
         }),
         mime_type: mime.to_string(),
     }
@@ -1059,17 +1073,20 @@ pub(super) fn load_inside_subtitles_domain(
 pub(super) fn serve_media_domain(
     state: &BackendState,
     registry: &crate::media_stream::MediaRegistry,
-    token: &str,
+    address: &str,
     range_header: Option<&str>,
     head: bool,
 ) -> crate::media_stream::MediaResponse {
-    use crate::media_stream::{is_token, respond, MediaResponse};
+    use crate::media_stream::{parse_address, respond, MediaResponse};
     use std::io::{Read, Seek, SeekFrom};
     let gone = || MediaResponse::plain(410, "The file changed or is no longer available");
-    if !is_token(token) {
+    let Some((token, sound)) = parse_address(address) else {
         return MediaResponse::plain(404, "Not found");
-    }
+    };
     let Some(entry) = registry.lookup(token) else {
+        return MediaResponse::plain(404, "Not found");
+    };
+    let Some(changes) = sound.map_or(Some(Vec::new()), |nth| entry.sounds.changes(nth)) else {
         return MediaResponse::plain(404, "Not found");
     };
     let approved = state
@@ -1093,7 +1110,7 @@ pub(super) fn serve_media_domain(
     let Ok(mut file) = open_checked_file(&entry.root, &entry.path, entry.length) else {
         return gone();
     };
-    respond(&entry, range_header, head, |start, end| {
+    respond(&entry, &changes, range_header, head, |start, end| {
         file.seek(SeekFrom::Start(start))?;
         let mut bytes = Vec::with_capacity((end - start + 1) as usize);
         (&mut file).take(end - start + 1).read_to_end(&mut bytes)?;
@@ -2597,7 +2614,10 @@ mod tests {
             ("path:talk.webm", "video/webm"),
             ("path:home.mov", "video/quicktime"),
         ] {
-            let VideoSource::Playable { token, mime_type } = prepare(id).unwrap() else {
+            let VideoSource::Playable {
+                token, mime_type, ..
+            } = prepare(id).unwrap()
+            else {
                 panic!("{id} should play");
             };
             assert_eq!(mime_type, mime);
@@ -2650,7 +2670,10 @@ mod tests {
         let prepare = |id: &str, read_all: bool| {
             prepare_video_domain(&state, &registry, "library", id, read_all, &|| false).unwrap()
         };
-        let VideoSource::Playable { token, mime_type } = prepare("path:film.mkv", false) else {
+        let VideoSource::Playable {
+            token, mime_type, ..
+        } = prepare("path:film.mkv", false)
+        else {
             panic!("film.mkv should play");
         };
         let served = serve_media_domain(&state, &registry, &token, None, false).body;
@@ -2661,7 +2684,10 @@ mod tests {
             assert_eq!(mime_type, "video/mp4");
             assert_eq!(&served[4..8], b"ftyp");
             // A thumbnail gets its own, shorter index without the sound.
-            let VideoSource::Playable { token, mime_type } = thumbnail else {
+            let VideoSource::Playable {
+                token, mime_type, ..
+            } = thumbnail
+            else {
                 panic!("film.mkv should give a thumbnail");
             };
             assert_eq!(mime_type, "video/mp4");
@@ -2691,6 +2717,47 @@ mod tests {
         fs::write(root.join("film.mkv"), [&sample[..], b"x"].concat()).unwrap();
         let gone = serve_media_domain(&state, &registry, &token, None, false);
         assert_eq!(gone.status, 410);
+    }
+
+    #[test]
+    fn a_video_is_served_with_only_the_chosen_sound_and_stays_as_it_is_on_disk() {
+        use crate::media_stream::{MediaRegistry, VideoSource};
+        let (_dir, root, state) = tag_test_library();
+        let films: [(&str, &[u8]); 2] = [
+            ("film.mp4", include_bytes!("../tests/fixtures/sounds.mp4")),
+            ("film.mkv", include_bytes!("../tests/fixtures/sounds.mkv")),
+        ];
+        for (name, film) in films {
+            fs::write(root.join(name), film).unwrap();
+        }
+        let _ = targets_for(&state, &root, &["film.mp4", "film.mkv"]);
+        let registry = MediaRegistry::default();
+        for (name, film) in films {
+            let id = format!("path:{name}");
+            let source =
+                prepare_video_domain(&state, &registry, "library", &id, false, &|| false).unwrap();
+            let VideoSource::Playable { token, sounds, .. } = source else {
+                panic!("{name} should play");
+            };
+            assert_eq!(sounds.len(), 3);
+            let serve = |address: &str| serve_media_domain(&state, &registry, address, None, false);
+            let plain = serve(&token);
+            assert!(plain.body.ends_with(film));
+            let mut seen = vec![plain.body];
+            for nth in 0..3 {
+                let one = serve(&format!("{token}-{nth}"));
+                assert_eq!((one.status, one.body.len()), (206, seen[0].len()));
+                assert!(!seen.contains(&one.body));
+                seen.push(one.body);
+            }
+            for wrong in ["-3", "-", "-x"] {
+                assert_eq!(serve(&format!("{token}{wrong}")).status, 404);
+            }
+            let thumbnail =
+                prepare_video_thumbnail_domain(&state, &registry, "library", &id).unwrap();
+            assert!(matches!(thumbnail, VideoSource::Playable { sounds, .. } if sounds.is_empty()));
+            assert_eq!(fs::read(root.join(name)).unwrap(), film);
+        }
     }
 
     #[test]

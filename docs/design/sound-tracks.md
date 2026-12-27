@@ -1,6 +1,6 @@
 # Choosing the sound track of a video
 
-Status: draft of 2026-12-27, waiting for the owner's approval. Nothing is built.
+Status: approved by the owner on 2026-12-27, being built on `feature/sound-tracks`.
 
 ## Problem
 
@@ -62,7 +62,8 @@ On macOS the index of an MKV holds one sound track today. It will hold all that 
 | Remember the choice or a favourite language | No, each film starts with its default | No one has asked, and it needs a new setting. It can be added later |
 | Preview window and details panel | Both | They share the player |
 | Card thumbnails | Unchanged | They have no sound |
-| Which tracks can be played | On macOS, the index decides for MKV. Otherwise the page asks the web view about the track's format | What Windows plays depends on the computer |
+| Which tracks can be played | On macOS, the index decides for MKV. The page also asks the web view about each track's format | What Windows plays depends on the computer |
+| Only one of several can be played | It is used, without a list | There is nothing to choose, and the line names the others |
 | Usage event | None | As for subtitles |
 
 ## Changes
@@ -71,10 +72,10 @@ On macOS the index of an MKV holds one sound track today. It will hold all that 
 
 - A new module, `sound_tracks.rs`, lists the sound tracks of an MP4, MOV, MKV or WebM (number, title, language, format, default) and works out the bytes to change for a chosen one. It reads only the headers, with limits on size and count, and checks every position against the file. A file it can't read this way has no list and plays as today.
 - `prepare_video` also returns the list.
-- One new command, `choose_sound`, takes the library, the row and the track number. It checks the file as `prepare_video` does, uses the index already in memory and returns a new address; the old one stops working.
-- `MediaEntry` keeps the changed bytes, at most a few per track, and `respond` puts them in wherever a requested part covers them.
+- No new command. The number of the chosen track stands after the token in the video's private address, as in `<token>-2`. The details panel and the preview window share one token, so each can play another track. A number the video doesn't have is answered with "not found".
+- `MediaEntry` keeps the positions of the few bytes to change, and `respond` puts them in wherever a requested part covers them.
 - `mkv_index.rs` keeps the frames of all playable sound tracks. If that goes over the limit for one index, only the default track is kept and no list is shown.
-- All sound tracks count when the index moves the film's start to zero, so `mkv_subtitles.rs` must use the same start.
+- All sound tracks count when the index moves the film's start to zero, so `mkv_subtitles.rs` uses the same start: the first picture, or the first sound that plays.
 
 **Page**
 
