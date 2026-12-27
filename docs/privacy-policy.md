@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Tag-based Asset Manager. Effective December 26, 2026.
+Tag-based Asset Manager. Effective December 27, 2026.
 
 Tag-based Asset Manager is a desktop app that catalogs and tags files in folders you choose. It sends no information about how you use it unless you say yes, and even then it never sends your file names, paths, tags, notes or search text. It does not sell personal data.
 
@@ -8,6 +8,7 @@ Tag-based Asset Manager is a desktop app that catalogs and tags files in folders
 
 - App settings: the folders you add as libraries, your saved searches and pinned categories, your theme, your usage data choice and, if you said yes, a random ID, kept in the app's own data folder on your computer.
 - A copy of each library's last catalog (the file and folder names, paths, sizes, dates, tags and notes the app shows), kept in the same data folder so the next start can show it before the scan finishes. It never leaves your computer and is deleted when you remove the library from the app.
+- Small pictures of your photos, PDFs, videos and 3D models, as shown on the cards, kept in the app's cache folder on your computer so the next start can show them at once. They never leave your computer. They stay there when the app is closed, also for files on a drive you have unplugged. The picture of a file you deleted, moved or changed is removed after the next scan that can read the whole library, and all pictures together take at most about 500 MB.
 - Tags and notes: kept in `.asset-tags.json` files inside the folders you tag. The app also keeps copies of them in its own data folder, as described here.
 - Details of tagged items, so tags can follow a renamed, moved or returning file. One file per library, in the app's data folder. It never leaves your computer and is never written into your folders. It holds:
   - for the library: a format version number, the app's ID for the library, the library folder's path, an identifier of the drive, and whether the first full scan is done;
@@ -56,7 +57,7 @@ The Microsoft Store and Windows components the app relies on, such as Microsoft 
 
 ## Removing your data
 
-Removing a library in the app deletes its saved searches from the app's settings, its saved catalog, and the details of tagged items described above. Deleting the `.asset-tags.json` files in a folder removes its tags from that folder, but copies in the app's data folder outlive the deleted file.
+Removing a library in the app deletes its saved searches from the app's settings, its saved catalog, the small pictures of its files, and the details of tagged items described above. Deleting the `.asset-tags.json` files in a folder removes its tags from that folder, but copies in the app's data folder outlive the deleted file.
 
 When the app removes a file's tags, or a tagged file's folder or tag file disappears, the app keeps a copy of the name, tags and notes for 30 days so they can come back. Older copies are deleted the next time the app scans that library, unless the file is back in the same place. Removing the library deletes them at once; if the file that holds them can't be deleted at that moment, for example because another program has it open, the app deletes it the next time it starts.
 

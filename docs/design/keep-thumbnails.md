@@ -1,6 +1,6 @@
 # Keeping thumbnails after the app is closed
 
-Status: written on 2026-12-27 on `feature/keep-thumbnails`, waiting for the owner's approval. Nothing is built yet.
+Status: approved by the owner and built on 2026-12-27 on `feature/keep-thumbnails`. Tried in the app on one Mac and one Windows 11 PC, see CARDS-09 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -70,7 +70,7 @@ A file that is renamed or moved gets its picture drawn again once. Carrying the 
 | Question | Decision | Why |
 |----------|----------|-----|
 | Which files | Every kind that has a picture on the cards today | One rule |
-| Files without a picture (damaged, too large, locked PDF) | Not remembered; tried again after each start, as today | The reason can be temporary, such as a drive that was slow |
+| Files without a picture (damaged, too large, locked PDF), and videos whose frame took too long | Not remembered; tried again after each start, as today | The reason can be temporary, such as a drive that was slow |
 | Size limit | 500 MB for all libraries together | Room for roughly 20,000 photo cards, see below |
 | A setting to turn it off | None | The pictures stay on this computer, and removing the library removes them. Can be added if someone asks |
 | Usage event | None | Nothing the user does |
@@ -115,6 +115,7 @@ So one file per picture is fast enough on this Mac's own disk. Desktop pictures 
 ## Limits
 
 - A file changed by a program that keeps both its size and its last-changed time keeps its old picture. Today a restart would fix that; afterwards it stays until the file changes again or the cache is emptied.
+- A library with a folder that can never be listed completely, for example because a name in it isn't valid Unicode, keeps the pictures of deleted files until the size limit or the library's removal.
 - Each computer keeps its own pictures.
 - A very large library can exceed the limit; the pictures not shown for the longest time are then drawn again.
 

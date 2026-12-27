@@ -74,4 +74,4 @@ No new command, no change to the content security policy, nothing written to dis
 
 - A better frame for films that start black, for all video types.
 - Subtitles and extra sound tracks stored inside a video.
-- Keeping thumbnails after the app is closed.
+- Keeping thumbnails after the app is closed. Added later, see [keep-thumbnails.md](keep-thumbnails.md).
