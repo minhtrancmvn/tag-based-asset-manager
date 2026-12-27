@@ -1255,3 +1255,13 @@ Design: `docs/design/dark-thumbnails.md`. Built on `feature/dark-thumbnails`.
 - A video that doesn't state its length keeps the card it had.
 
 Checks: Rust 979 + 2 and frontend 2,063 tests, clippy, format and type check pass. CARDS-08 passes in the real app on one Mac and one Windows 11 PC, with made-up videos.
+
+## Subtitles stored inside MKV files (2026-12-27)
+
+Design: `docs/design/mkv-subtitles.md`. Built on `feature/mkv-subtitles`.
+
+- The player's Subtitles list also shows the SubRip, ASS, SSA and WebVTT subtitles inside an MKV, named by language and title. A track is read only when it is chosen, through the file's table of positions or else by one pass over the file, which above 1 GiB waits for a button.
+- Subtitles stored as pictures and encrypted ones are only counted. Colours, fonts and positions are left out.
+- Nothing in the content security policy changed, and nothing is written to disk.
+
+Checks: Rust 991 + 2 and frontend 2,074 tests, clippy, format and type check pass. PREVIEW-26 passes in the real app on one Mac and one Windows 11 PC, with made-up films. The Windows run found that WebView2 keeps the times in the file, so the subtitles are moved to the film's first picture or sound only on macOS.

@@ -12,7 +12,7 @@ use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
 /// Read at a time; frames smaller than this cost no seek.
 const BUFFER_BYTES: usize = 256 * 1024;
 /// Largest `Tracks` or `Info` element read into memory.
-const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;
 /// Most frames indexed over all tracks: more than 24 hours of video with sound.
 const MAX_FRAMES: usize = 8_000_000;
 /// A thumbnail's index ends after this much of the video, or this many bytes into the film data.
@@ -53,15 +53,24 @@ fn unsupported<T>(what: &str) -> Result<T, MkvError> {
 }
 
 /// Position-tracking reader over the file.
-struct Source<R> {
+pub(crate) struct Source<R> {
     inner: BufReader<R>,
-    at: u64,
+    pub(crate) at: u64,
     length: u64,
 }
 
 impl<R: Read + Seek> Source<R> {
+    /// `file` must stand at its start.
+    pub(crate) fn new(file: R, length: u64, buffer: usize) -> Self {
+        Source {
+            inner: BufReader::with_capacity(buffer, file),
+            at: 0,
+            length,
+        }
+    }
+
     /// Fills `into`, or `None` at the end of the file. A failing disk also ends the walk.
-    fn fill(&mut self, into: &mut [u8]) -> Option<()> {
+    pub(crate) fn fill(&mut self, into: &mut [u8]) -> Option<()> {
         loop {
             match self.inner.read_exact(into) {
                 Ok(()) => break,
@@ -79,7 +88,7 @@ impl<R: Read + Seek> Source<R> {
         Some(byte[0])
     }
 
-    fn take(&mut self, size: u64) -> Option<Vec<u8>> {
+    pub(crate) fn take(&mut self, size: u64) -> Option<Vec<u8>> {
         if size > self.length.saturating_sub(self.at) {
             return None;
         }
@@ -88,7 +97,7 @@ impl<R: Read + Seek> Source<R> {
         Some(bytes)
     }
 
-    fn go_to(&mut self, target: u64) -> Option<()> {
+    pub(crate) fn go_to(&mut self, target: u64) -> Option<()> {
         if target > self.length {
             return None;
         }
@@ -99,7 +108,7 @@ impl<R: Read + Seek> Source<R> {
         Some(())
     }
 
-    fn element_id(&mut self) -> Option<u32> {
+    pub(crate) fn element_id(&mut self) -> Option<u32> {
         let first = self.byte()?;
         let more = first.leading_zeros();
         if more > 3 {
@@ -113,7 +122,7 @@ impl<R: Read + Seek> Source<R> {
     }
 
     /// A variable-length number; `None` inside means "unknown size".
-    fn number(&mut self) -> Option<Option<u64>> {
+    pub(crate) fn number(&mut self) -> Option<Option<u64>> {
         let first = self.byte()?;
         let more = first.leading_zeros();
         if more > 7 {
@@ -143,7 +152,7 @@ fn number_in(bytes: &[u8]) -> Option<(u64, usize)> {
 }
 
 /// The child elements of an element already in memory. Stops at the first broken one.
-fn children(mut bytes: &[u8]) -> Vec<(u32, &[u8])> {
+pub(crate) fn children(mut bytes: &[u8]) -> Vec<(u32, &[u8])> {
     let mut found = Vec::new();
     while let Some(first) = bytes.first() {
         let id_length = first.leading_zeros() as usize + 1;
@@ -169,7 +178,7 @@ fn children(mut bytes: &[u8]) -> Vec<(u32, &[u8])> {
     found
 }
 
-fn unsigned(bytes: &[u8]) -> u64 {
+pub(crate) fn unsigned(bytes: &[u8]) -> u64 {
     bytes
         .iter()
         .take(8)
@@ -604,7 +613,7 @@ fn walk<R: Read + Seek>(
     })
 }
 
-fn child_number(entry: &[u8], wanted: u32) -> Option<u64> {
+pub(crate) fn child_number(entry: &[u8], wanted: u32) -> Option<u64> {
     children(entry)
         .into_iter()
         .find(|(id, _)| *id == wanted)
@@ -1103,11 +1112,7 @@ fn index_of<R: Read + Seek>(
     thumbnail: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, MkvError> {
-    let mut source = Source {
-        inner: BufReader::with_capacity(BUFFER_BYTES, file),
-        at: 0,
-        length,
-    };
+    let mut source = Source::new(file, length, BUFFER_BYTES);
     let walked = walk(&mut source, thumbnail, cancelled)?;
     let video = &walked.video;
     let picture = video_entry(video);
@@ -1191,4 +1196,4 @@ fn index_of<R: Read + Seek>(
 
 #[cfg(test)]
 #[path = "mkv_index_tests.rs"]
-mod tests;
+pub(crate) mod tests;

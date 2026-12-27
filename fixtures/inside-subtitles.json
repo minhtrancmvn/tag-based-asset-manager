@@ -1,0 +1,16 @@
+{
+  "inside": {
+    "tracks": [
+      { "number": 3, "title": "SDH", "language": "eng" },
+      { "number": 5, "title": "", "language": "vi" },
+      { "number": 6, "title": "", "language": "" }
+    ],
+    "pictures": 2,
+    "unsupported": 1
+  },
+  "loaded": [
+    { "kind": "cues", "cues": [{ "start": 1.0, "end": 2.5, "text": "<i>Hello</i>" }] },
+    { "kind": "needsFullRead", "bytes": 5368709120 },
+    { "kind": "stopped" }
+  ]
+}

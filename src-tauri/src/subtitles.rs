@@ -10,7 +10,7 @@ use serde::Serialize;
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Most subtitle files offered for one video.
 pub const MAX_TRACKS: usize = 20;
-const MAX_CUES: usize = 20_000;
+pub const MAX_CUES: usize = 20_000;
 
 #[derive(Debug, Serialize, PartialEq, Clone)]
 pub struct Cue {
@@ -32,6 +32,8 @@ pub struct Subtitles {
     pub tracks: Vec<Track>,
     /// Names of matching files that could not be read.
     pub failed: Vec<String>,
+    /// What the video file itself holds. Its tracks are read one at a time (`mkv_subtitles::load`).
+    pub inside: crate::mkv_subtitles::Listed,
 }
 
 pub fn is_subtitle_extension(extension: &str) -> bool {
@@ -78,7 +80,7 @@ pub fn renamed_with_video(video: &str, file: &str, new_stem: &str) -> Option<Str
 }
 
 /// UTF-8 or UTF-16 text; anything else is read as Windows-1252.
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = bytes
             .as_chunks::<2>()
@@ -120,7 +122,7 @@ fn seconds(time: &str) -> Option<f64> {
 
 /// One SubRip cue as WebVTT cue markup: bold, italic and underline stay, fonts and `{\an8}` positions go, and every
 /// other character is shown as written.
-fn srt_markup(text: &str) -> String {
+pub(crate) fn srt_markup(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(next) = rest.chars().next() {

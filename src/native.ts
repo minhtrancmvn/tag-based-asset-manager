@@ -6,7 +6,7 @@ import type {
 } from "./types";
 import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
-import type { Subtitles } from "./subtitles";
+import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { VideoSource } from "./videoSource";
 
 export interface LibraryClient {
@@ -48,6 +48,8 @@ export interface LibraryClient {
   prepareVideo: (libraryId: string, assetId: string, readAll?: boolean) => Promise<VideoSource>;
   /** The `.srt` and `.vtt` files beside a video, under its name. */
   loadSubtitles: (libraryId: string, assetId: string) => Promise<Subtitles>;
+  /** Reads one track inside an MKV; a newer call stops an older one, and `null` only does that. */
+  loadInsideSubtitles: (libraryId: string, assetId: string, track: number | null, readAll: boolean) => Promise<InsideSubtitles>;
   /** Like `prepareVideo` for a card thumbnail: kept apart from the video being played. */
   prepareVideoThumbnail: (libraryId: string, assetId: string) => Promise<VideoSource>;
   editTags: (libraryId: string, assetId: string, expectedRevision: string, addTags: string[], removeTags: string[]) => Promise<Asset>;
@@ -143,6 +145,7 @@ export const nativeClient: LibraryClient = {
   previewDocument: (libraryId, assetId) => invoke<DocumentPreview>("preview_document", { libraryId, assetId }),
   prepareVideo: (libraryId, assetId, readAll = false) => prepareVideoWith("prepare_video", { libraryId, assetId, readAll }),
   loadSubtitles: (libraryId, assetId) => invoke<Subtitles>("load_subtitles", { libraryId, assetId }),
+  loadInsideSubtitles: (libraryId, assetId, track, readAll) => invoke<InsideSubtitles>("load_inside_subtitles", { libraryId, assetId, track, readAll }),
   prepareVideoThumbnail: (libraryId, assetId) => prepareVideoWith("prepare_video_thumbnail", { libraryId, assetId }),
   previewTagRename: (request, onProgress) => {
     const channel = new Channel<ScanProgress>();

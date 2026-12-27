@@ -13,7 +13,7 @@ import { createThumbnailApi } from "./thumbnailApi";
 import { ThumbnailStore } from "./thumbnails";
 import type { ModelMesh } from "./modelMesh";
 import type { DocumentPreview } from "./documentPreview";
-import type { Subtitles } from "./subtitles";
+import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { VideoSource } from "./videoSource";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
@@ -1562,6 +1562,12 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current) return null;
     return client.loadSubtitles(libraryId, asset.id);
   }, [client]);
+  /** One subtitle track inside a video, or null while the library can't be read. A `null` track stops a running read. */
+  const previewInsideSubtitles = useCallback(async (asset: Asset, track: number | null, readAll = false): Promise<InsideSubtitles | null> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || (track !== null && scanBusy.current)) return null;
+    return client.loadInsideSubtitles(libraryId, asset.id, track, readAll);
+  }, [client]);
   /** Card thumbnails. Reads only, so they are not serialized with mutations; a library change forgets them all. */
   const thumbnails = useMemo(() => createThumbnailApi({
     store: thumbnailStore.current as ThumbnailStore,
@@ -1850,7 +1856,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, thumbnails,
+    deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

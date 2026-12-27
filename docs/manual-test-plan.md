@@ -492,6 +492,7 @@ On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own iden
 | PREVIEW-23 | Play an MKV with H.264 and AAC, one with H.265 and AC-3, one with MP3 sound and one with VP9; seek to the middle and the end. | The first three play with picture and sound in step and seek at once; on macOS the last says VP9 can't be played here. On Windows AC-3 may have no sound. |
 | PREVIEW-24 | macOS: select an MKV over 1 GiB, then press Read and play; select another video while it reads. | Nothing is read until you agree; the text says the whole file is read once; choosing another video stops it. |
 | PREVIEW-25 | Replace or delete an MKV while it plays. | Playback stops or the new file loads; no part of another file is ever shown. |
+| PREVIEW-26 | Play MKV films with text subtitles inside: one from FFmpeg with SubRip, ASS and WebVTT, one from mkvmerge that also has picture subtitles, one whose picture starts at 3 seconds, and one over 1 GiB whose table does not list the subtitles; also one with an `.en.srt` beside it. Choose each entry, in the list under the player and in the player's own menu. | Subtitles are off at first. The names show language and title. The text matches the picture at every place, also after seeking. Picture subtitles are counted in a line. The large film asks before it is read, and Off takes the question away. |
 
 | ID | Result on macOS |
 |----|-----------------|
@@ -504,6 +505,7 @@ On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own iden
 | PREVIEW-23 | The H.264 and AAC film plays; the H.265 and AC-3 one and the MP3 one open with the right length and size, and played in a macOS web view outside the app. VP9 is named. Seeking was only run outside the app, and nobody listened to the sound |
 | PREVIEW-24 | Pass for the question. The large file was empty, so it was then reported as damaged; stopping a long read was not run |
 | PREVIEW-25 | Not run |
+| PREVIEW-26 | Pass on 2026-12-27 in the details panel and the preview window, with films made with FFmpeg and mkvmerge, one of them 1.6 GB. The text matched the seconds shown in the picture, also after skipping and in the film that starts at 3 seconds. The picture subtitles were a text track relabelled as one. No file changed. The same films pass on one Windows 11 PC, after a fix: in the film that starts at 3 seconds the text was 3 seconds late. There a script switched the tracks in place of the player's own menu. Real films, network drives and cloud folders were not tried |
 | LAYOUT-01 | Pass for Cards, the sidebar and Details. Sort order, columns and widths are written to the file but were not changed in this run |
 | LAYOUT-02 | Pass |
 | LAYOUT-03 | Pass for a build with the commit set: `Version 0.21.0 (504b575)` |

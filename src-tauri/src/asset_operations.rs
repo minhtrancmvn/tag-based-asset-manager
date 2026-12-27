@@ -1022,7 +1022,35 @@ pub(super) fn load_subtitles_domain(
             None => subtitles.failed.push(name),
         }
     }
+    let video = open_scanned_video(state, library_id, asset_id).ok();
+    if let Some(video) = video.filter(|video| crate::media_stream::is_mkv(&video.extension)) {
+        subtitles.inside = crate::mkv_subtitles::list(&video.file, video.length);
+    }
     Ok(subtitles)
+}
+
+/// Reads one subtitle track stored inside an MKV file. `read_all` allows passing over a very large file when its table
+/// doesn't list the track.
+pub(super) fn load_inside_subtitles_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    track: u64,
+    read_all: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> CommandResult<crate::mkv_subtitles::Loaded> {
+    use crate::media_stream::{is_mkv, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
+    let video = open_scanned_preview_file(state, library_id, asset_id, is_mkv, u64::MAX, "")?;
+    crate::mkv_subtitles::load(
+        &video.file,
+        video.length,
+        track,
+        MKV_NEEDS_INDEX,
+        read_all,
+        MAX_UNASKED_READ,
+        cancelled,
+    )
+    .ok_or_else(|| AppError::from("These subtitles couldn't be read."))
 }
 
 /// Answers one request from the webview's video player. `token` names a video `prepare_video_domain` registered; the
@@ -2489,6 +2517,52 @@ mod tests {
         assert_eq!(labels(&read("path:film.part2.mp4")), ["", "fr"]);
         assert!(load_subtitles_domain(&state, "library", "path:gone.mp4").is_err());
         assert!(load_subtitles_domain(&state, "unknown", "path:film.mp4").is_err());
+    }
+
+    #[test]
+    fn subtitles_inside_an_mkv_are_listed_and_read_one_at_a_time() {
+        use crate::mkv_subtitles::Loaded;
+        let film = include_bytes!("../tests/fixtures/subtitles.mkv");
+        let (_dir, root, state) = tag_test_library();
+        // The MP4 is an MKV by content only, and the changed file is not the one the scan saw.
+        let names = ["film.mkv", "film.mp4", "changed.mkv", "broken.mkv"];
+        for name in names {
+            fs::write(root.join(name), film).unwrap();
+        }
+        fs::write(root.join("broken.mkv"), "no film").unwrap();
+        let _ = targets_for(&state, &root, &names);
+        fs::write(root.join("changed.mkv"), [&film[..], b"more"].concat()).unwrap();
+        let listed = |id: &str| {
+            let found = load_subtitles_domain(&state, "library", id).unwrap();
+            found
+                .inside
+                .tracks
+                .iter()
+                .map(|t| t.number)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed("path:film.mkv"), [2, 3, 4]);
+        for id in ["path:film.mp4", "path:changed.mkv", "path:broken.mkv"] {
+            assert!(listed(id).is_empty(), "{id}");
+        }
+        let read = |library: &str, id: &str, track| {
+            load_inside_subtitles_domain(&state, library, id, track, false, &|| false)
+        };
+        let Ok(Loaded::Cues { cues }) = read("library", "path:film.mkv", 3) else {
+            panic!("the track should be read");
+        };
+        assert_eq!(cues.len(), 8);
+        for (library, id, track) in [
+            ("library", "path:film.mkv", 1),
+            ("library", "path:film.mp4", 3),
+            ("library", "path:changed.mkv", 3),
+            ("library", "path:broken.mkv", 3),
+            ("library", "path:gone.mkv", 3),
+            ("unknown", "path:film.mkv", 3),
+        ] {
+            assert!(read(library, id, track).is_err(), "{library} {id} {track}");
+        }
+        assert_eq!(fs::read(root.join("film.mkv")).unwrap(), film);
     }
 
     #[test]

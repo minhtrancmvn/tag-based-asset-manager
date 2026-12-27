@@ -7,7 +7,7 @@ fn prefix(file: &[u8]) -> Result<Vec<u8>, MkvError> {
     mp4_prefix(Cursor::new(file), file.len() as u64, &|| false)
 }
 
-fn element(id: u32, body: &[u8]) -> Vec<u8> {
+pub(crate) fn element(id: u32, body: &[u8]) -> Vec<u8> {
     let id = id.to_be_bytes();
     let from = id.iter().position(|byte| *byte != 0).unwrap();
     let mut out = id[from..].to_vec();
@@ -17,11 +17,11 @@ fn element(id: u32, body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn number(id: u32, value: u64) -> Vec<u8> {
+pub(crate) fn number(id: u32, value: u64) -> Vec<u8> {
     element(id, &value.to_be_bytes())
 }
 
-fn video(codec: &str, extra: &[u8]) -> Vec<u8> {
+pub(crate) fn video(codec: &str, extra: &[u8]) -> Vec<u8> {
     let size = [number(0xB0, 720), number(0xBA, 576), extra.to_vec()].concat();
     let parts = [
         number(0xD7, 1),
@@ -33,7 +33,7 @@ fn video(codec: &str, extra: &[u8]) -> Vec<u8> {
     element(0xAE, &parts.concat())
 }
 
-fn sound(track: u64, codec: &str, extra: &[u8]) -> Vec<u8> {
+pub(crate) fn sound(track: u64, codec: &str, extra: &[u8]) -> Vec<u8> {
     let rate = element(0xB5, &48_000f64.to_be_bytes());
     let parts = [
         number(0xD7, track),
@@ -47,7 +47,7 @@ fn sound(track: u64, codec: &str, extra: &[u8]) -> Vec<u8> {
 }
 
 /// A block of `track` at `time`; `flags` holds the key and lacing bits.
-fn block(id: u32, track: u8, time: i16, flags: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn block(id: u32, track: u8, time: i16, flags: u8, body: &[u8]) -> Vec<u8> {
     let head = [&[0x80 | track], &time.to_be_bytes()[..], &[flags]].concat();
     element(id, &[&head, body].concat())
 }
