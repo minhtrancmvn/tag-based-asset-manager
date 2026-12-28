@@ -125,6 +125,14 @@ describe("Delete dialog: subtitles of a video", () => {
     expect(onConfirm.mock.calls).toEqual([[[film], []]]);
   });
 
+  it("can start with them left alone, as for duplicates", () => {
+    render(<DeleteAssetsDialog assets={[film]} subtitles={found} subtitlesToo={false} busy={false} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    expect(box().checked).toBe(false);
+    expect(listed()).toEqual(["film.mp4"]);
+    fireEvent.click(box());
+    expect(listed()).toEqual(["film.mp4", "film.srt", "film.en.srtlang:en"]);
+  });
+
   it("keeps the focus inside, checkbox included", () => {
     render(<DeleteAssetsDialog assets={[film]} subtitles={found} busy={false} onCancel={vi.fn()} onConfirm={vi.fn()} />);
     const last = screen.getByRole("button", { name: "Review delete" });

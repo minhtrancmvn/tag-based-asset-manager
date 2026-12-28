@@ -8,6 +8,8 @@ interface DeleteAssetsDialogProps {
   assets: Asset[];
   /** The subtitle files of the videos among `assets`. */
   subtitles: VideoSubtitles;
+  /** Whether the subtitle files are chosen at the start. */
+  subtitlesToo?: boolean;
   busy: boolean;
   onCancel: () => void;
   /** `false`: it did not finish and some items may have moved. */
@@ -15,11 +17,11 @@ interface DeleteAssetsDialogProps {
 }
 
 /** Two-step confirmation; native trash never runs before explicit confirm. */
-export function DeleteAssetsDialog({ assets, subtitles, busy, onCancel, onConfirm }: DeleteAssetsDialogProps) {
+export function DeleteAssetsDialog({ assets, subtitles, subtitlesToo = true, busy, onCancel, onConfirm }: DeleteAssetsDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
-  const [withSubtitles, setWithSubtitles] = useState(true);
+  const [withSubtitles, setWithSubtitles] = useState(subtitlesToo);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

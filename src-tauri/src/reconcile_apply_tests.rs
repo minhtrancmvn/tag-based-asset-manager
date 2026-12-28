@@ -13,6 +13,8 @@ use std::time::Duration;
 /// Shares `Library` and its helpers.
 #[path = "asset_move_tests.rs"]
 mod asset_move_tests;
+#[path = "duplicates_tests.rs"]
+mod duplicates_tests;
 #[path = "undo_delete_tests.rs"]
 mod undo_delete_tests;
 
@@ -1289,8 +1291,16 @@ impl Library {
     ) -> asset_operations::TrashResult {
         let targets = self.targets(paths);
         let trash = |path: &Path| self.trash(path);
-        asset_operations::delete_assets_with(&self.state, "library", &targets, trash, write, save)
-            .unwrap()
+        asset_operations::delete_assets_with(
+            &self.state,
+            "library",
+            &targets,
+            &[],
+            trash,
+            write,
+            save,
+        )
+        .unwrap()
     }
 
     fn delete_in_app(&self, paths: &[&str]) -> asset_operations::TrashResult {

@@ -1,6 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
-  AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, ExportResult, LibraryState,
+  AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, DuplicateProgress, DuplicatesOutcome, ExportResult, LibraryState,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
   AssetMoveResult, SearchFilters, TagChange, TrashResult, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
@@ -25,7 +25,10 @@ export interface LibraryClient {
   reconcileMissing: (libraryId: string, runId: string) => Promise<ReconcileResult>;
   watchLibrary: (libraryId: string, onSignal: (signal: WatchSignal) => void) => Promise<WatchArm>;
   unwatchLibrary: (token: number) => Promise<void>;
-  deleteAssets: (libraryId: string, targets: BulkTagTarget[]) => Promise<TrashResult>;
+  /** Compares file contents in the folder with this row ID and below. `cancelScan` with the search ID stops it. */
+  findDuplicates: (libraryId: string, folderId: string, searchId: string, onProgress: (progress: DuplicateProgress) => void) => Promise<DuplicatesOutcome>;
+  /** Nothing is deleted unless each file in `keep` is still as the scan saw it. */
+  deleteAssets: (libraryId: string, targets: BulkTagTarget[], keep?: string[]) => Promise<TrashResult>;
   /** Takes back the latest Delete, named by its `TrashResult.undoId`. A rejection changed nothing. */
   undoDelete: (libraryId: string, undoId: string) => Promise<UndoDeleteResult>;
   /** `newName` comes without the extension, which native keeps. */
@@ -146,7 +149,12 @@ export const nativeClient: LibraryClient = {
     return invoke<WatchArm>("watch_library", { libraryId, onChange: channel });
   },
   unwatchLibrary: (token) => invoke<void>("unwatch_library", { token }),
-  deleteAssets: (libraryId, targets) => invoke<TrashResult>("delete_assets", { libraryId, targets }),
+  findDuplicates: (libraryId, folderId, searchId, onProgress) => {
+    const channel = new Channel<DuplicateProgress>();
+    channel.onmessage = onProgress;
+    return invoke<DuplicatesOutcome>("find_duplicates", { libraryId, folderId, searchId, onProgress: channel });
+  },
+  deleteAssets: (libraryId, targets, keep) => invoke<TrashResult>("delete_assets", keep ? { libraryId, targets, keep } : { libraryId, targets }),
   undoDelete: (libraryId, undoId) => invoke<UndoDeleteResult>("undo_delete", { libraryId, undoId }),
   renameAssets: (libraryId, renames) => invoke<AssetMoveResult>("rename_assets", { libraryId, renames }),
   moveAssets: (libraryId, assetIds, folderId) => invoke<AssetMoveResult>("move_assets", { libraryId, assetIds, folderId }),

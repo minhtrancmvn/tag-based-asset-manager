@@ -68,11 +68,13 @@ pub(super) fn delete_assets_domain(
     state: &BackendState,
     library_id: &str,
     targets: &[BulkTagTarget],
+    keep: &[String],
 ) -> CommandResult<TrashResult> {
     delete_assets_with(
         state,
         library_id,
         targets,
+        keep,
         move_to_trash,
         &manifest::write_atomic,
         &|guard, copies| guard.save_copies(copies),
@@ -117,10 +119,34 @@ fn flags_mark_online_only(flags: u32) -> bool {
     flags & SF_DATALESS != 0
 }
 
+/// `FILE_ATTRIBUTE_OFFLINE`, `_RECALL_ON_OPEN` and `_RECALL_ON_DATA_ACCESS`: opening or reading the file fetches it.
+#[cfg(any(windows, test))]
+fn attributes_mark_online_only(attributes: u32) -> bool {
+    attributes & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
+
+/// Whether reading the file would download it. The attributes don't open it.
+pub(super) fn reading_downloads(metadata: &fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        flags_mark_online_only(metadata.st_flags())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        attributes_mark_online_only(metadata.file_attributes())
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn is_online_only(path: &Path) -> bool {
-    use std::os::macos::fs::MetadataExt;
-    fs::symlink_metadata(path).is_ok_and(|metadata| flags_mark_online_only(metadata.st_flags()))
+    fs::symlink_metadata(path).is_ok_and(|metadata| reading_downloads(&metadata))
 }
 
 /// Whether Finder may be asked after the direct call fails. Online-only OneDrive, Dropbox and
@@ -171,17 +197,20 @@ pub(super) fn delete_assets_with_dispatcher(
         state,
         library_id,
         targets,
+        &[],
         |path| dispatch(path).map(|()| None),
         &manifest::write_atomic,
         &|guard, copies| guard.save_copies(copies),
     )
 }
 
-/// Moves the items to Trash, then drops their entries from the sidecars that stay behind.
+/// Moves the items to Trash, then drops their entries from the sidecars that stay behind. The files in `keep` are the
+/// copies of the targets that stay: nothing moves unless each of them is still the file the scan saw.
 pub(super) fn delete_assets_with(
     state: &BackendState,
     library_id: &str,
     targets: &[BulkTagTarget],
+    keep: &[String],
     mut dispatch: impl FnMut(&Path) -> Result<Option<PathBuf>, String>,
     writer: &Write,
     save: &SaveCopies,
@@ -197,6 +226,9 @@ pub(super) fn delete_assets_with(
     {
         return Err(AppError::from("Duplicate trash target asset ID"));
     }
+    if keep.iter().any(|id| seen.contains(id.as_str())) {
+        return Err(AppError::from("A copy that stays can't be deleted too"));
+    }
 
     let mut inner = state
         .inner
@@ -208,52 +240,16 @@ pub(super) fn delete_assets_with(
         .get(library_id)
         .filter(|snapshot| snapshot.root == root)
         .ok_or_else(|| AppError::from("Scan library before moving assets to Trash"))?;
+    for id in keep {
+        fresh_row(snapshot, &root, id)?;
+    }
     let volume = RootVolume::read(&root);
     let mut planned = Vec::with_capacity(targets.len());
     for target in targets {
-        let asset = snapshot.assets.get(&target.asset_id).ok_or_else(|| {
-            AppError::from("Asset was absent during scan; rescan before deleting")
-        })?;
-        if asset.status == "missing" {
-            return Err(AppError::from(
-                "Missing metadata references cannot be moved to Trash",
-            ));
-        }
-        // Trash changes filesystem location only; metadata revision is not a deletion precondition.
-        // The snapshot ID authorizes path identity, while fresh path checks below authorize location.
-        let relative = asset.relative_path.as_str();
-        if relative == "." {
-            return Err(AppError::at_path(
-                "The library root cannot be moved to Trash",
-                &root,
-            ));
-        }
-        let relative_path = Path::new(relative);
-        if relative_path.is_absolute()
-            || relative_path
-                .components()
-                .any(|component| !matches!(component, Component::Normal(_)))
-        {
-            return Err(AppError::from("Invalid asset ID path"));
-        }
-        let path = root.join(relative_path);
-        validate_delete_target(&root, &path)?;
-        let current = fs::symlink_metadata(&path)
-            .map_err(|error| AppError::at_path(format!("Asset is unavailable: {error}"), &path))?;
-        let current_modified = current.modified().ok().and_then(super::system_time_string);
-        let expected_kind = if current.is_dir() { "folder" } else { "file" };
-        if asset.kind != expected_kind
-            || asset.size_bytes != current.is_file().then_some(current.len())
-            || asset.modified_at != current_modified
-        {
-            return Err(AppError::at_path(
-                "Asset changed since scan; rescan before deleting",
-                &path,
-            ));
-        }
+        let (asset, path, current) = fresh_row(snapshot, &root, &target.asset_id)?;
         planned.push(PlannedTarget {
             asset_id: target.asset_id.clone(),
-            relative: relative.to_string(),
+            relative: asset.relative_path.clone(),
             kind: asset.kind.clone(),
             size_bytes: asset.size_bytes,
             modified_at: asset.modified_at.clone(),
@@ -332,6 +328,56 @@ pub(super) fn delete_assets_with(
         maybe_moved,
         undo_id,
     })
+}
+
+/// The scanned row of an item that is still on disk as the scan saw it, with its path and current attributes.
+fn fresh_row<'a>(
+    snapshot: &'a super::EditSnapshot,
+    root: &Path,
+    asset_id: &str,
+) -> CommandResult<(&'a super::Asset, PathBuf, fs::Metadata)> {
+    let asset = snapshot
+        .assets
+        .get(asset_id)
+        .ok_or_else(|| AppError::from("Asset was absent during scan; rescan before deleting"))?;
+    if asset.status == "missing" {
+        return Err(AppError::from(
+            "Missing metadata references cannot be moved to Trash",
+        ));
+    }
+    // Trash changes filesystem location only; metadata revision is not a deletion precondition.
+    // The snapshot ID authorizes path identity, while fresh path checks below authorize location.
+    let relative = asset.relative_path.as_str();
+    if relative == "." {
+        return Err(AppError::at_path(
+            "The library root cannot be moved to Trash",
+            root,
+        ));
+    }
+    let relative_path = Path::new(relative);
+    if relative_path.is_absolute()
+        || relative_path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(AppError::from("Invalid asset ID path"));
+    }
+    let path = root.join(relative_path);
+    validate_delete_target(root, &path)?;
+    let current = fs::symlink_metadata(&path)
+        .map_err(|error| AppError::at_path(format!("Asset is unavailable: {error}"), &path))?;
+    let current_modified = current.modified().ok().and_then(super::system_time_string);
+    let expected_kind = if current.is_dir() { "folder" } else { "file" };
+    if asset.kind != expected_kind
+        || asset.size_bytes != current.is_file().then_some(current.len())
+        || asset.modified_at != current_modified
+    {
+        return Err(AppError::at_path(
+            "Asset changed since scan; rescan before deleting",
+            &path,
+        ));
+    }
+    Ok((asset, path, current))
 }
 
 /// Keeps what `undo_delete` needs, or nothing if one of the items can't be found again. A Delete that moved nothing
@@ -552,7 +598,7 @@ fn validate_delete_target(root: &Path, path: &Path) -> CommandResult<()> {
     validate_fresh_target(root, path)
 }
 
-fn validate_fresh_target(root: &Path, path: &Path) -> CommandResult<()> {
+pub(super) fn validate_fresh_target(root: &Path, path: &Path) -> CommandResult<()> {
     validate_inside_root(root, path).map_err(|error| AppError::at_path(error, path))?;
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| AppError::at_path(format!("Asset is unavailable: {error}"), path))?;
@@ -1238,7 +1284,11 @@ pub(super) fn preview_document_domain(
     .map_err(|error| AppError::from(error.message()))
 }
 
-fn open_checked_file(root: &Path, path: &Path, expected_size: u64) -> CommandResult<fs::File> {
+pub(super) fn open_checked_file(
+    root: &Path,
+    path: &Path,
+    expected_size: u64,
+) -> CommandResult<fs::File> {
     validate_fresh_target(root, path)?;
     let file = fs::File::open(path).map_err(|error| {
         AppError::at_path(format!("Could not open preview file: {error}"), path)
@@ -1485,6 +1535,17 @@ mod tests {
         );
         assert_eq!(result, Ok(()));
         assert_eq!(*order.borrow(), vec!["decide", "direct", "finder"]);
+    }
+
+    #[test]
+    fn windows_marks_online_files_with_any_of_three_attributes() {
+        for attributes in [0x1000, 0x4_0000, 0x40_0000, 0x40_0020] {
+            assert!(attributes_mark_online_only(attributes));
+        }
+        // Archive, read-only, sparse, reparse point, and pinned: kept on this device.
+        assert!(!attributes_mark_online_only(
+            0x20 | 0x1 | 0x200 | 0x400 | 0x8_0000
+        ));
     }
 
     #[test]

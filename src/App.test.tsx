@@ -87,7 +87,9 @@ const actions = {
   removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean | StaleRefreshed>>(),
   undoBackupImport: vi.fn<ReturnType<typeof useLibrary>["undoBackupImport"]>(),
   undoDelete: vi.fn<(undoId: string) => Promise<import("./useLibrary").UndoDeleteOutcome>>(),
-  deleteAssets: vi.fn<(_: Asset[], onDeleted?: import("./useLibrary").AssetsDeleted) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
+  findDuplicates: vi.fn<ReturnType<typeof useLibrary>["findDuplicates"]>(),
+  cancelFindDuplicates: vi.fn<() => void>(),
+  deleteAssets: vi.fn<(_: Asset[], onDeleted?: import("./useLibrary").AssetsDeleted, keep?: string[]) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
   renameAssets: vi.fn<ReturnType<typeof useLibrary>["renameAssets"]>(),
   moveAssets: vi.fn<(_: Asset[], __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
@@ -186,6 +188,8 @@ function setLibraryResult(overrides: Partial<{
     getReconnectTargets: actions.getReconnectTargets,
     reconnectAsset: actions.reconnectAsset,
     removeMissingEntry: actions.removeMissingEntry,
+    findDuplicates: actions.findDuplicates,
+    cancelFindDuplicates: actions.cancelFindDuplicates,
     deleteAssets: actions.deleteAssets,
     undoDelete: actions.undoDelete,
     undoBackupImport: actions.undoBackupImport,
@@ -6659,6 +6663,73 @@ describe("rename and move", () => {
       await submit("Rename 2 items");
       expect(dialog().textContent).toContain("1 of 2 items renamed");
       expect(dialog().textContent).toContain("The item is open in another program");
+    });
+  });
+
+  describe("find duplicates", () => {
+    const before = [row("a.stl", { sizeBytes: 100 }), row("b.stl", { sizeBytes: 100 }), row("c.stl", { sizeBytes: 100 }), row("d.stl", { sizeBytes: 9 })];
+    const finder = () => screen.queryByRole("dialog", { name: "Find duplicates" });
+    const press = (name: string | RegExp) => fireEvent.click(within(finder()!).getByRole("button", { name }));
+
+    async function search() {
+      actions.findDuplicates.mockResolvedValue({ status: "found", result: { groups: [{ sizeBytes: 100, assetIds: ["path:a.stl", "path:b.stl", "path:c.stl"] }], groupsLeftOut: 0, onlineOnly: 0, changed: 0, unreadable: 0 } });
+      setLibraryResult({ assets: before });
+      const view = render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: "Find duplicates" }));
+      await act(async () => { press("Start"); });
+      return view;
+    }
+
+    it("hands exactly the chosen copies and one that stays to Delete, then closes both and offers Undo", async () => {
+      const view = await search();
+      expect(actions.findDuplicates).toHaveBeenCalledExactlyOnceWith("path:.", expect.any(Function));
+      press("Choose all but one in every group");
+      press(/^Delete 2 items/);
+      expect(actions.deleteAssets).not.toHaveBeenCalled();
+      actions.deleteAssets.mockImplementation(async (targets, onDeleted) => {
+        onDeleted?.(targets, "undo-1");
+        setLibraryResult({ assets: [before[0]!, before[3]!] });
+        view.rerender(<App />);
+        return true;
+      });
+      await submit("Review delete");
+      await submit("Delete 2 items");
+      expect(actions.deleteAssets).toHaveBeenCalledExactlyOnceWith([before[1], before[2]], expect.any(Function), ["path:a.stl"]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector(".move-notice")!.textContent).toBe("Moved 2 items to Trash / Recycle Bin");
+      expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    });
+
+    it("comes back with the same choice after Cancel, and after a Delete that moved nothing", async () => {
+      await search();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Delete b.stl" }));
+      press(/^Delete 1 item/);
+      const confirmation = screen.getByRole("dialog", { name: "Delete b.stl" });
+      expect(finder()!.closest("[inert]")).toBeTruthy();
+      actions.deleteAssets.mockResolvedValue("nothing-moved");
+      await submit("Review delete");
+      await submit("Delete item");
+      expect(confirmation.textContent).toContain("Nothing was moved");
+      fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+      expect(finder()!.closest("[inert]")).toBeNull();
+      expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Delete b.stl" }).checked).toBe(true);
+    });
+
+    it("closes both when the list was read again, because the result is out of date", async () => {
+      await search();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Delete b.stl" }));
+      press(/^Delete 1 item/);
+      actions.deleteAssets.mockResolvedValue({ status: "stale-refreshed" });
+      await submit("Review delete");
+      await submit("Delete item");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("shows a copy in the list", async () => {
+      await search();
+      press("Show c.stl in its folder");
+      expect(finder()).toBeNull();
+      expect(rowNamed("c.stl").getAttribute("aria-selected")).toBe("true");
     });
   });
 

@@ -10,7 +10,7 @@ import { encodeModelMesh } from "./modelMesh";
 import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
 import type { AppTheme, BackupImportPreview, BackupImportResult, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
-import type { Asset, BulkTagResult, ReconcileResult, ReconcileTally, TrashResult, WatchSignal } from "./types";
+import type { Asset, BulkTagResult, DuplicateProgress, DuplicatesOutcome, ReconcileResult, ReconcileTally, TrashResult, WatchSignal } from "./types";
 
 const registered: LibraryState = {
   libraries: [{ id: "root1", name: "Library", rootPath: "/selected/library", assetCount: 0, lastScanAt: null }],
@@ -43,6 +43,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     getReconnectTargets: vi.fn().mockResolvedValue([]),
     reconnectAsset: vi.fn().mockResolvedValue({ ...scanResult, scanId: "repair" }),
     removeMissingEntry: vi.fn().mockResolvedValue({ ...scanResult, scanId: "removal", assets: [] }),
+    findDuplicates: vi.fn().mockResolvedValue({ status: "cancelled" }),
     deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: null }),
     undoDelete: vi.fn().mockResolvedValue({ restored: [], notRestored: [], withoutTags: [], error: null }),
     renameAssets: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")), createFolder: vi.fn().mockRejectedValue(new Error("no new folder in this test")),
@@ -3665,6 +3666,72 @@ describe("reconcile: Delete that leaves a tags entry", () => {
     await act(async () => { await result.current.deleteAssets([baseRow, rowB]); });
     const shown = kind === "stale" ? "Some items changed outside the app. The list is updated; try again." : failure;
     expect(result.current.error?.message).toBe(`1 of 2 items moved to Trash / Recycle Bin. ${shown} ${one}`);
+  });
+});
+
+describe("find duplicates", () => {
+  const found: DuplicatesOutcome = { status: "found", result: { groups: [], groupsLeftOut: 0, onlineOnly: 1, changed: 0, unreadable: 0 } };
+  const progress = (searchId: string): DuplicateProgress => ({ searchId, stage: "contents", doneBytes: 1, totalBytes: 2 });
+  /** A search that runs until `settle`, with native's side of it. */
+  function running() {
+    const search = { id: "", report: (_: DuplicateProgress) => {}, settle: (_: DuplicatesOutcome) => {}, fail: (_: unknown) => {} };
+    const api = client({ findDuplicates: vi.fn((_library, _folder, id, report) => new Promise<DuplicatesOutcome>((settle, fail) => Object.assign(search, { id, report, settle, fail }))) });
+    return { api, search };
+  }
+
+  it("returns the result, reports only its own progress and lets nothing else run", async () => {
+    const { api, search } = running();
+    const { result } = await loadedHook(api);
+    const seen = vi.fn();
+    let answer!: Promise<unknown>;
+    act(() => { answer = result.current.findDuplicates("path:F", seen); });
+    expect(api.findDuplicates).toHaveBeenCalledWith("root1", "path:F", search.id, expect.any(Function));
+    act(() => { search.report(progress("other")); search.report(progress(search.id)); });
+    expect(seen.mock.calls).toEqual([[progress(search.id)]]);
+    await act(async () => {
+      expect(await result.current.findDuplicates("path:.", seen)).toEqual({ status: "unavailable" });
+      expect(await result.current.deleteAssets(result.current.assets)).toBe("nothing-moved");
+    });
+    await act(async () => { search.settle(found); expect(await answer).toEqual(found); });
+    await act(async () => { expect(await result.current.deleteAssets(result.current.assets)).toBe(true); });
+  });
+
+  it("stops once, asks again when native did not know the search yet, and hides a late result", async () => {
+    const { api, search } = running();
+    const { result } = await loadedHook(api);
+    const seen = vi.fn();
+    let answer!: Promise<unknown>;
+    act(() => { answer = result.current.findDuplicates("path:.", seen); });
+    act(() => { result.current.cancelFindDuplicates(); result.current.cancelFindDuplicates(); });
+    expect(vi.mocked(api.cancelScan).mock.calls).toEqual([["root1", search.id]]);
+    act(() => { search.report(progress(search.id)); search.report(progress(search.id)); });
+    expect(vi.mocked(api.cancelScan).mock.calls).toEqual([["root1", search.id], ["root1", search.id]]);
+    expect(seen).not.toHaveBeenCalled();
+    await act(async () => { search.settle(found); expect(await answer).toEqual({ status: "cancelled" }); });
+  });
+
+  it("hands a failure to the dialog and not to the page", async () => {
+    const { api, search } = running();
+    const { result } = await loadedHook(api);
+    let answer!: Promise<unknown>;
+    act(() => { answer = result.current.findDuplicates("path:.", vi.fn()); });
+    await act(async () => { search.fail({ message: "Gone", path: null, details: null }); expect(await answer).toMatchObject({ status: "failed", error: { message: "Gone" } }); });
+    expect(result.current.error).toBeNull();
+  });
+
+  it("stops the search when the page goes away", async () => {
+    const { api, search } = running();
+    const { result, unmount } = await loadedHook(api);
+    act(() => { void result.current.findDuplicates("path:.", vi.fn()); });
+    unmount();
+    expect(api.cancelScan).toHaveBeenCalledWith("root1", search.id);
+  });
+
+  it("passes the staying copies to Delete", async () => {
+    const api = client();
+    const { result } = await loadedHook(api);
+    await act(async () => { await result.current.deleteAssets(result.current.assets, undefined, ["path:b.stl"]); });
+    expect(api.deleteAssets).toHaveBeenCalledWith("root1", [{ assetId: "path:a.stl", expectedRevision: "rev1" }], ["path:b.stl"]);
   });
 });
 

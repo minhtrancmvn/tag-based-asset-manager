@@ -1,0 +1,13 @@
+{
+  "status": "found",
+  "result": {
+    "groups": [
+      { "sizeBytes": 2048, "assetIds": ["path:A/dragon.stl", "path:B/dragon copy.stl", "path:Old/wyrm.stl"] },
+      { "sizeBytes": 512, "assetIds": ["path:A/gear.stl", "path:gear.stl"] }
+    ],
+    "groupsLeftOut": 0,
+    "onlineOnly": 3,
+    "changed": 1,
+    "unreadable": 2
+  }
+}

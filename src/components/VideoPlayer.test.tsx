@@ -248,7 +248,7 @@ describe("VideoPlayer", () => {
     it("asks before reading a very large file, and Off takes the question away", async () => {
       const { tracks, loadInside, pick } = await open(async (_track, readAll) => readAll ? cues! : tooLarge!);
       await pick(1);
-      expect(screen.getByText(/has to read the whole file once \(5120\.0 MB\)/)).toBeTruthy();
+      expect(screen.getByText(/has to read the whole file once \(5\.0 GB\)/)).toBeTruthy();
       await pick(-1);
       expect(screen.queryByRole("button", { name: "Read subtitles" })).toBeNull();
       await pick(1);

@@ -4,7 +4,7 @@ import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3,
   FolderInput, FolderOpen, FolderPlus, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
-  Pencil, Pin, PinOff, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Undo2, Upload 
+  Pencil, Pin, PinOff, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Files, Undo2, Upload
 } from "lucide-react";
 import { addExcludedTag, addRequiredTag, formatDate, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
@@ -23,6 +23,7 @@ import { BulkTagDialog } from "./components/BulkTagDialog";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
 import { deleteNotice, remainingDeleteUndo, type DeleteUndo } from "./deleteUndo";
 import { DeleteAssetsDialog } from "./components/DeleteAssetsDialog";
+import { DuplicatesDialog } from "./components/DuplicatesDialog";
 import { MoveAssetsDialog } from "./components/MoveAssetsDialog";
 import { NewFolderDialog } from "./components/NewFolderDialog";
 import { ForgetPlaceItem } from "./components/ForgetPlaceItem";
@@ -215,7 +216,7 @@ function App() {
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, restoreNotes, editingNotesAssetId,
     bulkEditTags, changeTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
-    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
+    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, undoTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
@@ -307,7 +308,8 @@ function App() {
   latestAssets.current = assets;
   latestLibraryId.current = state.activeLibraryId;
   latestQuery.current = query;
-  const [deleteTargets, setDeleteTargets] = useState<{ assets: Asset[]; subtitles: VideoSubtitles } | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<{ assets: Asset[]; subtitles: VideoSubtitles; /** Set for duplicates: the copies that stay. */ keep?: string[] } | null>(null);
+  const [duplicatesOpen, setDuplicatesOpen] = useState(false);
   /** The open Rename or Move dialog. It keeps the rows it was opened with, because a partial result still names them. */
   const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: VideoSubtitles; folder?: Asset } | null>(null);
   /** The folder that the open New folder dialog makes one in. */
@@ -350,6 +352,7 @@ function App() {
     if (bulkTargets !== null || bulkEditing) return "Bulk tag editor open. Save or cancel bulk edit before updating.";
     if (savedSearchDialogOpen || savingSearch) return "Saved search dialog open. Close dialog before updating.";
     if (deleteTargets !== null || deleting) return "Delete confirmation open. Confirm or cancel delete before updating.";
+    if (duplicatesOpen) return "Find duplicates open. Close it before updating.";
     if (relocation !== null || moving) return "Rename or move open. Finish or cancel it before updating.";
     if (newFolderIn !== null) return "New folder open. Finish or cancel it before updating.";
     if (removal !== null) return "Remove entry confirmation open. Confirm or cancel before updating.";
@@ -365,7 +368,7 @@ function App() {
     if (tagRenameRequest !== null) return "Tag rename dialog open. Finish or cancel the rename before updating.";
     if (renameNotices.length > 0) return "Tag rename not finished. Retry it or resolve the rename notice before updating.";
     return null;
-  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, relocation, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
+  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, duplicatesOpen, relocation, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
 
   const getUpdateBlockedReason = useCallback(() => {
     if (updateBlockedReason) return updateBlockedReason;
@@ -378,7 +381,7 @@ function App() {
 
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
-  const otherDialogOpen = bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || relocation !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
+  const otherDialogOpen = bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen || relocation !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null;
 
@@ -456,6 +459,7 @@ function App() {
     setRecovery(null);
     setRemoval(null);
     setDeleteTargets(null);
+    setDuplicatesOpen(false);
     setRelocation(null);
     setNewFolderIn(null);
     setUndoNotice(null);
@@ -1768,6 +1772,7 @@ function App() {
           </div>
           <div className="sidebar-bottom">
             <button className="sidebar-action" type="button" disabled={!library || busy || !isDesktop} onClick={() => void validateMetadata()} title={!isDesktop ? "Open in desktop app to validate metadata" : undefined}><ShieldCheck size={15} /> Validate metadata</button>
+            <button className="sidebar-action" type="button" disabled={!library || busy || !isDesktop || assets.length === 0} onClick={() => setDuplicatesOpen(true)} title={!isDesktop ? "Open in desktop app to find duplicates" : undefined}><Files size={15} /> Find duplicates</button>
             {library && <button className="sidebar-action" type="button" disabled={busy} onClick={() => void exportMetadata()} title="Export this library's metadata as a JSON backup"><Download size={15} /> Export JSON backup</button>}
             {library && <button ref={importButtonRef} className="sidebar-action" type="button" disabled={busy || !isDesktop} onClick={() => { dismissError(); setBackupImportOpen(true); }} title="Load tags and notes from a JSON backup into this library"><Upload size={15} /> Import JSON backup</button>}
             {validation && validation.libraryId === library?.id && <section className={`validation-panel ${validation.issues.length ? "validation-issues" : "validation-clean"}`} aria-label="Metadata validation results"><div className="validation-heading"><strong>{validation.issues.length ? `${validation.issues.length} validation issue${validation.issues.length === 1 ? "" : "s"}` : "Metadata validation passed"}</strong><span>{validation.assetsChecked} checked · {formatDate(validation.validatedAt)}</span></div>{validation.issues.length ? <details><summary>Review validation issues</summary><ul>{validation.issues.map((item, index) => <li key={`${item.path}-${index}`}><strong>{item.message}</strong><code title={item.path}>{item.path}</code>{item.details && <details><summary>Technical details</summary><pre>{item.details}</pre></details>}</li>)}</ul></details> : <p>No metadata integrity problems found.</p>}</section>}
@@ -1890,7 +1895,12 @@ function App() {
         if (outcome.status === "done" && outcome.result.moved.length > 0) setRevealId(next?.id ?? "");
         return outcome;
       }} />}
-      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets.assets} subtitles={deleteTargets.subtitles} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets, along) => { const outcome = await deleteAssets([...assets, ...along], (moved, undoId) => noteDelete(moved, along, undoId)); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
+      {duplicatesOpen && library && <DuplicatesDialog
+        key={library.id} assetsById={assetsById} folder={foldersByPath.get(currentFolder) ?? null} onNetwork={liveReason === "volume-non-local"} covered={deleteTargets !== null}
+        onSearch={findDuplicates} onStop={cancelFindDuplicates} onShow={(asset) => { setDuplicatesOpen(false); showInFolder(asset); }}
+        onDelete={(targets, keep) => setDeleteTargets({ assets: targets, subtitles: subtitlesOf(targets, assets, subtitleStays), keep })} onClose={() => setDuplicatesOpen(false)}
+      />}
+      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets.assets} subtitles={deleteTargets.subtitles} subtitlesToo={!deleteTargets.keep} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets, along) => { const outcome = await deleteAssets([...assets, ...along], (moved, undoId) => noteDelete(moved, along, undoId), ...(deleteTargets.keep ? [deleteTargets.keep] : [])); if (outcome === true || isStaleRefreshed(outcome)) setDuplicatesOpen(false); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
     </div>
   );
 }
