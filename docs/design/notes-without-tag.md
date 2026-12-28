@@ -1,6 +1,6 @@
 # Notes for an item without a tag
 
-Status: proposed on 2026-12-29, waiting for the owner's approval. Nothing is built.
+Status: approved and built on 2026-12-29 on `feature/notes-without-tag`.
 
 ## Problem
 

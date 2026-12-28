@@ -153,9 +153,9 @@ This cleanup was tested in the app on one Mac (local APFS, exFAT, OneDrive and i
 
 `change_tags` is the same edit with separate add/remove lists for each target, and shares its code and its result. The page uses it to undo the latest tag edit or tag rename. Both read and parse each sidecar once per run, however many of its items change, and compare every sidecar with what was read once more before the first write. An undone first tag leaves the entry with an empty list of tags, as removing the last tag by hand does.
 
-`edit_notes` replaces the optional `notes` of one existing entry (at most 64 KiB of UTF-8) under the same revision check, and an empty text removes the field. The page uses the same command to undo the latest notes edit, only while the notes are still the ones that edit saved.
+`edit_notes` replaces the optional `notes` of one item (at most 64 KiB of UTF-8) under the same revision check, and an empty text removes the field. An item without an entry gets one with a new UUID, as with a first tag; an empty text for such an item writes nothing. The page uses the same command to undo the latest notes edit, only while the notes are still the ones that edit saved.
 
-`change_notes` replaces the notes of several items, each with its own complete text and expected revision. It shares its checks, the single write for each sidecar and its result with the tag commands above. Unlike `edit_notes`, it gives an item without an entry one with a new UUID, as a first tag does. The page uses it to add a text below the notes of a selection and to undo that; an undone first note leaves the entry without notes.
+`change_notes` replaces the notes of several items, each with its own complete text and expected revision. It shares its checks, the single write for each sidecar and its result with the tag commands above. It also gives an item without an entry one with a new UUID. The page uses it to add a text below the notes of a selection and to undo that; an undone first note leaves the entry without notes.
 
 `LibraryState`, `ScanResult`, `ScanProgress`, `ScanIssue` and `AppError` carry typed command/results. App-local settings remain separate from this sidecar schema.
 

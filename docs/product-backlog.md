@@ -303,12 +303,18 @@ Tags of deleted copies were only named at first. Adding them to the copy that st
 
 **Status:** Implemented on 2026-12-29 on `feature/bulk-notes`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/bulk-notes.md) and NOTES-01 in the [manual test plan](manual-test-plan.md).
 
-The owner approved the design on 2026-12-29. Not included: replacing, searching and replacing, or clearing notes of several items, and notes for a single item that never had a tag.
+The owner approved the design on 2026-12-29. Not included: replacing, searching and replacing, or clearing notes of several items.
 
 ## OPEN-WITH — Opening files with a chosen program
 
 **Status:** Implemented on 2026-12-29 on `feature/open-with`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/open-with.md) and OPEN-WITH-01 in the [manual test plan](manual-test-plan.md).
 
 The owner approved the design on 2026-12-29. Not included: changing the default program, program icons, opening folders with a program, a shortcut or a button in the details panel, and own arguments for a program.
+
+## NOTES-UNTAGGED — Notes for an item without a tag
+
+**Status:** Implemented on 2026-12-29 on `feature/notes-without-tag`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/notes-without-tag.md) and NOTES-02 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-29. Not included: an entry for notes in the right-click menu of a single item, notes in the list or on the cards beyond what the search shows, and removing entries that hold neither tags nor notes.
 
 ## Broader deferred capabilities
