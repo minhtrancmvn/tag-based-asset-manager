@@ -285,5 +285,11 @@ Subtitles that go along with their video were left out at first, too, and were b
 
 Not included: a setting to turn it off, a button to empty the cache, drawing pictures ahead, and pictures for STEP, Office and text files.
 
+## LIBRARY-SEARCH — Search in all folders below
+
+**Status:** Implemented on 2026-12-28 on `feature/library-search`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/library-search.md) and SEARCH-01 to SEARCH-03 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-28. Not included: searching notes, paths or the contents of files, searching several libraries at once, filters for size, date or model dimensions, and renaming results from several folders in one step.
+
 ## Broader deferred capabilities
 

@@ -1,6 +1,6 @@
 # Searching the whole library
 
-Status: proposed on 2026-12-28, waiting for the owner's approval. Nothing is built yet.
+Status: approved by the owner and built on 2026-12-28 on `feature/library-search`. The app test on one Mac passed for what was run; selecting several results was only checked by the automated tests, and the app was not run on Windows. See SEARCH-01 to SEARCH-03 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -40,21 +40,25 @@ The search box, the tags in the sidebar, Untagged and Needs attention look only 
 - **Opening a found folder.** It opens without filters, as today. Going back to the folder where the search started, by its name in the path or with Up, brings the search back. A folder in between that was not opened itself has no filters.
 - **A folder and something inside it.** Both can be found and selected. Tags can be changed on both. Move and Delete refuse such a selection already, and the page now says so before a dialog opens.
 - **After a change.** An item whose tags no longer match leaves the results, as today. A moved item stays as long as it is below the open folder and still matches.
+- **Gathering items in one folder.** When some of the chosen items are in the target folder already, the others move and the dialog says how many stay. Before, such a folder was not offered.
 - **Undo for a move.** Not offered when the items came from several folders. This is today's rule, but search makes the case more common, so the Move dialog says it before the move.
-- **Missing entries.** Needs attention also finds entries whose folder is gone, which can't be reached today. Show in its folder is off for them.
+- **Missing entries.** Needs attention finds the entries of missing items in all folders below. A missing folder itself stays out of the list, as before.
 - **Scan issues.** With Needs attention, the panel lists the issues from below the open folder, too.
 - **New folder.** It is made in the open folder, as today.
 
 ## Speed
 
-Measured with made-up rows in Node on this Mac; the app's own web view was not measured.
+Measured with made-up rows in the JavaScript engine that the Mac app uses, outside the app.
 
-| Items found | Matching | Sorting today | Sorting with one reused comparer |
+| Items | Matching | Sorting before | Sorting with one reused comparer |
 |---|---|---|---|
-| 10,000 | 4 ms | 386 ms | 17 ms |
-| 100,000 | 34 ms | 4,795 ms | 241 ms |
+| 10,000 | 2 ms | 412 ms | 19 ms |
+| 50,000 | 9 ms | not measured | 337 ms |
+| 100,000 | 50 ms | not measured | 903 ms |
 
-Sorting today builds its comparer for every single comparison. One reused comparer gives the same order and is about 20 times faster. The list also lets typing go first and follows a moment later. The tag counts are worked out once per folder and scan, not at every key press.
+Sorting used to build its comparer for every single comparison. One reused comparer gives the same order. The rows are also sorted before they are filtered, so a big library is sorted once when a search starts and not at every key press. Letting the list follow a moment behind the typing was planned, too, but isn't needed with this. The tag counts are worked out once per folder and scan.
+
+In the real app with 50,000 files in 1,050 folders, the first letter of a search took 1.0 to 1.5 seconds until the new count could be read, and each further one 0.35 to 1.1 seconds. These times include the measuring itself: a key that changes nothing in the search took 0.4 to 0.8 seconds.
 
 ## Changes
 
@@ -71,14 +75,14 @@ Sorting today builds its comparer for every single comparison. One reused compar
 - Names, tags, excluded tags, Any, Untagged, Needs attention and kinds find items below the open folder and nothing beside it; with This folder only everything is as today; no filter shows the folder.
 - Sidebar counts equal what a click finds. The same order from the old and the new comparer.
 - Opening a found folder deep down and going back, also over a folder in between with older filters.
-- Show in its folder; a missing entry in a missing folder; a folder selected with an item inside it; Rename, Move, Delete and tags on results from two folders; dragging a result onto a found folder.
+- Show in its folder; a folder selected with an item inside it; Rename, Move, Delete and tags on results from two folders; dragging a result onto a found folder.
 - An old `layout.json` without the switch.
 - In the real app on macOS and Windows: a library of 50,000 items while typing, in List and Cards, and the actions above on throwaway libraries.
 
 ## Risks
 
 - The numbers beside the tags grow, because they count everything below the open folder. Somebody used to the old numbers may wonder. The switch brings the old ones back.
-- Deleting or moving a selection can now reach several folders at once. The Delete dialog shows the path of each item, the Move dialog will too, and Undo for Delete works across folders.
+- Deleting or moving a selection can now reach several folders at once. The Delete dialog shows the path of each item, the Move dialog says when they come from several folders, and Undo for Delete works across folders.
 
 ## Left out
 

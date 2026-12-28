@@ -69,6 +69,13 @@ pub struct LayoutPrefs {
     inspector_open: bool,
     visible_columns: VisibleColumns,
     column_widths: ColumnWidths,
+    /// Search and filters also look below the open folder. Files saved before this existed mean yes.
+    #[serde(default = "search_below_by_default")]
+    search_below: bool,
+}
+
+fn search_below_by_default() -> bool {
+    true
 }
 
 impl LayoutPrefs {
@@ -188,6 +195,21 @@ mod tests {
         // The next save repairs it.
         store.save(sample()).unwrap();
         assert_eq!(store.load(), Some(sample()));
+    }
+
+    #[test]
+    fn a_file_from_before_the_search_switch_is_kept_and_searches_below() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut old: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
+        assert_eq!(
+            old.as_object_mut().unwrap().remove("searchBelow"),
+            Some(false.into())
+        );
+        let file = serde_json::json!({ "version": 1, "layout": old });
+        fs::write(folder.path().join(FILE), file.to_string()).unwrap();
+        let mut expected = sample();
+        expected.search_below = true;
+        assert_eq!(LayoutStore::new(folder.path()).load(), Some(expected));
     }
 
     #[test]

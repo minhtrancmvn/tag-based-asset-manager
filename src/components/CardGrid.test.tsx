@@ -52,7 +52,7 @@ function grid(assets: Asset[], overrides: Partial<ComponentProps<typeof CardGrid
   const thumbs = fakeThumbnails();
   const folderTree = new Map<string, Asset[]>();
   const props: ComponentProps<typeof CardGrid> = {
-    assets, libraryId: "one", selectedIds: [], folderTree, thumbnails: thumbs.api, scrollRef: createRef<HTMLDivElement>(),
+    assets, libraryId: "one", showFolders: false, selectedIds: [], folderTree, thumbnails: thumbs.api, scrollRef: createRef<HTMLDivElement>(),
     scrollTop: 0, viewportHeight: 600, ...handlers, ...overrides,
   };
   const view = render(<div ref={props.scrollRef as React.RefObject<HTMLDivElement>}><CardGrid {...props} /></div>);
@@ -277,7 +277,7 @@ describe("reconcile: CardGrid restored focus", () => {
     const scrollRef = createRef<HTMLDivElement>();
     const thumbs = fakeThumbnails();
     const props: ComponentProps<typeof CardGrid> = {
-      assets: many, libraryId: "one", selectedIds: [], folderTree: new Map(), thumbnails: thumbs.api, scrollRef, scrollTop: 0, viewportHeight: 600,
+      assets: many, libraryId: "one", showFolders: false, selectedIds: [], folderTree: new Map(), thumbnails: thumbs.api, scrollRef, scrollTop: 0, viewportHeight: 600,
       onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(),
     };
     const draw = (extra: Partial<ComponentProps<typeof CardGrid>>) => (

@@ -8,6 +8,8 @@ export interface CardGridProps {
   /** The rows to show, already filtered and sorted. */
   assets: Asset[];
   libraryId: string | null;
+  /** The rows come from several folders, so each card says where its item is. */
+  showFolders: boolean;
   selectedIds: string[];
   /** The scan index: what is directly inside each folder, for folder collages. */
   folderTree: Map<string, Asset[]>;
@@ -30,7 +32,7 @@ const FALLBACK_WIDTH = 960;
 
 /** The catalog as cards: a windowed grid, so only the cards near the viewport exist. */
 export function CardGrid({
-  assets, libraryId, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
+  assets, libraryId, showFolders, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
   onSelect, onOpen, onContextMenu, onChoose, restoreFocus,
 }: CardGridProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -149,6 +151,7 @@ export function CardGrid({
             key={asset.id}
             asset={asset}
             libraryId={libraryId}
+            showFolder={showFolders}
             folderChildren={asset.kind === "folder" ? folderTree.get(asset.relativePath) : undefined}
             selected={selectedSet.has(asset.id)}
             tabbable={asset.id === tabbableId}
