@@ -277,7 +277,7 @@ Making a folder in the app and dragging items onto a folder were left out at fir
 
 Undo for the latest rename or move was left out at first, too, and was built afterwards on `feature/undo-move`. See the [design](design/undo-move.md). Undo for the latest tag edit followed on `feature/undo-tags`. See its [design](design/undo-tags.md). Undo for the latest Delete followed on `feature/undo-delete`. See its [design](design/undo-delete.md). Undo for the latest tag rename followed on `feature/undo-rename`. See its [design](design/undo-rename-tag.md). Undo for the latest notes edit followed on `feature/undo-notes`. See its [design](design/undo-notes.md). Undo for the latest backup import followed on `feature/undo-import`. See its [design](design/undo-import.md).
 
-Subtitles that go along with their video were left out at first, too, and were built afterwards on `feature/move-subtitles`. See the [design](design/move-subtitles.md).
+Subtitles that go along with their video were left out at first, too, and were built afterwards on `feature/move-subtitles`. See the [design](design/move-subtitles.md). Deleting them together with their video followed on `feature/delete-subtitles` ([design](design/delete-subtitles.md)).
 
 ## KEEP-THUMBNAILS — Card pictures after the app is closed
 

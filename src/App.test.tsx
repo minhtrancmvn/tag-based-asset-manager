@@ -6203,6 +6203,64 @@ describe("rename and move", () => {
       await submit("Move 3 items");
       expect(names(actions.moveAssets.mock.calls[0]![0])).toEqual(["film.mp4", "film.srt", "film.en.srt"]);
     });
+
+    describe("on Delete", () => {
+      /** The hook hands over everything it was asked to delete, as after native's answer. */
+      function willDelete(view: { rerender: (ui: React.ReactElement) => void }, rows: Asset[]) {
+        actions.deleteAssets.mockImplementation(async (targets, onDeleted) => {
+          onDeleted?.(targets, "undo-1");
+          setLibraryResult({ assets: rows.filter((item) => !targets.some((target) => target.id === item.id)) });
+          view.rerender(<App />);
+          return true;
+        });
+      }
+
+      it("go along, and back with Undo", async () => {
+        setLibraryResult({ assets: films });
+        const view = render(<App />);
+        willDelete(view, films);
+        fireEvent.click(menu("film.mp4").getByRole("menuitem", { name: /^Delete/ }));
+        expect(screen.getByText("film.de.srt stays, because it has a metadata problem.")).toBeTruthy();
+        await submit("Review delete");
+        await submit("Delete 3 items");
+        expect(names(actions.deleteAssets.mock.calls[0]![0])).toEqual(["film.mp4", "film.srt", "film.en.srt"]);
+        expect(screen.getByText("Moved film.mp4 to Trash / Recycle Bin with 2 subtitle files")).toBeTruthy();
+        const back = ["path:film.mp4", "path:film.srt", "path:film.en.srt"];
+        actions.undoDelete.mockImplementation(async () => {
+          setLibraryResult({ assets: films });
+          view.rerender(<App />);
+          return { status: "done" as const, result: { restored: back, notRestored: [], withoutTags: [], error: null } };
+        });
+        await submit("Undo");
+        expect(screen.getByText("Brought back film.mp4 with 2 subtitle files")).toBeTruthy();
+      });
+
+      it("go along with several selected videos, but not when another one uses them", async () => {
+        const rows = [...films, row("film.mkv", { extension: "mkv" }), row("other.mp4", { extension: "mp4" }), row("other.vtt", { extension: "vtt" })];
+        setLibraryResult({ assets: rows });
+        const view = render(<App />);
+        willDelete(view, rows);
+        fireEvent.click(rowNamed("film.mp4"));
+        fireEvent.click(rowNamed("other.mp4"), { metaKey: true });
+        fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+        expect(screen.getByRole("checkbox", { name: "Also delete their subtitles" })).toBeTruthy();
+        expect(screen.getByText("film.srt stays, because another video uses it.")).toBeTruthy();
+        await submit("Review delete");
+        await submit("Delete 3 items");
+        expect(names(actions.deleteAssets.mock.calls[0]![0])).toEqual(["film.mp4", "other.mp4", "other.vtt"]);
+        expect(screen.getByText("Moved 3 items to Trash / Recycle Bin")).toBeTruthy();
+      });
+
+      it("close the dialog when one of them changes meanwhile", () => {
+        setLibraryResult({ assets: films });
+        const view = render(<App />);
+        fireEvent.click(menu("film.mp4").getByRole("menuitem", { name: /^Delete/ }));
+        expect(screen.getByRole("dialog", { name: "Delete film.mp4" })).toBeTruthy();
+        setLibraryResult({ assets: films.map((item) => item.name === "film.srt" ? { ...item, metadataRevision: "changed" } : item) });
+        view.rerender(<App />);
+        expect(screen.queryByRole("dialog", { name: "Delete film.mp4" })).toBeNull();
+      });
+    });
   });
 
   describe("undo", () => {

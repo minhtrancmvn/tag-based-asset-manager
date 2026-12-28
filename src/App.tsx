@@ -301,7 +301,7 @@ function App() {
   latestAssets.current = assets;
   latestLibraryId.current = state.activeLibraryId;
   latestQuery.current = query;
-  const [deleteTargets, setDeleteTargets] = useState<Asset[] | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<{ assets: Asset[]; subtitles: VideoSubtitles } | null>(null);
   /** The open Rename or Move dialog. It keeps the rows it was opened with, because a partial result still names them. */
   const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: VideoSubtitles; folder?: Asset } | null>(null);
   /** The folder that the open New folder dialog makes one in. */
@@ -502,7 +502,7 @@ function App() {
 
   useEffect(() => {
     if (!deleteTargets) return;
-    if (scanning || deleteTargets.some((target) => assetsById.get(target.id)?.metadataRevision !== target.metadataRevision)) setDeleteTargets(null);
+    if (scanning || [...deleteTargets.assets, ...deleteTargets.subtitles.along].some((target) => assetsById.get(target.id)?.metadataRevision !== target.metadataRevision)) setDeleteTargets(null);
   }, [assetsById, scanning, deleteTargets]);
 
   useLayoutEffect(() => {
@@ -1198,7 +1198,11 @@ function App() {
     const pool = includeSelection && selectedIds.length >= 2 && selectedIds.includes(asset.id) ? selectedAssets : [asset];
     const eligible = pool.filter((row) => row.relativePath !== "." && row.status !== "missing" && row.metadataState !== "blocked" && row.metadataRevision);
     if (eligible.length !== pool.length || eligible.length === 0) return;
-    setDeleteTargets(eligible);
+    openDelete(eligible);
+  }
+
+  function openDelete(targets: Asset[]): void {
+    setDeleteTargets({ assets: targets, subtitles: subtitlesOf(targets, assets, subtitleStays) });
   }
 
   /** Why these rows can't be renamed or moved, or null when they can. */
@@ -1214,6 +1218,12 @@ function App() {
     return null;
   }
 
+  /** Why a subtitle file can't go along with its video, or null. */
+  function subtitleStays(row: Asset): string | null {
+    if (row.metadataState === "blocked") return "it has a metadata problem";
+    return relocationBlock([row]) !== null ? "it has a typed tag or notes that aren't saved" : null;
+  }
+
   function beginRelocation(kind: "rename" | "move", targets: Asset[], folder?: Asset): void {
     if (contextTarget) {
       const row = [...(tableScrollRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === contextTarget.asset.id);
@@ -1224,15 +1234,14 @@ function App() {
     dismissError();
     // An open preview could hold the file while its name changes.
     setPreviewTargetId(null);
-    const stays = (row: Asset) => row.metadataState === "blocked" ? "it has a metadata problem" : relocationBlock([row]) !== null ? "it has a typed tag or notes that aren't saved" : null;
     if (kind === "rename" && targets.length > 1) {
       // Numbers follow the list, not the order of the clicks.
       const place = new Map(filtered.map((asset, index) => [asset.id, index]));
       const inOrder = [...targets].sort((one, two) => (place.get(one.id) ?? Infinity) - (place.get(two.id) ?? Infinity) || 0);
-      setRelocation({ kind, targets: inOrder, subtitles: batchSubtitles(inOrder, assets, stays), folder });
+      setRelocation({ kind, targets: inOrder, subtitles: batchSubtitles(inOrder, assets, subtitleStays), folder });
       return;
     }
-    setRelocation({ kind, targets, subtitles: subtitlesOf(targets, assets, stays), folder });
+    setRelocation({ kind, targets, subtitles: subtitlesOf(targets, assets, subtitleStays), folder });
   }
 
   /** A drag takes the whole selection when it starts on a part of it, and otherwise selects the row it starts on. */
@@ -1305,8 +1314,8 @@ function App() {
   }
 
   /** Says what a Delete moved, also one that stopped halfway. */
-  function noteDelete(moved: Asset[], undoId: string | null): void {
-    setUndoNotice((notice) => deleteNotice(moved, undoId) ?? notice);
+  function noteDelete(moved: Asset[], subtitles: Asset[], undoId: string | null): void {
+    setUndoNotice((notice) => deleteNotice(moved, subtitles, undoId) ?? notice);
   }
 
   /** Why Undo is off right now; what only shows on the disk or in the rows is said once it is tried. */
@@ -1758,7 +1767,7 @@ function App() {
                 <button type="button" className="quiet-button" data-tag-key={`rename-notice:${notice.key}`} disabled={busy} aria-label={`Review outcome and retry: ${from} to ${to}`} onClick={(event) => resumeRename(notice, event.currentTarget)}>Review outcome and retry</button>
               </div>;
             })}</section>}
-            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("rename", selectedAssets)}><Pencil size={15} /> Rename…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked")} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) setDeleteTargets(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
+            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("rename", selectedAssets)}><Pencil size={15} /> Rename…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked")} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) openDelete(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
             {tagMenu && createPortal(<div ref={tagMenuRef} className="asset-context-menu tag-rename-menu" role="menu" aria-label={`Actions for ${tagMenu.exactSource !== null ? `tag ${tagMenu.exactSource}` : `prefix group ${tagMenu.prefixSource}:`}`} style={{ left: tagMenu.x, top: tagMenu.y }} onKeyDown={handleTagMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}>
               <div className="context-menu-title" title={tagMenu.exactSource ?? `${tagMenu.prefixSource}:`}>{tagMenu.exactSource !== null ? `Tag ${tagMenu.exactSource}` : `Prefix group ${tagMenu.prefixSource}:`}</div>
               {tagMenuFilter !== null && (queryTags.excluded.has(tagMenuFilter)
@@ -1834,7 +1843,7 @@ function App() {
         if (outcome.status === "done" && outcome.result.moved.length > 0) setRevealId(next?.id ?? "");
         return outcome;
       }} />}
-      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets) => { const outcome = await deleteAssets(assets, noteDelete); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
+      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets.assets} subtitles={deleteTargets.subtitles} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets, along) => { const outcome = await deleteAssets([...assets, ...along], (moved, undoId) => noteDelete(moved, along, undoId)); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
     </div>
   );
 }

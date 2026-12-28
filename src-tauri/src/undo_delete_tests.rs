@@ -83,6 +83,48 @@ fn undo_delete_brings_files_of_several_folders_back_with_their_entries() {
 }
 
 #[test]
+fn undo_delete_brings_a_video_and_its_subtitles_back() {
+    let library = Library::new();
+    let all = ["F/film.mp4", "F/film.srt", "F/film.en.srt"];
+    for path in all {
+        library.file(path);
+    }
+    library.file("F/other.mp4");
+    library.sidecar(
+        "F",
+        &[
+            ("film.mp4", 1),
+            ("film.srt", 2),
+            ("film.en.srt", 3),
+            ("other.mp4", 4),
+        ],
+    );
+    library.scan();
+    let before = library.entries("F");
+    let writes = Cell::new(0);
+    let count = |path: &Path, expected: Option<&[u8]>, bytes: &[u8]| {
+        writes.set(writes.get() + 1);
+        manifest::write_atomic(path, expected, bytes)
+    };
+    let deleted = asset_operations::delete_assets_with(
+        &library.state,
+        "library",
+        &library.targets(&all),
+        |path: &Path| library.trash(path),
+        &count,
+        &save,
+    )
+    .unwrap();
+    assert_eq!(writes.replace(0), 1, "one write for all three");
+    assert_eq!(library.entries("F"), keys(&[("other.mp4", 4)]));
+    let result = library.undo_with(&deleted, &take_back, &count);
+    assert_eq!(result.unwrap(), restored(&all));
+    assert_eq!(writes.get(), 1, "and one for the way back");
+    assert_eq!(library.entries("F"), before);
+    assert_eq!(library.settle(), None);
+}
+
+#[test]
 fn undo_delete_brings_folders_back() {
     let library = Library::new();
     library.file("Legacy/a.stl");
