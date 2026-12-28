@@ -1,7 +1,7 @@
 import type { DrawnFile, LibraryClient } from "./native";
 import type { Asset } from "./types";
 import { loadThumbnail, type ThumbnailClient } from "./thumbnailLoaders";
-import { thumbnailKind, type ThumbnailState, type ThumbnailStore } from "./thumbnails";
+import { thumbnailKind, thumbnailLane, type ThumbnailState, type ThumbnailStore } from "./thumbnails";
 
 /** What a card needs to show a thumbnail. Created once by `useLibrary`; its identity never changes. */
 export interface ThumbnailApi {
@@ -50,7 +50,7 @@ export function createThumbnailApi({ store, client, activeLibraryId, live = () =
       const file = drawnFile(asset);
       return store.request({
         key,
-        lane: kind === "model" ? "model" : "light",
+        lane: thumbnailLane(asset, kind),
         saved: file ? () => client.loadSavedThumbnail(libraryId, file) : undefined,
         mayLoad: live,
         load: async () => {

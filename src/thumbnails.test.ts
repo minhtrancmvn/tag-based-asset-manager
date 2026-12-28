@@ -1,25 +1,35 @@
 import { describe, expect, it, vi } from "vitest";
-import { ThumbnailStore, thumbnailKind, type ThumbnailJob } from "./thumbnails";
+import { ThumbnailStore, thumbnailKind, thumbnailLane, type ThumbnailJob } from "./thumbnails";
 
 function file(name: string, extra: Partial<Parameters<typeof thumbnailKind>[0]> = {}) {
   return { kind: "file" as const, status: "ready" as const, name, extension: name.split(".").pop() ?? null, ...extra };
 }
 
 describe("thumbnailKind", () => {
-  it("draws images, PDFs, playable videos and non-STEP models", () => {
+  it("draws images, PDFs, playable videos and models", () => {
     expect(thumbnailKind(file("a.PNG"))).toBe("image");
     expect(thumbnailKind(file("a.svg"))).toBe("image");
     expect(thumbnailKind(file("a.pdf"))).toBe("pdf");
     for (const name of ["a.mp4", "a.m4v", "a.MOV", "a.webm", "a.mkv"]) expect(thumbnailKind(file(name))).toBe("video");
-    for (const name of ["a.stl", "a.3mf", "a.obj"]) expect(thumbnailKind(file(name))).toBe("model");
+    for (const name of ["a.stl", "a.3mf", "a.obj", "a.step", "a.STP"]) expect(thumbnailKind(file(name))).toBe("model");
   });
 
-  it("leaves STEP, unplayable video, documents, text, folders and missing files with the icon", () => {
-    for (const name of ["a.step", "a.stp", "a.avi", "a.docx", "a.xlsx", "a.txt", "a.zip", "a.gcode"]) {
+  it("leaves unplayable video, documents, text, folders and missing files with the icon", () => {
+    for (const name of ["a.avi", "a.docx", "a.xlsx", "a.txt", "a.zip", "a.gcode"]) {
       expect(thumbnailKind(file(name)), name).toBeNull();
     }
     expect(thumbnailKind({ ...file("Folder"), kind: "folder", extension: null })).toBeNull();
     expect(thumbnailKind(file("gone.png", { status: "missing" }))).toBeNull();
+  });
+});
+
+describe("thumbnailLane", () => {
+  it("keeps STEP files apart from the other models, whatever the case of the extension", () => {
+    expect(thumbnailLane(file("a.step"), "model")).toBe("step");
+    expect(thumbnailLane(file("A.STP"), "model")).toBe("step");
+    expect(thumbnailLane({ name: "a.Step", extension: null }, "model")).toBe("step");
+    expect(thumbnailLane(file("a.stl"), "model")).toBe("model");
+    for (const kind of ["image", "pdf", "video"] as const) expect(thumbnailLane(file("a.png"), kind)).toBe("light");
   });
 });
 
@@ -80,6 +90,22 @@ describe("ThumbnailStore", () => {
     expect(lights[3].load).toHaveBeenCalledTimes(1);
     expect(lights[4].load).not.toHaveBeenCalled();
     expect(models[1].load).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws one STEP file at a time and lets nothing else wait for it", async () => {
+    const store = new ThumbnailStore();
+    const steps = [0, 1, 2].map((n) => manualJob(`s${n}`, "step"));
+    const others = [manualJob("m", "model"), manualJob("l")];
+    const release = [...steps, ...others].map((item) => store.request(item.job));
+    expect(steps.map((item) => item.load.mock.calls.length)).toEqual([1, 0, 0]);
+    for (const item of others) expect(item.load).toHaveBeenCalledTimes(1);
+    // The second card scrolls away before its turn, so its file is never read.
+    release[1]();
+    steps[0].reject(new Error("too slow"));
+    await flush();
+    expect(store.get("s0")).toEqual({ status: "none" });
+    expect(steps[1].load).not.toHaveBeenCalled();
+    expect(steps[2].load).toHaveBeenCalledTimes(1);
   });
 
   it("never starts a request every card has let go of", async () => {

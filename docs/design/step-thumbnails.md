@@ -1,6 +1,6 @@
 # Card pictures for STEP files
 
-Status: proposed on 2026-12-28, waiting for the owner's approval.
+Status: approved by the owner and built on 2026-12-28 on `feature/step-thumbnails`. Tried in the app on one Mac, see CARDS-10 in the [manual test plan](../manual-test-plan.md). Not tried on Windows.
 
 ## Problem
 

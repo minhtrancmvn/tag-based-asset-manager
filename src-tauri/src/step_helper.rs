@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 pub const HELPER_FLAG: &str = "--tam-step-mesh";
 /// Longest one STEP preview may take.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest one STEP card picture may take: nobody asked for that file by itself.
+pub const THUMBNAIL_TIMEOUT: Duration = Duration::from_secs(15);
 /// The helper ends itself this long after `TIMEOUT`, so a helper whose app is gone never keeps running.
 const SELF_LIMIT: Duration = Duration::from_secs(45);
 const POLL: Duration = Duration::from_millis(25);

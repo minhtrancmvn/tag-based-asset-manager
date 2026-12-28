@@ -2873,6 +2873,21 @@ pub async fn preview_asset(
     .map_err(|error| AppError::from(format!("Asset preview task failed: {error}")))?
 }
 
+/// Meshes STEP bytes in a helper process that is stopped after `timeout`.
+fn mesh_step_within(
+    timeout: std::time::Duration,
+    source: &[u8],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, crate::model_mesh::ModelError> {
+    crate::step_helper::mesh_in_helper(
+        &crate::step_helper::HelperCommand::this_executable()?,
+        source,
+        timeout,
+        &crate::model_mesh::Limits::default(),
+        cancelled,
+    )
+}
+
 /// Latest model preview request; a running parse stops once a newer request takes this number.
 static LATEST_MODEL_PREVIEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -2890,14 +2905,7 @@ pub async fn preview_model(
     tauri::async_runtime::spawn_blocking(move || {
         let superseded = || LATEST_MODEL_PREVIEW.load(Ordering::SeqCst) != request;
         let step = |source: &[u8], cancelled: &dyn Fn() -> bool| {
-            let helper = crate::step_helper::HelperCommand::this_executable()?;
-            crate::step_helper::mesh_in_helper(
-                &helper,
-                source,
-                crate::step_helper::TIMEOUT,
-                &crate::model_mesh::Limits::default(),
-                cancelled,
-            )
+            mesh_step_within(crate::step_helper::TIMEOUT, source, cancelled)
         };
         asset_operations::preview_model_domain(&state, &library_id, &asset_id, &superseded, &step)
             .map(tauri::ipc::Response::new)
@@ -2906,9 +2914,9 @@ pub async fn preview_model(
     .map_err(|error| AppError::from(format!("Model preview task failed: {error}")))?
 }
 
-/// Reads one 3MF, STL or OBJ asset for a card thumbnail. Unlike `preview_model` it never stops, or is stopped by, another
-/// request, so drawing a grid can't cancel the model the details panel is loading (the webview asks for one thumbnail
-/// at a time). STEP files are refused: the helper process can run for 30 seconds, too long for a grid.
+/// Reads one 3MF, STL, OBJ or STEP asset for a card thumbnail. Unlike `preview_model` it never stops, or is stopped by, another
+/// request, so drawing a grid can't cancel the model the details panel is loading (the webview asks for one STEP
+/// file and one other model at a time). STEP files get less time and a smaller size limit than in the details panel.
 #[tauri::command]
 pub async fn preview_model_thumbnail(
     library_id: String,
@@ -2918,12 +2926,10 @@ pub async fn preview_model_thumbnail(
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let never = || false;
-        let refuse_step = |_: &[u8], _: &dyn Fn() -> bool| {
-            Err(crate::model_mesh::ModelError::Unsupported(
-                "a STEP thumbnail",
-            ))
+        let step = |source: &[u8], cancelled: &dyn Fn() -> bool| {
+            mesh_step_within(crate::step_helper::THUMBNAIL_TIMEOUT, source, cancelled)
         };
-        asset_operations::preview_model_domain(&state, &library_id, &asset_id, &never, &refuse_step)
+        asset_operations::model_thumbnail_domain(&state, &library_id, &asset_id, &never, &step)
             .map(tauri::ipc::Response::new)
     })
     .await
