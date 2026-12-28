@@ -1442,3 +1442,13 @@ Design: `docs/design/bulk-notes.md`. Built on `feature/bulk-notes`.
 - The bar above the list wraps in a narrow window. With the new button, **Delete selected** would otherwise have been cut off.
 
 Checks: Rust 1,075 + 2 and frontend 2,329 tests, clippy, format and type check pass. NOTES-01 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Opening files with a chosen program (2026-12-29)
+
+Design: `docs/design/open-with.md`. Built on `feature/open-with`.
+
+- **Open with** in the right-click menu of a file, in List and Cards, unfolds the programs the system knows for the file type. Several files go to one program at once, and then only programs that fit all of them are listed.
+- **Choose another program…** opens the system's file window. The last five programs of each file type are kept in `programs.json` in the app's data folder and come first.
+- The page works with row IDs and random program IDs only. Programs inside a library are neither listed nor started.
+
+Checks: Rust 1,089 + 2 and frontend 2,338 tests, clippy, format and type check pass. The Windows part was type-checked on the Mac against the `windows` package; its own tests run only in the Windows checks. OPEN-WITH-01 passes in the real app on one Mac for what was run. The app was not tried on Windows.

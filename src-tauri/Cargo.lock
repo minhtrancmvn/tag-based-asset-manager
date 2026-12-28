@@ -4461,6 +4461,7 @@ name = "tag-based-asset-manager"
 version = "0.54.0"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "calamine",
  "cfb 0.17.0",
  "chrono",
@@ -4473,6 +4474,8 @@ dependencies = [
  "monstertruck-meshing",
  "monstertruck-modeling",
  "notify",
+ "objc2",
+ "objc2-app-kit",
  "objc2-foundation",
  "quick-xml 0.42.0",
  "reqwest",

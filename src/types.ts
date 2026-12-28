@@ -113,6 +113,13 @@ export interface ScanIssue {
   details: string;
 }
 
+/** A program in the "Open with" list. The ID counts only until the next list. */
+export interface ProgramChoice {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
 export type AssetAction = "open" | "reveal" | "copyFullPath" | "copyRelativePath";
 
 export interface ValidationReport {

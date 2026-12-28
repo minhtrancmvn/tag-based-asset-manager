@@ -3197,6 +3197,14 @@ pub use duplicates::{
     __cmd__find_duplicates, __tauri_command_name_find_duplicates, find_duplicates,
 };
 
+#[path = "open_with.rs"]
+mod open_with;
+pub use open_with::{
+    __cmd__choose_program, __cmd__list_programs, __cmd__open_with,
+    __tauri_command_name_choose_program, __tauri_command_name_list_programs,
+    __tauri_command_name_open_with, choose_program, list_programs, open_with, ListedPrograms,
+};
+
 #[path = "undo_delete.rs"]
 mod undo_delete;
 pub use undo_delete::{__cmd__undo_delete, __tauri_command_name_undo_delete, undo_delete};

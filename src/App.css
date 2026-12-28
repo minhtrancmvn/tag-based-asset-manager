@@ -528,6 +528,11 @@ button.tag-chip:hover { filter: brightness(.96); }
 .asset-context-menu .context-danger:hover:not(:disabled), .asset-context-menu .context-danger:focus-visible { background: var(--error-bg); }
 .asset-context-menu .context-danger:disabled, .asset-context-menu .context-danger:disabled svg { color: var(--disabled-ink); }
 .asset-context-menu p { margin: 4px 10px 6px; color: var(--muted); font-size: var(--fs-small); line-height: 1.45; }
+.open-with-arrow { margin-left: auto; }
+.asset-context-menu button[aria-expanded="true"] { background: var(--active); }
+.open-with-list { max-height: calc(100vh - 16px); overflow-y: auto; outline: none; }
+.open-with-list button { gap: 4px; }
+.open-with-list button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag-rename-menu { width: min(300px, calc(100vw - 16px)); }
 .tag-rename-menu button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

@@ -30,7 +30,7 @@ pub enum AssetAction {
     CopyRelativePath,
 }
 
-fn scanned_row<'a>(
+pub(super) fn scanned_row<'a>(
     inner: &'a Inner,
     root: &Path,
     library_id: &str,
@@ -59,7 +59,7 @@ fn asset_path(root: &Path, asset: &Asset) -> CommandResult<PathBuf> {
     Ok(root.join(relative))
 }
 
-fn existing_asset_path(root: &Path, asset: &Asset) -> CommandResult<PathBuf> {
+pub(super) fn existing_asset_path(root: &Path, asset: &Asset) -> CommandResult<PathBuf> {
     if asset.status == "missing" {
         return Err("Asset is missing; reconnect metadata before file actions".into());
     }

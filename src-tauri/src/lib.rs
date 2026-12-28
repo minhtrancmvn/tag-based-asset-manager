@@ -14,6 +14,7 @@ mod model_mesh;
 mod mp4_boxes;
 mod mp4_subtitles;
 mod player_prefs;
+mod program_prefs;
 mod reconcile;
 mod reconcile_apply;
 mod shown_path;
@@ -86,6 +87,8 @@ pub fn run() {
             app.manage(backend::ImportState::default());
             app.manage(layout_prefs::LayoutStore::new(&data_dir));
             app.manage(player_prefs::PlayerStore::new(&data_dir));
+            app.manage(program_prefs::ProgramStore::new(&data_dir));
+            app.manage(backend::ListedPrograms::default());
             // A stored opt-in resumes sending and records `app_open`.
             usage.restore(consent, client_id);
             app.manage(usage);
@@ -140,6 +143,9 @@ pub fn run() {
             backend::set_category_pinned,
             backend::rename_pinned_category,
             backend::asset_action,
+            backend::list_programs,
+            backend::open_with,
+            backend::choose_program,
             backend::validate_metadata,
             backend::reconnect_targets,
             backend::reconnect_asset,

@@ -26,7 +26,7 @@ import { remainingTagUndo, type TagChangeRequest, type TagUndo } from "./tagUndo
 import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
-  AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
+  AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, ProgramChoice, RenameApplyResult, RenameDiscardReason,
   ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
@@ -1250,6 +1250,18 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (succeeded) trackUsage(actionUsageEvent(action));
     return succeeded;
   }, [client, runNativeOperation, trackUsage]);
+  /** Outside the operation lock: it only looks programs up, and the row menu waits for the answer. */
+  const listPrograms = useCallback(async (targets: readonly Asset[]): Promise<ProgramChoice[] | AppError> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId) return [];
+    try { return await client.listPrograms(libraryId, targets.map((target) => target.id)); }
+    catch (failure) { return toAppError(failure); }
+  }, [client]);
+  /** Not usage events: a program's name would say something about the user. */
+  const openWith = useCallback((targets: readonly Asset[], program: ProgramChoice) =>
+    runNativeOperation((libraryId) => client.openWith(libraryId, targets.map((target) => target.id), program.id), () => true), [client, runNativeOperation]);
+  const chooseProgram = useCallback((targets: readonly Asset[]) =>
+    runNativeOperation((libraryId) => client.chooseProgram(libraryId, targets.map((target) => target.id)), (opened) => opened), [client, runNativeOperation]);
   const validateMetadata = useCallback(() => runNativeOperation((libraryId) => client.validateMetadata(libraryId), (report, libraryId) => {
     if (report.libraryId !== libraryId) throw new Error("Validation response did not match active library.");
     setValidation(report);
@@ -1946,7 +1958,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     bulkEditTags, changeTags, changeNotes, undoTagRename, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
     pinnedCategories: (state.pinnedCategories ?? []).filter((pin) => pin.libraryId === state.activeLibraryId).map((pin) => pin.name),
     setCategoryPinned,
-    savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
+    savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
     findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,

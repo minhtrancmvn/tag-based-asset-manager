@@ -1,6 +1,6 @@
 # Opening files with a chosen program
 
-Status: proposed on 2026-12-29, waiting for the owner's approval. Nothing is built.
+Status: approved by the owner and built on 2026-12-29 on `feature/open-with`. The app test on one Mac passed; the app was not run on Windows. See OPEN-WITH-01 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -14,7 +14,7 @@ Status: proposed on 2026-12-29, waiting for the owner's approval. Nothing is bui
 - With several files selected, the entry reads **Open 4 files with**, and the program gets all of them at once. The list then holds only programs that fit every one of their file types.
 - **Open** works as before.
 
-Choosing a program by hand matters: the Mac offers only programs that say they can open a type. On the test Mac it doesn't offer Blender for any of the model types tried (STL, 3MF, STEP, OBJ), although Blender is installed and can import STL and OBJ.
+Choosing a program by hand is for file types no installed program claims, and for programs that open more than they say. The Mac offers only programs that say they can open a type. It hands the file to a program chosen by hand as well, but the program can still refuse it: Blender starts and then reports an STL as an unsupported format, because it takes such files only through its own import.
 
 ## Decisions
 
@@ -77,7 +77,7 @@ Choosing a program by hand matters: the Mac offers only programs that say they c
 
 ## Risks
 
-- Some programs accept several files but show only the last one, and the app can't see that. This needs trying with the slicers in use.
+- Some programs refuse a file or a mix of files only after they got it, and the app can't see that. Bambu Studio takes several STL files at once, but refuses an STL together with a 3MF, although the Mac lists it for both types.
 - The Mac's list can hold odd entries, such as a browser for OBJ files. The programs used here come first, so they matter less after the first use.
 - Windows is the larger part of the native work, and the Windows app test is open for the last features as well.
 

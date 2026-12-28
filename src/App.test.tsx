@@ -81,6 +81,9 @@ const actions = {
   cancelScan: vi.fn<() => Promise<boolean>>(),
   dismissError: vi.fn<() => void>(),
   performAction: vi.fn<(_: Asset, __: import("./types").AssetAction) => Promise<boolean>>(),
+  listPrograms: vi.fn<ReturnType<typeof useLibrary>["listPrograms"]>(),
+  openWith: vi.fn<ReturnType<typeof useLibrary>["openWith"]>(),
+  chooseProgram: vi.fn<ReturnType<typeof useLibrary>["chooseProgram"]>(),
   validateMetadata: vi.fn<() => Promise<boolean>>(),
   exportMetadata: vi.fn<() => Promise<boolean>>(),
   getReconnectTargets: vi.fn<(_: Asset) => Promise<Asset[] | StaleRefreshed | null>>(),
@@ -180,7 +183,7 @@ function setLibraryResult(overrides: Partial<{
     savingSearch: false,
     saveSearch: actions.saveSearch,
     deleteSearch: actions.deleteSearch,
-    performAction: actions.performAction,
+    performAction: actions.performAction, listPrograms: actions.listPrograms, openWith: actions.openWith, chooseProgram: actions.chooseProgram,
     actionBusy: false,
     validateMetadata: actions.validateMetadata,
     validation: null,
@@ -1723,6 +1726,82 @@ describe("scanned library UI", () => {
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Open" }));
     expect(actions.performAction).toHaveBeenCalledWith(assets[1], "open");
     expect(actions.performAction).toHaveBeenCalledOnce();
+  });
+
+  describe("Open with", () => {
+    const programs = [{ id: "p1", name: "Slicer", isDefault: false }, { id: "p2", name: "Viewer", isDefault: true }];
+    const files: Asset[] = [1, 2, 3].map((index) => ({ ...assets[0], id: `file-${index}`, name: `Part ${index}.stl`, relativePath: `Part ${index}.stl`, status: "ready" }));
+    const entry = () => screen.queryByRole("menuitem", { name: /^Open (\d+ files )?with$/ }) as HTMLButtonElement | null;
+
+    it("lists programs for the clicked file and opens it in the chosen one", async () => {
+      actions.listPrograms.mockResolvedValue(programs);
+      setLibraryResult({ assets: files });
+      render(<App />);
+      fireEvent.contextMenu(assetRows()[0]);
+      expect(actions.listPrograms).not.toHaveBeenCalled();
+      fireEvent.click(entry()!);
+      const list = screen.getByRole("menu", { name: "Programs" });
+      expect(actions.listPrograms).toHaveBeenCalledWith([files[0]]);
+      expect(await within(list).findByRole("menuitem", { name: "Viewer (default)" })).toBeTruthy();
+      expect(document.activeElement).toBe(within(list).getByRole("menuitem", { name: "Slicer" }));
+      fireEvent.wheel(list);
+      fireEvent.click(within(list).getByRole("menuitem", { name: "Slicer" }));
+      expect(actions.openWith).toHaveBeenCalledExactlyOnceWith([files[0]], programs[0]);
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    it("keeps its keys apart from the row menu's", async () => {
+      actions.listPrograms.mockResolvedValue(programs);
+      setLibraryResult({ assets: files });
+      render(<App />);
+      fireEvent.contextMenu(assetRows()[0]);
+      const menu = screen.getByRole("menu");
+      fireEvent.keyDown(menu, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(entry());
+      fireEvent.keyDown(entry()!, { key: "ArrowRight" });
+      const first = await screen.findByRole("menuitem", { name: "Slicer" });
+      expect(document.activeElement).toBe(first);
+      fireEvent.keyDown(first, { key: "ArrowUp" });
+      const last = screen.getByRole("menuitem", { name: "Choose another program…" });
+      expect(document.activeElement).toBe(last);
+      fireEvent.keyDown(last, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(first);
+      fireEvent.keyDown(first, { key: "Escape" });
+      expect(screen.getAllByRole("menu")).toEqual([menu]);
+      expect(document.activeElement).toBe(entry());
+      fireEvent.click(entry()!);
+      await screen.findByRole("menuitem", { name: "Slicer" });
+      entry()!.focus();
+      fireEvent.keyDown(entry()!, { key: "ArrowDown" });
+      expect(document.activeElement?.textContent).toContain("Reveal");
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    it("takes the whole selection, but not with a folder or a missing entry in it", async () => {
+      actions.listPrograms.mockResolvedValue([]);
+      const folder: Asset = { ...assets[1], status: "ready" };
+      const missing: Asset = { ...files[0], id: "gone", name: "Gone.stl", relativePath: "Gone.stl", status: "missing" };
+      const row = (id: string) => screen.getByRole("table").querySelector(`tr[data-asset-id="${id}"]`)!;
+      const select = (id: string) => fireEvent.click(row(id), { ctrlKey: true });
+      setLibraryResult({ assets: [folder, ...files, missing] });
+      render(<App />);
+      fireEvent.contextMenu(row(folder.id));
+      expect(entry()).toBeNull();
+      fireEvent.contextMenu(row("gone"));
+      expect(entry()).toBeNull();
+      fireEvent.click(row("file-1")); select("file-2");
+      fireEvent.contextMenu(row("file-1"));
+      expect(entry()!.textContent).toBe(" Open 2 files with");
+      fireEvent.click(entry()!);
+      expect(actions.listPrograms.mock.lastCall![0].map((asset) => asset.id)).toEqual(["file-1", "file-2"]);
+      expect(await screen.findByText("No program found for all of these files")).toBeTruthy();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Choose another program…" }));
+      expect(actions.chooseProgram.mock.lastCall![0]).toHaveLength(2);
+      select(folder.id);
+      fireEvent.contextMenu(row("file-1"));
+      expect(entry()).toBeNull();
+    });
   });
 
   it("disables file actions for missing assets and starts explicit metadata recovery", async () => {
