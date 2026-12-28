@@ -25,6 +25,7 @@ mod tiff_picture;
 mod trash_place;
 mod usage;
 mod watch;
+mod watch_places;
 mod web_link;
 
 use tauri::Manager;
@@ -74,6 +75,7 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let mut backend = backend::BackendState::load(data_dir.join("settings.json"))?;
             backend.sweep_sightings();
+            backend.sweep_watch_places();
             // Without a cache folder the pictures stay beside the settings.
             backend.keep_thumbnails_in(&app.path().app_cache_dir().unwrap_or(data_dir.clone()));
             let usage = usage::UsageState::for_app(backend.usage_stop_flag());
@@ -103,6 +105,8 @@ pub fn run() {
             backend::load_saved_catalog,
             backend::load_saved_thumbnail,
             backend::save_thumbnail,
+            backend::load_watch_place,
+            backend::save_watch_place,
             backend::cancel_scan,
             backend::refresh_library,
             reconcile_apply::reconcile_missing,

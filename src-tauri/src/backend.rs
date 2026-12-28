@@ -399,6 +399,8 @@ pub struct BackendState {
     catalogs: crate::catalog_cache::CatalogCache,
     /// Card pictures for the next start. Its own lock; never taken with `inner` held.
     thumbnails: crate::thumbnail_cache::ThumbnailCache,
+    /// Where films were stopped. Its own lock; never taken with `inner` held.
+    watch_places: crate::watch_places::WatchPlaces,
     /// Held by every sidecar writer. Always taken before `inner`, never while `inner` is held.
     sidecar_writes: Arc<Mutex<()>>,
     /// The latest Delete, for its undo. Its own lock; never held together with `inner`.
@@ -631,6 +633,7 @@ impl BackendState {
         Ok(Self {
             catalogs,
             thumbnails: crate::thumbnail_cache::ThumbnailCache::new(app_data),
+            watch_places: crate::watch_places::WatchPlaces::new(app_data),
             sightings,
             sidecar_writes: Arc::new(Mutex::new(())),
             last_delete: Arc::default(),
@@ -1114,6 +1117,7 @@ fn remove_library_domain(state: &BackendState, library_id: &str) -> CommandResul
     // After the backend lock is released: the saved catalog lives in app data, and goes with the registration.
     state.catalogs.remove(library_id);
     state.thumbnails.remove_in_background(library_id);
+    state.watch_places.remove(library_id);
     state.sightings.delete(library_id);
     Ok(removed)
 }
@@ -2159,6 +2163,67 @@ pub(crate) fn load_saved_catalog_domain(
     Ok(state.catalogs.load(library_id, &root_text))
 }
 
+/// Where the film with this scanned size and time was stopped, or none. Reads only the app's data folder.
+#[tauri::command]
+pub async fn load_watch_place(
+    library_id: String,
+    size_bytes: u64,
+    modified_at: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<Option<crate::watch_places::WatchPlace>> {
+    let places = state.watch_places.clone();
+    let film = crate::watch_places::Film {
+        size_bytes,
+        modified_at,
+    };
+    tauri::async_runtime::spawn_blocking(move || places.load(&library_id, &film))
+        .await
+        .map_err(|e| AppError::from(format!("Watch place task failed: {e}")))
+}
+
+/// Keeps where a film was stopped, or forgets it without a place. Writes only to the app's data folder.
+#[tauri::command]
+pub async fn save_watch_place(
+    library_id: String,
+    size_bytes: u64,
+    modified_at: String,
+    place: Option<crate::watch_places::WatchPlace>,
+    state: State<'_, BackendState>,
+) -> CommandResult<()> {
+    let state = state.inner().clone();
+    let film = crate::watch_places::Film {
+        size_bytes,
+        modified_at,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        save_watch_place_domain(&state, &library_id, &film, place)
+    })
+    .await
+    .map_err(|e| AppError::from(format!("Watch place task failed: {e}")))?
+}
+
+fn save_watch_place_domain(
+    state: &BackendState,
+    library_id: &str,
+    film: &crate::watch_places::Film,
+    place: Option<crate::watch_places::WatchPlace>,
+) -> CommandResult<()> {
+    let known = state
+        .inner
+        .lock()
+        .map_err(|_| AppError::from("Library state unavailable"))?
+        .libraries
+        .iter()
+        .any(|library| library.id == library_id);
+    if !known {
+        return Err(AppError::from("Unknown library"));
+    }
+    state
+        .watch_places
+        .save(library_id, film, place)
+        .map_err(AppError::from)
+}
+
 /// The kept card picture of one file with this size and time, as a `data:` address, or none. The row may come from a
 /// saved catalog, so this also works before the first scan. Reads only the app's cache folder, never the library.
 #[tauri::command]
@@ -2645,6 +2710,14 @@ impl BackendState {
     pub(crate) fn sweep_sightings(&self) {
         if let Some(library_ids) = self.known_libraries() {
             self.sightings.sweep(&library_ids);
+        }
+    }
+
+    /// Forgets where films of unknown libraries were stopped, by the same rule. Call it once, at the start.
+    pub(crate) fn sweep_watch_places(&self) {
+        if let Some(library_ids) = self.known_libraries() {
+            let places = self.watch_places.clone();
+            std::thread::spawn(move || places.sweep(&library_ids));
         }
     }
 
@@ -5141,6 +5214,42 @@ mod tests {
         // A removed library takes its own with it.
         remove_library_domain(&state, "one").unwrap();
         assert_eq!(stored(), damaged[1..]);
+    }
+
+    #[test]
+    fn only_films_of_known_libraries_are_kept_and_go_with_their_library() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let state = BackendState::load(path.clone()).unwrap();
+        state
+            .mutate(|inner| {
+                for id in ["one", "two"] {
+                    inner.libraries.push(LibrarySummary {
+                        id: id.into(),
+                        name: id.into(),
+                        root_path: format!("/tmp/{id}"),
+                        asset_count: 0,
+                        last_scan_at: None,
+                    });
+                }
+                Ok(())
+            })
+            .unwrap();
+        let film = crate::watch_places::Film {
+            size_bytes: 5,
+            modified_at: "2026-12-28T06:00:00.000Z".into(),
+        };
+        let place: crate::watch_places::WatchPlace =
+            serde_json::from_str(include_str!("../../fixtures/watch-place.json")).unwrap();
+        for id in ["one", "two"] {
+            save_watch_place_domain(&state, id, &film, Some(place)).unwrap();
+        }
+        assert!(save_watch_place_domain(&state, "other", &film, Some(place)).is_err());
+        remove_library_domain(&state, "one").unwrap();
+        assert!(save_watch_place_domain(&state, "one", &film, Some(place)).is_err());
+        let next = BackendState::load(path).unwrap().watch_places;
+        assert_eq!(next.load("one", &film), None);
+        assert_eq!(next.load("two", &film), Some(place));
     }
 
     #[test]

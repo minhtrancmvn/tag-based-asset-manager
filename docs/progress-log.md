@@ -1306,3 +1306,14 @@ Design: `docs/design/remember-language.md`. Built on `feature/remember-language`
 - Remembered subtitles inside an MKV are read only when the video is first played.
 
 Checks: Rust 1,020 + 2 and frontend 2,153 tests, clippy, format and type check pass. PREVIEW-28 passes in the real app on one Mac. The app was not tried on Windows.
+
+## Continuing a film where it stopped (2026-12-28)
+
+Design: `docs/design/continue-film.md`. Built on `feature/continue-film`.
+
+- A video of 5 minutes or longer opens 5 seconds before the place where it stopped, paused, with a button to start from the beginning. This also works after a restart, a rename or a move.
+- The places of the last 200 films are kept in `watch-places.json` in the app's data folder, without names or paths.
+- The preview window pauses the details panel when it opens, and the panel follows when it closes.
+- Found and not fixed: on macOS a WebM over 4 MiB stops early, because WebKit takes the first part it gets for the whole file.
+
+Checks: Rust 1,027 + 2 and frontend 2,173 tests, clippy, format and type check pass. PREVIEW-29 passes in the real app on one Mac, apart from the older WebM bug. The app was not tried on Windows.
