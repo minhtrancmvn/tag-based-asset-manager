@@ -144,3 +144,82 @@ describe("DuplicatesDialog", () => {
     expect(props.onShow).toHaveBeenCalledExactlyOnceWith(boxGear);
   });
 });
+
+describe("copies of one file", () => {
+  const answer = (result: Partial<Duplicates>) => vi.fn<Props["onSearch"]>().mockResolvedValue({ status: "found", result: { ...nothing, ...result } });
+  const group = { sizeBytes: 1024, assetIds: [wyrm.id, dragon.id, gear.id] };
+  const openFor = async (over: Partial<Props> = {}) => { let view!: ReturnType<typeof open>; await act(async () => { view = open({ chosenFile: wyrm, onSearch: answer({ groups: [group] }), ...over }); }); return view; };
+
+  it("starts at once in the whole library and shows the chosen file first", async () => {
+    const { props } = await openFor();
+    expect(screen.getByRole("dialog", { name: "Copies of wyrm.stl" })).toBeTruthy();
+    expect(props.onSearch).toHaveBeenCalledExactlyOnceWith("path:.", expect.any(Function), wyrm.id);
+    expect(screen.getAllByRole("checkbox").map((item) => item.getAttribute("aria-label"))).toEqual(["Delete New/wyrm.stl", "Delete Old/dragon.stl", "Delete gear.stl"]);
+    expect(screen.getAllByRole<HTMLInputElement>("checkbox").some((item) => item.checked)).toBe(false);
+    expect(screen.getAllByText(/^Chosen file · /)).toHaveLength(1);
+    expect(box(wyrm).closest("label")!.textContent).toContain("Chosen file · New");
+    expect(screen.getByText(/could be freed/).textContent).toBe("2 copies found. Up to 2.0 KB could be freed once the Trash / Recycle Bin is emptied.");
+  });
+
+  it("chooses all others, keeps the chosen file and gives it their tags", async () => {
+    const { props } = await openFor();
+    fireEvent.click(box(wyrm));
+    await press("Choose all others");
+    expect([wyrm, dragon, gear].map((asset) => box(asset).checked)).toEqual([false, true, true]);
+    expect(box(wyrm).disabled).toBe(true);
+    await press(/^Delete 2 items/);
+    expect(props.onDelete).toHaveBeenCalledExactlyOnceWith([dragon, gear], [wyrm.id], [{ to: wyrm, tags: ["status:printed"] }]);
+  });
+
+  it("lets another copy stay instead", async () => {
+    const { props } = await openFor();
+    fireEvent.click(box(wyrm));
+    await press(/^Delete 1 item/);
+    expect(vi.mocked(props.onDelete).mock.calls[0]!.slice(0, 2)).toEqual([[wyrm], [dragon.id]]);
+  });
+
+  it("asks first on a network drive", async () => {
+    const { props } = await openFor({ onNetwork: true });
+    expect(props.onSearch).not.toHaveBeenCalled();
+    expect(screen.getByRole("note").textContent).toContain("network or cloud drive");
+    expect(screen.queryByRole("radio")).toBeNull();
+    await press("Start");
+    expect(props.onSearch).toHaveBeenCalledExactlyOnceWith("path:.", expect.any(Function), wyrm.id);
+  });
+
+  it.each<[string, Partial<Duplicates>, string]>([
+    ["none", {}, "No copies of wyrm.stl in this library."],
+    ["others not compared", { unreadable: 1 }, "No copies of wyrm.stl found among the files that could be compared."],
+    ["only in the cloud", { chosenLeftOut: "onlineOnly", changed: 1 }, "wyrm.stl is only in the cloud and was not compared, because reading it would download it."],
+    ["changed", { chosenLeftOut: "changed" }, "wyrm.stl changed since the last scan and was not compared. Close this, rescan the library, and try again."],
+    ["unreadable", { chosenLeftOut: "unreadable" }, "wyrm.stl could not be read, so it was not compared."],
+  ])("says why there is nothing to show: %s", async (_name, result, text) => {
+    await openFor({ onSearch: answer(result) });
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText(/changed since the last scan and was not compared\.$/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
+  });
+
+  it("can search again after Stop, and stops when it is closed", async () => {
+    let settle!: (result: FindDuplicatesResult) => void;
+    const { props } = await openFor({ onSearch: vi.fn(() => new Promise<FindDuplicatesResult>((done) => { settle = done; })) });
+    await press("Stop");
+    await act(async () => settle({ status: "cancelled" }));
+    expect(screen.getByRole("alert").textContent).toContain("Search stopped");
+    await press("Start");
+    expect(props.onSearch).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(props.onStop).toHaveBeenCalledTimes(2);
+    expect(props.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("shows many copies in pages", async () => {
+    const many = Array.from({ length: 60 }, (_, index) => copy(`many/${index}.stl`));
+    await openFor({ chosenFile: many[0]!, assetsById: new Map(many.map((asset) => [asset.id, asset])), onSearch: answer({ groups: [{ sizeBytes: 1024, assetIds: many.map((asset) => asset.id) }] }) });
+    expect(screen.getAllByRole("checkbox")).toHaveLength(25);
+    await press("Choose all others");
+    expect(button(/^Delete 59 items/)).toBeTruthy();
+    await press("Show 25 more copies");
+    expect(screen.getAllByRole("checkbox")).toHaveLength(50);
+  });
+});

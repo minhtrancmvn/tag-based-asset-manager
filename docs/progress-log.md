@@ -1421,3 +1421,13 @@ Design: `docs/design/notes-search.md`. Built on `feature/notes-search`, without 
 - The offer to shorten saved searches with folder paths appears only when their text is found nowhere in the library, because notes can hold a slash.
 
 Checks: frontend 2,296 tests and the type check pass; no Rust file changed. SEARCH-04 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Finding copies of one file (2026-12-29)
+
+Design: `docs/design/find-copies.md`. Built on `feature/find-copies` with the command and dialog of Find duplicates.
+
+- **Find copies…** in the right-click menu of a file searches the whole library for files with the same contents. Only files of the same size are read, and each is compared with the chosen file only.
+- The chosen file comes first, and **Choose all others** keeps it. Delete, keeping tags and Undo work as in Find duplicates.
+- When the chosen file itself can't be compared, the dialog says why instead of "No copies".
+
+Checks: Rust 1,071 + 2 and frontend 2,310 tests, clippy, format and type check pass. DUPLICATES-05 passes in the real app on one Mac for what was run. The app was not tried on Windows.

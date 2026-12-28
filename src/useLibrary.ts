@@ -1788,7 +1788,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   }, [client, trackUsage, dismissCleanupNotice]);
 
   /** Reads files to find those with the same contents. Changes nothing. */
-  const findDuplicates = useCallback(async (folderId: string, onProgress: (progress: DuplicateProgress) => void): Promise<FindDuplicatesResult> => {
+  const findDuplicates = useCallback(async (folderId: string, onProgress: (progress: DuplicateProgress) => void, assetId?: string): Promise<FindDuplicatesResult> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1806,7 +1806,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         if (askedAgain) return;
         askedAgain = true;
         void client.cancelScan(libraryId, request.searchId).catch(() => {});
-      });
+      }, ...(assetId === undefined ? [] : [assetId]));
       if (!live()) return { status: "stale" };
       return request.cancelled ? { status: "cancelled" } : outcome;
     } catch (failure) {

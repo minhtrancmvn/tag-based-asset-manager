@@ -92,3 +92,13 @@ export function leftOutTexts({ groupsLeftOut, onlineOnly, changed, unreadable }:
     ...(groupsLeftOut > 0 ? [`${plural(groupsLeftOut, "more group")} not shown. Search again after deleting some of these.`] : []),
   ];
 }
+
+/** What a search for the copies of one file says when it has none to show. */
+export function noCopiesText(name: string, result: Duplicates): string {
+  switch (result.chosenLeftOut) {
+    case "onlineOnly": return `${name} is only in the cloud and was not compared, because reading it would download it.`;
+    case "changed": return `${name} changed since the last scan and was not compared. Close this, rescan the library, and try again.`;
+    case "unreadable": return `${name} could not be read, so it was not compared.`;
+  }
+  return leftOutTexts(result).length > 0 ? `No copies of ${name} found among the files that could be compared.` : `No copies of ${name} in this library.`;
+}

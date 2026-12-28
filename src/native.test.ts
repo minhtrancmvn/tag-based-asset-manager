@@ -100,6 +100,8 @@ describe("native DTO bridge", () => {
     const progress = vi.fn();
     expect(await nativeClient.findDuplicates("root1", "path:F", "search1", progress)).toBe(outcome);
     expect(mocks.invoke).toHaveBeenLastCalledWith("find_duplicates", { libraryId: "root1", folderId: "path:F", searchId: "search1", onProgress: mocks.channels[0] });
+    await nativeClient.findDuplicates("root1", "path:.", "search2", progress, "path:a.stl");
+    expect(mocks.invoke).toHaveBeenLastCalledWith("find_duplicates", { libraryId: "root1", folderId: "path:.", searchId: "search2", assetId: "path:a.stl", onProgress: mocks.channels[1] });
     const update: DuplicateProgress = { searchId: "search1", stage: "contents", doneBytes: 1, totalBytes: 2 };
     (mocks.channels[0] as unknown as { onmessage: (progress: DuplicateProgress) => void }).onmessage(update);
     expect(progress).toHaveBeenCalledWith(update);

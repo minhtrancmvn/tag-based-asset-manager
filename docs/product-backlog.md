@@ -297,7 +297,7 @@ The owner approved the design on 2026-12-28. Not included: searching notes, path
 
 The owner approved the design on 2026-12-28. Not included: similar models (the same shape in another format or scale), copies in different libraries, whole folders that are copies, a search for the copies of one file, and pictures of the files in the dialog.
 
-Tags of deleted copies were only named at first. Adding them to the copy that stays followed on `feature/keep-duplicate-tags` ([design](design/keep-duplicate-tags.md), DUPLICATES-04). Notes are still only named.
+Tags of deleted copies were only named at first. Adding them to the copy that stays followed on `feature/keep-duplicate-tags` ([design](design/keep-duplicate-tags.md), DUPLICATES-04). Notes are still only named. **Find copies…** in the right-click menu of a file followed on `feature/find-copies` ([design](design/find-copies.md), DUPLICATES-05).
 
 ## Broader deferred capabilities
 
