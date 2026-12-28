@@ -859,8 +859,19 @@ pub(super) fn prepare_video_domain(
     read_all: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> CommandResult<crate::media_stream::VideoSource> {
-    use crate::media_stream::{is_mkv, VideoSource, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
+    use crate::media_stream::{
+        is_mkv, is_webm, Delivery, VideoSource, MAX_UNASKED_READ, MAX_WHOLE_WEBM, MKV_NEEDS_INDEX,
+        WEBM_NEEDS_WHOLE,
+    };
     let scanned = open_scanned_video(state, library_id, asset_id)?;
+    let delivery = match (
+        WEBM_NEEDS_WHOLE && is_webm(&scanned.extension),
+        scanned.length,
+    ) {
+        (false, _) => Delivery::InParts,
+        (true, length) if length <= MAX_WHOLE_WEBM => Delivery::Whole,
+        (true, _) => Delivery::OnlyStart,
+    };
     let mut prefix = Vec::new();
     let sounds;
     if MKV_NEEDS_INDEX && is_mkv(&scanned.extension) && scanned.length > 0 {
@@ -885,6 +896,7 @@ pub(super) fn prepare_video_domain(
         scanned,
         prefix,
         sounds,
+        delivery,
         |entry| registry.register(entry),
     ))
 }
@@ -897,7 +909,7 @@ pub(super) fn prepare_video_thumbnail_domain(
     library_id: &str,
     asset_id: &str,
 ) -> CommandResult<crate::media_stream::VideoSource> {
-    use crate::media_stream::{is_mkv, VideoSource, MKV_NEEDS_INDEX};
+    use crate::media_stream::{is_mkv, Delivery, VideoSource, MKV_NEEDS_INDEX};
     let scanned = open_scanned_video(state, library_id, asset_id)?;
     let mut prefix = Vec::new();
     if MKV_NEEDS_INDEX && is_mkv(&scanned.extension) && scanned.length > 0 {
@@ -915,6 +927,8 @@ pub(super) fn prepare_video_thumbnail_domain(
         scanned,
         prefix,
         Default::default(),
+        // The first part of a WebM is enough for a picture.
+        Delivery::InParts,
         |entry| registry.register_thumbnail(entry),
     ))
 }
@@ -940,9 +954,10 @@ fn playable_source(
     scanned: ScannedFile,
     prefix: Vec<u8>,
     sounds: crate::sound_tracks::Sounds,
+    delivery: crate::media_stream::Delivery,
     register: impl FnOnce(crate::media_stream::MediaEntry) -> String,
 ) -> crate::media_stream::VideoSource {
-    use crate::media_stream::{playable_mime, MediaEntry, VideoSource};
+    use crate::media_stream::{playable_mime, Delivery, MediaEntry, VideoSource};
     let Some(mime) = playable_mime(&scanned.extension) else {
         return VideoSource::Unsupported {
             message: format!(
@@ -967,7 +982,9 @@ fn playable_source(
             mime,
             prefix: std::sync::Arc::new(prefix),
             sounds: std::sync::Arc::new(sounds),
+            whole: delivery == Delivery::Whole,
         }),
+        only_start: delivery == Delivery::OnlyStart,
         mime_type: mime.to_string(),
     }
 }
@@ -2596,6 +2613,58 @@ mod tests {
             assert!(read(library, id, track).is_err(), "{library} {id} {track}");
         }
         assert_eq!(fs::read(root.join("film.mkv")).unwrap(), film);
+    }
+
+    #[test]
+    fn a_webm_is_sent_whole_for_playing_only_where_the_web_view_needs_it() {
+        use crate::media_stream::{
+            MediaRegistry, VideoSource, CHUNK_BYTES, MAX_WHOLE_WEBM, WEBM_NEEDS_WHOLE,
+        };
+        let (_dir, root, state) = tag_test_library();
+        let registry = MediaRegistry::default();
+        let film = vec![7u8; CHUNK_BYTES as usize + 5];
+        for name in ["film.webm", "film.mp4"] {
+            fs::write(root.join(name), &film).unwrap();
+        }
+        // Holds no data on disk.
+        let large = fs::File::create(root.join("large.webm")).unwrap();
+        large.set_len(MAX_WHOLE_WEBM + 1).unwrap();
+        let _ = targets_for(&state, &root, &["film.webm", "film.mp4", "large.webm"]);
+        let prepare = |id: &str| {
+            let source =
+                prepare_video_domain(&state, &registry, "library", id, false, &|| false).unwrap();
+            let VideoSource::Playable {
+                token, only_start, ..
+            } = source
+            else {
+                panic!("{id} should play");
+            };
+            (token, only_start)
+        };
+        let ask = |token: &str, range| {
+            let answer = serve_media_domain(&state, &registry, token, range, false);
+            (answer.status, answer.body.len() as u64)
+        };
+        let (webm, only_start) = prepare("path:film.webm");
+        assert!(!only_start);
+        let whole = (200, film.len() as u64);
+        let part = (206, CHUNK_BYTES);
+        assert_eq!(
+            ask(&webm, None),
+            if WEBM_NEEDS_WHOLE { whole } else { part }
+        );
+        assert_eq!(ask(&webm, Some("bytes=0-")), part);
+        let (mp4, _) = prepare("path:film.mp4");
+        assert_eq!(ask(&mp4, None), part);
+        let (large, only_start) = prepare("path:large.webm");
+        assert_eq!(only_start, WEBM_NEEDS_WHOLE);
+        assert_eq!(ask(&large, None), part);
+        let thumbnail =
+            prepare_video_thumbnail_domain(&state, &registry, "library", "path:film.webm").unwrap();
+        let VideoSource::Playable { token, .. } = thumbnail else {
+            panic!("a card should get its picture");
+        };
+        assert_eq!(ask(&token, None), part);
     }
 
     #[test]

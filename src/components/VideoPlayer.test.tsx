@@ -94,6 +94,13 @@ describe("VideoPlayer", () => {
     expect(onShown).not.toHaveBeenCalled();
   });
 
+  it("says when only the beginning of a video plays", () => {
+    const view = render(<VideoPlayer url={url} label="Clip.webm" onlyStart />);
+    expect(screen.getByText(/^Only the beginning plays here/)).toBeTruthy();
+    view.rerender(<VideoPlayer url={url} label="Clip.webm" />);
+    expect(screen.queryByText(/^Only the beginning/)).toBeNull();
+  });
+
   it("stops and lets go of the video when it goes away or another file is chosen", () => {
     const { rerender, unmount } = render(<VideoPlayer url={url} label="a.mp4" />);
     const first = screen.getByLabelText("Video a.mp4") as HTMLVideoElement;

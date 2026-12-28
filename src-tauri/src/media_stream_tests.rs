@@ -12,6 +12,7 @@ fn entry(length: u64) -> MediaEntry {
         mime: "video/mp4",
         prefix: Default::default(),
         sounds: Default::default(),
+        whole: false,
     }
 }
 
@@ -146,6 +147,31 @@ fn a_request_without_a_range_gets_the_first_part_as_206_never_the_whole_file() {
         header(&response, "Content-Range"),
         Some(format!("bytes 0-{}/{}", CHUNK_BYTES - 1, 10 * MIB).as_str())
     );
+}
+
+#[test]
+fn a_video_needed_whole_is_sent_whole_only_without_a_range() {
+    let length = CHUNK_BYTES + 5;
+    let film = MediaEntry {
+        whole: true,
+        ..entry(length)
+    };
+    let changes = [(CHUNK_BYTES + 1, vec![9, 9])];
+    let ask = |range, head| {
+        respond(&film, &changes, range, head, |start, end| {
+            Ok(vec![1; (end - start + 1) as usize])
+        })
+    };
+    let all = ask(None, false);
+    assert_eq!((all.status, all.body.len() as u64), (200, length));
+    // A chosen sound track counts in every part.
+    assert_eq!(all.body[CHUNK_BYTES as usize..], [1, 9, 9, 1, 1]);
+    assert_eq!(header(&all, "Content-Length"), Some(&*length.to_string()));
+    assert_eq!(header(&all, "Content-Range"), None);
+    let head = ask(None, true);
+    assert_eq!((head.status, head.body.len()), (200, 0));
+    let part = ask(Some("bytes=0-"), false);
+    assert_eq!((part.status, part.body.len() as u64), (206, CHUNK_BYTES));
 }
 
 #[test]
@@ -284,10 +310,21 @@ fn sources_serialize_with_a_kind_tag_and_camel_case_fields() {
         token: "t".into(),
         mime_type: "video/mp4".into(),
         sounds: Vec::new(),
+        only_start: false,
     };
     assert_eq!(
         serde_json::to_value(playable).unwrap(),
         serde_json::json!({ "kind": "playable", "token": "t", "mimeType": "video/mp4", "sounds": [] })
+    );
+    let start = VideoSource::Playable {
+        token: "t".into(),
+        mime_type: "video/webm".into(),
+        sounds: Vec::new(),
+        only_start: true,
+    };
+    assert_eq!(
+        serde_json::to_value(start).unwrap(),
+        serde_json::json!({ "kind": "playable", "token": "t", "mimeType": "video/webm", "sounds": [], "onlyStart": true })
     );
     let unsupported = VideoSource::Unsupported {
         message: "m".into(),

@@ -4,9 +4,10 @@ import { insideLabel } from "./subtitles";
 export type VideoSource =
   /**
    * `url` is the app's private `tam-media` address for this one video; the webview plays it in byte ranges. `sounds`
-   * holds the sound tracks of a video that has more than one, else nothing.
+   * holds the sound tracks of a video that has more than one, else nothing. `onlyStart` is set for a WebM so large that
+   * only its beginning plays (macOS).
    */
-  | { kind: "playable"; url: string; mimeType: string; sounds: SoundTrack[] }
+  | { kind: "playable"; url: string; mimeType: string; sounds: SoundTrack[]; onlyStart?: boolean }
   /** An MKV file so large that it is read for playback only when the person asks. */
   | { kind: "needsFullRead"; bytes: number }
   | { kind: "unsupported"; message: string };

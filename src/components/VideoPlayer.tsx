@@ -13,6 +13,8 @@ interface VideoPlayerProps {
   large?: boolean;
   /** What the film is known by, to continue where it was stopped. Without it, it always starts at the beginning. */
   film?: Film;
+  /** The video is too large to play here to its end; the player shows a shorter length for it. */
+  onlyStart?: boolean;
   /** The sound tracks of a video that has more than one. */
   sounds?: SoundTrack[];
   /** Reads the subtitle files beside the video and lists those inside it; asked once per video, when its first frame is known. */
@@ -51,7 +53,7 @@ function duration(seconds: number): string {
  * The webview's own video player. It never starts by itself and loads only the start of the file until it is played,
  * so selecting a large video reads next to nothing. A video the webview can't decode (a codec it lacks) says so.
  */
-export function VideoPlayer({ url, label, large = false, film, sounds = NO_SOUNDS, loadSubtitles, loadInsideSubtitles, onShown }: VideoPlayerProps) {
+export function VideoPlayer({ url, label, large = false, film, onlyStart = false, sounds = NO_SOUNDS, loadSubtitles, loadInsideSubtitles, onShown }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   /** Which sound tracks this computer plays; asked once per video. */
   const offered = useMemo(() => {
@@ -351,6 +353,7 @@ export function VideoPlayer({ url, label, large = false, film, sounds = NO_SOUND
       {failed
         ? <p className="video-player-status" role="alert">This video can't be played here. Its video or audio format may not be supported by this computer's web view.</p>
         : facts && <p className="video-player-meta"><span>{facts}</span></p>}
+      {!failed && onlyStart && <p className="video-player-status">Only the beginning plays here, because this WebM is larger than 256 MB. Use Open to watch all of it.</p>}
       {!failed && continued !== null && (
         <div className="video-continued">
           <p className="video-player-status" role="status">{`Continues at ${duration(continued)}`}</p>
