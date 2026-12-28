@@ -1,6 +1,6 @@
 # `.ass` and `.ssa` subtitle files beside a video
 
-Status: proposed on 2026-12-28, waiting for the owner's approval. Nothing is built yet. It takes up part of "Other subtitle formats", which [delete-subtitles.md](delete-subtitles.md) left out.
+Status: approved by the owner and built on 2026-12-28 on `feature/ass-subtitles`. The app test passed on one Mac; it was not run on Windows, see PREVIEW-32 in the [manual test plan](../manual-test-plan.md). It takes up part of "Other subtitle formats", which [delete-subtitles.md](delete-subtitles.md) left out.
 
 ## Problem
 

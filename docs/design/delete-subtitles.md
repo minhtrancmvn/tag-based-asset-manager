@@ -67,5 +67,5 @@ Renaming or moving a video takes its subtitle files along. Delete doesn't: `film
 
 ## Left out
 
-- Other subtitle formats (`.ass`, `.sub`, `.idx`), posters, `.nfo` files and other files that share a name.
+- Other subtitle formats (`.sub`, `.idx`; `.ass` and `.ssa` were [added later](ass-subtitles.md)), posters, `.nfo` files and other files that share a name.
 - Finding subtitle files that are already left over from earlier Deletes.

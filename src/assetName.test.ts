@@ -51,6 +51,7 @@ describe("subtitlesOf", () => {
     return { several, along: along.map((asset) => asset.name), stay };
   };
   it("finds only the video's own subtitles in its folder", () => expect(of([video])).toEqual({ several: false, along: ["film.srt", "Film.en.VTT"], stay: [] }));
+  it("knows .ass and .ssa files", () => expect(of([video], [...all, file("F/film.ass"), file("F/film.en.SSA"), file("F/film.sub")]).along).toEqual(["film.srt", "Film.en.VTT", "film.ass", "film.en.SSA"]));
   it("leaves out the ones that are chosen too", () => expect(of([video, all[1]!]).along).toEqual(["Film.en.VTT"]));
   it("finds nothing for other files", () => expect(of([all[5]!])).toEqual({ several: false, along: [], stay: [] }));
   it("leaves a file that another video uses, unless that one goes too", () => {

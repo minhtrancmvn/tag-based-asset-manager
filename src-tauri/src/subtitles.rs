@@ -1,13 +1,15 @@
-//! Reads the subtitle files beside a video: `.srt` and `.vtt` with the video's own name (`film.srt`, `film.en.srt`).
+//! Reads the subtitle files beside a video: `.srt`, `.vtt`, `.ass` and `.ssa` with the video's own name (`film.srt`,
+//! `film.en.srt`).
 //!
 //! The webview gets timed cues and adds them to the player itself, so no subtitle address is needed and the content
 //! security policy stays as it is. Cue text is WebVTT cue markup, which the player reads with its own small parser:
 //! it is never treated as HTML.
 
 use serde::Serialize;
+use std::collections::HashSet;
 
-/// Largest subtitle file read. A long film's subtitles are well under 1 MiB.
-pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+/// The file types, with the plain ones first: that is their order in the player's list.
+const FORMATS: [&str; 4] = ["srt", "vtt", "ass", "ssa"];
 /// Most subtitle files offered for one video.
 pub const MAX_TRACKS: usize = 20;
 pub const MAX_CUES: usize = 20_000;
@@ -24,6 +26,8 @@ pub struct Cue {
 pub struct Track {
     /// What the file name says between the video's name and the extension: `en` for `film.en.srt`, empty for `film.srt`.
     pub label: String,
+    /// The extension in lower case, one of `FORMATS`.
+    pub format: &'static str,
     pub cues: Vec<Cue>,
 }
 
@@ -36,10 +40,39 @@ pub struct Subtitles {
     pub inside: crate::mkv_subtitles::Listed,
 }
 
+/// Place of a file type in `FORMATS`.
+pub fn format_place(extension: &str) -> Option<usize> {
+    FORMATS
+        .iter()
+        .position(|known| known.eq_ignore_ascii_case(extension))
+}
+
 pub fn is_subtitle_extension(extension: &str) -> bool {
-    ["srt", "vtt"]
+    format_place(extension).is_some()
+}
+
+fn is_ass(extension: &str) -> bool {
+    ["ass", "ssa"]
         .iter()
         .any(|known| known.eq_ignore_ascii_case(extension))
+}
+
+/// Largest subtitle file read. A long film's subtitles are well under 1 MiB, but `.ass` files can hold fonts.
+pub fn max_file_bytes(extension: &str) -> u64 {
+    if is_ass(extension) {
+        16 * 1024 * 1024
+    } else {
+        4 * 1024 * 1024
+    }
+}
+
+/// One subtitle file as the player's list shows it. `None` when it holds no line, so it isn't a subtitle file.
+pub fn track(label: String, bytes: &[u8], extension: &str) -> Option<Track> {
+    Some(Track {
+        label,
+        format: FORMATS[format_place(extension)?],
+        cues: parse(bytes, extension)?,
+    })
 }
 
 /// The label of `file` as subtitles for `video`, or `None` when its name doesn't belong to that video. Both are file
@@ -158,8 +191,122 @@ pub(crate) fn srt_markup(text: &str) -> String {
     out
 }
 
+/// An ASS line as WebVTT cue markup: bold, italic and underline stay, every other effect goes, and so do drawings.
+pub(crate) fn ass_markup(text: &str) -> String {
+    const TAGS: [char; 3] = ['b', 'i', 'u'];
+    let mut out = String::with_capacity(text.len());
+    let mut wanted = [false; 3];
+    let mut open = [false; 3];
+    let mut drawing = false;
+    let mut rest = text;
+    let close = |out: &mut String, open: &[bool; 3]| {
+        for (tag, _) in TAGS.iter().zip(open).rev().filter(|(_, on)| **on) {
+            out.push_str(&format!("</{tag}>"));
+        }
+    };
+    while let Some(next) = rest.chars().next() {
+        if next == '{' {
+            if let Some((effects, after)) = rest[1..].split_once('}') {
+                for effect in effects.split('\\').skip(1) {
+                    let effect = effect.trim();
+                    let Some(name) = effect.chars().next() else {
+                        continue;
+                    };
+                    let value = &effect[name.len_utf8()..];
+                    if name == 'r' {
+                        wanted = [false; 3];
+                    } else if value.bytes().all(|byte| byte.is_ascii_digit()) {
+                        let on = !matches!(value, "" | "0");
+                        if name == 'p' {
+                            drawing = on;
+                        } else if let Some(at) = TAGS.iter().position(|tag| *tag == name) {
+                            wanted[at] = on;
+                        }
+                    }
+                }
+                rest = after;
+                continue;
+            }
+        }
+        let (shown, used) = match (next, rest.as_bytes().get(1)) {
+            ('\\', Some(b'N')) => ("\n", 2),
+            ('\\', Some(b'n')) => (" ", 2),
+            ('\\', Some(b'h')) => ("\u{a0}", 2),
+            ('<', _) => ("&lt;", 1),
+            ('>', _) => ("&gt;", 1),
+            ('&', _) => ("&amp;", 1),
+            _ => (&rest[..next.len_utf8()], next.len_utf8()),
+        };
+        if !drawing {
+            if wanted != open {
+                close(&mut out, &open);
+                for (tag, _) in TAGS.iter().zip(wanted).filter(|(_, on)| *on) {
+                    out.push_str(&format!("<{tag}>"));
+                }
+                open = wanted;
+            }
+            out.push_str(shown);
+        }
+        rest = &rest[used..];
+    }
+    close(&mut out, &open);
+    out
+}
+
+/// The lines of an `.ass` or `.ssa` file, in time order. Comments, styles, drawings and stored fonts are passed over.
+fn parse_ass(text: &str) -> Option<Vec<Cue>> {
+    // Which of the fields hold the start, the end and the text, and how many there are. The file may say otherwise.
+    let mut fields = (1, 2, 9, 10);
+    let mut events = false;
+    let mut cues = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            events = line.eq_ignore_ascii_case("[events]");
+            continue;
+        }
+        let Some((kind, rest)) = line.split_once(':').filter(|_| events) else {
+            continue;
+        };
+        if kind.eq_ignore_ascii_case("format") {
+            let names: Vec<&str> = rest.split(',').map(str::trim).collect();
+            let place = |wanted: &str| {
+                names
+                    .iter()
+                    .position(|name| name.eq_ignore_ascii_case(wanted))
+            };
+            if let (Some(start), Some(end), Some(text)) =
+                (place("start"), place("end"), place("text"))
+            {
+                fields = (start, end, text, names.len());
+            }
+        } else if kind.eq_ignore_ascii_case("dialogue") {
+            // The text comes last and may hold commas itself.
+            let values: Vec<&str> = rest.splitn(fields.3, ',').collect();
+            let time = |at: usize| seconds(values.get(at)?.trim());
+            let (Some(start), Some(end), Some(text)) =
+                (time(fields.0), time(fields.1), values.get(fields.2))
+            else {
+                continue;
+            };
+            let text = ass_markup(text);
+            if end > start && !text.trim().is_empty() {
+                cues.push(Cue { start, end, text });
+            }
+        }
+    }
+    cues.sort_by(|a, b| a.start.total_cmp(&b.start));
+    // Authors often store a line twice, once for its shadow.
+    let mut seen = HashSet::new();
+    cues.retain(|cue| seen.insert((cue.start.to_bits(), cue.end.to_bits(), cue.text.clone())));
+    cues.truncate(MAX_CUES);
+    (!cues.is_empty()).then_some(cues)
+}
+
 /// The cues of a subtitle file, in time order. `None` when it holds none, so it isn't a subtitle file.
-pub fn parse(bytes: &[u8], extension: &str) -> Option<Vec<Cue>> {
+fn parse(bytes: &[u8], extension: &str) -> Option<Vec<Cue>> {
+    if is_ass(extension) {
+        return parse_ass(&decode(bytes).replace('\r', "\n"));
+    }
     let web = extension.eq_ignore_ascii_case("vtt");
     let text = decode(bytes).replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = text.lines();
@@ -296,5 +443,108 @@ mod tests {
         }
         let many = "00:01.0 --> 00:02.0\na\n\n".repeat(MAX_CUES + 5);
         assert_eq!(parse(many.as_bytes(), "vtt").unwrap().len(), MAX_CUES);
+    }
+
+    /// Made with FFmpeg from an `.srt` file.
+    const ASS: &str = "[Script Info]\r
+; Script generated by FFmpeg/Lavc63.1.102\r
+ScriptType: v4.00+\r
+PlayResX: 384\r
+\r
+[V4+ Styles]\r
+Format: Name, Fontname, Fontsize, PrimaryColour, Bold, Italic, Encoding\r
+Style: Default,Arial,16,&Hffffff,0,0,1\r
+\r
+[Events]\r
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Two\\Nlines\r
+Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Xin chào {\\i1}there{\\i0}, you\r
+";
+
+    fn ass(events: &str) -> Vec<(f64, f64, String)> {
+        let file = format!("[Events]\n{events}");
+        parse(file.as_bytes(), "ass")
+            .unwrap_or_default()
+            .into_iter()
+            .map(|cue| (cue.start, cue.end, cue.text))
+            .collect()
+    }
+
+    #[test]
+    fn ass_files_give_their_lines_in_time_order() {
+        let expected = [
+            (1.0, 2.5, "Xin chào <i>there</i>, you"),
+            (3.0, 4.0, "Two\nlines"),
+        ]
+        .map(|(start, end, text)| Cue {
+            start,
+            end,
+            text: text.into(),
+        });
+        let wide: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(ASS.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        for bytes in [ASS.as_bytes(), &wide, ASS.replace('\n', "").as_bytes()] {
+            for extension in ["ass", "SSA"] {
+                assert_eq!(parse(bytes, extension).unwrap(), expected);
+            }
+        }
+        let found = track("en".into(), ASS.as_bytes(), "SSA").unwrap();
+        assert_eq!((found.label.as_str(), found.format), ("en", "ssa"));
+    }
+
+    #[test]
+    fn ass_fields_are_where_the_file_says() {
+        let file = "Format: End, Text\nFormat: End, Marked, Start, Text\nDialogue: 0:00:02.00,Marked=0,0:00:01.00,a, b,c";
+        assert_eq!(ass(file), [(1.0, 2.0, "a, b,c".to_string())]);
+        let usual = "Dialogue: 0,1:00:00.00,1:00:01.00,,,,,,,no format line";
+        assert_eq!(ass(usual), [(3600.0, 3601.0, "no format line".to_string())]);
+    }
+
+    #[test]
+    fn ass_lines_that_are_no_text_are_passed_over_and_doubled_ones_shown_once() {
+        let line = |time: &str, text: &str| format!("Dialogue: 0,{time},S,,0,0,0,,{text}\n");
+        let (one, two) = ("0:00:01.00,0:00:02.00", "0:00:01.00,0:00:03.00");
+        let events = [
+            line(one, "a"),
+            line(one, "b"),
+            line(one, "{\\bord3}a"),
+            line(two, "a"),
+            line(one, "{\\p1}m 0 0 l 9 9{\\p0}"),
+            line(one, ""),
+            line("0:00:02.00,0:00:02.00", "no time"),
+            line("later,0:00:02.00", "damaged"),
+            line(one, "c").replace("Dialogue", "Comment"),
+            "Dialogue: 0,0:00:01.00\n".into(),
+            "Dialogue\n[Fonts]\n".into(),
+            line(one, "in the fonts"),
+        ]
+        .concat();
+        let texts: Vec<String> = ass(&events).into_iter().map(|cue| cue.2).collect();
+        assert_eq!(texts, ["a", "b", "a"]);
+        for bad in ["", "[Events]", "Dialogue: 0,0:00:01.00,0:00:02.00,,,,,,,x"] {
+            assert_eq!(parse(bad.as_bytes(), "ass"), None, "{bad:?}");
+        }
+        for cut in 0..ASS.len() {
+            let _ = parse(&ASS.as_bytes()[..cut], "ass");
+        }
+    }
+
+    #[test]
+    fn a_long_ass_file_keeps_its_earliest_lines() {
+        let events: String = (0..MAX_CUES + 5)
+            .rev()
+            .map(|at| {
+                let time = format!("{}:{:02}:{:02}", at / 3600, at / 60 % 60, at % 60);
+                format!("Dialogue: 0,{time}.00,{time}.50,,,,,,,{at}\n")
+            })
+            .collect();
+        let cues = ass(&events);
+        assert_eq!(cues.len(), MAX_CUES);
+        assert_eq!(
+            (cues[0].2.as_str(), cues[MAX_CUES - 1].0),
+            ("0", MAX_CUES as f64 - 1.0)
+        );
     }
 }

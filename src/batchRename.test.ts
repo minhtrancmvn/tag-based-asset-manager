@@ -107,6 +107,8 @@ describe("subtitles", () => {
     const targets = [film, subs[1]!, row("loose.srt")];
     const found = batchSubtitles(targets, [film, ...subs, row("loose.srt")], () => null);
     expect(found.along).toEqual(subs);
+    const ass = row("film.ass");
+    expect(batchSubtitles([film, ass], [film, ass], () => null).along).toEqual([ass]);
     expect(batchSubtitles(targets, [film, row("film.mkv"), ...subs], () => null).stay.map(({ name }) => name)).toEqual(["film.srt"]);
   });
 

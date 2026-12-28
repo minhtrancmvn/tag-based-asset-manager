@@ -46,7 +46,7 @@ export interface LibraryClient {
   /** Prepares a video for playback from the app's private streaming address, or says why it can't play. */
   /** `readAll` allows reading a very large MKV file once; without it such a file answers `needsFullRead`. */
   prepareVideo: (libraryId: string, assetId: string, readAll?: boolean) => Promise<VideoSource>;
-  /** The `.srt` and `.vtt` files beside a video, under its name. */
+  /** The subtitle files beside a video, under its name. */
   loadSubtitles: (libraryId: string, assetId: string) => Promise<Subtitles>;
   /** Reads one track inside a video; a newer call stops an older one, and `null` only does that. */
   loadInsideSubtitles: (libraryId: string, assetId: string, track: number | null, readAll: boolean) => Promise<InsideSubtitles>;
