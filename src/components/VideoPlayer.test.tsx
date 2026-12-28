@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
 import type { SoundTrack } from "../videoSource";
 import { playerPrefs, rememberLanguage } from "../playerPrefs";
+import { keepPlace, knownPlace, type Film } from "../watchPlace";
 import { VideoPlayer } from "./VideoPlayer";
 
 // Native writes the same shapes (`the_page_gets_the_shapes_in_the_fixture` in mkv_subtitles_tests.rs).
@@ -454,6 +455,128 @@ describe("VideoPlayer", () => {
       pick(2);
       view.rerender(<VideoPlayer url={`${url}1`} label="b.mkv" sounds={sounds} />);
       expect(screen.getByLabelText("Video b.mkv").getAttribute("src")).toBe(`${url}1-1`);
+    });
+  });
+
+  describe("continuing where a film was stopped", () => {
+    const sounds = JSON.parse(readFileSync(resolve("fixtures/sound-tracks.json"), "utf8")) as SoundTrack[];
+    let count = 0;
+    let film: Film;
+    beforeEach(() => {
+      // Places last as long as the app, so every test has a film of its own.
+      film = { libraryId: "one", sizeBytes: ++count, modifiedAt: "2026-12-28T06:00:00.000Z" };
+      Object.defineProperty(HTMLMediaElement.prototype, "canPlayType", { configurable: true, value: () => "probably" });
+      Object.defineProperty(HTMLMediaElement.prototype, "play", { configurable: true, value: async () => {} });
+    });
+
+    async function open(options: { length?: number; large?: boolean; tracks?: SoundTrack[] } = {}) {
+      const { length = 1000, large = false, tracks } = options;
+      const view = render(<VideoPlayer url={url} label={large ? "window" : "panel"} film={film} large={large} sounds={tracks} />);
+      const video = screen.getByLabelText(`Video ${large ? "window" : "panel"}`, { selector: "video" }) as HTMLVideoElement;
+      const paused = (value: boolean) => Object.defineProperty(video, "paused", { configurable: true, value });
+      paused(true);
+      const loaded = () => act(async () => { video.currentTime = 0; metadata(video, length, 640, 360); });
+      const play = () => act(async () => { paused(false); fireEvent.play(video); });
+      const reach = (seconds: number) => act(async () => { video.currentTime = seconds; fireEvent.timeUpdate(video); });
+      const stop = () => act(async () => { paused(true); fireEvent.pause(video); });
+      await loaded();
+      return { view, video, loaded, play, reach, stop, line: () => view.container.querySelector(".video-continued p")?.textContent ?? null };
+    }
+
+    it("opens at the place, a little earlier and paused, and says so until it has played on", async () => {
+      const first = await open();
+      expect(first.video.currentTime).toBe(0);
+      expect(first.line()).toBeNull();
+      await first.play();
+      await first.reach(400);
+      await first.reach(405);
+      expect(knownPlace(film)?.at).toBe(400);
+      await first.stop();
+      expect(knownPlace(film)).toEqual({ at: 405, length: 1000 });
+      first.view.unmount();
+      const next = await open();
+      expect(next.video.currentTime).toBe(400);
+      expect(next.line()).toBe("Continues at 6:40");
+      await next.play();
+      await next.reach(401);
+      expect(next.line()).not.toBeNull();
+      await next.reach(412);
+      expect(next.line()).toBeNull();
+    });
+
+    it("keeps the place when it is closed while playing, and changes nothing without playing", async () => {
+      const first = await open();
+      await first.play();
+      first.video.currentTime = 300;
+      first.view.unmount();
+      expect(knownPlace(film)?.at).toBe(300);
+      const looked = await open();
+      looked.video.currentTime = 700;
+      fireEvent.seeked(looked.video);
+      looked.view.unmount();
+      expect(knownPlace(film)?.at).toBe(300);
+    });
+
+    it("starts over with the button, near the end, and with another length", async () => {
+      keepPlace(film, { at: 300, length: 1000 });
+      const first = await open();
+      fireEvent.click(screen.getByRole("button", { name: "Start from the beginning" }));
+      expect([first.video.currentTime, first.line(), knownPlace(film)]).toEqual([0, null, null]);
+      await first.play();
+      await first.reach(500);
+      await first.reach(990);
+      expect(knownPlace(film)).toBeNull();
+      first.view.unmount();
+      keepPlace(film, { at: 300, length: 1000 });
+      expect((await open({ length: 1010 })).video.currentTime).toBe(0);
+    });
+
+    it("leaves clips alone", async () => {
+      const { play, reach, stop } = await open({ length: 200 });
+      await play();
+      await reach(100);
+      await stop();
+      expect(knownPlace(film)).toBeUndefined();
+    });
+
+    it("goes on at the current moment with another sound track, not at the place", async () => {
+      keepPlace(film, { at: 300, length: 1000 });
+      const { video, play, reach, loaded } = await open({ tracks: sounds });
+      await play();
+      await reach(500);
+      fireEvent.change(screen.getByRole("combobox", { name: "Sound" }), { target: { value: "2" } });
+      video.currentTime = 0;
+      fireEvent.timeUpdate(video);
+      expect(knownPlace(film)?.at).toBe(500);
+      await loaded();
+      expect(video.currentTime).toBe(500);
+    });
+
+    it("pauses the details panel when the window opens, continues there, and brings the panel along on closing", async () => {
+      const panel = await open();
+      await panel.play();
+      panel.video.currentTime = 400;
+      const window = await open({ large: true });
+      expect(pause).toHaveBeenCalledOnce();
+      expect(window.video.currentTime).toBe(395);
+      await panel.stop();
+      await window.play();
+      await window.reach(600);
+      window.view.unmount();
+      expect(panel.video.currentTime).toBe(600);
+      expect(panel.line()).toBe("Continues at 10:00");
+      (await open({ large: true })).view.unmount();
+      expect(panel.video.currentTime).toBe(600);
+    });
+
+    it("doesn't move a panel that shows another film", async () => {
+      const panel = await open();
+      film = { ...film, libraryId: "two" };
+      const window = await open({ large: true });
+      await window.play();
+      await window.reach(600);
+      window.view.unmount();
+      expect(panel.video.currentTime).toBe(0);
     });
   });
 });

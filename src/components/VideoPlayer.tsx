@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatSize } from "../catalog";
 import { fileLanguage, insideLanguage, playerPrefs, rememberLanguage, soundAfterChoice, startSound, startSubtitles, subtitlesAfterChoice, type SubtitleLanguage } from "../playerPrefs";
 import { insideLabel, subtitleLabel, unshownSubtitles, type InsideSubtitles, type SubtitleCue, type Subtitles } from "../subtitles";
+import { closePlayer, continueAt, filmKey, keepPlace, knownPlace, loadPlace, openPlayer, placeAt, SAVE_EVERY, type Film } from "../watchPlace";
 import { soundAddress, soundChoices, type SoundTrack } from "../videoSource";
 
 interface VideoPlayerProps {
@@ -10,6 +11,8 @@ interface VideoPlayerProps {
   /** File name, for the player's accessible name. */
   label: string;
   large?: boolean;
+  /** What the film is known by, to continue where it was stopped. Without it, it always starts at the beginning. */
+  film?: Film;
   /** The sound tracks of a video that has more than one. */
   sounds?: SoundTrack[];
   /** Reads the subtitle files beside the video and lists those inside it; asked once per video, when its first frame is known. */
@@ -48,7 +51,7 @@ function duration(seconds: number): string {
  * The webview's own video player. It never starts by itself and loads only the start of the file until it is played,
  * so selecting a large video reads next to nothing. A video the webview can't decode (a codec it lacks) says so.
  */
-export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loadSubtitles, loadInsideSubtitles, onShown }: VideoPlayerProps) {
+export function VideoPlayer({ url, label, large = false, film, sounds = NO_SOUNDS, loadSubtitles, loadInsideSubtitles, onShown }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   /** Which sound tracks this computer plays; asked once per video. */
   const offered = useMemo(() => {
@@ -84,6 +87,59 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
   const loadInsideRef = useRef(loadInsideSubtitles);
   loadInsideRef.current = loadInsideSubtitles;
   const subtitlesAsked = useRef<string | null>(null);
+  /** Where the film was continued, as long as the button to start over is offered. */
+  const [continued, setContinued] = useState<number | null>(null);
+  /** Only a film that was played since it opened gets a new place. */
+  const played = useRef(false);
+  /** The place may differ from what another player of the same film shows. */
+  const placeChanged = useRef(false);
+  const savedAt = useRef(0);
+
+  /** Goes to where the film was stopped, once its length is known. It stays paused. */
+  function continueFilm(video: HTMLVideoElement) {
+    if (!film) return;
+    void loadPlace(film).then((place) => {
+      const at = continueAt(place, video.duration);
+      // Somebody who is already playing or looking for a place isn't interrupted.
+      if (at === null || videoRef.current !== video || played.current || soundSwitch.current || video.currentTime > 0) return;
+      video.currentTime = at;
+      setContinued(at);
+    });
+  }
+
+  function notePlace(video: HTMLVideoElement) {
+    // While another sound track loads, the player stands at 0.
+    if (!film || !played.current || soundSwitch.current) return;
+    const place = placeAt(video.currentTime, video.duration);
+    if (place === undefined) return;
+    savedAt.current = video.currentTime;
+    placeChanged.current = true;
+    keepPlace(film, place);
+  }
+
+  function startOver() {
+    const video = videoRef.current;
+    if (!video || !film) return;
+    keepPlace(film, null);
+    placeChanged.current = true;
+    savedAt.current = 0;
+    video.currentTime = 0;
+    setContinued(null);
+  }
+
+  /** The preview window closed: this player goes to where the film was stopped there. */
+  function followPlace(watched: Film) {
+    const video = videoRef.current;
+    if (!video || !film || !video.paused || soundSwitch.current || filmKey(watched) !== filmKey(film)) return;
+    const place = knownPlace(film);
+    if (place && continueAt(place, video.duration) === null) return;
+    video.currentTime = place?.at ?? 0;
+    setContinued(place?.at ?? null);
+  }
+  const followRef = useRef(followPlace);
+  followRef.current = followPlace;
+  const notePlaceRef = useRef(notePlace);
+  notePlaceRef.current = notePlace;
 
   function askForSubtitles(video: HTMLVideoElement) {
     if (subtitlesAsked.current === url || !loadSubtitlesRef.current) return;
@@ -225,8 +281,24 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
     chosenRef.current = -1;
     setReading(null);
     readAtPlay.current = false;
+    setContinued(null);
+    played.current = false;
+    placeChanged.current = false;
+    savedAt.current = 0;
     const video = videoRef.current;
+    const player = {
+      covered: () => {
+        if (!video || video.paused) return;
+        // Noted at once, because the player in front asks for the place before the pause is reported.
+        notePlaceRef.current(video);
+        video.pause();
+      },
+      uncovered: (watched: Film) => followRef.current(watched),
+    };
+    openPlayer(player, large);
     return () => {
+      if (video) notePlace(video);
+      closePlayer(player, placeChanged.current ? film ?? null : null);
       // Closing the preview or selecting another file must stop the download and the sound at once.
       stopReading();
       if (!video) return;
@@ -252,16 +324,35 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
           continueAfterSwitch(video);
           const size = video.videoWidth > 0 ? `${video.videoWidth} × ${video.videoHeight}` : "";
           setFacts([duration(video.duration), size].filter(Boolean).join(" · "));
-          if (shownFor.current !== url) onShownRef.current?.();
+          if (shownFor.current !== url) {
+            onShownRef.current?.();
+            continueFilm(video);
+          }
           shownFor.current = url;
           askForSubtitles(video);
         }}
-        onPlay={() => { if (readAtPlay.current) follow(chosenRef.current); }}
+        onPlay={() => {
+          played.current = true;
+          if (readAtPlay.current) follow(chosenRef.current);
+        }}
+        onTimeUpdate={({ currentTarget: video }) => {
+          if (!played.current || Math.abs(video.currentTime - savedAt.current) < SAVE_EVERY) return;
+          notePlace(video);
+          if (continued !== null && video.currentTime > continued + SAVE_EVERY) setContinued(null);
+        }}
+        onPause={(event) => notePlace(event.currentTarget)}
+        onSeeked={(event) => { if (event.currentTarget.paused) notePlace(event.currentTarget); }}
         onError={loadFailed}
       />
       {failed
         ? <p className="video-player-status" role="alert">This video can't be played here. Its video or audio format may not be supported by this computer's web view.</p>
         : facts && <p className="video-player-meta"><span>{facts}</span></p>}
+      {!failed && continued !== null && (
+        <div className="video-continued">
+          <p className="video-player-status" role="status">{`Continues at ${duration(continued)}`}</p>
+          <button type="button" className="secondary-button" onClick={startOver}>Start from the beginning</button>
+        </div>
+      )}
       {!failed && choices.length > 1 && (
         <label className="video-player-choice">
           <span>Sound</span>
