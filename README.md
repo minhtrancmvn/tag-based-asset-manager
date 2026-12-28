@@ -188,10 +188,11 @@ Canonical tags live in per-directory sidecars, never app-local catalog paths or 
 ## Search examples
 
 - Type `dragon flexi` in the search box: names holding both words, in any order and any case, such as `Flexi Dragon.3mf`. Folder names in the path don't count.
+- Type `dragon petg`: each word may be in the name or in the item's notes. What was found through its notes shows that part of them.
 - Check `animal` and `flexi` in the sidebar: require both exact tags `category:animal` and `style:flexi`.
 - Right-click `printed` and choose Exclude tag status:printed: hide items with that exact tag.
 
-The search box edits only name text; tags come from the sidebar and never appear in the box. Saved searches store both in one query string, where tags are unquoted tokens (`category:animal -status:printed`; a space inside a tag is written `\ `, as in `households:desk\ clamp`) and the name text is quoted (`"flexi dragon"`). Required tags default to AND; Any mode matches at least one required tag. Excluded tags and name text remain mandatory in either mode. No required tags means no positive tag restriction. File/folder kind and Untagged/Needs attention views combine with query. Example `category:animal style:flexi -status:printed` matches unprinted flexi animals in loaded sidecar metadata. Clicking a chip adds its exact required tag without changing row selection.
+The search box edits only the text for names and notes; tags come from the sidebar and never appear in the box. Saved searches store both in one query string, where tags are unquoted tokens (`category:animal -status:printed`; a space inside a tag is written `\ `, as in `households:desk\ clamp`) and that text is quoted (`"flexi dragon"`). Required tags default to AND; Any mode matches at least one required tag. Excluded tags and the text remain mandatory in either mode. No required tags means no positive tag restriction. File/folder kind and Untagged/Needs attention views combine with query. Example `category:animal style:flexi -status:printed` matches unprinted flexi animals in loaded sidecar metadata. Clicking a chip adds its exact required tag without changing row selection.
 
 ## Known limitations
 

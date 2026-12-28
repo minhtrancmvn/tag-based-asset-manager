@@ -1,4 +1,5 @@
-import { parseQuery, queryNameText, tokenizeQuery, withNameText } from "./catalog";
+import { matchesWords, parseQuery, queryNameText, queryWords, tokenizeQuery, withNameText } from "./catalog";
+import type { Asset } from "./types";
 import type { SearchFilters } from "./types";
 
 export const defaultFilters: SearchFilters = { query: "", view: "all", matchMode: "all", kind: "all" };
@@ -29,19 +30,29 @@ const viewText: Record<SearchFilters["view"], string | null> = { all: null, unta
 
 /** The filters in one line, without those that let everything through. */
 export function describeFilters({ query, view, matchMode, kind }: SearchFilters): string {
-  const name = queryNameText(query).trim();
+  const text = queryNameText(query).trim();
   const tags = describeTags(query);
   const parts = [
     tags !== "None" && `tags ${tags}`,
     parseQuery(query).requiredTags.length > 1 && matchMode === "any" && "any of the tags",
-    name && `name “${name}”`,
+    text && `text “${text}”`,
     viewText[view],
     kind !== "all" && `${kind}s only`,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join("; ") : "no filters";
 }
 
-/** Whether a saved query looks for folder path text, which the name search can no longer match. */
+/**
+ * Whether a saved query looks for a folder path: its text holds a separator and is found nowhere in the library. Notes
+ * can hold one too, as in "0.2/0.4" or a web address, so text that finds something is left alone.
+ */
+export function findsOnlyPaths(query: string, assets: readonly Asset[]): boolean {
+  if (!hasPathText(query)) return false;
+  const words = queryWords(parseQuery(query));
+  return !assets.some((asset) => matchesWords(asset, words));
+}
+
+/** Whether a saved query's text holds a path separator, which no name can. */
 export function hasPathText(query: string): boolean {
   return tokenizeQuery(query).some((token) => (token.role === "phrase" || token.role === "negative-text") && /[\\/]/.test(token.text));
 }

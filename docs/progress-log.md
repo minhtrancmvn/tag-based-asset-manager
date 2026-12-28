@@ -1411,3 +1411,13 @@ Asked for by the owner. Built on `feature/card-tags`, without native code.
 - **Edit tags** in the details panel opens the same box and is the way in with the keyboard.
 
 Checks: frontend 2,286 tests and the type check pass; no Rust file changed. CARDS-11 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Searching in notes (2026-12-28)
+
+Design: `docs/design/notes-search.md`. Built on `feature/notes-search`, without native code.
+
+- The search box looks in names and notes, and each word may be in either. Saved searches with text do the same.
+- An item found through its notes shows that place, after the name in the list and in place of the type and size on a card.
+- The offer to shorten saved searches with folder paths appears only when their text is found nowhere in the library, because notes can hold a slash.
+
+Checks: frontend 2,296 tests and the type check pass; no Rust file changed. SEARCH-04 passes in the real app on one Mac for what was run. The app was not tried on Windows.

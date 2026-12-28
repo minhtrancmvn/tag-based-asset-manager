@@ -191,7 +191,7 @@ const isTextToken = (token: QueryToken): boolean => token.role === "phrase" || t
 const tokenText = (token: QueryToken): string => token.role === "phrase" ? token.text.slice(1, -1) : token.text;
 
 /**
- * The name words a query searches for, as the search box shows them: the text of its quoted tokens, joined by spaces.
+ * The words a query searches for in names and notes, as the search box shows them: the text of its quoted tokens, joined by spaces.
  * Tag tokens are left out; the sidebar shows them.
  */
 export function queryNameText(input: string): string {
@@ -209,22 +209,68 @@ export function withNameText(input: string, text: string): string {
   return kept.join(" ");
 }
 
+/** One form for comparing: macOS can store "é" as two characters, and capitals don't count. */
+const foldText = (text: string): string => text.normalize("NFC").toLowerCase();
+
+/** The words a query's text asks for. */
+export function queryWords(query: CatalogQuery): string[] {
+  return query.text.flatMap((text) => text.normalize("NFC").split(/\s+/)).filter((word) => word.length > 0);
+}
+
+/** Whether each word is in the item's own name or in its notes. Folder names in the path don't count. */
+export function matchesWords(asset: Asset, words: readonly string[]): boolean {
+  if (words.length === 0) return true;
+  const name = foldText(asset.name);
+  const inNotes = words.filter((word) => !name.includes(word));
+  if (inNotes.length === 0) return true;
+  if (!asset.notes) return false;
+  const notes = foldText(asset.notes);
+  return inNotes.every((word) => notes.includes(word));
+}
+
+/** A piece of an item's notes around a found word. */
+export interface NotesExcerpt { before: string; match: string; after: string }
+
+/** Characters shown before the found word, few enough that the word itself fits on a card. The List has less room and shows none. */
+const EXCERPT_BEFORE = 14;
+const EXCERPT_AFTER = 160;
+
+/** Where the notes hold the first word that the name lacks, on one line; null when the name holds every word. `lead` characters come before it. */
+export function notesExcerpt(asset: Asset, words: readonly string[], lead = EXCERPT_BEFORE): NotesExcerpt | null {
+  if (words.length === 0 || !asset.notes) return null;
+  const name = foldText(asset.name);
+  const word = words.find((item) => !name.includes(item));
+  if (word === undefined) return null;
+  const notes = asset.notes.normalize("NFC");
+  const folded = notes.toLowerCase();
+  // A few letters get longer in lower case, which would shift every place after them; those stay as they are here.
+  const comparable = folded.length === notes.length ? folded
+    : Array.from(notes, (letter) => letter.toLowerCase().length === letter.length ? letter.toLowerCase() : letter).join("");
+  const found = comparable.indexOf(word);
+  if (found < 0) return null;
+  const end = found + word.length;
+  const oneLine = (text: string): string => text.replace(/\s+/g, " ");
+  const start = Math.max(0, found - lead);
+  let before = notes.slice(start, found);
+  // Starts at a whole word when there is one, and never with half of a character.
+  if (start > 0) before = `…${/\S/.test(notes[start - 1]) && /\s\S/.test(before) ? before.replace(/^\S+/, "") : before.replace(/^[\uDC00-\uDFFF]/, "")}`;
+  let after = notes.slice(end, end + EXCERPT_AFTER);
+  if (end + EXCERPT_AFTER < notes.length) after = `${after.replace(/[\uD800-\uDBFF]$/, "")}…`;
+  return { before: oneLine(before).trimStart(), match: notes.slice(found, end), after: oneLine(after).trimEnd() };
+}
+
 export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, matchMode: TagMatchMode = "all", kind: KindFilter = "all"): boolean {
   if (kind !== "all" && asset.kind !== kind) return false;
   if (view === "untagged" && (asset.tags.length > 0 || asset.metadataState === "blocked")) return false;
   if (view === "attention" && asset.status !== "missing" && asset.status !== "warning" && asset.metadataState !== "blocked") return false;
   // A hand-edited sidecar can hold a tag with spaces or capitals; the query holds it trimmed and lowercased.
   const tags = asset.tags.map((tag) => tag.trim().toLowerCase());
-  // Search text matches names only: every word must appear in the item's own name, in any order.
-  // macOS can store "é" as two characters, so both sides are compared in one form.
-  const name = asset.name.normalize("NFC").toLowerCase();
-  const words = query.text.flatMap((text) => text.normalize("NFC").split(/\s+/)).filter((word) => word.length > 0);
   const required = query.requiredTags.length === 0 || (matchMode === "any"
     ? query.requiredTags.some((tag) => tags.includes(tag))
     : query.requiredTags.every((tag) => tags.includes(tag)));
   return required &&
     query.excludedTags.every((tag) => !tags.includes(tag)) &&
-    words.every((word) => name.includes(word));
+    matchesWords(asset, queryWords(query));
 }
 
 /** One for all comparisons: `localeCompare` with options builds a new one each time, which takes 20 times as long. */

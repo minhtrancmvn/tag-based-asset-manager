@@ -1,6 +1,6 @@
 import { memo, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { CircleAlert, Plus } from "lucide-react";
-import { formatDuration, formatSize } from "../catalog";
+import { formatDuration, formatSize, notesExcerpt } from "../catalog";
 import { parentFolder } from "../folderBrowse";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { thumbnailKind } from "../thumbnails";
@@ -9,6 +9,7 @@ import { useThumbnail } from "../useThumbnail";
 import { useWatchPlace } from "../useWatchPlace";
 import { filmOf, percentWatched } from "../watchPlace";
 import { AssetIcon } from "./AssetIcon";
+import { NotesLine } from "./NotesLine";
 
 /** Tags shown on a card before the rest collapse into "+N". The details panel lists them all. */
 const VISIBLE_TAGS = 2;
@@ -20,6 +21,8 @@ export interface AssetCardProps {
   libraryId: string | null;
   /** Say where the item is: it was found below the open folder. */
   showFolder: boolean;
+  /** The words searched for. */
+  searchWords: readonly string[];
   /** What is directly inside this folder (from the scan index); undefined for files. */
   folderChildren: readonly Asset[] | undefined;
   selected: boolean;
@@ -100,13 +103,14 @@ function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage
 }
 
 function AssetCardView({
-  asset, libraryId, showFolder, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
+  asset, libraryId, showFolder, searchWords, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
   onClick, onDoubleClick, onContextMenu, onKeyDown, onFocus, onEditTags,
 }: AssetCardProps) {
   const problem = problemLabel(asset);
   const place = useWatchPlace(filmOf(libraryId, asset));
   const percent = place && percentWatched(place);
   const collage = useMemo(() => collageFor(asset, folderChildren), [asset, folderChildren]);
+  const excerpt = useMemo(() => notesExcerpt(asset, searchWords), [asset, searchWords]);
   const visibleTags = useMemo(() => asset.tags.slice(0, VISIBLE_TAGS), [asset.tags]);
   const editTags = canEditTags(asset) ? onEditTags : null;
   const untagged = asset.tags.length === 0;
@@ -137,7 +141,8 @@ function AssetCardView({
       </div>
       <div className="card-text">
         <strong className="card-name">{asset.name}</strong>
-        <span className="card-meta">{metaLine(asset)}</span>
+        {/* In place of the type and size, so every card keeps its height. */}
+        {excerpt ? <NotesLine className="card-notes" excerpt={excerpt} /> : <span className="card-meta">{metaLine(asset)}</span>}
         {percent !== null && <span className="sr-only">{percent}% watched</span>}
         {showFolder && <span className="card-folder">{parentFolder(asset.relativePath) || "Library folder"}</span>}
         <span className="card-tags">
