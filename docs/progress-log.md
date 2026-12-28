@@ -1401,3 +1401,13 @@ Design: `docs/design/step-thumbnails.md`. Built on `feature/step-thumbnails`, wi
 - Measured before building: 205 files from the FreeCAD parts library, 90% within 0.3 seconds, the slowest 8.4 seconds, at most 813 MB of memory for a file of 52 MB.
 
 Checks: Rust 1,065 + 2 and frontend 2,271 tests, clippy, format and type check pass. CARDS-10 passes in the real app on one Mac. The app was not tried on Windows.
+
+## Tags in card view (2026-12-28)
+
+Asked for by the owner. Built on `feature/card-tags`, without native code.
+
+- Tags could only be edited in the list. Each card now has **Add tag**, or a plus sign beside its tags, which opens a small box with the list's tag editor.
+- **Edit tags…** is in the right-click menu of the list and the cards. For several selected items it opens the bulk dialog.
+- **Edit tags** in the details panel opens the same box and is the way in with the keyboard.
+
+Checks: frontend 2,286 tests and the type check pass; no Rust file changed. CARDS-11 passes in the real app on one Mac for what was run. The app was not tried on Windows.

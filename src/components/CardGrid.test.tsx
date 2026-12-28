@@ -48,7 +48,7 @@ function fakeThumbnails(states: Record<string, ThumbnailState> = {}) {
 }
 
 function grid(assets: Asset[], overrides: Partial<ComponentProps<typeof CardGrid>> = {}) {
-  const handlers = { onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn() };
+  const handlers = { onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onEditTags: vi.fn() };
   const thumbs = fakeThumbnails();
   const folderTree = new Map<string, Asset[]>();
   const props: ComponentProps<typeof CardGrid> = {
@@ -82,6 +82,23 @@ describe("CardGrid cards", () => {
     expect(within(screen.getByRole("option", { name: /plain\.txt/ })).getByText("Untagged")).toBeTruthy();
     expect(within(screen.getByRole("option", { name: /gone\.png/ })).getByText("Missing")).toBeTruthy();
     expect(within(screen.getByRole("option", { name: /odd\.stl/ })).getByText("Metadata issue")).toBeTruthy();
+  });
+
+  it("has a tag button only where tags can be changed, which doesn't select or open the card", () => {
+    const items = [
+      asset("plain.txt", { metadataRevision: "r1" }), folder("Models", { metadataRevision: "r2", tags: ["a"] }),
+      asset("new.txt"), asset("gone.png", { status: "missing", metadataRevision: "r3" }), asset("odd.stl", { metadataState: "blocked", metadataRevision: "r4" }),
+    ];
+    const { onEditTags, onSelect, onOpen, unmount } = grid(items);
+    const buttons = () => [...document.querySelectorAll<HTMLElement>(".card-edit-tags")];
+    expect(buttons().map((button) => [button.closest("[data-asset-id]")!.getAttribute("data-asset-id"), button.textContent])).toEqual([["path:plain.txt", "Add tag"], ["path:Models", ""]]);
+    fireEvent.click(buttons()[1]);
+    expect(onEditTags).toHaveBeenCalledWith(items[1], buttons()[1]);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
+    unmount();
+    grid(items, { onEditTags: null });
+    expect(buttons()).toHaveLength(0);
   });
 
   it("is a multi-select listbox whose options know their place in the whole list", () => {
@@ -278,7 +295,7 @@ describe("reconcile: CardGrid restored focus", () => {
     const thumbs = fakeThumbnails();
     const props: ComponentProps<typeof CardGrid> = {
       assets: many, libraryId: "one", showFolders: false, selectedIds: [], folderTree: new Map(), thumbnails: thumbs.api, scrollRef, scrollTop: 0, viewportHeight: 600,
-      onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(),
+      onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onEditTags: null,
     };
     const draw = (extra: Partial<ComponentProps<typeof CardGrid>>) => (
       <div ref={scrollRef as React.RefObject<HTMLDivElement>}><input aria-label="other" /><CardGrid {...props} {...extra} /></div>
