@@ -3680,6 +3680,15 @@ describe("find duplicates", () => {
     return { api, search };
   }
 
+  it("hands over the file whose copies are searched", async () => {
+    const { api, search } = running();
+    const { result } = await loadedHook(api);
+    let answer!: Promise<unknown>;
+    act(() => { answer = result.current.findDuplicates("path:.", vi.fn(), "path:a.stl"); });
+    expect(api.findDuplicates).toHaveBeenCalledWith("root1", "path:.", search.id, expect.any(Function), "path:a.stl");
+    await act(async () => { search.settle(found); expect(await answer).toEqual(found); });
+  });
+
   it("returns the result, reports only its own progress and lets nothing else run", async () => {
     const { api, search } = running();
     const { result } = await loadedHook(api);

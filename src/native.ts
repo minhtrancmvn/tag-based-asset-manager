@@ -26,7 +26,7 @@ export interface LibraryClient {
   watchLibrary: (libraryId: string, onSignal: (signal: WatchSignal) => void) => Promise<WatchArm>;
   unwatchLibrary: (token: number) => Promise<void>;
   /** Compares file contents in the folder with this row ID and below. `cancelScan` with the search ID stops it. */
-  findDuplicates: (libraryId: string, folderId: string, searchId: string, onProgress: (progress: DuplicateProgress) => void) => Promise<DuplicatesOutcome>;
+  findDuplicates: (libraryId: string, folderId: string, searchId: string, onProgress: (progress: DuplicateProgress) => void, assetId?: string) => Promise<DuplicatesOutcome>;
   /** Nothing is deleted unless each file in `keep` is still as the scan saw it. */
   deleteAssets: (libraryId: string, targets: BulkTagTarget[], keep?: string[]) => Promise<TrashResult>;
   /** Takes back the latest Delete, named by its `TrashResult.undoId`. A rejection changed nothing. */
@@ -149,10 +149,10 @@ export const nativeClient: LibraryClient = {
     return invoke<WatchArm>("watch_library", { libraryId, onChange: channel });
   },
   unwatchLibrary: (token) => invoke<void>("unwatch_library", { token }),
-  findDuplicates: (libraryId, folderId, searchId, onProgress) => {
+  findDuplicates: (libraryId, folderId, searchId, onProgress, assetId) => {
     const channel = new Channel<DuplicateProgress>();
     channel.onmessage = onProgress;
-    return invoke<DuplicatesOutcome>("find_duplicates", { libraryId, folderId, searchId, onProgress: channel });
+    return invoke<DuplicatesOutcome>("find_duplicates", { libraryId, folderId, searchId, onProgress: channel, ...(assetId === undefined ? {} : { assetId }) });
   },
   deleteAssets: (libraryId, targets, keep) => invoke<TrashResult>("delete_assets", keep ? { libraryId, targets, keep } : { libraryId, targets }),
   undoDelete: (libraryId, undoId) => invoke<UndoDeleteResult>("undo_delete", { libraryId, undoId }),

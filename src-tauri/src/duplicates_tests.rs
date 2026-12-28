@@ -1,6 +1,6 @@
 use super::*;
 use crate::backend::duplicates::{
-    find_duplicates_domain, DuplicateGroup, DuplicateProgress, Duplicates, DuplicatesOutcome,
+    find_duplicates_domain, DuplicateGroup, DuplicateProgress, Duplicates, DuplicatesOutcome, Left,
     Stage, BEGINNING, STEP,
 };
 
@@ -38,6 +38,7 @@ impl Library {
             &self.state,
             "library",
             folder,
+            None,
             "search",
             downloads,
             &mut |_| {},
@@ -58,6 +59,29 @@ impl Library {
             DuplicatesOutcome::Found { result } => result,
             DuplicatesOutcome::Cancelled => panic!("stopped"),
         }
+    }
+}
+
+/// Searches the copies of one file. `at` runs at every check of a file, with the number of the check.
+fn copies(library: &Library, path: &str, at: &dyn Fn(usize)) -> (Duplicates, usize) {
+    let checks = Cell::new(0);
+    let id = format!("path:{path}");
+    let outcome = find_duplicates_domain(
+        &library.state,
+        "library",
+        "path:.",
+        Some(&id),
+        "search",
+        &|metadata| {
+            checks.set(checks.get() + 1);
+            at(checks.get());
+            metadata.permissions().readonly()
+        },
+        &mut |_| {},
+    );
+    match outcome.unwrap() {
+        DuplicatesOutcome::Found { result } => (result, checks.get()),
+        DuplicatesOutcome::Cancelled => panic!("stopped"),
     }
 }
 
@@ -95,6 +119,7 @@ fn duplicates_result_matches_the_fixture() {
         online_only: 3,
         changed: 1,
         unreadable: 2,
+        chosen_left_out: None,
     };
     let found = serde_json::to_value(DuplicatesOutcome::Found { result }).unwrap();
     assert_eq!(found, golden);
@@ -272,6 +297,7 @@ fn duplicates_report_how_much_is_read() {
         &library.state,
         "library",
         "path:.",
+        None,
         "search",
         NEVER,
         &mut |progress| seen.push(progress),
@@ -372,4 +398,126 @@ fn deleting_copies_works_when_one_stays() {
     assert!(result.undo_id.is_some());
     assert!(library.root.join("c").exists());
     assert!(delete_keeping(&library, &["c"], &["c"]).is_err());
+}
+
+#[test]
+fn copies_of_one_file_come_after_it_and_leave_other_groups_out() {
+    let library = Library::with(&[
+        ("a.stl", b"same"),
+        ("m.stl", b"same"),
+        ("Z/z.stl", b"same"),
+        ("other 1.stl", b"sane"),
+        ("other 2.stl", b"sane"),
+        ("longer 1.stl", b"longer"),
+        ("longer 2.stl", b"longer"),
+    ]);
+    let (found, _) = copies(&library, "m.stl", &|_| {});
+    assert_eq!(paths_of(&found), [["m.stl", "Z/z.stl", "a.stl"]]);
+    assert_eq!(found.chosen_left_out, None);
+
+    let library = Library::with(&[
+        ("a", &big(2)),
+        ("b", &big(2)),
+        ("m", &big(1)),
+        ("z", &big(1)),
+    ]);
+    let (found, _) = copies(&library, "m", &|_| {});
+    assert_eq!(paths_of(&found), [["m", "z"]]);
+    library.write("z", &big(3));
+    library.look();
+    let (found, _) = copies(&library, "m", &|_| {});
+    assert!(found.groups.is_empty());
+    assert_eq!(found.chosen_left_out, None);
+}
+
+#[test]
+fn copies_of_a_file_with_a_size_of_its_own_read_nothing() {
+    let library = Library::with(&[("a", b"one"), ("b", b"other"), ("c", b"other")]);
+    let (found, checks) = copies(&library, "a", &|_| {});
+    assert_eq!((found, checks), (Duplicates::default(), 0));
+}
+
+#[test]
+fn copies_say_why_the_chosen_file_was_not_compared() {
+    let library = Library::with(&[("a", b"same"), ("b", b"same")]);
+    library.write("b", b"grown now");
+    let (found, _) = copies(&library, "b", &|_| {});
+    assert_eq!(found.chosen_left_out, Some(Left::Changed));
+    assert!(found.groups.is_empty());
+    assert_eq!(found.changed, 0);
+    library.delete("b");
+    let (found, _) = copies(&library, "b", &|_| {});
+    assert_eq!(found.chosen_left_out, Some(Left::Changed));
+
+    let library = Library::with(&[("a", b"same"), ("b", b"same")]);
+    let path = library.root.join("b");
+    let before = fs::metadata(&path).unwrap().permissions();
+    let mut closed = before.clone();
+    closed.set_readonly(true);
+    fs::set_permissions(&path, closed).unwrap();
+    let (chosen, _) = copies(&library, "b", &|_| {});
+    let (other, _) = copies(&library, "a", &|_| {});
+    fs::set_permissions(&path, before).unwrap();
+    assert_eq!(chosen.chosen_left_out, Some(Left::OnlineOnly));
+    assert_eq!((other.chosen_left_out, other.online_only), (None, 1));
+
+    let names = [Left::OnlineOnly, Left::Changed, Left::Unreadable];
+    assert_eq!(
+        serde_json::to_value(names).unwrap(),
+        serde_json::json!(["onlineOnly", "changed", "unreadable"])
+    );
+}
+
+#[test]
+fn copies_notice_a_file_that_changes_while_it_is_compared() {
+    // `b` is chosen, so it is compared with `a` first.
+    for (victim, expected) in [
+        ("b", None),
+        ("a", Some(["b", "c"])),
+        ("c", Some(["b", "a"])),
+    ] {
+        let library = Library::with(&[("a", &big(1)), ("b", &big(1)), ("c", &big(1))]);
+        let (found, _) = copies(&library, "b", &|check| {
+            if check == 8 {
+                library.write(victim, b"something else");
+            }
+        });
+        assert_eq!(
+            paths_of(&found).first(),
+            expected.map(|e| e.to_vec()).as_ref(),
+            "{victim}"
+        );
+        let left = (victim == "b").then_some(Left::Changed);
+        assert_eq!(found.chosen_left_out, left, "{victim}");
+        assert_eq!(found.changed, usize::from(victim != "b"), "{victim}");
+    }
+}
+
+#[test]
+fn copies_show_the_chosen_name_of_a_file_with_two_names() {
+    let library = Library::with(&[("a.stl", b"same"), ("c.stl", b"same")]);
+    fs::hard_link(library.root.join("a.stl"), library.root.join("b.stl")).unwrap();
+    library.look();
+    let (found, _) = copies(&library, "b.stl", &|_| {});
+    assert_eq!(paths_of(&found), [["b.stl", "c.stl"]]);
+    library.delete("c.stl");
+    library.look();
+    assert!(copies(&library, "b.stl", &|_| {}).0.groups.is_empty());
+}
+
+#[test]
+fn copies_need_a_file_that_can_be_compared() {
+    let library = Library::with(&[("F/a", b"same"), ("b", b"same"), ("empty", b"")]);
+    for id in ["path:F", "path:gone", "path:empty", "path:../b"] {
+        let outcome = find_duplicates_domain(
+            &library.state,
+            "library",
+            "path:.",
+            Some(id),
+            "search",
+            NEVER,
+            &mut |_| {},
+        );
+        assert!(outcome.is_err(), "{id}");
+    }
 }

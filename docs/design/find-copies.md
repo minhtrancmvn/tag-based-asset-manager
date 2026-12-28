@@ -1,6 +1,6 @@
 # Finding copies of one file
 
-Status: proposed on 2026-12-29, waiting for the owner's approval. Nothing is built.
+Status: approved by the owner and built on 2026-12-29 on `feature/find-copies`. The app test on one Mac passed; the app was not run on Windows. See DUPLICATES-05 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -11,7 +11,7 @@ Status: proposed on 2026-12-29, waiting for the owner's approval. Nothing is bui
 - The right-click menu of a file has a new entry, **Find copies…**, in the List and in Cards.
 - It opens a dialog named **Copies of dragon.stl** and starts at once. It always looks in the whole library.
 - Mostly the answer is there immediately, because only files of exactly the same size are read. With large files the dialog shows the progress and **Stop**, as Find duplicates does.
-- The result lists the chosen file first, marked "chosen", and then its copies with folder, date, tags and whether they have notes.
+- The result lists the chosen file first, marked "Chosen file", and then its copies with folder, date, tags and whether they have notes.
 - Without a copy it says: "No copies of dragon.stl in this library."
 - **Show in its folder**, the checkboxes, **Delete N items…**, adding tags to the copy that stays, and **Undo** work as in Find duplicates. Nothing is checked at the start, and one copy always stays.
 - **Choose all others** checks every copy and leaves the chosen file. Its checkbox can be used too, when another copy should stay instead.
@@ -44,9 +44,9 @@ Status: proposed on 2026-12-29, waiting for the owner's approval. Nothing is bui
 ## Rules
 
 - **The chosen file can't be compared.** The dialog says why instead of "No copies": it is only in the cloud, it changed since the last scan, or it can't be read.
-- **Other files that were not compared** are counted below the result, as today, but only those with the same size. "No copies" then reads "No copies found among the files that could be compared."
+- **Other files that were not compared** are counted below the result, as today, but only those with the same size. "No copies" then reads "No copies of dragon.stl found among the files that could be compared."
 - **Two names of one file on disk** (hard links) count as one file, and the chosen name is the one that is shown.
-- **When the entry is missing or off.** Folders don't have it. It is off for missing entries, for files whose tag file can't be read, for empty files, and while another operation runs. With several items selected it isn't shown.
+- **When the entry is missing or off.** Folders and missing entries don't have it. It is off for files whose tag file can't be read, for empty files, and while another operation runs. With several items selected it isn't shown.
 - **Many copies.** The copies are shown in pages, as the groups are in Find duplicates.
 - **After a Delete** both dialogs close and the list is read again. If the chosen file itself was deleted, nothing is selected.
 - **While the dialog is open,** background refresh, cleanup and updates wait. Closing it stops the search.

@@ -6773,6 +6773,43 @@ describe("rename and move", () => {
     });
   });
 
+  describe("find copies of a file", () => {
+    const file = (name: string, extra: Partial<Asset> = {}): Asset => ({ ...assets[0], id: `path:${name}`, name, relativePath: name, kind: "file", sizeBytes: 100, status: "ready", metadataState: "valid", metadataRevision: "rev", ...extra });
+    const rows = [file("a.stl"), file("b.stl"), file("empty.stl", { sizeBytes: 0 }), file("blocked.stl", { metadataState: "blocked" }), file("gone.stl", { status: "missing" }), file("Box", { kind: "folder", extension: null, sizeBytes: null })];
+    const menu = (id: string) => {
+      fireEvent.contextMenu(assetRows().find((row) => row.getAttribute("data-asset-id") === `path:${id}`)!, { clientX: 5, clientY: 5 });
+      return screen.queryByRole<HTMLButtonElement>("menuitem", { name: "Find copies…" });
+    };
+
+    it("is there for one file that can be compared", () => {
+      setLibraryResult({ assets: rows });
+      render(<App />);
+      expect(menu("a.stl")!.disabled).toBe(false);
+      expect([menu("empty.stl")!.disabled, menu("empty.stl")!.title]).toEqual([true, "An empty file has no copies"]);
+      expect(menu("blocked.stl")!.disabled).toBe(true);
+      expect(menu("gone.stl")).toBeNull();
+      expect(menu("Box")).toBeNull();
+      const line = (id: string) => assetRows().find((row) => row.getAttribute("data-asset-id") === `path:${id}`)!;
+      fireEvent.click(line("a.stl"));
+      fireEvent.click(line("b.stl"), { metaKey: true });
+      expect(menu("a.stl")).toBeNull();
+    });
+
+    it("opens the dialog for that file and closes the menu", async () => {
+      setLibraryResult({ assets: rows });
+      actions.findDuplicates.mockResolvedValue({ status: "found", result: { groups: [{ sizeBytes: 100, assetIds: ["path:b.stl", "path:a.stl"] }], groupsLeftOut: 0, onlineOnly: 0, changed: 0, unreadable: 0, chosenLeftOut: null } });
+      render(<App />);
+      const entry = menu("b.stl")!;
+      await act(async () => { fireEvent.click(entry); });
+      expect(screen.queryByRole("menu")).toBeNull();
+      const dialog = screen.getByRole("dialog", { name: "Copies of b.stl" });
+      expect(actions.findDuplicates).toHaveBeenCalledExactlyOnceWith("path:.", expect.any(Function), "path:b.stl");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Choose all others" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Delete 1 item/ }));
+      expect(within(screen.getByRole("dialog", { name: /^Delete|^Move/ })).getByText("a.stl")).toBeTruthy();
+    });
+  });
+
   describe("find duplicates", () => {
     const before = [row("a.stl", { sizeBytes: 100 }), row("b.stl", { sizeBytes: 100 }), row("c.stl", { sizeBytes: 100 }), row("d.stl", { sizeBytes: 9 })];
     const finder = () => screen.queryByRole("dialog", { name: "Find duplicates" });

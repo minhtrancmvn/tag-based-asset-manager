@@ -36,7 +36,7 @@ pub struct DuplicateProgress {
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateGroup {
     pub size_bytes: u64,
-    /// Row IDs in the order of their paths, at least two.
+    /// Row IDs in the order of their paths, at least two. A chosen file comes first.
     pub asset_ids: Vec<String>,
 }
 
@@ -53,6 +53,17 @@ pub struct Duplicates {
     pub changed: usize,
     /// Not compared, because they could not be read.
     pub unreadable: usize,
+    /// Why the chosen file itself could not be compared. There is no group then.
+    pub chosen_left_out: Option<Left>,
+}
+
+/// Why a file is not compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Left {
+    OnlineOnly,
+    Changed,
+    Unreadable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -66,6 +77,7 @@ pub enum DuplicatesOutcome {
 pub async fn find_duplicates(
     library_id: String,
     folder_id: String,
+    asset_id: Option<String>,
     search_id: String,
     on_progress: Channel<DuplicateProgress>,
     state: State<'_, BackendState>,
@@ -76,6 +88,7 @@ pub async fn find_duplicates(
             &state,
             &library_id,
             &folder_id,
+            asset_id.as_deref(),
             &search_id,
             &reading_downloads,
             &mut |progress| {
@@ -93,14 +106,6 @@ struct Candidate {
     path: PathBuf,
     size: u64,
     modified: Option<String>,
-}
-
-/// Why a file is not compared.
-#[derive(Clone, Copy)]
-enum Left {
-    OnlineOnly,
-    Changed,
-    Unreadable,
 }
 
 /// The search was stopped.
@@ -122,14 +127,18 @@ struct Search<'a> {
     report: &'a mut dyn FnMut(DuplicateProgress),
     progress: DuplicateProgress,
     reported: u64,
+    /// The file whose copies are searched, or none for all groups.
+    chosen: Option<&'a str>,
     found: Duplicates,
 }
 
-/// `folder_id` is the row of the folder to search, `path:.` for the whole library.
+/// `folder_id` is the row of the folder to search, `path:.` for the whole library. With `chosen`, the row of a file in
+/// it, only copies of that file are searched, and it comes first in the one group.
 pub(super) fn find_duplicates_domain(
     state: &BackendState,
     library_id: &str,
     folder_id: &str,
+    chosen: Option<&str>,
     search_id: &str,
     downloads: Downloads,
     report: &mut dyn FnMut(DuplicateProgress),
@@ -147,7 +156,7 @@ pub(super) fn find_duplicates_domain(
             .get(library_id)
             .filter(|snapshot| snapshot.root == root)
             .ok_or_else(|| AppError::from("Scan library before searching for duplicates"))?;
-        let by_size = candidates(snapshot, &root, folder_id)?;
+        let by_size = candidates(snapshot, &root, folder_id, chosen)?;
         inner.scan_cancellations.insert(key.clone(), stop.clone());
         (root, by_size)
     };
@@ -163,6 +172,7 @@ pub(super) fn find_duplicates_domain(
             total_bytes: 0,
         },
         reported: 0,
+        chosen,
         found: Duplicates::default(),
     };
     let finished = search.run(by_size);
@@ -181,11 +191,13 @@ pub(super) fn find_duplicates_domain(
     })
 }
 
-/// The files of the last scan that share their size with another file in the folder, by size.
+/// The files of the last scan that share their size with another file in the folder, by size. With `chosen`, only those
+/// of its size, itself first.
 fn candidates(
     snapshot: &EditSnapshot,
     root: &Path,
     folder_id: &str,
+    chosen: Option<&str>,
 ) -> CommandResult<BTreeMap<u64, Vec<Candidate>>> {
     let inside = if folder_id == "path:." {
         String::new()
@@ -222,9 +234,16 @@ fn candidates(
             modified: asset.modified_at.clone(),
         });
     }
+    if let Some(id) = chosen {
+        by_size.retain(|_, files| files.iter().any(|file| file.id == id));
+        if by_size.is_empty() {
+            return Err("This file can't be compared. Rescan the library and try again".into());
+        }
+    }
     by_size.retain(|_, files| files.len() > 1);
     for files in by_size.values_mut() {
-        files.sort_by(|a, b| a.relative.cmp(&b.relative));
+        let is_other = |file: &Candidate| Some(file.id.as_str()) != chosen;
+        files.sort_by(|a, b| (is_other(a), &a.relative).cmp(&(is_other(b), &b.relative)));
     }
     Ok(by_size)
 }
@@ -244,11 +263,17 @@ impl Search<'_> {
                 self.check_stop()?;
                 match self.beginning(&file) {
                     Ok(sum) => by_beginning.entry(sum).or_default().push(file),
+                    Err(left) if self.is_chosen(&file) => {
+                        self.found.chosen_left_out = Some(left);
+                        return Ok(());
+                    }
                     Err(left) => self.leave(left),
                 }
                 self.advance(size.min(BEGINNING));
             }
-            let groups = by_beginning.into_values().filter(|files| files.len() > 1);
+            let groups = by_beginning.into_values().filter(|files| {
+                files.len() > 1 && (self.chosen.is_none() || self.is_chosen(&files[0]))
+            });
             // A small file was read completely.
             if size <= BEGINNING {
                 same.extend(groups);
@@ -260,7 +285,11 @@ impl Search<'_> {
         let bytes = |files: &Vec<Candidate>| 2 * files[0].size * (files.len() as u64 - 1);
         self.begin(Stage::Contents, alike.iter().map(bytes).sum());
         for files in alike {
-            same.extend(self.compare_all(files)?);
+            if self.chosen.is_some() {
+                same.push(self.compare_with_first(files)?);
+            } else {
+                same.extend(self.compare_all(files)?);
+            }
         }
         self.check_stop()?;
 
@@ -323,6 +352,33 @@ impl Search<'_> {
         }
         groups.retain(|files| files.len() > 1);
         Ok(groups)
+    }
+
+    /// The first file and those with its contents. The others are not compared with each other.
+    fn compare_with_first(&mut self, files: Vec<Candidate>) -> Result<Vec<Candidate>, Stopped> {
+        let mut others = files.into_iter();
+        let mut same: Vec<Candidate> = others.next().into_iter().collect();
+        for file in others {
+            let limit = self.progress.done_bytes + 2 * file.size;
+            let result = self.same_contents(&same[0], &file, limit)?;
+            let first = match &result {
+                Err(Side::First(left)) => Err(*left),
+                _ => self.unchanged(&same[0]),
+            };
+            if let Err(left) = first {
+                self.found.chosen_left_out = Some(left);
+                return Ok(Vec::new());
+            }
+            match (result, self.unchanged(&file)) {
+                (_, Err(left)) | (Err(Side::First(left) | Side::Second(left)), _) => {
+                    self.leave(left);
+                }
+                (Ok(true), Ok(())) => same.push(file),
+                (Ok(false), Ok(())) => {}
+            }
+            self.finish(limit);
+        }
+        Ok(same)
     }
 
     /// Stops at the first difference. Progress goes up to `limit` at most, however many files it takes.
@@ -393,6 +449,10 @@ impl Search<'_> {
             return Err(Left::OnlineOnly);
         }
         Ok(())
+    }
+
+    fn is_chosen(&self, file: &Candidate) -> bool {
+        self.chosen == Some(file.id.as_str())
     }
 
     fn leave(&mut self, left: Left) {

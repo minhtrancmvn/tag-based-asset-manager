@@ -193,6 +193,8 @@ export interface Duplicates {
   onlineOnly: number;
   changed: number;
   unreadable: number;
+  /** Why the chosen file itself could not be compared; only for a search for its copies. */
+  chosenLeftOut?: "onlineOnly" | "changed" | "unreadable" | null;
 }
 
 export type DuplicatesOutcome = { status: "found"; result: Duplicates } | { status: "cancelled" };
