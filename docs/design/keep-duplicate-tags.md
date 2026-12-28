@@ -1,6 +1,6 @@
 # Keeping tags when deleting duplicates
 
-Status: proposed on 2026-12-28, waiting for the owner's approval.
+Status: approved by the owner and built on 2026-12-28 on `feature/keep-duplicate-tags`. The app test on one Mac passed; the app was not run on Windows. See DUPLICATES-04 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -53,6 +53,7 @@ Copies of the same file often have different tags, because each was tagged at an
 - The tags are removed only when every file is back. If some stay in the Trash, the tags stay too, and Undo keeps offering the rest.
 - Only the added tags that are still there are removed. Other tags of the staying copy are not touched.
 - If the staying copy is gone, was replaced, or can't be written, the files still come back, and a message says that its added tags were not removed.
+- If a file came back without its own tags, the added tags stay on the other copy, and a message says so. Otherwise they would exist nowhere.
 - When Delete has no Undo, because the app doesn't know where the system put a file, the tags get none either. Removing them alone would lose them.
 
 ## Rules
@@ -75,7 +76,7 @@ Copies of the same file often have different tags, because each was tagged at an
 
 ## Tests
 
-- Pure: which tags are missing, also with different upper and lower case; several staying copies; the choice of the copy that gets them; no line when nothing is lost.
+- Pure: which tags are missing; several staying copies; the choice of the copy that gets them; no line when nothing is lost.
 - Dialog: checked at the start, unchecking brings the warning back, and the line follows the choice.
 - Hook: tags first, then Delete; no Delete after a failed tag edit; a second try adds nothing twice; Undo in the other order; tags stay while a file is still in the Trash; a staying copy that is gone; no Undo without the Delete's own.
 - In the real app on macOS and Windows, on a throwaway library: two groups with different tags and one unchecked, Delete and Undo, comparing the tag files; and a tag file that can't be written.

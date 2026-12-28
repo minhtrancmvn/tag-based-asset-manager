@@ -29,7 +29,7 @@ The same model gets downloaded twice, or is copied into several projects, often 
 | Choose copies ahead | No | A project folder may need its own copy. The button does it in one click for those who want it |
 | Files only in the cloud | Never read, only counted | Reading would download them, perhaps many gigabytes |
 | Search by itself in the background | No, only on request | It reads files, which costs time, battery and, on a network drive, bandwidth |
-| Take over tags from deleted copies | Not at first; the dialog names them | It would combine a tag edit and a Delete, and Undo takes back only one action |
+| Take over tags from deleted copies | Not at first; the dialog names them. Built afterwards, see the [design](keep-duplicate-tags.md) | It would combine a tag edit and a Delete, and Undo takes back only one action |
 | Remember the result | No | It is out of date as soon as a file changes |
 | Usage event | None | The Delete itself is counted as today |
 

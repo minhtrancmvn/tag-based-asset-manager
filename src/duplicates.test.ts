@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { copiesOf, copyToKeep, leftOutTexts, lostText, stayingCopies, wastedBytes } from "./duplicates";
+import { additionChanges, additionText, copiesOf, copyToKeep, leftOutTexts, lostText, stayingCopies, tagAddition, wastedBytes } from "./duplicates";
 import type { Asset, Duplicates } from "./types";
 
 const golden = (JSON.parse(readFileSync(resolve("fixtures/duplicates-result.json"), "utf8")) as { result: Duplicates }).result;
@@ -53,12 +53,42 @@ describe("the copy that stays", () => {
   });
 });
 
+describe("tags for the copy that stays", () => {
+  const plain = copy("a.stl");
+  const known = copy("Models/dragon.stl", { tags: ["theme:dragon"] });
+  const lamp = copy("Lamp/wyrm.stl", { tags: ["project:lamp", "theme:dragon"] });
+
+  it("are those that no staying copy has", () => {
+    expect(tagAddition([known, lamp], new Set([lamp.id]))).toEqual({ to: known, tags: ["project:lamp"] });
+    expect(tagAddition([known, lamp], new Set([known.id]))).toBeNull();
+    expect(tagAddition([known, lamp], new Set())).toBeNull();
+  });
+  it("go to one copy when several stay, the one that is also checked before the Delete", () => {
+    const chosen = new Set([lamp.id]);
+    expect(tagAddition([plain, known, lamp], chosen)!.to).toBe(known);
+    expect(stayingCopies([{ sizeBytes: 1, assets: [plain, known, lamp] }], chosen)).toEqual([known.id]);
+  });
+  it("are worked out on the rows of now", () => {
+    const additions = [{ to: known, tags: ["one", "two"] }, { to: plain, tags: ["one"] }];
+    const now = { ...known, tags: ["one"], metadataRevision: "new" };
+    expect(additionChanges(additions, byId(now))).toEqual([{ asset: now, addTags: ["two"], removeTags: [] }]);
+  });
+  it("are named, or only counted", () => {
+    const change = (asset: Asset, ...addTags: string[]) => ({ asset, addTags, removeTags: [] });
+    expect(additionText([])).toBeNull();
+    expect(additionText([change(known, "x")])).toBe("x is added to dragon.stl, which stays.");
+    expect(additionText([change(known, "x", "y")])).toBe("2 tags are added to dragon.stl, which stays.");
+    expect(additionText([change(known, "x"), change(plain, "x")])).toBe("Tags are added to 2 copies that stay.");
+  });
+});
+
 describe("texts", () => {
   it("names tags and notes that would be lost", () => {
     const assets = [copy("a", { tags: ["x", "both"], notes: "Mine" }), copy("b", { tags: ["both"] }), copy("c", { tags: ["both", "x"], notes: "Mine" })];
     expect(lostText(assets, new Set())).toBeNull();
     expect(lostText(assets, new Set(["path:a"]))).toBeNull();
     expect(lostText(assets, new Set(["path:a", "path:c"]))).toBe("Tags only on copies you delete: x. Notes only on copies you delete.");
+    expect(lostText(assets, new Set(["path:a", "path:c"]), true)).toBe("Notes only on copies you delete.");
   });
   it("says what was not compared, and nothing when all was", () => {
     expect(leftOutTexts(golden)).toEqual([

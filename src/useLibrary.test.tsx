@@ -10,6 +10,7 @@ import { encodeModelMesh } from "./modelMesh";
 import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
 import type { AppTheme, BackupImportPreview, BackupImportResult, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
+import type { TagUndo } from "./tagUndo";
 import type { Asset, BulkTagResult, DuplicateProgress, DuplicatesOutcome, ReconcileResult, ReconcileTally, TrashResult, WatchSignal } from "./types";
 
 const registered: LibraryState = {
@@ -3730,8 +3731,89 @@ describe("find duplicates", () => {
   it("passes the staying copies to Delete", async () => {
     const api = client();
     const { result } = await loadedHook(api);
-    await act(async () => { await result.current.deleteAssets(result.current.assets, undefined, ["path:b.stl"]); });
+    await act(async () => { await result.current.deleteAssets(result.current.assets, undefined, { keep: ["path:b.stl"], changes: [], onAdded: vi.fn() }); });
     expect(api.deleteAssets).toHaveBeenCalledWith("root1", [{ assetId: "path:a.stl", expectedRevision: "rev1" }], ["path:b.stl"]);
+    expect(api.changeTags).not.toHaveBeenCalled();
+  });
+
+  describe("keeping their tags", () => {
+    const copy = { ...scanResult.assets[0]!, tags: ["x"], status: "ready" as const, metadataId: "id-a", metadataState: "valid" as const };
+    const stays = { ...scanResult.assets[0]!, id: "path:b.stl", name: "b.stl", relativePath: "b.stl", metadataRevision: "rev-b" };
+    const added = { ...stays, tags: ["x"], status: "ready" as const, metadataId: "id-b", metadataState: "valid" as const, metadataRevision: "rev-b2" };
+    const scan: LibraryClient["scan"] = async (libraryId, scanId) => ({ ...scanResult, libraryId, scanId, assets: [copy, stays] });
+    const tagUndo: TagUndo = { kind: "tags", items: [{ id: stays.id, name: "b.stl", kind: "file", metadataId: "id-b", added: ["x"], removed: [] }], doneText: "" };
+    const failure = { message: "Disk is full", path: null, details: null };
+    const changedTo = (...assets: Asset[]) => vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({ status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, assets, catalogToken: "fresh" } }));
+
+    async function loaded(api: LibraryClient) {
+      const view = renderHook(() => useLibrary(api));
+      await waitFor(() => expect(view.result.current.assets.length).toBeGreaterThan(0));
+      await waitFor(() => expect(view.result.current.scanning).toBe(false));
+      return view;
+    }
+
+    it("adds the tags first and deletes only after that", async () => {
+      const order: string[] = [];
+      const onAdded = vi.fn();
+      const api = client({ scan, changeTags: vi.fn(async () => { order.push("tags"); return { assets: [added], error: null }; }), deleteAssets: vi.fn(async () => { order.push("delete"); return { completedIds: [copy.id], error: null }; }) });
+      const { result } = await loaded(api);
+      await act(async () => { expect(await result.current.deleteAssets([copy], undefined, { keep: [stays.id], changes: [{ asset: stays, addTags: ["x"], removeTags: [] }], onAdded })).toBe(true); });
+      expect(order).toEqual(["tags", "delete"]);
+      expect(api.changeTags).toHaveBeenCalledWith("root1", [{ assetId: stays.id, expectedRevision: "rev-b", addTags: ["x"], removeTags: [] }]);
+      expect(onAdded).toHaveBeenCalledWith([stays], [added]);
+      expect(result.current.assets).toEqual([added]);
+    });
+
+    it.each<[string, () => Promise<BulkTagResult>]>([
+      ["is refused", async () => { throw failure; }],
+      ["stops halfway", async () => ({ assets: [], error: failure })],
+    ])("deletes nothing when the tag edit %s", async (_name, changeTags) => {
+      const api = client({ scan, changeTags: vi.fn(changeTags) });
+      const { result } = await loaded(api);
+      await act(async () => { expect(await result.current.deleteAssets([copy], undefined, { keep: [stays.id], changes: [{ asset: stays, addTags: ["x"], removeTags: [] }], onAdded: vi.fn() })).toBe("nothing-moved"); });
+      expect(api.deleteAssets).not.toHaveBeenCalled();
+      expect(result.current.error?.message).toBe("Disk is full");
+    });
+
+    const back = { restored: [copy.id], notRestored: [], withoutTags: [], error: null };
+    async function undo(overrides: Partial<LibraryClient>, rows: Asset[] = [copy, added]) {
+      const api = client({ scan, refresh: changedTo(...rows), undoDelete: vi.fn(async () => back), changeTags: vi.fn(async () => ({ assets: [stays], error: null })), ...overrides });
+      const { result } = await loaded(api);
+      let outcome!: Awaited<ReturnType<typeof result.current.undoDelete>>;
+      await act(async () => { outcome = await result.current.undoDelete("undo-1", tagUndo, () => rows); });
+      return { api, outcome };
+    }
+
+    it("takes them off again once the files are back", async () => {
+      const { api, outcome } = await undo({});
+      expect(api.changeTags).toHaveBeenCalledWith("root1", [{ assetId: stays.id, expectedRevision: "rev-b2", addTags: [], removeTags: ["x"] }]);
+      expect(outcome).toMatchObject({ status: "done", tags: { left: null, leftOut: [] } });
+    });
+
+    it("uses the rows on screen when the refresh brings none", async () => {
+      const { api } = await undo({ refresh: vi.fn(async () => { throw failure; }) });
+      expect(api.changeTags).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["a file is still in the Trash", { ...back, notRestored: ["path:c.stl"] }],
+      ["a file came back without its tags", { ...back, withoutTags: [copy.id] }],
+    ])("leaves them while %s", async (_name, result) => {
+      const { api, outcome } = await undo({ undoDelete: vi.fn(async () => result) });
+      expect(api.changeTags).not.toHaveBeenCalled();
+      expect(outcome).toEqual({ status: "done", result });
+    });
+
+    it("says why a copy that is gone keeps them, and offers no second try", async () => {
+      const { api, outcome } = await undo({}, [copy]);
+      expect(api.changeTags).not.toHaveBeenCalled();
+      expect(outcome).toMatchObject({ tags: { left: null, leftOut: [{ relativePath: "b.stl", reason: "“b.stl” is no longer where it was." }] } });
+    });
+
+    it("offers the rest when they can't be written", async () => {
+      const { outcome } = await undo({ changeTags: vi.fn(async () => { throw failure; }) });
+      expect(outcome).toMatchObject({ status: "done", tags: { left: { items: tagUndo.items }, leftOut: [{ relativePath: "b.stl", reason: "Disk is full" }] } });
+    });
   });
 });
 

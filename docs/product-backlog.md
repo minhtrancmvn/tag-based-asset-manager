@@ -295,7 +295,9 @@ The owner approved the design on 2026-12-28. Not included: searching notes, path
 
 **Status:** Implemented on 2026-12-28 on `feature/find-duplicates`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/find-duplicates.md) and DUPLICATES-01 to DUPLICATES-03 in the [manual test plan](manual-test-plan.md).
 
-The owner approved the design on 2026-12-28. Not included: similar models (the same shape in another format or scale), copies in different libraries, whole folders that are copies, a search for the copies of one file, pictures of the files in the dialog, and taking over tags from deleted copies.
+The owner approved the design on 2026-12-28. Not included: similar models (the same shape in another format or scale), copies in different libraries, whole folders that are copies, a search for the copies of one file, and pictures of the files in the dialog.
+
+Tags of deleted copies were only named at first. Adding them to the copy that stays followed on `feature/keep-duplicate-tags` ([design](design/keep-duplicate-tags.md), DUPLICATES-04). Notes are still only named.
 
 ## Broader deferred capabilities
 

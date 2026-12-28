@@ -1,4 +1,5 @@
 import { plural } from "./plural";
+import type { TagChangeRequest } from "./tagUndo";
 import type { Asset, DuplicateGroup, Duplicates } from "./types";
 
 /** Files with the same contents, as the rows on screen. */
@@ -34,17 +35,47 @@ export function wastedBytes(copies: readonly Copies[]): number {
 /** One copy of each group that stays, for the check right before the Delete. Groups without a chosen copy need none. */
 export function stayingCopies(copies: readonly Copies[], chosen: ReadonlySet<string>): string[] {
   return copies.flatMap(({ assets }) => {
-    const stays = assets.find((asset) => !chosen.has(asset.id));
-    return stays && assets.some((asset) => chosen.has(asset.id)) ? [stays.id] : [];
+    const stays = assets.filter((asset) => !chosen.has(asset.id));
+    return stays.length > 0 && stays.length < assets.length ? [copyToKeep(stays).id] : [];
   });
 }
 
-/** Says which tags and notes only the chosen copies have, or null. */
-export function lostText(assets: readonly Asset[], chosen: ReadonlySet<string>): string | null {
-  const goes = assets.filter((asset) => chosen.has(asset.id));
+/** Tags that a staying copy gets before the others are deleted. */
+export interface TagAddition {
+  to: Asset;
+  tags: string[];
+}
+
+/** The tags that only the chosen copies of a group have, and the staying copy that can take them; null when there are none. */
+export function tagAddition(assets: readonly Asset[], chosen: ReadonlySet<string>): TagAddition | null {
   const stays = assets.filter((asset) => !chosen.has(asset.id));
   const kept = new Set(stays.flatMap((asset) => asset.tags));
-  const tags = [...new Set(goes.flatMap((asset) => asset.tags))].filter((tag) => !kept.has(tag));
+  const tags = [...new Set(assets.flatMap((asset) => chosen.has(asset.id) ? asset.tags : []))].filter((tag) => !kept.has(tag));
+  return stays.length > 0 && tags.length > 0 ? { to: copyToKeep(stays), tags } : null;
+}
+
+/** The tag edit for `additions` on the rows of now, without tags that are there already. */
+export function additionChanges(additions: readonly TagAddition[], assetsById: ReadonlyMap<string, Asset>): TagChangeRequest[] {
+  return additions.flatMap(({ to, tags }) => {
+    const asset = assetsById.get(to.id);
+    const addTags = asset ? tags.filter((tag) => !asset.tags.includes(tag)) : [];
+    return asset && addTags.length > 0 ? [{ asset, addTags, removeTags: [] }] : [];
+  });
+}
+
+/** What the Delete dialog says about them, or null. */
+export function additionText(changes: readonly TagChangeRequest[]): string | null {
+  if (changes.length === 0) return null;
+  if (changes.length > 1) return `Tags are added to ${changes.length} copies that stay.`;
+  const { asset, addTags } = changes[0]!;
+  return `${addTags.length === 1 ? `${addTags[0]} is` : `${addTags.length} tags are`} added to ${asset.name}, which stays.`;
+}
+
+/** Says which tags and notes only the chosen copies have, or null. `tagsKept`: the staying copy gets the tags. */
+export function lostText(assets: readonly Asset[], chosen: ReadonlySet<string>, tagsKept = false): string | null {
+  const goes = assets.filter((asset) => chosen.has(asset.id));
+  const stays = assets.filter((asset) => !chosen.has(asset.id));
+  const tags = tagsKept ? [] : tagAddition(assets, chosen)?.tags ?? [];
   const notes = goes.some((asset) => asset.notes?.trim() && !stays.some((other) => other.notes === asset.notes));
   if (tags.length === 0 && !notes) return null;
   const parts = [...(tags.length > 0 ? [`Tags only on copies you delete: ${tags.join(", ")}.`] : []), ...(notes ? ["Notes only on copies you delete."] : [])];

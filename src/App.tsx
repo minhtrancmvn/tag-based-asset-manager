@@ -21,7 +21,8 @@ import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog"
 import { RemoveLibraryDialog } from "./components/RemoveLibraryDialog";
 import { BulkTagDialog } from "./components/BulkTagDialog";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
-import { deleteNotice, remainingDeleteUndo, type DeleteUndo } from "./deleteUndo";
+import { addedLeftNotice, broughtBack, deleteNotice, joinAdded, remainingDeleteUndo, type DeleteUndo } from "./deleteUndo";
+import { additionChanges, additionText, type TagAddition } from "./duplicates";
 import { DeleteAssetsDialog } from "./components/DeleteAssetsDialog";
 import { DuplicatesDialog } from "./components/DuplicatesDialog";
 import { MoveAssetsDialog } from "./components/MoveAssetsDialog";
@@ -308,8 +309,10 @@ function App() {
   latestAssets.current = assets;
   latestLibraryId.current = state.activeLibraryId;
   latestQuery.current = query;
-  const [deleteTargets, setDeleteTargets] = useState<{ assets: Asset[]; subtitles: VideoSubtitles; /** Set for duplicates: the copies that stay. */ keep?: string[] } | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<{ assets: Asset[]; subtitles: VideoSubtitles; /** Set for duplicates: the copies that stay, and the tags they get. */ staying?: { keep: string[]; additions: TagAddition[] } } | null>(null);
   const [duplicatesOpen, setDuplicatesOpen] = useState(false);
+  /** Tags the open Delete dialog has added so far, also in a try that then failed. */
+  const addedBefore = useRef<TagUndo | null>(null);
   /** The open Rename or Move dialog. It keeps the rows it was opened with, because a partial result still names them. */
   const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: VideoSubtitles; folder?: Asset } | null>(null);
   /** The folder that the open New folder dialog makes one in. */
@@ -1360,8 +1363,16 @@ function App() {
   }
 
   /** Says what a Delete moved, also one that stopped halfway. */
-  function noteDelete(moved: Asset[], subtitles: Asset[], undoId: string | null): void {
-    setUndoNotice((notice) => deleteNotice(moved, subtitles, undoId) ?? notice);
+  function noteDelete(moved: Asset[], subtitles: Asset[], undoId: string | null, added: TagUndo | null = null): void {
+    setUndoNotice((notice) => deleteNotice(moved, subtitles, undoId, added) ?? notice);
+  }
+
+  /** Remembers the tags staying copies got. If the Delete then moves something, its own line takes them over. */
+  function noteAdded(before: Asset[], after: Asset[]): void {
+    const notice = tagNotice(before, after);
+    if (!notice) return;
+    addedBefore.current = joinAdded(addedBefore.current, notice.undo);
+    setUndoNotice(notice);
   }
 
   /** Why Undo is off right now; what only shows on the disk or in the rows is said once it is tried. */
@@ -1387,13 +1398,19 @@ function App() {
 
   async function bringBack(undo: DeleteUndo): Promise<void> {
     dismissError();
-    const outcome = await undoDelete(undo.undoId);
+    const outcome = await (undo.added ? undoDelete(undo.undoId, undo.added, () => latestAssets.current) : undoDelete(undo.undoId));
     if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
     if (outcome.status !== "done") return;
     const { result } = outcome;
+    const { tags } = outcome;
     const rest = remainingDeleteUndo(undo, result);
-    setUndoNotice((notice) => rest ? notice && { ...notice, undo: rest } : { text: undo.doneText, undo: null });
-    if (result.error || rest || result.withoutTags.length > 0) setUndoFailure({ kind: "delete", targets: undo.items, result });
+    // The deleted copies are back without their tags, so the staying ones keep what they got.
+    const kept = !rest && !tags ? undo.added?.items.map(({ id }) => ({ id, relativePath: id.slice("path:".length), reason: "The tags stay, because not every item got its own back." })) ?? [] : [];
+    const tagsLeft = [...tags?.leftOut ?? [], ...kept];
+    setUndoNotice((notice) => rest ? notice && { ...notice, undo: rest }
+      : tags?.left ? addedLeftNotice(undo, tags.left)
+      : { text: tagsLeft.length > 0 ? broughtBack(undo) : undo.doneText, undo: null });
+    if (result.error || rest || result.withoutTags.length > 0 || tagsLeft.length > 0) setUndoFailure({ kind: "delete", targets: undo.items, result, tagsLeft });
     const back = new Set(result.restored);
     selectReturned(undo.items.filter((item) => back.has(item.id) && isListed(item.relativePath, currentFolder)).map((item) => item.id));
   }
@@ -1898,9 +1915,9 @@ function App() {
       {duplicatesOpen && library && <DuplicatesDialog
         key={library.id} assetsById={assetsById} folder={foldersByPath.get(currentFolder) ?? null} onNetwork={liveReason === "volume-non-local"} covered={deleteTargets !== null}
         onSearch={findDuplicates} onStop={cancelFindDuplicates} onShow={(asset) => { setDuplicatesOpen(false); showInFolder(asset); }}
-        onDelete={(targets, keep) => setDeleteTargets({ assets: targets, subtitles: subtitlesOf(targets, assets, subtitleStays), keep })} onClose={() => setDuplicatesOpen(false)}
+        onDelete={(targets, keep, additions) => { addedBefore.current = null; setDeleteTargets({ assets: targets, subtitles: subtitlesOf(targets, assets, subtitleStays), staying: { keep, additions } }); }} onClose={() => setDuplicatesOpen(false)}
       />}
-      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets.assets} subtitles={deleteTargets.subtitles} subtitlesToo={!deleteTargets.keep} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets, along) => { const outcome = await deleteAssets([...assets, ...along], (moved, undoId) => noteDelete(moved, along, undoId), ...(deleteTargets.keep ? [deleteTargets.keep] : [])); if (outcome === true || isStaleRefreshed(outcome)) setDuplicatesOpen(false); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
+      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets.assets} subtitles={deleteTargets.subtitles} subtitlesToo={!deleteTargets.staying} addedText={additionText(additionChanges(deleteTargets.staying?.additions ?? [], assetsById))} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets, along) => { const { staying } = deleteTargets; const outcome = await deleteAssets([...assets, ...along], (moved, undoId) => noteDelete(moved, along, undoId, staying ? addedBefore.current : null), ...(staying ? [{ keep: staying.keep, changes: additionChanges(staying.additions, assetsById), onAdded: noteAdded }] : [])); if (outcome === true || isStaleRefreshed(outcome)) setDuplicatesOpen(false); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
     </div>
   );
 }

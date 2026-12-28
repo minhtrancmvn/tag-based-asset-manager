@@ -10,6 +10,8 @@ interface DeleteAssetsDialogProps {
   subtitles: VideoSubtitles;
   /** Whether the subtitle files are chosen at the start. */
   subtitlesToo?: boolean;
+  /** Says which tags the staying copies of duplicates get. */
+  addedText?: string | null;
   busy: boolean;
   onCancel: () => void;
   /** `false`: it did not finish and some items may have moved. */
@@ -17,7 +19,7 @@ interface DeleteAssetsDialogProps {
 }
 
 /** Two-step confirmation; native trash never runs before explicit confirm. */
-export function DeleteAssetsDialog({ assets, subtitles, subtitlesToo = true, busy, onCancel, onConfirm }: DeleteAssetsDialogProps) {
+export function DeleteAssetsDialog({ assets, subtitles, subtitlesToo = true, addedText = null, busy, onCancel, onConfirm }: DeleteAssetsDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -75,6 +77,7 @@ export function DeleteAssetsDialog({ assets, subtitles, subtitlesToo = true, bus
         <div className="workflow-dialog-heading"><div><h2 id={titleId}>Delete {assets.length === 1 ? assets[0].name : `${assets.length} items`}</h2><p className="dialog-subtitle">Items move to Trash / Recycle Bin.</p></div><button className="icon-button" type="button" aria-label="Cancel delete" onClick={onCancel} disabled={disabled}><X size={17} /></button></div>
         <div className="bulk-target-summary"><span><strong>{assets.length}</strong> selected {assets.length === 1 ? "item" : "items"}{folders ? ` · ${folders} folder${folders === 1 ? "" : "s"}` : ""}{along.length ? ` · ${along.length} subtitle ${along.length === 1 ? "file" : "files"}` : ""}</span></div>
         <ul className="delete-target-list">{all.map((asset) => <li key={asset.id}><span className={asset.kind === "folder" ? "delete-folder" : ""} title={asset.relativePath}>{asset.relativePath}</span>{asset.tags.length > 0 && <em>{asset.tags.join(", ")}</em>}</li>)}</ul>
+        {addedText && <p className="dialog-hint">{addedText}</p>}
         {/* What was reviewed is what gets confirmed. */}
         <SubtitleChoice subtitles={subtitles} action="delete" checked={withSubtitles} disabled={disabled} onChange={(checked) => { setWithSubtitles(checked); setConfirming(false); setError(null); }} />
         {confirming && <p className="dialog-error" role="alert">This moves the listed items to Trash / Recycle Bin. {folders > 0 && "Folders include all their contents and sidecars. Tags inside a folder go with it and come back with it. "}{hasMetadata && "Tags and notes of the listed items are removed from this library. If you put an item back in the same place within 30 days, the app on this computer restores them. Removing this library from the app ends that. "}Undo below the list brings the items back until your next action. If it isn't offered, restore them through your system file manager. No permanent-delete fallback.</p>}
