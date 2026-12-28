@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { insideLabel, subtitleLabel, unshownSubtitles } from "./subtitles";
+import { insideLabel, subtitleFileNames, subtitleLabel, unshownSubtitles } from "./subtitles";
 
 it("names languages and leaves other labels as written", () => {
   expect(subtitleLabel("")).toBe("Subtitles");
@@ -25,4 +25,12 @@ it("subtitles inside a video are named by language and title, or by their place"
 it("subtitles that can't be shown are counted", () => {
   expect(unshownSubtitles({ tracks: [], pictures: 0, unsupported: 0 })).toEqual([]);
   expect(unshownSubtitles({ tracks: [], pictures: 1, unsupported: 2 })).toEqual(["1 subtitle in this film is a picture and can't be shown here.", "2 subtitles in this film can't be shown here."]);
+});
+
+it("files that would look the same say their format", () => {
+  const names = (...files: [string, "srt" | "vtt" | "ass" | "ssa"][]) => subtitleFileNames(files.map(([label, format]) => ({ label, format })));
+  expect(names(["en", "srt"], ["en", "ass"], ["vi", "ass"])).toEqual(["English (SRT)", "English (ASS)", "Vietnamese"]);
+  expect(names(["", "vtt"], ["", "ssa"], ["en.forced", "srt"], ["eng.forced", "ass"])).toEqual(["Subtitles (VTT)", "Subtitles (SSA)", "English (forced, SRT)", "English (forced, ASS)"]);
+  // The format wouldn't tell these apart.
+  expect(names(["en", "srt"], ["eng", "srt"])).toEqual(["English", "English"]);
 });

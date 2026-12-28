@@ -1,4 +1,4 @@
-import { NAME_PROBLEM_TEXT, nameProblem, renamedSubtitle, splitName, subtitleLabel, subtitlesOf, type VideoSubtitles } from "./assetName";
+import { NAME_PROBLEM_TEXT, isSubtitleFile, nameProblem, renamedSubtitle, splitName, subtitleLabel, subtitlesOf, type VideoSubtitles } from "./assetName";
 import { previewKind } from "./previewKinds";
 import type { Asset } from "./types";
 
@@ -121,7 +121,7 @@ export function planRename(rule: RenameRule, items: readonly Asset[], subtitles:
  * `film.mp4` and `film.en.srt` don't get two different numbers.
  */
 export function batchSubtitles(targets: readonly Asset[], assets: readonly Asset[], block: (asset: Asset) => string | null): VideoSubtitles {
-  const isSubtitle = (asset: Asset) => asset.kind === "file" && /\.(?:srt|vtt)$/i.test(asset.name);
+  const isSubtitle = (asset: Asset) => asset.kind === "file" && isSubtitleFile(asset.name);
   const found = subtitlesOf(targets.filter((asset) => !isSubtitle(asset)), assets, block);
   const chosen = new Set(targets.map((asset) => asset.name));
   // A selected file that can't follow a video is renamed like any other item.

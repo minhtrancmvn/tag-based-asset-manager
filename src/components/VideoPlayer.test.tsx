@@ -126,7 +126,7 @@ describe("VideoPlayer", () => {
   it("offers the subtitles beside the video, off at first, and names the ones it couldn't read", async () => {
     const { tracks } = textTracks();
     const loadSubtitles = vi.fn().mockResolvedValue({
-      tracks: [{ label: "", cues: [{ start: 1, end: 2, text: "Hello" }] }, { label: "vi", cues: [{ start: 1, end: 2, text: "Xin chào" }] }],
+      tracks: [{ label: "", format: "srt", cues: [{ start: 1, end: 2, text: "Hello" }] }, { label: "vi", format: "srt", cues: [{ start: 1, end: 2, text: "Xin chào" }] }],
       failed: ["film.de.srt"],
       inside: nothingInside,
     });
@@ -162,7 +162,7 @@ describe("VideoPlayer", () => {
     async function open(read: (track: number | null, readAll?: boolean) => Promise<InsideSubtitles | null>) {
       const { tracks, menu } = textTracks();
       const loadInside = vi.fn(read);
-      const loadSubtitles = vi.fn().mockResolvedValue({ tracks: [{ label: "en", cues: [{ start: 1, end: 2, text: "file" }] }], failed: [], inside });
+      const loadSubtitles = vi.fn().mockResolvedValue({ tracks: [{ label: "en", format: "srt", cues: [{ start: 1, end: 2, text: "file" }] }], failed: [], inside });
       const view = render(<VideoPlayer url={url} label="film.mkv" loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInside} />);
       metadata(screen.getByLabelText("Video film.mkv") as HTMLVideoElement, 10, 640, 360);
       const select = await screen.findByRole("combobox", { name: "Subtitles" }) as HTMLSelectElement;

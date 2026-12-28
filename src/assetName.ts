@@ -62,10 +62,16 @@ export function folderNameProblem(name: string, content: readonly Asset[]): stri
     : "An item in this folder already has this name.";
 }
 
+const SUBTITLE_FILE = /\.(?:srt|vtt|ass|ssa)$/i;
+
+export function isSubtitleFile(name: string): boolean {
+  return SUBTITLE_FILE.test(name);
+}
+
 /** A subtitle's label between the video's name and the extension (`en`), or null when the file isn't this video's. The rule of `label_for` in subtitles.rs, both pinned to fixtures/subtitle-names.json. */
 export function subtitleLabel(video: string, file: string): string | null {
   const dot = file.lastIndexOf(".");
-  if (dot < 0 || !video.includes(".") || !/^(?:srt|vtt)$/i.test(file.slice(dot + 1))) return null;
+  if (!video.includes(".") || !isSubtitleFile(file)) return null;
   const expected = [...video.slice(0, video.lastIndexOf("."))];
   const letters = [...file.slice(0, dot)];
   if (letters.length < expected.length || expected.some((letter, index) => letter.toLowerCase() !== letters[index]!.toLowerCase())) return null;

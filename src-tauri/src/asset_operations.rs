@@ -998,7 +998,7 @@ fn playable_source(
     }
 }
 
-/// Reads the `.srt` and `.vtt` files the scan saw beside one video, under its name. Only scanned rows are considered,
+/// Reads the subtitle files the scan saw beside one video, under its name. Only scanned rows are considered,
 /// and each file is opened with the same checks as any preview. A file that can't be read is named, not fatal.
 pub(super) fn load_subtitles_domain(
     state: &BackendState,
@@ -1006,9 +1006,15 @@ pub(super) fn load_subtitles_domain(
     asset_id: &str,
 ) -> CommandResult<crate::subtitles::Subtitles> {
     use crate::subtitles::{
-        is_subtitle_extension, label_for, parse, Subtitles, Track, MAX_FILE_BYTES, MAX_TRACKS,
+        format_place, is_subtitle_extension, label_for, max_file_bytes, track, Subtitles,
+        MAX_TRACKS,
     };
-    let mut found: Vec<(String, String, String)> = {
+    let extension = |name: &str| -> String {
+        let (_, extension) = name.rsplit_once('.').unwrap_or_default();
+        extension.to_string()
+    };
+    // Sorted by label, then by format, then by name.
+    let mut found: Vec<(String, Option<usize>, String, String)> = {
         let inner = state
             .inner
             .lock()
@@ -1047,34 +1053,28 @@ pub(super) fn load_subtitles_domain(
                 let closer = other_videos.iter().any(|other| {
                     label_for(other, &asset.name).is_some_and(|theirs| theirs.len() < label.len())
                 });
-                (!closer).then(|| (label, asset.name.clone(), asset.id.clone()))
+                (!closer).then(|| {
+                    let place = format_place(&extension(&asset.name));
+                    (label, place, asset.name.clone(), asset.id.clone())
+                })
             })
             .collect()
     };
     found.sort();
     found.truncate(MAX_TRACKS);
     let mut subtitles = Subtitles::default();
-    for (label, name, id) in found {
-        let cues = open_scanned_preview_file(
-            state,
-            library_id,
-            &id,
-            is_subtitle_extension,
-            MAX_FILE_BYTES,
-            "",
-        )
-        .ok()
-        .and_then(|scanned| {
-            let mut bytes = Vec::with_capacity(scanned.length as usize);
-            scanned
-                .file
-                .take(MAX_FILE_BYTES)
-                .read_to_end(&mut bytes)
-                .ok()?;
-            parse(&bytes, &scanned.extension)
-        });
-        match cues {
-            Some(cues) => subtitles.tracks.push(Track { label, cues }),
+    for (label, _, name, id) in found {
+        let most = max_file_bytes(&extension(&name));
+        let read =
+            open_scanned_preview_file(state, library_id, &id, is_subtitle_extension, most, "")
+                .ok()
+                .and_then(|scanned| {
+                    let mut bytes = Vec::with_capacity(scanned.length as usize);
+                    scanned.file.take(most).read_to_end(&mut bytes).ok()?;
+                    track(label, &bytes, &scanned.extension)
+                });
+        match read {
+            Some(track) => subtitles.tracks.push(track),
             None => subtitles.failed.push(name),
         }
     }
@@ -2591,6 +2591,69 @@ mod tests {
         assert_eq!(labels(&read("path:film.part2.mp4")), ["", "fr"]);
         assert!(load_subtitles_domain(&state, "library", "path:gone.mp4").is_err());
         assert!(load_subtitles_domain(&state, "unknown", "path:film.mp4").is_err());
+    }
+
+    #[test]
+    fn plain_subtitle_files_come_before_ass_and_each_type_has_its_own_size_limit() {
+        let (_dir, root, state) = tag_test_library();
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+        let ass = "[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,,,,,,,{\\b1}Hello\n";
+        let files = [
+            ("film.mp4", "film"),
+            ("film.ass", ass),
+            ("film.en.ASS", ass),
+            ("film.en.srt", srt),
+            ("film.en.ssa", ass),
+            ("film.srt", srt),
+            ("large.mp4", "film"),
+            ("large.ass", ass),
+            ("large.srt", srt),
+            ("large.de.ass", ass),
+        ];
+        for (name, content) in files {
+            fs::write(root.join(name), content).unwrap();
+        }
+        const MIB: usize = 1024 * 1024;
+        // Fonts can follow the lines.
+        let fonts = format!("{ass}[Fonts]\n{}", "A".repeat(5 * MIB));
+        fs::write(root.join("large.ass"), fonts).unwrap();
+        fs::write(
+            root.join("large.srt"),
+            format!("{srt}{}", "A".repeat(4 * MIB)),
+        )
+        .unwrap();
+        fs::write(
+            root.join("large.de.ass"),
+            format!("{ass}{}", " ".repeat(16 * MIB)),
+        )
+        .unwrap();
+        let _ = targets_for(&state, &root, &files.map(|(name, _)| name));
+        let read = |id: &str| load_subtitles_domain(&state, "library", id).unwrap();
+        let listed = |found: &crate::subtitles::Subtitles| -> Vec<(String, &str)> {
+            let tracks = found.tracks.iter();
+            tracks.map(|t| (t.label.clone(), t.format)).collect()
+        };
+        let film = read("path:film.mp4");
+        let expected = [
+            ("", "srt"),
+            ("", "ass"),
+            ("en", "srt"),
+            ("en", "ass"),
+            ("en", "ssa"),
+        ];
+        assert_eq!(
+            listed(&film),
+            expected.map(|(label, format)| (label.to_string(), format))
+        );
+        assert_eq!(film.tracks[1].cues[0].text, "<b>Hello</b>");
+        assert_eq!(
+            serde_json::to_value(&film.tracks[1]).unwrap()["format"],
+            "ass"
+        );
+        assert!(film.failed.is_empty());
+        let large = read("path:large.mp4");
+        assert_eq!(listed(&large), [(String::new(), "ass")]);
+        assert_eq!(large.failed, ["large.srt", "large.de.ass"]);
     }
 
     #[test]

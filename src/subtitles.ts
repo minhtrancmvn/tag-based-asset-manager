@@ -4,6 +4,8 @@ export interface SubtitleCue { start: number; end: number; text: string }
 export interface SubtitleTrack {
   /** What stands between the video's name and the extension: `en` for `film.en.srt`, empty for `film.srt`. */
   label: string;
+  /** The file's extension in lower case. */
+  format: "srt" | "vtt" | "ass" | "ssa";
   cues: SubtitleCue[];
 }
 
@@ -73,4 +75,14 @@ export function subtitleLabel(label: string): string {
   const [first, ...rest] = label.split(".");
   const name = languageName(first);
   return rest.length ? `${name} (${rest.join(" ")})` : name;
+}
+
+/** The names of the files in the list. Those that would look the same also say their format: "English (ASS)". */
+export function subtitleFileNames(tracks: readonly Pick<SubtitleTrack, "label" | "format">[]): string[] {
+  const names = tracks.map(({ label }) => subtitleLabel(label));
+  return names.map((name, index) => {
+    const { format } = tracks[index]!;
+    if (!names.some((other, at) => other === name && tracks[at]!.format !== format)) return name;
+    return name.endsWith(")") ? `${name.slice(0, -1)}, ${format.toUpperCase()})` : `${name} (${format.toUpperCase()})`;
+  });
 }

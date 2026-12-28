@@ -5,7 +5,9 @@
     { "file": "film.srt", "label": "", "renamed": "Trip v2.srt" },
     { "file": "Film.en.SRT", "label": "en", "renamed": "Trip v2.en.SRT" },
     { "file": "Film.en.forced.vtt", "label": "en.forced", "renamed": "Trip v2.en.forced.vtt" },
-    { "file": "FILM.Tiếng Việt.srt", "label": "Tiếng Việt", "renamed": "Trip v2.Tiếng Việt.srt" }
+    { "file": "FILM.Tiếng Việt.srt", "label": "Tiếng Việt", "renamed": "Trip v2.Tiếng Việt.srt" },
+    { "file": "film.ass", "label": "", "renamed": "Trip v2.ass" },
+    { "file": "Film.en.SSA", "label": "en", "renamed": "Trip v2.en.SSA" }
   ],
-  "others": ["Film 2.srt", "Filmen.srt", "Fil.srt", "Film..srt", "Film.a.b.c.srt", "Film.txt", "Film.this is a much longer name.srt", "srt", "Film.mp4"]
+  "others": ["Film 2.srt", "Filmen.srt", "Fil.srt", "Film..srt", "Film.a.b.c.srt", "Film.txt", "Film.sub", "Film.asset", "Film 2.ass", "Film.this is a much longer name.srt", "srt", "Film.mp4"]
 }

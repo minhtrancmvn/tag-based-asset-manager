@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatSize } from "../catalog";
 import { fileLanguage, insideLanguage, playerPrefs, rememberLanguage, soundAfterChoice, startSound, startSubtitles, subtitlesAfterChoice, type SubtitleLanguage } from "../playerPrefs";
-import { insideLabel, subtitleLabel, unshownSubtitles, type InsideSubtitles, type SubtitleCue, type Subtitles } from "../subtitles";
+import { insideLabel, subtitleFileNames, unshownSubtitles, type InsideSubtitles, type SubtitleCue, type Subtitles } from "../subtitles";
 import { closePlayer, continueAt, filmKey, keepPlace, knownPlace, loadPlace, openPlayer, placeAt, SAVE_EVERY, type Film } from "../watchPlace";
 import { soundAddress, soundChoices, type SoundTrack } from "../videoSource";
 
@@ -158,8 +158,9 @@ export function VideoPlayer({ url, label, large = false, film, onlyStart = false
         track.mode = "disabled";
         return { name, track, number, ...language };
       };
+      const names = subtitleFileNames(found.tracks);
       entriesRef.current = [
-        ...found.tracks.map((file) => add(subtitleLabel(file.label), file.cues, null, fileLanguage(file))),
+        ...found.tracks.map((file, at) => add(names[at]!, file.cues, null, fileLanguage(file))),
         ...(loadInsideRef.current ? found.inside.tracks : []).map((inside, at) => add(insideLabel(inside, at + 1), [], inside.number, insideLanguage(inside))),
       ];
       // The player's own menu can switch them too; the list below then follows it.

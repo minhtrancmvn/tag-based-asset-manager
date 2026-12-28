@@ -1338,3 +1338,13 @@ Design: `docs/design/mp4-subtitles.md`. Built on `feature/mp4-subtitles`.
 - On macOS the listed tracks are hidden from the player on the way, because its own menu would show them a second time. The file on disk stays as it is.
 
 Checks: Rust 1,042 + 2 and frontend 2,174 tests, clippy, format and type check pass. PREVIEW-31 passes in the real app on one Mac. The app was not tried on Windows.
+
+## `.ass` and `.ssa` subtitle files beside a video (2026-12-28)
+
+Design: `docs/design/ass-subtitles.md`. Built on `feature/ass-subtitles`.
+
+- The player's Subtitles list also offers `.ass` and `.ssa` files under the video's name, with bold, italic and underline. Two files that would have the same name in the list also say their format.
+- Rename, Move and Delete take these files along with the video.
+- `.srt` and `.vtt` files stay first for the same language, so a remembered language starts with the same file as before.
+
+Checks: Rust 1,047 + 2 and frontend 2,176 tests, clippy, format and type check pass. PREVIEW-32 passes in the real app on one Mac. The app was not tried on Windows.

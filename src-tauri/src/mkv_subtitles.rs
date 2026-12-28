@@ -9,7 +9,7 @@ use crate::mkv_index::{
     child_number, children, language_of, plays, read_track, text_of, unsigned, Source,
     MAX_HEADER_BYTES,
 };
-use crate::subtitles::{decode, srt_markup, Cue, MAX_CUES};
+use crate::subtitles::{ass_markup, decode, srt_markup, Cue, MAX_CUES};
 use serde::Serialize;
 use std::io::{Read, Seek};
 
@@ -596,68 +596,6 @@ fn markup(format: Format, bytes: &[u8]) -> String {
         // Order, layer, style, name, three margins and an effect stand before the text.
         Format::Ass => ass_markup(text.splitn(9, ',').nth(8).unwrap_or("")),
     }
-}
-
-/// An ASS line as WebVTT cue markup: bold, italic and underline stay, every other effect goes, and so do drawings.
-fn ass_markup(text: &str) -> String {
-    const TAGS: [char; 3] = ['b', 'i', 'u'];
-    let mut out = String::with_capacity(text.len());
-    let mut wanted = [false; 3];
-    let mut open = [false; 3];
-    let mut drawing = false;
-    let mut rest = text;
-    let close = |out: &mut String, open: &[bool; 3]| {
-        for (tag, _) in TAGS.iter().zip(open).rev().filter(|(_, on)| **on) {
-            out.push_str(&format!("</{tag}>"));
-        }
-    };
-    while let Some(next) = rest.chars().next() {
-        if next == '{' {
-            if let Some((effects, after)) = rest[1..].split_once('}') {
-                for effect in effects.split('\\').skip(1) {
-                    let effect = effect.trim();
-                    let Some(name) = effect.chars().next() else {
-                        continue;
-                    };
-                    let value = &effect[name.len_utf8()..];
-                    if name == 'r' {
-                        wanted = [false; 3];
-                    } else if value.bytes().all(|byte| byte.is_ascii_digit()) {
-                        let on = !matches!(value, "" | "0");
-                        if name == 'p' {
-                            drawing = on;
-                        } else if let Some(at) = TAGS.iter().position(|tag| *tag == name) {
-                            wanted[at] = on;
-                        }
-                    }
-                }
-                rest = after;
-                continue;
-            }
-        }
-        let (shown, used) = match (next, rest.as_bytes().get(1)) {
-            ('\\', Some(b'N')) => ("\n", 2),
-            ('\\', Some(b'n')) => (" ", 2),
-            ('\\', Some(b'h')) => ("\u{a0}", 2),
-            ('<', _) => ("&lt;", 1),
-            ('>', _) => ("&gt;", 1),
-            ('&', _) => ("&amp;", 1),
-            _ => (&rest[..next.len_utf8()], next.len_utf8()),
-        };
-        if !drawing {
-            if wanted != open {
-                close(&mut out, &open);
-                for (tag, _) in TAGS.iter().zip(wanted).filter(|(_, on)| *on) {
-                    out.push_str(&format!("<{tag}>"));
-                }
-                open = wanted;
-            }
-            out.push_str(shown);
-        }
-        rest = &rest[used..];
-    }
-    close(&mut out, &open);
-    out
 }
 
 #[cfg(test)]
