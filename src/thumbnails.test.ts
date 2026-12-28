@@ -178,4 +178,76 @@ describe("ThumbnailStore", () => {
     await flush();
     expect(b.load).toHaveBeenCalledTimes(1);
   });
+
+  describe("with a kept picture", () => {
+    const kept = (value: string | null) => vi.fn(async () => value);
+
+    it("shows it without reading the file, also while files can't be read", async () => {
+      const store = new ThumbnailStore();
+      const a = manualJob("a");
+      store.request({ ...a.job, saved: kept("data:kept"), mayLoad: () => false });
+      await flush();
+      expect(store.get("a")).toEqual({ status: "ready", url: "data:kept" });
+      expect(a.load).not.toHaveBeenCalled();
+    });
+
+    it("draws the picture when none was kept or looking failed", async () => {
+      const store = new ThumbnailStore();
+      const a = manualJob("a");
+      const b = manualJob("b", "model");
+      store.request({ ...a.job, saved: kept(null) });
+      store.request({ ...b.job, saved: vi.fn(async () => { throw new Error("no"); }) });
+      await flush();
+      expect(store.get("a")).toEqual({ status: "loading" });
+      a.resolve("data:a");
+      b.resolve("data:b");
+      await flush();
+      expect(store.get("a")).toEqual({ status: "ready", url: "data:a" });
+      expect(store.get("b")).toEqual({ status: "ready", url: "data:b" });
+    });
+
+    it("waits when files can't be read yet, and draws when asked again", async () => {
+      const store = new ThumbnailStore();
+      const a = manualJob("a");
+      let may = false;
+      const job = { ...a.job, saved: kept(null), mayLoad: () => may };
+      const release = store.request(job);
+      await flush();
+      expect(store.get("a")).toEqual({ status: "idle" });
+      expect(a.load).not.toHaveBeenCalled();
+      may = true;
+      release();
+      store.request(job);
+      await flush();
+      expect(a.load).toHaveBeenCalledTimes(1);
+    });
+
+    it("doesn't draw for a card that is gone when nothing was kept", async () => {
+      const store = new ThumbnailStore();
+      const a = manualJob("a");
+      store.request({ ...a.job, saved: kept(null) })();
+      await flush();
+      expect(a.load).not.toHaveBeenCalled();
+      expect(store.get("a")).toEqual({ status: "idle" });
+    });
+
+    it("is shown while films and models are being drawn", async () => {
+      const store = new ThumbnailStore({ lanes: { light: 1, model: 1 } });
+      store.request(manualJob("film").job);
+      store.request({ ...manualJob("a").job, saved: kept("data:kept") });
+      await flush();
+      expect(store.get("a").status).toBe("ready");
+    });
+
+    it("is dropped when it arrives after clear", async () => {
+      const store = new ThumbnailStore();
+      const a = manualJob("a");
+      store.request({ ...a.job, saved: kept("data:late") });
+      store.request({ ...manualJob("b").job, saved: kept(null) });
+      store.clear();
+      await flush();
+      expect(store.get("a")).toEqual({ status: "idle" });
+      expect(store.get("b")).toEqual({ status: "idle" });
+    });
+  });
 });

@@ -18,6 +18,7 @@ mod sound_tracks;
 mod step_helper;
 mod step_mesh;
 mod subtitles;
+mod thumbnail_cache;
 mod tiff_picture;
 mod trash_place;
 mod usage;
@@ -69,8 +70,10 @@ pub fn run() {
         )
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            let backend = backend::BackendState::load(data_dir.join("settings.json"))?;
+            let mut backend = backend::BackendState::load(data_dir.join("settings.json"))?;
             backend.sweep_sightings();
+            // Without a cache folder the pictures stay beside the settings.
+            backend.keep_thumbnails_in(&app.path().app_cache_dir().unwrap_or(data_dir.clone()));
             let usage = usage::UsageState::for_app(backend.usage_stop_flag());
             let (consent, client_id) = backend.usage_settings();
             app.manage(backend);
@@ -93,6 +96,8 @@ pub fn run() {
             backend::remove_library,
             backend::scan_library,
             backend::load_saved_catalog,
+            backend::load_saved_thumbnail,
+            backend::save_thumbnail,
             backend::cancel_scan,
             backend::refresh_library,
             reconcile_apply::reconcile_missing,

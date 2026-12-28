@@ -50,6 +50,10 @@ export interface LibraryClient {
   loadSubtitles: (libraryId: string, assetId: string) => Promise<Subtitles>;
   /** Reads one track inside an MKV; a newer call stops an older one, and `null` only does that. */
   loadInsideSubtitles: (libraryId: string, assetId: string, track: number | null, readAll: boolean) => Promise<InsideSubtitles>;
+  /** The card picture kept from an earlier drawing of this file, or null. Never reads the library, so it works before a scan. */
+  loadSavedThumbnail: (libraryId: string, file: DrawnFile) => Promise<string | null>;
+  /** Keeps a card picture for the next start. False or an error means it wasn't kept, for example because the file changed. */
+  saveThumbnail: (libraryId: string, file: DrawnFile, picture: string) => Promise<boolean>;
   /** Like `prepareVideo` for a card thumbnail: kept apart from the video being played. */
   prepareVideoThumbnail: (libraryId: string, assetId: string) => Promise<VideoSource>;
   editTags: (libraryId: string, assetId: string, expectedRevision: string, addTags: string[], removeTags: string[]) => Promise<Asset>;
@@ -95,6 +99,13 @@ async function prepareVideoWith(command: string, args: { libraryId: string; asse
   const source = await invoke<{ kind: "playable"; token: string; mimeType: string; sounds: SoundTrack[] } | { kind: "needsFullRead"; bytes: number } | { kind: "unsupported"; message: string }>(command, args);
   // The token is the whole path of the address; `convertFileSrc` makes the platform's form of it.
   return source.kind === "playable" ? { kind: "playable", url: convertFileSrc(source.token, "tam-media"), mimeType: source.mimeType, sounds: source.sounds } : source;
+}
+
+/** One file as a scan saw it. */
+export interface DrawnFile {
+  assetId: string;
+  sizeBytes: number;
+  modifiedAt: string;
 }
 
 export const nativeClient: LibraryClient = {
@@ -146,6 +157,8 @@ export const nativeClient: LibraryClient = {
   prepareVideo: (libraryId, assetId, readAll = false) => prepareVideoWith("prepare_video", { libraryId, assetId, readAll }),
   loadSubtitles: (libraryId, assetId) => invoke<Subtitles>("load_subtitles", { libraryId, assetId }),
   loadInsideSubtitles: (libraryId, assetId, track, readAll) => invoke<InsideSubtitles>("load_inside_subtitles", { libraryId, assetId, track, readAll }),
+  loadSavedThumbnail: (libraryId, file) => invoke<string | null>("load_saved_thumbnail", { libraryId, ...file }),
+  saveThumbnail: (libraryId, file, picture) => invoke<boolean>("save_thumbnail", { libraryId, ...file, picture }),
   prepareVideoThumbnail: (libraryId, assetId) => prepareVideoWith("prepare_video_thumbnail", { libraryId, assetId }),
   previewTagRename: (request, onProgress) => {
     const channel = new Channel<ScanProgress>();

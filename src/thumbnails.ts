@@ -34,12 +34,17 @@ const IDLE = IDLE_THUMBNAIL;
 const LOADING: ThumbnailState = { status: "loading" };
 const NONE: ThumbnailState = { status: "none" };
 
-export type ThumbnailLane = "light" | "model";
+/** `saved` reads kept pictures, so they never wait behind a film or a model being drawn. */
+export type ThumbnailLane = "saved" | "light" | "model";
 
 export interface ThumbnailJob {
   /** Names the file and its scanned size and time, so a changed file asks again. */
   key: string;
-  lane: ThumbnailLane;
+  lane: Exclude<ThumbnailLane, "saved">;
+  /** Looks for a picture kept from an earlier drawing first; null, or a rejection, means there is none. */
+  saved?: () => Promise<string | null>;
+  /** Whether the file may be read now. If not, a request without a kept picture goes back to `idle`, to be asked again. */
+  mayLoad?: () => boolean;
   /** Resolves to a data URL, or null when this file has no thumbnail. A rejection also means no thumbnail. */
   load: () => Promise<string | null>;
 }
@@ -57,19 +62,20 @@ export interface ThumbnailStoreOptions {
   /** Finished thumbnails kept; the least recently shown is forgotten first. */
   limit?: number;
   /** Jobs running at once per lane. */
-  lanes?: Record<ThumbnailLane, number>;
+  lanes?: Partial<Record<ThumbnailLane, number>>;
 }
 
 /**
- * Draws thumbnails one small batch at a time and remembers them for the session, in memory only. A card asks for its
+ * Draws thumbnails one small batch at a time and remembers them in memory for the session; a job may first look for
+ * one that native kept on disk. A card asks for its
  * file when it is shown and lets go when it scrolls away; a request nobody wants any more never starts. Reading a
  * thumbnail never touches a library file by itself: `load` does that through the same checked native commands the
  * previews use.
  */
 export class ThumbnailStore {
   private readonly entries = new Map<string, Entry>();
-  private readonly queues: Record<ThumbnailLane, string[]> = { light: [], model: [] };
-  private readonly running: Record<ThumbnailLane, number> = { light: 0, model: 0 };
+  private readonly queues: Record<ThumbnailLane, string[]> = { saved: [], light: [], model: [] };
+  private readonly running: Record<ThumbnailLane, number> = { saved: 0, light: 0, model: 0 };
   private readonly limit: number;
   private readonly lanes: Record<ThumbnailLane, number>;
   /** Raised by `clear`; a job that finishes under an older number is dropped. */
@@ -77,7 +83,7 @@ export class ThumbnailStore {
 
   constructor(options: ThumbnailStoreOptions = {}) {
     this.limit = options.limit ?? 400;
-    this.lanes = options.lanes ?? { light: 3, model: 1 };
+    this.lanes = { saved: 6, light: 3, model: 1, ...options.lanes };
   }
 
   get(key: string): ThumbnailState {
@@ -105,21 +111,20 @@ export class ThumbnailStore {
     const entry = this.entryFor(job.key);
     entry.interest += 1;
     let released = false;
-    if (entry.state.status === "idle") {
+    if (entry.state.status === "idle" && (job.saved || (job.mayLoad?.() ?? true))) {
       entry.job = job;
-      entry.started = false;
       this.setState(entry, LOADING);
-      this.queues[job.lane].push(job.key);
-      this.pump(job.lane);
+      this.enqueue(entry, job, job.saved ? "saved" : job.lane);
     }
     return () => {
       if (released) return;
       released = true;
       entry.interest -= 1;
       if (entry.interest <= 0 && !entry.started && entry.state.status === "loading") {
-        const queue = this.queues[job.lane];
-        const index = queue.indexOf(job.key);
-        if (index >= 0) queue.splice(index, 1);
+        for (const queue of Object.values(this.queues)) {
+          const index = queue.indexOf(job.key);
+          if (index >= 0) queue.splice(index, 1);
+        }
         entry.job = null;
         this.setState(entry, IDLE);
       }
@@ -130,8 +135,7 @@ export class ThumbnailStore {
   /** Forgets everything, for a library change. Jobs already running finish and are ignored. */
   clear(): void {
     this.epoch += 1;
-    this.queues.light.length = 0;
-    this.queues.model.length = 0;
+    for (const queue of Object.values(this.queues)) queue.length = 0;
     // Counts of running jobs stay: they really are still running and free their lane when they end.
     const old = [...this.entries.values()];
     this.entries.clear();
@@ -162,6 +166,12 @@ export class ThumbnailStore {
     if (entry && entry.interest <= 0 && entry.listeners.size === 0 && entry.state.status === "idle") this.entries.delete(key);
   }
 
+  private enqueue(entry: Entry, job: ThumbnailJob, lane: ThumbnailLane): void {
+    entry.started = false;
+    this.queues[lane].push(job.key);
+    this.pump(lane);
+  }
+
   private pump(lane: ThumbnailLane): void {
     while (this.running[lane] < this.lanes[lane] && this.queues[lane].length > 0) {
       const key = this.queues[lane].shift() as string;
@@ -171,11 +181,31 @@ export class ThumbnailStore {
       entry.started = true;
       this.running[lane] += 1;
       const epoch = this.epoch;
+      if (lane === "saved" && job.saved) {
+        job.saved().catch(() => null).then((url) => {
+          if (url) return this.finish(lane, key, entry, epoch, { status: "ready", url });
+          this.running[lane] -= 1;
+          if (epoch === this.epoch && this.entries.get(key) === entry) this.afterMiss(entry, job);
+          this.pump(lane);
+        });
+        continue;
+      }
       void job.load().then(
         (url) => this.finish(lane, key, entry, epoch, url ? { status: "ready", url } : NONE),
         () => this.finish(lane, key, entry, epoch, NONE),
       );
     }
+  }
+
+  /** Nothing was kept: draw it now, unless no card wants it any more or the file can't be read yet. */
+  private afterMiss(entry: Entry, job: ThumbnailJob): void {
+    if (entry.interest > 0 && (job.mayLoad?.() ?? true)) {
+      this.enqueue(entry, job, job.lane);
+      return;
+    }
+    entry.job = null;
+    this.setState(entry, IDLE);
+    this.prune(job.key);
   }
 
   private finish(lane: ThumbnailLane, key: string, entry: Entry, epoch: number, state: ThumbnailState): void {

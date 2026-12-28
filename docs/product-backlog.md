@@ -279,5 +279,11 @@ Undo for the latest rename or move was left out at first, too, and was built aft
 
 Subtitles that go along with their video were left out at first, too, and were built afterwards on `feature/move-subtitles`. See the [design](design/move-subtitles.md).
 
+## KEEP-THUMBNAILS — Card pictures after the app is closed
+
+**Status:** Implemented on 2026-12-27 on `feature/keep-thumbnails`. Tested in the app on one Mac and one Windows 11 PC. See the [design](design/keep-thumbnails.md) and CARDS-09 in the [manual test plan](manual-test-plan.md).
+
+Not included: a setting to turn it off, a button to empty the cache, drawing pictures ahead, and pictures for STEP, Office and text files.
+
 ## Broader deferred capabilities
 

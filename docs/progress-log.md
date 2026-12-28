@@ -1276,3 +1276,13 @@ Design: `docs/design/sound-tracks.md`. Built on `feature/sound-tracks`.
 - Tracks this computer can't play, such as DTS, are named and left out.
 
 Checks: Rust 1,002 + 2 and frontend 2,080 tests, clippy, format and type check pass. PREVIEW-27 passes in the real app on one Mac and one Windows 11 PC, with made-up films.
+
+## Keeping thumbnails after the app is closed (2026-12-27)
+
+Design: `docs/design/keep-thumbnails.md`. Built on `feature/keep-thumbnails`.
+
+- The pictures on the cards are kept in the app's cache folder and are there at once after the next start, also while the first scan runs. Nothing is written into a library.
+- A picture is found only for the same file with the same size and time. A complete scan removes the pictures of files that were deleted, moved, renamed or changed, and removing a library removes all of its pictures. All together they take at most about 500 MB.
+- The privacy policy says that these pictures are stored.
+
+Checks: Rust 1,016 + 2 and frontend 2,090 tests, clippy, format and type check pass. CARDS-09 passes in the real app on one Mac and one Windows 11 PC, with made-up files.

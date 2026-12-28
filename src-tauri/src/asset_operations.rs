@@ -787,6 +787,22 @@ fn open_scanned_preview_file(
     })
 }
 
+/// The library folder of a scanned file that is still on disk as `drawing` names it. A picture may have been drawn
+/// from a newer file than the scan saw, because the image reader doesn't compare size and time.
+pub(super) fn root_of_unchanged_file(
+    state: &BackendState,
+    library_id: &str,
+    drawing: &crate::thumbnail_cache::Drawing,
+) -> CommandResult<String> {
+    let id = &drawing.asset_id;
+    let file = open_scanned_preview_file(state, library_id, id, |_| true, u64::MAX, "")?;
+    if file.length != drawing.size_bytes || file.modified.as_ref() != Some(&drawing.modified_at) {
+        return Err(AppError::from(MODEL_CHANGED));
+    }
+    let root = file.root.to_str().map(str::to_owned);
+    root.ok_or_else(|| AppError::from("Library path is not Unicode"))
+}
+
 /// Meshes STEP bytes somewhere the app can stop: the helper process in the app, in-process in tests. Returns the
 /// encoded mesh.
 pub(super) type StepMesher<'a> =
