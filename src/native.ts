@@ -48,7 +48,7 @@ export interface LibraryClient {
   prepareVideo: (libraryId: string, assetId: string, readAll?: boolean) => Promise<VideoSource>;
   /** The `.srt` and `.vtt` files beside a video, under its name. */
   loadSubtitles: (libraryId: string, assetId: string) => Promise<Subtitles>;
-  /** Reads one track inside an MKV; a newer call stops an older one, and `null` only does that. */
+  /** Reads one track inside a video; a newer call stops an older one, and `null` only does that. */
   loadInsideSubtitles: (libraryId: string, assetId: string, track: number | null, readAll: boolean) => Promise<InsideSubtitles>;
   /** The card picture kept from an earlier drawing of this file, or null. Never reads the library, so it works before a scan. */
   loadSavedThumbnail: (libraryId: string, file: DrawnFile) => Promise<string | null>;

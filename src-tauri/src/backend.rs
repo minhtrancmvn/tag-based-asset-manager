@@ -3031,8 +3031,8 @@ pub async fn load_subtitles(
     .map_err(|error| AppError::from(format!("Subtitle task failed: {error}")))?
 }
 
-/// Reads one subtitle track stored inside an MKV file (`mkv_subtitles`). A newer request stops an older one, and one
-/// without a track only does that.
+/// Reads one subtitle track stored inside a video (`mkv_subtitles`, `mp4_subtitles`). A newer request stops an older
+/// one, and one without a track only does that.
 #[tauri::command]
 pub async fn load_inside_subtitles(
     library_id: String,

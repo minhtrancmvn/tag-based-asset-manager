@@ -55,6 +55,16 @@ pub fn is_mkv(extension: &str) -> bool {
     extension.eq_ignore_ascii_case("mkv")
 }
 
+/// WebKit lists the text subtitles inside an MP4 in its own menu. The app lists them too (`mp4_subtitles`), so there
+/// they are hidden from it.
+pub const PLAYER_LISTS_SUBTITLES: bool = cfg!(target_os = "macos");
+
+pub fn is_mp4(extension: &str) -> bool {
+    ["mp4", "m4v", "mov"]
+        .iter()
+        .any(|known| extension.eq_ignore_ascii_case(known))
+}
+
 /// The content type of a video the webviews can play: H.264 or AAC in MP4, M4V or MOV, WebM, and MKV. `None` for the
 /// rest.
 pub fn playable_mime(extension: &str) -> Option<&'static str> {
@@ -119,6 +129,8 @@ pub struct MediaEntry {
     pub prefix: Arc<Vec<u8>>,
     /// The sound tracks to choose from (`sound_tracks`).
     pub sounds: Arc<Sounds>,
+    /// Bytes that hide the subtitles inside the video from the player (`mp4_subtitles::hiding`), whichever sound plays.
+    pub hidden: Arc<Vec<(u64, Vec<u8>)>>,
     /// A request without a range gets the whole file instead of its first part (`WEBM_NEEDS_WHOLE`).
     pub whole: bool,
 }
@@ -285,7 +297,7 @@ fn common_headers(content_type: &str, length: u64) -> Vec<(&'static str, String)
 
 /// The response to one request for `entry`: a part of its prefix and file, one after the other. `read(start, end)`
 /// returns bytes `start..=end` of the file. `head` sends the headers only. `changes` are put in place of the bytes at
-/// their positions: that is how one sound track is chosen (`sound_tracks`).
+/// their positions: that is how one sound track is chosen (`sound_tracks`) and subtitles are hidden (`mp4_subtitles`).
 pub fn respond(
     entry: &MediaEntry,
     changes: &[(u64, Vec<u8>)],

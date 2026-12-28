@@ -1,6 +1,6 @@
 # Subtitles stored inside MP4 and MOV files
 
-Status: proposed on 2026-12-28, waiting for the owner's approval. Nothing is built yet. It takes up "Subtitles inside MP4 and MOV files", which [mkv-subtitles.md](mkv-subtitles.md) left out.
+Status: approved by the owner and built on 2026-12-28 on `feature/mp4-subtitles`. The app test passed on one Mac; it was not run on Windows, see PREVIEW-31 in the [manual test plan](../manual-test-plan.md). It takes up "Subtitles inside MP4 and MOV files", which [mkv-subtitles.md](mkv-subtitles.md) left out.
 
 ## Problem
 
@@ -76,16 +76,16 @@ Text is read as UTF-8 or UTF-16, and as Windows-1252 if it is neither, as for `.
 
 **Native**
 
-- `sound_tracks.rs`: its reader for MP4 boxes moves to a small module of its own, shared with the new one. The sound tracks behave as before.
+- `sound_tracks.rs`: its reader for MP4 boxes moved to `mp4_boxes.rs`, shared with the new module. The sound tracks behave as before.
 - `mp4_subtitles.rs`, new: lists the tracks, reads one, and says which bytes hide them.
-- `subtitles.rs` and `mkv_subtitles.rs`: the track and result types and the limits are shared.
+- `mkv_subtitles.rs`: its track and result types and its limits are shared.
 - `load_subtitles` also lists the tracks in MP4, M4V and MOV. The command `load_inside_subtitles` accepts these files, with the same checks as today: approved library, no link, size and time as scanned, no lock held while reading. A newer request, or a cancel, stops it.
 - `media_stream.rs`: on macOS the hiding bytes also apply when the film has only one sound track. Thumbnails are not affected.
 - Limits as for MKV: 40 tracks, 20,000 lines, 64 KiB per line, 16 MiB of text per track. Every size and position is checked against the file.
 
 **Page**
 
-- `VideoPlayer.tsx` needs little or nothing new, because it already handles tracks inside the film.
+- `VideoPlayer.tsx` needed no change, because it already handles tracks inside the film.
 
 No new command, no change to the content security policy or the capabilities, and nothing written to disk.
 
@@ -99,7 +99,7 @@ No new command, no change to the content security policy or the capabilities, an
 
 - Native: `tx3g` and `text` give the right text, styles and times; UTF-16; empty lines; several lines stored together; a start offset; 64-bit positions; chapters and picture tracks; the header at the end of the file. Damaged tables, positions outside the file and cut-off files never panic or read too much. Cancel stops the reading.
 - Native: the hiding bytes with one and with several sound tracks, also when they are cut by the edge of a requested part; tracks that aren't listed stay visible; the file on disk is unchanged.
-- Page: an MP4 with subtitles from files and from the film, the remembered language at the first play, and failure.
+- Page: nothing new. The tests for subtitles inside a film don't depend on its format.
 - In the app on macOS: MP4, M4V and MOV with English and Vietnamese, no double entries in the player's menu, a film with chapters, one with two sound tracks, one whose picture starts late, and the text checked against the picture at several times. The same on Windows as soon as the PC can be reached.
 
 ## Left out

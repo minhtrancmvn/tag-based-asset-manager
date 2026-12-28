@@ -12,6 +12,7 @@ fn entry(length: u64) -> MediaEntry {
         mime: "video/mp4",
         prefix: Default::default(),
         sounds: Default::default(),
+        hidden: Default::default(),
         whole: false,
     }
 }

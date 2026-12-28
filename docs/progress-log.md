@@ -1328,3 +1328,13 @@ Built on `fix/webm-stops-early`.
 - On macOS, selecting a WebM now reads the whole file. In a cloud folder that downloads it, as for an MKV.
 
 Checks: Rust 1,029 + 2 and frontend 2,174 tests, clippy, format and type check pass. PREVIEW-30 passes in the real app on one Mac. The app was not tried on Windows.
+
+## Subtitles stored inside MP4 and MOV files (2026-12-28)
+
+Design: `docs/design/mp4-subtitles.md`. Built on `feature/mp4-subtitles`.
+
+- The player's Subtitles list also shows the text subtitles inside an MP4, M4V or MOV, named by language and title. The remembered language works for them.
+- Only the track's tables and lines are read, never the whole film, so there is no question about large files.
+- On macOS the listed tracks are hidden from the player on the way, because its own menu would show them a second time. The file on disk stays as it is.
+
+Checks: Rust 1,042 + 2 and frontend 2,174 tests, clippy, format and type check pass. PREVIEW-31 passes in the real app on one Mac. The app was not tried on Windows.

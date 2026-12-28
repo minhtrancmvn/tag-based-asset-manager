@@ -18,13 +18,13 @@ export interface Subtitles {
 /** `language` is a code such as `en` or `eng`, empty when the file doesn't know. */
 export interface InsideTrack { number: number; title: string; language: string }
 
-/** The answer to reading one track inside the video (`load_inside_subtitles`, src-tauri/src/mkv_subtitles.rs). */
+/** The answer to reading one track inside the video (`load_inside_subtitles`, src-tauri/src/mkv_subtitles.rs, mp4_subtitles.rs). */
 export type InsideSubtitles =
   | { kind: "cues"; cues: SubtitleCue[] }
   | { kind: "needsFullRead"; bytes: number }
   | { kind: "stopped" };
 
-/** Older three-letter codes MKV files use, which `Intl` doesn't know. */
+/** Older three-letter codes video files use, which `Intl` doesn't know. */
 const OLDER_CODES: Record<string, string> = {
   alb: "sq", arm: "hy", baq: "eu", bur: "my", chi: "zh", cze: "cs", dut: "nl", fre: "fr", geo: "ka", ger: "de",
   gre: "el", ice: "is", mac: "mk", mao: "mi", may: "ms", per: "fa", rum: "ro", slo: "sk", tib: "bo", wel: "cy",

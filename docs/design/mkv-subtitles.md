@@ -61,7 +61,7 @@ mkvmerge packs some subtitle types with zlib by default, so blocks packed with z
 | Remember what was read | While the video stays open | Switching back and forth shouldn't read again |
 | The player's own subtitle menu | Lists the same tracks; choosing there also starts the reading | Both already follow each other |
 | Preview window and details panel | Both, as for subtitle files | They share the player |
-| MP4 and MOV | Not part of this | They store subtitles in another way |
+| MP4 and MOV | Not part of this; [mp4-subtitles.md](mp4-subtitles.md) added them later | They store subtitles in another way |
 | Usage event | None | As for subtitle files |
 
 ## Changes
@@ -97,5 +97,5 @@ No change to the content security policy, no new address, nothing written to dis
 - Picture subtitles.
 - Choosing between several sound tracks.
 - Fonts, colours and positions of ASS subtitles.
-- Subtitles inside MP4 and MOV files.
+- Subtitles inside MP4 and MOV files. Added later, see [mp4-subtitles.md](mp4-subtitles.md).
 - Saving the subtitles as a file.
