@@ -40,6 +40,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     saveSearch: vi.fn().mockResolvedValue(registered), deleteSearch: vi.fn().mockResolvedValue(registered),
     setCategoryPinned: vi.fn().mockResolvedValue(registered), renamePinnedCategory: vi.fn().mockResolvedValue(registered),
     performAction: vi.fn().mockResolvedValue(undefined),
+    listPrograms: vi.fn().mockResolvedValue([]), openWith: vi.fn().mockResolvedValue(undefined), chooseProgram: vi.fn().mockResolvedValue(false),
     validateMetadata: vi.fn().mockResolvedValue({ libraryId: "root1", assetsChecked: 1, issues: [], validatedAt: "2026-10-06T00:00:00Z" }),
     exportMetadata: vi.fn().mockResolvedValue(null),
     getReconnectTargets: vi.fn().mockResolvedValue([]),
@@ -754,6 +755,30 @@ describe("native library lifecycle", () => {
     expect(result.current.validation).toBeNull();
     expect(result.current.state.libraries.find((item) => item.id === "root1")?.assetCount).toBe(0);
     expect(result.current.recoveryBusy).toBe(false);
+  });
+  it("opens files with a listed or chosen program by row ID, one operation at a time, and never as a usage event", async () => {
+    const pending = deferred<boolean>();
+    const program = { id: "p1", name: "Slicer", isDefault: false };
+    const failure = { message: "Could not open with Slicer", path: null, details: "gone" };
+    const api = client({ listPrograms: vi.fn().mockResolvedValueOnce([program]).mockRejectedValueOnce(failure), chooseProgram: vi.fn(() => pending.promise), openWith: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(failure) });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toHaveLength(1));
+    const usage = vi.mocked(api.trackUsage).mock.calls.length;
+    const targets = result.current.assets;
+    expect(await result.current.listPrograms(targets)).toEqual([program]);
+    expect(await result.current.listPrograms(targets)).toEqual(failure);
+    expect(result.current.error).toBeNull();
+    expect(api.listPrograms).toHaveBeenCalledWith("root1", ["path:a.stl"]);
+    let choosing!: Promise<boolean>;
+    act(() => { choosing = result.current.chooseProgram(targets); });
+    await act(async () => { expect(await result.current.openWith(targets, program)).toBe(false); });
+    expect(api.openWith).not.toHaveBeenCalled();
+    await act(async () => { pending.resolve(false); expect(await choosing).toBe(false); });
+    await act(async () => { expect(await result.current.openWith(targets, program)).toBe(true); });
+    expect(api.openWith).toHaveBeenCalledWith("root1", ["path:a.stl"], "p1");
+    await act(async () => { expect(await result.current.openWith(targets, program)).toBe(false); });
+    expect(result.current.error).toEqual(failure);
+    expect(vi.mocked(api.trackUsage).mock.calls).toHaveLength(usage);
   });
   it("holds other mutations while native operation is pending", async () => {
     const pending = deferred<void>();

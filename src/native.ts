@@ -1,6 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
-  AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, DuplicateProgress, DuplicatesOutcome, ExportResult, LibraryState,
+  AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, DuplicateProgress, DuplicatesOutcome, ExportResult, LibraryState, ProgramChoice,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
   AssetMoveResult, NotesChange, SearchFilters, TagChange, TrashResult, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
 } from "./types";
@@ -72,6 +72,11 @@ export interface LibraryClient {
   /** Moves the pin of a renamed category to its new name in one settings write; no pin means no change. */
   renamePinnedCategory: (libraryId: string, from: string, to: string) => Promise<LibraryState>;
   performAction: (libraryId: string, assetId: string, action: AssetAction) => Promise<void>;
+  /** The programs that can open all of these files. */
+  listPrograms: (libraryId: string, assetIds: string[]) => Promise<ProgramChoice[]>;
+  openWith: (libraryId: string, assetIds: string[], programId: string) => Promise<void>;
+  /** Asks for a program in the system's file window. `false` when none was chosen. */
+  chooseProgram: (libraryId: string, assetIds: string[]) => Promise<boolean>;
   validateMetadata: (libraryId: string) => Promise<ValidationReport>;
   exportMetadata: (libraryId: string) => Promise<ExportResult | null>;
   getReconnectTargets: (libraryId: string, assetId: string, expectedRevision: string) => Promise<Asset[]>;
@@ -132,6 +137,9 @@ export const nativeClient: LibraryClient = {
   setCategoryPinned: (libraryId, category, pinned) => invoke<LibraryState>("set_category_pinned", { libraryId, category, pinned }),
   renamePinnedCategory: (libraryId, from, to) => invoke<LibraryState>("rename_pinned_category", { libraryId, from, to }),
   performAction: (libraryId, assetId, action) => invoke<void>("asset_action", { libraryId, assetId, action }),
+  listPrograms: (libraryId, assetIds) => invoke<ProgramChoice[]>("list_programs", { libraryId, assetIds }),
+  openWith: (libraryId, assetIds, programId) => invoke<void>("open_with", { libraryId, assetIds, programId }),
+  chooseProgram: (libraryId, assetIds) => invoke<boolean>("choose_program", { libraryId, assetIds }),
   validateMetadata: (libraryId) => invoke<ValidationReport>("validate_metadata", { libraryId }),
   exportMetadata: (libraryId) => invoke<ExportResult | null>("export_metadata", { libraryId }),
   getReconnectTargets: (libraryId, assetId, expectedRevision) => invoke<Asset[]>("reconnect_targets", { libraryId, assetId, expectedRevision }),

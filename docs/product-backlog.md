@@ -305,5 +305,10 @@ Tags of deleted copies were only named at first. Adding them to the copy that st
 
 The owner approved the design on 2026-12-29. Not included: replacing, searching and replacing, or clearing notes of several items, and notes for a single item that never had a tag.
 
-## Broader deferred capabilities
+## OPEN-WITH — Opening files with a chosen program
 
+**Status:** Implemented on 2026-12-29 on `feature/open-with`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/open-with.md) and OPEN-WITH-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-29. Not included: changing the default program, program icons, opening folders with a program, a shortcut or a button in the details panel, and own arguments for a program.
+
+## Broader deferred capabilities

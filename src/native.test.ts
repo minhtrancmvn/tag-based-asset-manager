@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AppError, Asset, BackupImportPreviewOutcome, DuplicateProgress, DuplicatesOutcome, RenameApplyResult, UsageConsentResult, UsageSummary, RenameCollision, RenameDiscardReason, RenameMapping, RenameOutcome, RenamePreview, RenamePreviewOutcome,
   ReconcileResult, RefreshOutcome, RenamePreviewRequest, RenameSavedSearchReplacement, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters,
-  WatchArm, WatchDegradeReason, WatchSignal,
+  WatchArm, WatchDegradeReason, WatchSignal, ProgramChoice,
 } from "./types";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), channels: [] as { onmessage: ((value: ScanProgress) => void) | null }[] }));
@@ -195,6 +195,19 @@ describe("native DTO bridge", () => {
       ["asset_action", { libraryId: "root1", assetId: "path:猫 file.stl", action: "copyFullPath" }],
       ["validate_metadata", { libraryId: "root1" }],
       ["export_metadata", { libraryId: "root1" }],
+    ]);
+  });
+  it("opens files with a program by IDs only", async () => {
+    const programs: ProgramChoice[] = JSON.parse(readFileSync("fixtures/open-programs.json", "utf8"));
+    mocks.invoke.mockResolvedValueOnce(programs);
+    const [first] = await nativeClient.listPrograms("root1", ["path:a.stl", "path:b.3mf"]);
+    expect(Object.keys(first).sort()).toEqual(["id", "isDefault", "name"] satisfies (keyof ProgramChoice)[]);
+    await nativeClient.openWith("root1", ["path:a.stl", "path:b.3mf"], first.id);
+    await nativeClient.chooseProgram("root1", ["path:a.stl"]);
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["list_programs", { libraryId: "root1", assetIds: ["path:a.stl", "path:b.3mf"] }],
+      ["open_with", { libraryId: "root1", assetIds: ["path:a.stl", "path:b.3mf"], programId: first.id }],
+      ["choose_program", { libraryId: "root1", assetIds: ["path:a.stl"] }],
     ]);
   });
   it("runs reconcile with only the library and run IDs", async () => {
