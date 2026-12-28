@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { folderBreadcrumbs, folderIndex, followMoves, isInsideFolder, parentFolder } from "./folderBrowse";
+import { canMoveInto, commonFolder, folderBreadcrumbs, folderIndex, followMoves, holdsAnother, isInsideFolder, itemsBelow, notYetIn, parentFolder } from "./folderBrowse";
 import { mockAssets } from "./data/mockAssets";
+import type { Asset } from "./types";
 
 describe("current folder browsing", () => {
   it("indexes only immediate children without flattening descendants", () => {
@@ -45,4 +46,32 @@ describe("rename and move: followMoves", () => {
     ["A/B", "C/B2"], ["A/B/x/y.stl", "C/B2/x/y.stl"], ["a.stl", "A/a.stl"],
     ["A", "A"], ["A/Bee", "A/Bee"], ["", ""], ["A/a.stl", "A/a.stl"],
   ])("takes %j to %j", (path, expected) => expect(followMoves(path, moves)).toBe(expected));
+});
+
+describe("items found in several folders", () => {
+  const row = (relativePath: string, kind: Asset["kind"] = "file", status: Asset["status"] = "ready"): Asset => ({ ...mockAssets[0], id: relativePath, name: relativePath, relativePath, kind, status });
+  const paths = (rows: Asset[]) => rows.map((item) => item.relativePath);
+
+  it("lists everything below a folder, at any depth and nothing with a similar name", () => {
+    const rows = [row(".", "folder"), row("A", "folder"), row("A/x"), row("A/B/y"), row("AB/z"), row("A/lost", "folder", "missing")];
+    expect(paths(itemsBelow(rows, "A"))).toEqual(["A/x", "A/B/y"]);
+    expect(paths(itemsBelow(rows, ""))).toEqual(["A", "A/x", "A/B/y", "AB/z"]);
+  });
+
+  it("offers a folder that holds some of the items, but not one that holds all, is one, or is inside one", () => {
+    const some = [row("A/x"), row("B/y")];
+    expect([canMoveInto(some, "A"), canMoveInto(some, "."), canMoveInto([row("A/x")], "A"), canMoveInto([], "A")]).toEqual([true, true, false, false]);
+    expect(paths(notYetIn(some, "A"))).toEqual(["B/y"]);
+    expect([canMoveInto([row("A", "folder"), row("B/y")], "A"), canMoveInto([row("A", "folder"), row("B/y")], "A/C")]).toEqual([false, false]);
+  });
+
+  it.each([[["A/x", "A/y"], "A"], [["A/B/x", "A/C/y"], "A"], [["A/B/x", "A/y"], "A"], [["A/y", "A/B/x"], "A"], [["A/x", "AB/y"], ""], [["x", "A/y"], ""], [["A/B/C/x", "A/B/D/y", "A/B/z"], "A/B"]])("finds the folder around %s", (items, folder) => {
+    expect(commonFolder(items.map((path) => row(path)))).toBe(folder);
+  });
+
+  it("knows a folder selected with something inside it", () => {
+    expect(holdsAnother([row("A", "folder"), row("A/B/x")])).toBe(true);
+    expect(holdsAnother([row("A", "folder"), row("AB/x"), row("y")])).toBe(false);
+    expect(holdsAnother([row("A", "folder")])).toBe(false);
+  });
 });

@@ -1424,7 +1424,7 @@ describe("scanned library UI", () => {
     setLibraryResult({ assets: [folder, nested] });
     const { rerender } = render(<App />);
     const labels = () => [...screen.getByRole("complementary", { name: "Library navigation" }).querySelectorAll(".group-toggle span")].map((label) => label.textContent);
-    expect(labels()).toEqual(["category"]);
+    expect(labels()).toEqual(["category", "material"]);
     fireEvent.doubleClick(within(screen.getByRole("table")).getByText("Models", { selector: ".folder-name" }));
     expect(labels()).toEqual(["material"]);
     setLibraryResult({ assets: [folder, { ...nested, tags: ["author:someone"] }] });
@@ -2574,7 +2574,7 @@ describe("tag rename integration", () => {
   function folder(relativePath: string, tags: string[] = [], metadataRevision = "rev-a"): Asset {
     return { ...file(relativePath, tags, metadataRevision), kind: "folder", extension: null, modifiedAt: null, sizeBytes: null };
   }
-  // Root shows Gear.stl and Models (printed x2); inside Models only Dragon.stl is printed, so the sidebar differs by folder.
+  // The sidebar counts everything below the open folder: status:printed four times in the library, twice inside Models.
   const catalog: Asset[] = [
     file("Gear.stl", ["status:printed", "favorite"]),
     folder("Models", ["status:printed"]),
@@ -2713,7 +2713,7 @@ describe("tag rename integration", () => {
   describe("dialog mounting", () => {
     it("mounts the real dialog for the recorded request and no longer leaks the request into data attributes", () => {
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       const dialog = renameDialog();
       expect(within(dialog).getByRole("textbox", { name: "Current name" })).toHaveProperty("value", "status:printed");
       expect(document.querySelector(".app-shell")!.hasAttribute("data-rename-mode")).toBe(false);
@@ -2722,7 +2722,7 @@ describe("tag rename integration", () => {
 
     it("mounts a prefix dialog from the group action", () => {
       render(<App />);
-      openRename("printed2", "Rename prefix group status:");
+      openRename("printed4", "Rename prefix group status:");
       expect(screen.getByRole("dialog", { name: "Rename prefix group" })).toBeTruthy();
       expect(within(renameDialog()).getByRole("textbox", { name: "Current name" })).toHaveProperty("value", "status:");
     });
@@ -2731,8 +2731,8 @@ describe("tag rename integration", () => {
       searches = [savedSearch("s1", "Printed models", "status:printed"), savedSearch("s9", "Elsewhere", "status:printed", secondLibrary.id)];
       setLibraryResult({ assets: catalog, savedSearches: searches.filter((search) => search.libraryId === library.id) });
       const { rerender } = render(<App />);
-      fireEvent.click(tagButton("printed2"));
-      openRename("printed2", "Rename tag status:printed");
+      fireEvent.click(tagButton("printed4"));
+      openRename("printed4", "Rename tag status:printed");
       typeNewName("state:printed");
       await press("Preview");
       expect(actions.previewTagRename).toHaveBeenCalledExactlyOnceWith({
@@ -2750,7 +2750,7 @@ describe("tag rename integration", () => {
 
     it("keeps the dialog open and never mounts a second one for the same request across hook updates", () => {
       const { rerender } = render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       typeNewName("state:printed");
       setLibraryResult({ assets: renamedCatalog() });
       rerender(<App />);
@@ -2766,13 +2766,13 @@ describe("tag rename integration", () => {
 
     it("never opens a tag menu from the page behind the dialog, so the open dialog cannot receive new props", async () => {
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       typeNewName("state:printed");
       await press("Preview");
       expect(within(renameDialog()).getByRole("region", { name: "Rename preview" })).toBeTruthy();
 
       // Focus has left the dialog (Shift+Tab from body text is not trapped); the page behind it is still reachable.
-      const other = tagButton("favorite1");
+      const other = tagButton("favorite2");
       other.focus();
       fireEvent.keyDown(other, { key: "F10", shiftKey: true });
       noTagMenu();
@@ -2792,15 +2792,15 @@ describe("tag rename integration", () => {
 
     it("opens tag menus again once the dialog is closed", async () => {
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await closeWithEscape();
-      fireEvent.contextMenu(tagButton("favorite1"), { clientX: 40, clientY: 40 });
+      fireEvent.contextMenu(tagButton("favorite2"), { clientX: 40, clientY: 40 });
       expect(screen.getByRole("menu", { name: "Actions for tag favorite" })).toBeTruthy();
     });
   });
 
   describe("whole-library counts (UA-6)", () => {
-    it.each([["the library root", false, "printed2"], ["a subfolder where the sidebar is scoped to that folder", true, "printed1"]])("shows whole-library counts from %s", async (_where, intoModels, sidebarName) => {
+    it.each([["the library root", false, "printed4"], ["a subfolder where the sidebar is scoped to that folder", true, "printed2"]])("shows whole-library counts from %s", async (_where, intoModels, sidebarName) => {
       render(<App />);
       if (intoModels) fireEvent.doubleClick(within(screen.getByRole("table")).getByText("Models", { selector: ".folder-name" }));
       openRename(sidebarName, "Rename tag status:printed");
@@ -2810,7 +2810,7 @@ describe("tag rename integration", () => {
       const count = (label: string) => within(review).getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
       expect([count("Files"), count("Folders"), count("Sidecar files")]).toEqual(["3", "1", "3"]);
       expect(review.textContent).toMatch(/whole active library, including subfolders, not only the folder you are viewing/);
-      // The sidebar stays scoped to the folder being viewed; only the dialog is whole-library.
+      // The sidebar stays scoped to the open folder and what is below it; only the dialog is whole-library.
       expect(within(sidebar()).getByRole("button", { name: sidebarName }).textContent).toContain(sidebarName.slice(-1));
     });
   });
@@ -2840,7 +2840,7 @@ describe("tag rename integration", () => {
       expect(before).toMatchObject({ sort: "descending", path: null, width: "315px", selected: "true" });
       expect(before.folder).toContain("Models");
 
-      openRename("printed1", "Rename tag status:printed");
+      openRename("printed2", "Rename tag status:printed");
       typeNewName("state:printed");
       await press("Preview");
       // The hook replaces the catalog behind the modal with the fresh scan.
@@ -2861,21 +2861,21 @@ describe("tag rename integration", () => {
     // Makes the query 'status:printed "Flexi status:printed Dragon"': the tag from the sidebar, the name text from the box.
     const nameText = "Flexi status:printed Dragon";
     function setQuery(): void {
-      fireEvent.click(tagButton("printed2"));
+      fireEvent.click(tagButton("printed4"));
       fireEvent.change(searchBox(), { target: { value: nameText } });
     }
 
     it("migrates the active query on complete success and preserves the name text", async () => {
       render(<App />);
       setQuery();
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       expect(lastMigration!.activeQuery.before).toBe('status:printed "Flexi status:printed Dragon"');
       expect(lastMigration!.activeQuery.after).toBe('state:printed "Flexi status:printed Dragon"');
       expect(searchBox().value).toBe(nameText);
       // The catalog behind the dialog still has the old tag, so the new one is listed with no items, and checked.
       expect(tagButton("printed0").getAttribute("aria-pressed")).toBe("true");
-      expect(tagButton("printed2").getAttribute("aria-pressed")).toBe("false");
+      expect(tagButton("printed4").getAttribute("aria-pressed")).toBe("false");
       expect(within(renameDialog()).getByText("Active query updated.")).toBeTruthy();
     });
 
@@ -2888,7 +2888,7 @@ describe("tag rename integration", () => {
       fireEvent.change(box, { target: { value: "flexi" } });
       await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
       expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await toConfirm();
       await act(async () => { fireEvent.click(within(renameDialog()).getByRole("button", { name: "Confirm rename" })); });
       expect(screen.queryByRole("button", { name: "Undo" }) === null).toBe(wrote);
@@ -2899,7 +2899,7 @@ describe("tag rename integration", () => {
       wireApply(resultFor(), gate.promise);
       render(<App />);
       setQuery();
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await toConfirm();
       await act(async () => { fireEvent.click(within(renameDialog()).getByRole("button", { name: "Confirm rename" })); });
       expect(actions.applyTagRename).toHaveBeenCalledOnce();
@@ -2917,10 +2917,10 @@ describe("tag rename integration", () => {
       wireApply(build());
       render(<App />);
       setQuery();
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       expect(searchBox().value).toBe(nameText);
-      expect(tagButton("printed2").getAttribute("aria-pressed")).toBe("true");
+      expect(tagButton("printed4").getAttribute("aria-pressed")).toBe("true");
       expect(within(sidebar()).queryByRole("button", { name: "printed0" })).toBeNull();
       expect(renameDialog().textContent).toMatch(/active query/i);
       expect(renameDialog().textContent).toMatch(/still use the old name|were not changed|not updated/);
@@ -2950,7 +2950,7 @@ describe("tag rename integration", () => {
     async function renameAndClose(result = resultFor()) {
       const view = render(<App />);
       wireRename(view, result);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       await closeWithEscape();
       return view;
@@ -3036,7 +3036,7 @@ describe("tag rename integration", () => {
       wirePreview(previewFor({ skipped: [skippedRow("Gone/Old.stl")] }));
       wireApply(resultFor({ skipped: [skippedRow("Gone/Old.stl")] }));
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await toConfirm();
       expect(within(renameDialog()).getByRole("region", { name: "Confirm rename" }).textContent).toMatch(/1 skipped row keeps its old tag/);
       await press("Confirm rename");
@@ -3053,7 +3053,7 @@ describe("tag rename integration", () => {
 
     it("shows no notice for a complete outcome", async () => {
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       await closeWithEscape();
       expect(notices()).toBeNull();
@@ -3067,7 +3067,7 @@ describe("tag rename integration", () => {
     ] as const)("keeps a %s notice with retry access after %s dismissal, near the active filter", async (_name, how, build, text) => {
       wireApply(build());
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       if (how === "Escape") await closeWithEscape();
       else fireEvent.mouseDown(renameDialog().parentElement!);
@@ -3086,7 +3086,7 @@ describe("tag rename integration", () => {
     it("reopens on the outcome from the notice and finishes with a complete retry, which clears the notice", async () => {
       wireApply(partial());
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       await closeWithEscape();
 
@@ -3105,12 +3105,12 @@ describe("tag rename integration", () => {
     it("keeps one notice per rename so a later failure never hides an earlier one", async () => {
       wireApply(settingsFailed());
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       await closeWithEscape();
       wirePreview(previewFor({ mapping: prefix }));
       wireApply(resultFor({ mapping: prefix, outcome: "settings-failed", queryMigrated: false, error: { message: "Settings file is read-only", path: null, details: null } }));
-      openRename("printed2", "Rename prefix group status:");
+      openRename("printed4", "Rename prefix group status:");
       await runRename("state");
       await closeWithEscape();
       expect(within(notices()!).getAllByRole("button", { name: /^Review outcome and retry/ })).toHaveLength(2);
@@ -3129,7 +3129,7 @@ describe("tag rename integration", () => {
     it("clears the notice, and closes any dialog, when the library changes", async () => {
       wireApply(settingsFailed());
       const { rerender } = render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       await closeWithEscape();
       expect(notices()).toBeTruthy();
@@ -3142,7 +3142,7 @@ describe("tag rename integration", () => {
       const gate = deferred();
       wireApply(settingsFailed(), gate.promise);
       const { rerender } = render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await toConfirm();
       await act(async () => { fireEvent.click(within(renameDialog()).getByRole("button", { name: "Confirm rename" })); });
       switchLibrary(rerender);
@@ -3153,12 +3153,12 @@ describe("tag rename integration", () => {
     it("keeps a notice when an unrelated rename later completes", async () => {
       wireApply(settingsFailed());
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       await closeWithEscape();
       wirePreview(previewFor({ previewId: "preview-9", mapping: { mode: "exact", source: "favorite", destination: "starred" } }));
       wireApply(resultFor({ previewId: "preview-9", mapping: { mode: "exact", source: "favorite", destination: "starred" } }));
-      openRename("favorite1", "Rename tag favorite");
+      openRename("favorite2", "Rename tag favorite");
       await runRename("starred");
       await closeWithEscape();
       expect(notices()).toBeTruthy();
@@ -3175,7 +3175,7 @@ describe("tag rename integration", () => {
       searches = [savedSearch("s1", "Printed models", "status:printed")];
       setLibraryResult({ assets: catalog, savedSearches: searches });
       wireApply(settingsFailed());
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       await closeWithEscape();
     }
@@ -3242,7 +3242,7 @@ describe("tag rename integration", () => {
     it("blocks installation while the rename dialog is open, even before any preview", async () => {
       offerUpdate();
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       const updateDialog = await openUpdateDialog();
       expect(within(updateDialog).getByText(/tag rename dialog open/i)).toBeTruthy();
       expect(installButton(updateDialog).disabled).toBe(true);
@@ -3253,7 +3253,7 @@ describe("tag rename integration", () => {
     it("blocks installation once a preview is ready and while the apply is confirmed", async () => {
       offerUpdate();
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await toConfirm();
       const updateDialog = await openUpdateDialog();
       expect(within(updateDialog).getByText(/tag rename dialog open/i)).toBeTruthy();
@@ -3266,7 +3266,7 @@ describe("tag rename integration", () => {
     ] as const)("blocks installation with the in-progress reason while the hook reports %s", async (_name, flags) => {
       offerUpdate();
       const { rerender } = render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       setLibraryResult({ assets: catalog, ...flags });
       rerender(<App />);
       const updateDialog = await openUpdateDialog();
@@ -3278,7 +3278,7 @@ describe("tag rename integration", () => {
       offerUpdate();
       wireApply(resultFor({ outcome: "settings-failed", queryMigrated: false, error: { message: "Settings file is read-only", path: null, details: null } }));
       render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await runRename();
       await closeWithEscape();
       let updateDialog = await openUpdateDialog();
@@ -3306,18 +3306,18 @@ describe("tag rename integration", () => {
   describe("busy controls and the hook error", () => {
     it("disables the library picker and sidebar tag actions while a preview or apply runs", () => {
       const { rerender } = render(<App />);
-      expect(tagButton("favorite1").disabled).toBe(false);
+      expect(tagButton("favorite2").disabled).toBe(false);
       for (const flags of [{ renamePreviewing: true }, { renameApplying: true }]) {
         setLibraryResult({ assets: catalog, ...flags });
         rerender(<App />);
-        expect(tagButton("favorite1").disabled).toBe(true);
+        expect(tagButton("favorite2").disabled).toBe(true);
         expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Rescan$/ }).disabled).toBe(true);
       }
     });
 
     it("shows the hook error once, inside the dialog, and dismisses it when the dialog closes", async () => {
       const { rerender } = render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       actions.dismissError.mockClear();
       setLibraryResult({ assets: catalog, error: { message: "Preview exploded", path: null, details: null } });
       rerender(<App />);
@@ -3330,7 +3330,7 @@ describe("tag rename integration", () => {
       setLibraryResult({ assets: catalog, error: { message: "Older failure", path: null, details: null } });
       render(<App />);
       actions.dismissError.mockClear();
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       expect(actions.dismissError).toHaveBeenCalledOnce();
     });
   });
@@ -3338,7 +3338,7 @@ describe("tag rename integration", () => {
   describe("stale work and focus", () => {
     it("closes the dialog and cancels a running preview when the library changes", () => {
       const { rerender } = render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       actions.cancelTagRenamePreview.mockClear();
       switchLibrary(rerender);
       expect(screen.queryByRole("dialog", { name: /^Rename/ })).toBeNull();
@@ -3350,7 +3350,7 @@ describe("tag rename integration", () => {
       actions.previewTagRename.mockImplementation(() => gate.promise);
       render(<App />);
       fireEvent.click(assetRows()[0]!);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       typeNewName("state:printed");
       await press("Preview");
       await act(async () => { fireEvent.keyDown(renameDialog(), { key: "Escape" }); });
@@ -3368,7 +3368,7 @@ describe("tag rename integration", () => {
       wireApply(resultFor({ outcome: "settings-failed", queryMigrated: false, error: { message: "Settings file is read-only", path: null, details: null } }), gate.promise);
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
       const view = render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       await toConfirm();
       await act(async () => { fireEvent.click(within(renameDialog()).getByRole("button", { name: "Confirm rename" })); });
       view.unmount();
@@ -3379,7 +3379,7 @@ describe("tag rename integration", () => {
 
     it("does not reopen the dialog for the new library", () => {
       const { rerender } = render(<App />);
-      openRename("printed2", "Rename tag status:printed");
+      openRename("printed4", "Rename tag status:printed");
       switchLibrary(rerender);
       setLibraryResult({ assets: catalog });
       rerender(<App />);
@@ -3388,12 +3388,12 @@ describe("tag rename integration", () => {
 
     it("returns focus to the originating tag when the dialog is cancelled", async () => {
       render(<App />);
-      const origin = tagButton("favorite1");
+      const origin = tagButton("favorite2");
       origin.focus();
-      openRename("favorite1", "Rename tag favorite");
+      openRename("favorite2", "Rename tag favorite");
       expect(document.activeElement).toBe(within(renameDialog()).getByRole("textbox", { name: /^New name for/ }));
       await act(async () => { fireEvent.click(within(renameDialog()).getByRole("button", { name: "Cancel" })); });
-      expect(document.activeElement).toBe(tagButton("favorite1"));
+      expect(document.activeElement).toBe(tagButton("favorite2"));
     });
 
     it("falls back to the TAGS header when the renamed tag has disappeared at close", async () => {
@@ -3401,7 +3401,7 @@ describe("tag rename integration", () => {
       const favorite = { mode: "exact", source: "favorite", destination: "starred" } as const;
       wirePreview(previewFor({ mapping: favorite }));
       wireApply(resultFor({ mapping: favorite }));
-      openRename("favorite1", "Rename tag favorite");
+      openRename("favorite2", "Rename tag favorite");
       await runRename("starred");
       setLibraryResult({ assets: catalog.map((asset) => ({ ...asset, tags: asset.tags.map((tag) => tag === "favorite" ? "starred" : tag) })) });
       rerender(<App />);
@@ -5382,6 +5382,158 @@ describe("preview window", () => {
     const dialog = await screen.findByRole("dialog", { name: "Dragon.3mf" });
     expect(within(dialog).getByText("Preview unavailable while another operation is running.")).toBeTruthy();
     expect(actions.previewModel).not.toHaveBeenCalled();
+  });
+});
+
+describe("search below the open folder", () => {
+  const row = (relativePath: string, extra: Partial<Asset> = {}): Asset => ({
+    ...assets[0], id: `path:${relativePath}`, name: relativePath.split("/").pop()!, relativePath, tags: [], metadataState: "valid", metadataRevision: "rev-1", ...extra,
+  });
+  const dir = (relativePath: string, extra: Partial<Asset> = {}) => row(relativePath, { kind: "folder", extension: null, sizeBytes: null, modifiedAt: null, ...extra });
+  const catalog = [
+    dir("."), dir("A", { tags: ["kit"] }), dir("A/B"), dir("A/B/C"), dir("Other"),
+    row("top.stl", { tags: ["done"] }), row("A/dragon.stl", { tags: ["done"] }), row("A/B/dragon wing.stl"), row("A/B/C/tail.stl", { tags: ["done", "deep"] }),
+    row("Other/Dragon.txt", { extension: "txt", tags: ["done"] }), row("Other/gone.stl", { status: "missing", tags: ["x"] }),
+  ];
+  const paths = () => assetRows().map((item) => item.getAttribute("title"));
+  const find = (text: string) => fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: text } });
+  const open = (name: string) => fireEvent.doubleClick(within(screen.getByRole("table")).getByText(name, { selector: ".folder-name" }));
+  const line = (path: string) => assetRows().find((item) => item.getAttribute("title") === path)!;
+  const sidebar = () => within(screen.getByRole("complementary", { name: "Library navigation" }));
+  const item = (name: RegExp | string) => screen.getByRole<HTMLButtonElement>("menuitem", { name });
+  const only = (value: string) => {
+    fireEvent.click(screen.getByRole("combobox", { name: "Search in" }));
+    fireEvent.click(screen.getByRole("option", { name: value }));
+  };
+  const pick = (...items: string[]) => items.forEach((path, index) => fireEvent.click(line(path), { metaKey: index > 0 }));
+
+  beforeEach(() => { setLibraryResult({ assets: catalog }); actions.previewModel.mockResolvedValue(null); });
+
+  it("finds names below the open folder, nothing beside it, and shows the folder itself without a search", () => {
+    render(<App />);
+    expect(paths()).toEqual(["A", "Other", "top.stl"]);
+    find("dragon");
+    expect(paths()).toEqual(["A/B/dragon wing.stl", "A/dragon.stl", "Other/Dragon.txt"]);
+    expect(screen.getByLabelText("Library summary").textContent).toContain("3 items found in this folder and below");
+    expect(document.querySelector(".table-footer")!.textContent).toContain("Showing 3 of 10 items in this folder and below");
+    find("");
+    open("A");
+    expect(paths()).toEqual(["A/B", "A/dragon.stl"]);
+    find("dragon");
+    expect(paths()).toEqual(["A/B/dragon wing.stl", "A/dragon.stl"]);
+  });
+
+  it("counts in the sidebar what a click finds, for tags and views", () => {
+    render(<App />);
+    fireEvent.click(sidebar().getByRole("button", { name: /^done4/ }));
+    expect(paths()).toHaveLength(4);
+    fireEvent.click(sidebar().getByRole("button", { name: "Needs attention1" }));
+    expect(paths()).toEqual(["Other/gone.stl"]);
+    fireEvent.click(sidebar().getByRole("button", { name: "Untagged4" }));
+    expect(paths()).toEqual(["A/B", "A/B/C", "Other", "A/B/dragon wing.stl"]);
+  });
+
+  it("goes by the switch, and hands it over to be remembered", () => {
+    render(<App />);
+    find("dragon");
+    only("This folder only");
+    expect(paths()).toEqual([]);
+    expect(sidebar().getByRole("button", { name: /^done1/ })).toBeTruthy();
+    expect(vi.mocked(useRememberedLayout).mock.lastCall![0].searchBelow).toBe(false);
+    only("Subfolders too");
+    expect(paths()).toHaveLength(3);
+  });
+
+  it("shows scan issues from below with Needs attention only", () => {
+    setLibraryResult({ assets: catalog, issues: [{ ...issue, path: "A/B" }] });
+    render(<App />);
+    expect(screen.queryByText(/Scan issues/)).toBeNull();
+    fireEvent.click(sidebar().getByRole("button", { name: "Needs attention2" }));
+    expect(screen.getByText(/Scan issues in this folder and below/)).toBeTruthy();
+  });
+
+  it("opens a found folder without filters and brings the search back, but no old filters of a folder in between", () => {
+    render(<App />);
+    open("A");
+    find("wing");
+    open_("A/B/dragon wing.stl");
+    function open_(path: string) { fireEvent.contextMenu(line(path)); fireEvent.click(item("Show in its folder")); }
+    // Now in A/B, with a search remembered for A.
+    expect(paths()).toEqual(["A/B/C", "A/B/dragon wing.stl"]);
+    fireEvent.click(screen.getByRole("button", { name: "Library" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "C" } });
+    fireEvent.doubleClick(within(line("A/B/C")).getByText("C"));
+    expect(paths()).toEqual(["A/B/C/tail.stl"]);
+    const up = () => fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
+    up();
+    up();
+    expect(paths()).toEqual(["A/B", "A/dragon.stl"]);
+    up();
+    expect(paths()).toContain("A/B/C");
+  });
+
+  it("shows an item in its folder, selected, also when that folder is open already", () => {
+    render(<App />);
+    fireEvent.contextMenu(line("top.stl"));
+    expect(screen.queryByRole("menuitem", { name: "Show in its folder" })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    find("t");
+    fireEvent.contextMenu(line("top.stl"));
+    fireEvent.click(item("Show in its folder"));
+    expect(paths()).toEqual(["A", "Other", "top.stl"]);
+    expect(line("top.stl").getAttribute("aria-selected")).toBe("true");
+    find("tail");
+    fireEvent.contextMenu(line("A/B/C/tail.stl"));
+    fireEvent.click(item("Show in its folder"));
+    expect(paths()).toEqual(["A/B/C/tail.stl"]);
+    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toBe("Library/A/B/C");
+    expect(line("A/B/C/tail.stl").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("says where an item is: on the card, and after the name when the Path column is hidden", () => {
+    render(<App />);
+    find("dragon");
+    expect(document.querySelectorAll(".name-folder")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Choose visible columns" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Path" }));
+    expect([...document.querySelectorAll(".name-folder")].map((node) => node.textContent)).toEqual(["A/B", "A", "Other"]);
+    fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+    expect([...document.querySelectorAll(".card-folder")].map((node) => node.textContent)).toEqual(["A/B", "A", "Other"]);
+    find("");
+    expect(document.querySelector(".card-folder")).toBeNull();
+  });
+
+  it("renames only items of one folder together, and refuses a folder with something inside it", () => {
+    render(<App />);
+    fireEvent.click(sidebar().getByRole("button", { name: /^done4/ }));
+    pick("A/dragon.stl", "top.stl");
+    fireEvent.contextMenu(line("top.stl"));
+    expect([item("Rename…").disabled, item("Rename…").title]).toEqual([true, "Only items of one folder can be renamed together"]);
+    expect(item("Move 2 items to…").disabled).toBe(false);
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(line("top.stl"), { key: "F2" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    find("a");
+    pick("A", "A/dragon.stl");
+    fireEvent.contextMenu(line("A"));
+    for (const name of ["Rename…", "Move 2 items to…", "Delete 2 items"]) expect([name, item(name).disabled, item(name).title]).toEqual([name, true, "Select either a folder or its contents, not both"]);
+  });
+
+  it("gathers results in a folder that holds one of them already, and says Undo won't be there", async () => {
+    actions.moveAssets.mockResolvedValue({ status: "refused", error: { message: "no", path: null, details: null } });
+    render(<App />);
+    fireEvent.click(sidebar().getByRole("button", { name: /^done4/ }));
+    pick("A/dragon.stl", "top.stl", "Other/Dragon.txt");
+    fireEvent.contextMenu(line("top.stl"));
+    fireEvent.click(item("Move 3 items to…"));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/Undo won't be offered/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("radio", { name: "A" }));
+    expect(dialog.getByText("1 item is in this folder already and stays there.")).toBeTruthy();
+    await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "Move 2 items" })); });
+    expect(actions.moveAssets.mock.lastCall![0].map((asset: Asset) => asset.relativePath).sort()).toEqual(["Other/Dragon.txt", "top.stl"]);
+    expect(actions.moveAssets.mock.lastCall![1]).toBe("path:A");
   });
 });
 

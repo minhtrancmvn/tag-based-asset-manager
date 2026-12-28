@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { Check, Folder, FolderPlus, FolderRoot, Search, X } from "lucide-react";
 import { nameProblem, type VideoSubtitles } from "../assetName";
-import { canMoveInto, isInsideFolder, parentFolder } from "../folderBrowse";
+import { canMoveInto, commonFolder, isInsideFolder, notYetIn, parentFolders } from "../folderBrowse";
 import type { Asset, AssetMoveResult } from "../types";
 import type { AssetMoveOutcome, NewFolderOutcome } from "../useLibrary";
 import { MoveOutcome, SubtitleChoice, isComplete } from "./MoveOutcome";
@@ -90,20 +90,25 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryNa
     (radio ?? searchRef.current ?? cancelRef.current)?.focus();
   });
 
-  // Left out: the folders the items are in, the items themselves and anything inside them.
+  // Left out: a folder that holds all the items already, the items themselves and anything inside them.
   const choices = useMemo(() => droppedOn ? [droppedOn] : folders.filter((folder) => canMoveInto(assets, folder.relativePath)).sort(byTree), [assets, folders, droppedOn]);
   const labelOf = (folder: Asset) => folder.relativePath === "." ? `${libraryName} (library folder)` : folder.relativePath;
   const words = search.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
   const shown = choices.filter((folder) => { const label = labelOf(folder).normalize("NFC").toLowerCase(); return words.every((word) => label.includes(word)); });
   // A folder the search hides is not chosen any more: what is confirmed is always on the list.
   const chosen = droppedOn ?? shown.find((folder) => folder.id === chosenId) ?? null;
-  // Its own folder is no destination, but the most likely place for a new one.
-  const current = folders.find((folder) => folder.relativePath === (parentFolder(assets[0]!.relativePath) || "."));
+  // The folder around the items is often no destination, but the most likely place for a new one.
+  const current = folders.find((folder) => folder.relativePath === (commonFolder(assets) || "."));
   const searched = shown.length === 0 && nameProblem(search.trim()) === null ? search.trim() : null;
   const tree = placeInTree(shown);
   const itemCount = (items: number) => items === 1 ? "1 item" : `${items} items`;
-  const along = withSubtitles ? subtitles.along : [];
-  const all = [...assets, ...along];
+  // Items found in several folders can be in the chosen one already; those stay.
+  const moving = chosen ? notYetIn(assets, chosen.relativePath) : assets;
+  const staying = assets.length - moving.length;
+  const wanted = withSubtitles ? subtitles.along : [];
+  const along = chosen ? notYetIn(wanted, chosen.relativePath) : wanted;
+  const all = [...moving, ...along];
+  const fromSeveral = parentFolders(moving).size > 1;
 
   function closeNewFolder(): void {
     setNewFolderOpen(false);
@@ -123,7 +128,7 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryNa
     if (disabled || newFolderOpen || !chosen) return;
     setError(null);
     setSubmitting(true);
-    const outcome = await onMove(assets, chosen, along);
+    const outcome = await onMove(moving, chosen, along);
     setSubmitting(false);
     if (outcome.status === "refused") setError([outcome.error.message, outcome.error.details].filter(Boolean).join(" "));
     else if (outcome.status === "unavailable") setError("The items can't be moved right now. Try again.");
@@ -169,6 +174,8 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, libraryNa
           {newFolderOpen && current && <NewFolderRow current={current} chosen={chosen} nameOf={(folder) => folder.relativePath === "." ? libraryName : folder.relativePath} contentOf={contentOf} suggestion={searched} disabled={disabled} onCreate={onCreateFolder} onMade={chooseMade} onCancel={closeNewFolder} onStale={onClose} />}
           {madeId && !folders.some((folder) => folder.id === madeId) && <div className="dialog-error" role="alert">The folder was made, but the list could not be read again. Close this and choose Rescan.</div>}
           <SubtitleChoice subtitles={subtitles} action="move" checked={withSubtitles} disabled={disabled} onChange={(checked) => { setWithSubtitles(checked); setError(null); }} />
+          {staying > 0 && <p className="dialog-hint">{staying === 1 ? "1 item is" : `${staying} items are`} in this folder already and {staying === 1 ? "stays" : "stay"} there.</p>}
+          {fromSeveral && <p className="dialog-hint">The items come from several folders, so Undo won't be offered.</p>}
           {error && <div className="dialog-error" role="alert">{error}</div>}
           <div className="dialog-actions">
             {choices.length > 0 && <p className="move-target">{chosen ? <>To <strong>{chosen.relativePath === "." ? libraryName : chosen.relativePath}</strong></> : "Choose a folder"}</p>}

@@ -413,6 +413,7 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .name-content { display: flex; align-items: center; min-width: 0; gap: 10px; }
 .name-content > svg { flex: 0 0 auto; color: var(--muted); }
 .name-content span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.name-content .name-folder { flex: 0 1 auto; min-width: 40px; color: var(--muted); font-size: var(--fs-small); }
 .folder-name { font-weight: 600; }
 .icon-folder { color: var(--accent) !important; fill: color-mix(in srgb, var(--accent) 22%, transparent); }
 .asset-table .type-cell, .asset-table .date-cell, .asset-table .size-cell { color: var(--muted); font-size: var(--fs-small); }
@@ -1040,10 +1041,12 @@ h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
 .card-text { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 10px 12px; overflow: hidden; }
 .card-name { overflow: hidden; color: var(--ink); font-size: var(--fs-body); font-weight: 600; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .card-meta { color: var(--muted); font-size: var(--fs-small); line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card-folder { overflow: hidden; color: var(--muted); font-size: var(--fs-small); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.card-folder + .card-tags { margin-top: 2px; }
 .card-tags { display: flex; align-items: center; height: 22px; margin-top: 6px; overflow: hidden; gap: 4px; }
 .card-tags .tag-chip { display: block; flex: 0 1 auto; min-width: 0; line-height: 22px; text-overflow: ellipsis; }
 .card-more-tags, .card-untagged { flex: 0 0 auto; color: var(--muted); font-size: var(--fs-small); white-space: nowrap; }
-.asset-card-selected .card-name, .asset-card-selected .card-meta { color: var(--selection-ink); }
+.asset-card-selected .card-name, .asset-card-selected .card-meta, .asset-card-selected .card-folder { color: var(--selection-ink); }
 .asset-card-selected .tag-chip { background: color-mix(in srgb, var(--paper) 62%, var(--tag-bg)); }
 .asset-card-missing .card-text { opacity: .7; }
 @keyframes card-fade { from { opacity: 0; } to { opacity: 1; } }

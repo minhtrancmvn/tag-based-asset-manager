@@ -1,6 +1,7 @@
 import { memo, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { CircleAlert } from "lucide-react";
 import { formatDuration, formatSize } from "../catalog";
+import { parentFolder } from "../folderBrowse";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { thumbnailKind } from "../thumbnails";
 import type { Asset } from "../types";
@@ -17,6 +18,8 @@ export const FOLDER_COLLAGE_SIZE = 4;
 export interface AssetCardProps {
   asset: Asset;
   libraryId: string | null;
+  /** Say where the item is: it was found below the open folder. */
+  showFolder: boolean;
   /** What is directly inside this folder (from the scan index); undefined for files. */
   folderChildren: readonly Asset[] | undefined;
   selected: boolean;
@@ -90,7 +93,7 @@ function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage
 }
 
 function AssetCardView({
-  asset, libraryId, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
+  asset, libraryId, showFolder, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
   onClick, onDoubleClick, onContextMenu, onKeyDown, onFocus,
 }: AssetCardProps) {
   const problem = problemLabel(asset);
@@ -127,6 +130,7 @@ function AssetCardView({
         <strong className="card-name">{asset.name}</strong>
         <span className="card-meta">{metaLine(asset)}</span>
         {percent !== null && <span className="sr-only">{percent}% watched</span>}
+        {showFolder && <span className="card-folder">{parentFolder(asset.relativePath) || "Library folder"}</span>}
         <span className="card-tags">
           {visibleTags.map((tag) => <span className="tag-chip tag-small" key={tag} title={tag}>{tag}</span>)}
           {hiddenTags > 0 && <span className="card-more-tags" title={asset.tags.slice(VISIBLE_TAGS).join(", ")}>+{hiddenTags}</span>}

@@ -1358,3 +1358,14 @@ Design: `docs/design/card-progress.md`. Built on `feature/card-progress`, withou
 - The bar uses the accent colour mixed half with white, because the pure accent of the light themes could hardly be seen over light pictures.
 
 Checks: Rust 1,047 + 2 and frontend 2,196 tests, clippy, format and type check pass. PREVIEW-33 passes in the real app on one Mac. The app was not tried on Windows.
+
+## Searching the whole library (2026-12-28)
+
+Design: `docs/design/library-search.md`. Built on `feature/library-search`, without a new native command; `layout.json` got one more field.
+
+- A search, a tag, Untagged, Needs attention and a kind now cover the open folder and everything below it, and so do the tags in the sidebar, their counts and the scan issues. The switch **Subfolders too** / **This folder only** beside the search box is remembered.
+- Results say which folder they are in, and **Show in its folder** opens it.
+- A folder that holds some of the chosen items already can now be chosen in the Move dialog; the others move. Rename, Move and Delete say why they are off for results from several folders or for a folder together with its contents.
+- Sorting uses one reused comparer and happens before filtering, so typing never sorts again.
+
+Checks: Rust 1,048 + 2 and frontend 2,215 tests, clippy, format and type check pass. SEARCH-01 to SEARCH-03 pass in the real app on one Mac for what was run; the test plan names what was only checked by automated tests. The app was not tried on Windows.
