@@ -21,6 +21,7 @@ import type { UsageEvent } from "./usage";
 import { remainingRenameItems, sameFilters } from "./renameUndo";
 import type { LeftOut, RenameChange, RenameUndo } from "./renameUndo";
 import { planAddedUndo } from "./deleteUndo";
+import type { NotesChangeRequest } from "./notesUndo";
 import { remainingTagUndo, type TagChangeRequest, type TagUndo } from "./tagUndo";
 import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
@@ -998,7 +999,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     return typeof outcome === "string" ? { status: outcome } : outcome;
   }, [runNotesEdit, refreshInOperation]);
   /**
-   * Sends a tag edit of several items inside a running operation and puts the rows it returned in the list, also when it stopped halfway (`error` in
+   * Sends an edit of several items' tags or notes inside a running operation and puts the rows it returned in the list, also when it stopped halfway (`error` in
    * the result). `onCommitted` gets those rows, and what it sets is in the same render.
    */
   const commitTagEdit = useCallback(async (libraryId: string, targets: Asset[], request: (libraryId: string) => Promise<BulkTagResult>, onCommitted: (rows: Asset[]) => void, reportError: boolean, current: () => boolean): Promise<TagChangeOutcome> => {
@@ -1069,6 +1070,16 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       false,
     )
   ), [client, runTagEdit]);
+  /** Gives each item its own complete notes. `onChanged` gets the rows before and after, also when it stopped halfway; errors go to the caller. */
+  const changeNotes = useCallback((changes: readonly NotesChangeRequest[], onChanged?: TagsChanged): Promise<TagChangeOutcome> => {
+    const targets = changes.map(({ asset }) => asset);
+    return runTagEdit(
+      targets,
+      (libraryId) => client.changeNotes(libraryId, changes.map(({ asset, notes }) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision!, notes }))),
+      (rows) => onChanged?.(targets, rows),
+      false,
+    );
+  }, [client, runTagEdit]);
 
   /** Takes over what a settings command returned. Throws if it belongs to another library. */
   const applySettings = useCallback((next: LibraryState, libraryId: string): void => {
@@ -1932,7 +1943,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     state, theme: state.theme ?? "workshop", library: state.libraries.find((library) => library.id === state.activeLibraryId) ?? null,
     assets, issues, loading, scanning, scanStopped, progress, error, cancelScan, earlierRows,
     chooseLibrary, activateLibrary, removeLibrary, rescan, editTags, editingAssetId, editNotes, restoreNotes, editingNotesAssetId,
-    bulkEditTags, changeTags, undoTagRename, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
+    bulkEditTags, changeTags, changeNotes, undoTagRename, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
     pinnedCategories: (state.pinnedCategories ?? []).filter((pin) => pin.libraryId === state.activeLibraryId).map((pin) => pin.name),
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,

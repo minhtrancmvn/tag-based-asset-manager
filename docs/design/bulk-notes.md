@@ -1,6 +1,6 @@
 # Adding notes to several items
 
-Status: proposed on 2026-12-29, waiting for the owner's approval. Nothing is built yet.
+Status: approved by the owner and built on 2026-12-29 on `feature/bulk-notes`. The app test on one Mac passed; the app was not run on Windows. See NOTES-01 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -43,10 +43,11 @@ Tags can be changed on many items at once, notes only on one. To write "Printed 
 - **Writing:** each tag file is written once. If one can't be written, the app stops there. Notes already saved stay, the dialog remains open with "Added notes to 8 of 12 items", the reason and the typed text, and trying again adds the text only to the remaining four.
 - **Metadata changed outside the app:** the list is read again once, the dialog stays open with the typed text and its counts are updated. The user then confirms again.
 - **New entries:** an item without an entry gets one with a new ID, as with its first tag. Tags, unknown fields and other items' entries are not touched.
+- **A second try in the same dialog** adds to the first one, so one Undo still takes back everything the dialog saved.
 - **Undo** remembers each item's notes before and after, in the page's memory only. It brings back the exact old text. If one item is gone, Missing, blocked or replaced, or its notes have changed since, nothing is changed and the dialog names the item. If only the tags changed, Undo works and keeps them. Items whose old notes are already back are skipped. After a stop halfway the line covers the rest.
 - **After Undo,** an item that got its first entry keeps an entry without tags and notes, as Undo for tags does.
 - **Latest action only:** the offer takes the place of the previous one and is replaced by the next one, as for all other undos.
-- **Notes being typed in the details panel** for one of the items: the menu entry and Undo are off with "Save or cancel the typed notes first".
+- **Notes being typed in the details panel** for one of the items: Undo is off with "Save or cancel the typed notes first". The new entry needs no such rule, because selecting several items closes the notes field, as today.
 - **While the dialog is open,** background refresh, cleanup and updates wait. Escape and **Cancel** close it and drop the typed text.
 
 ## Changes

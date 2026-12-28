@@ -4,9 +4,9 @@ import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3,
   FolderInput, FolderOpen, FolderPlus, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
-  Pencil, Pin, PinOff, Plus, RotateCw, Search, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Files, Undo2, Upload
+  Pencil, Pin, PinOff, Plus, RotateCw, Search, NotebookPen, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Files, Undo2, Upload
 } from "lucide-react";
-import { addExcludedTag, addRequiredTag, formatDate, formatSize, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
+import { addExcludedTag, addRequiredTag, canEditTags, formatDate, formatSize, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
 import { NOTES_ALSO_CHANGED } from "./staleMessages";
 import type { AssetMoveOutcome, BackupImportApplyResult, NewFolderOutcome, StaleRefreshed } from "./useLibrary";
@@ -19,9 +19,9 @@ import { folderBreadcrumbs, folderIndex, followMoves, holdsAnother, isInsideFold
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog";
 import { RemoveLibraryDialog } from "./components/RemoveLibraryDialog";
+import { BulkNotesDialog } from "./components/BulkNotesDialog";
 import { BulkTagDialog } from "./components/BulkTagDialog";
 import { TagPopover, type TagPopoverPlace } from "./components/TagPopover";
-import { canEditTags } from "./components/AssetCard";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
 import { addedLeftNotice, broughtBack, deleteNotice, joinAdded, remainingDeleteUndo, type DeleteUndo } from "./deleteUndo";
 import { additionChanges, additionText, type TagAddition } from "./duplicates";
@@ -40,7 +40,8 @@ import { moveNotice as noticeOf, planUndo, remainingUndo, type MoveUndo, type Un
 import { batchSubtitles, type RenameRequest } from "./batchRename";
 import { planRenameUndo, renameTagNotice, withoutLeftOut, type RenameChange, type RenameUndo } from "./renameUndo";
 import { importLeftOut, importNotice, importUndoneText, remainingImportUndo, type ImportUndo } from "./importUndo";
-import { notesNotice, planNotesUndo, type NotesUndo } from "./notesUndo";
+import { plural } from "./plural";
+import { notesNotice, planNotesUndo, remainingNotesUndo, type NotesChangeRequest, type NotesUndo } from "./notesUndo";
 import { planTagUndo, remainingTagUndo, tagNotice, type TagUndo } from "./tagUndo";
 import { subtitlesOf, type VideoSubtitles } from "./assetName";
 import { AssetPreview } from "./components/AssetPreview";
@@ -218,7 +219,7 @@ function App() {
   const {
     state, library, assets, issues, loading, scanning, scanStopped, progress, error, cancelScan, earlierRows,
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, restoreNotes, editingNotesAssetId,
-    bulkEditTags, changeTags, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
+    bulkEditTags, changeTags, changeNotes, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
     getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
@@ -232,6 +233,10 @@ function App() {
   const [matchMode, setMatchMode] = useState<TagMatchMode>("all");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [bulkTargets, setBulkTargets] = useState<Asset[] | null>(null);
+  /** Items that get notes in the open dialog, by row ID, because the rows can be read again meanwhile. */
+  const [notesTargetIds, setNotesTargetIds] = useState<string[] | null>(null);
+  /** What the open dialog saved before it stopped halfway. */
+  const notesAdded = useRef<NotesUndo | null>(null);
   /** The item whose tags are open in the small box, by ID so it always shows the saved tags. */
   const [tagPopover, setTagPopover] = useState<{ assetId: string; place: TagPopoverPlace } | null>(null);
   const [savedSearchDialogOpen, setSavedSearchDialogOpen] = useState(false);
@@ -359,6 +364,7 @@ function App() {
     if (notesDraft !== null) return "Unsaved notes draft. Save or cancel notes before updating.";
     if (editingAssetId !== null) return "Tag edit in progress. Wait for edit to finish before updating.";
     if (tagPopover !== null) return "Tags open. Close them before updating.";
+    if (notesTargetIds !== null) return "Add notes open. Finish or cancel it before updating.";
     if (bulkTargets !== null || bulkEditing) return "Bulk tag editor open. Save or cancel bulk edit before updating.";
     if (savedSearchDialogOpen || savingSearch) return "Saved search dialog open. Close dialog before updating.";
     if (deleteTargets !== null || deleting) return "Delete confirmation open. Confirm or cancel delete before updating.";
@@ -378,7 +384,7 @@ function App() {
     if (tagRenameRequest !== null) return "Tag rename dialog open. Finish or cancel the rename before updating.";
     if (renameNotices.length > 0) return "Tag rename not finished. Retry it or resolve the rename notice before updating.";
     return null;
-  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, tagPopover, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, duplicatesOpen, relocation, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
+  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, tagPopover, notesTargetIds, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, duplicatesOpen, relocation, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
 
   const getUpdateBlockedReason = useCallback(() => {
     if (updateBlockedReason) return updateBlockedReason;
@@ -391,7 +397,7 @@ function App() {
 
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
-  const otherDialogOpen = tagPopover !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
+  const otherDialogOpen = tagPopover !== null || notesTargetIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null;
 
@@ -512,6 +518,11 @@ function App() {
     if (!bulkTargets) return;
     if (scanning || bulkTargets.some((target) => assetsById.get(target.id)?.metadataRevision !== target.metadataRevision)) setBulkTargets(null);
   }, [assetsById, scanning, bulkTargets]);
+
+  const notesTargets = useMemo(() => notesTargetIds?.flatMap((id) => assetsById.get(id) ?? []) ?? [], [notesTargetIds, assetsById]);
+  useEffect(() => {
+    if (notesTargetIds !== null && (scanning || notesTargets.length === 0)) setNotesTargetIds(null);
+  }, [notesTargetIds, notesTargets, scanning]);
 
   useEffect(() => {
     if (!notesDraft) return;
@@ -1293,6 +1304,35 @@ function App() {
     return relocationBlock(targets) ?? (parentFolders(targets).size > 1 ? "Only items of one folder can be renamed together" : null);
   }
 
+  /** Opens the dialog also for items that can't be changed, because it names them. A selection of several has no open notes field. */
+  function beginBulkNotes(targets: Asset[]): void {
+    if (contextTarget) focusRow(contextTarget.asset);
+    setContextTarget(null);
+    if (busy || !isDesktop || targets.length < 2) return;
+    dismissError();
+    notesAdded.current = null;
+    setNotesTargetIds(targets.map(({ id }) => id));
+  }
+
+  /** Saves the notes and closes the dialog, or says why not all of them were saved. */
+  async function addNotes(changes: NotesChangeRequest[]): Promise<string | null> {
+    const outcome = await changeNotes(changes, (before, after) => {
+      const notice = notesNotice(before, after, notesAdded.current);
+      if (!notice) return;
+      notesAdded.current = notice.undo;
+      setUndoNotice(notice);
+    });
+    if (outcome.status === "refused") return refusal(outcome.error).problem;
+    // The dialog says it, so the error bar behind it doesn't have to.
+    if (outcome.status === "stale-refreshed") { dismissError(); return "Some items changed outside the app, so nothing was saved. The list is updated; check the numbers above and try again."; }
+    if (outcome.status !== "done") return outcome.status === "stale" ? null : "The notes can't be saved right now. Try again.";
+    const { assets: saved, error: stopped } = outcome.result;
+    if (!stopped) { setNotesTargetIds(null); return null; }
+    dismissError();
+    const reason = outcome.refreshed ? "The rest changed outside the app, and the list is updated." : refusal({ message: stopped.details ?? stopped.message, details: stopped.path, path: null }).problem;
+    return `Added notes to ${saved.length} of ${plural(changes.length, "item")}. ${reason} Choose Add notes again for the rest.`;
+  }
+
   /** Why these rows can't be renamed or moved, or null when they can. */
   function relocationBlock(targets: Asset[]): string | null {
     if (targets.length === 0) return "Select an item first";
@@ -1391,7 +1431,7 @@ function App() {
 
   /** Says what a notes edit did. One that changed nothing leaves the line as it is. */
   function noteNotes(before: Asset, after: Asset): void {
-    setUndoNotice((notice) => notesNotice(before, after) ?? notice);
+    setUndoNotice((notice) => notesNotice([before], [after]) ?? notice);
   }
 
   /** Says what a tag rename did. One that finishes an unfinished rename adds to its undo. */
@@ -1419,7 +1459,7 @@ function App() {
     if (!undoNotice?.undo) return null;
     if (busy) return "Wait until the current action is done";
     // Both would change the same text.
-    if (undoNotice.undo.kind === "notes") return notesDraft?.assetId === undoNotice.undo.item.id ? "Save or cancel the typed notes first" : null;
+    if (undoNotice.undo.kind === "notes") return undoNotice.undo.items.some(({ id }) => id === notesDraft?.assetId) ? "Save or cancel the typed notes first" : null;
     // An entry the import added goes away, and its notes field with it.
     if (undoNotice.undo.kind === "import") return undoNotice.undo.items.some((item) => notesDraft?.assetId === `path:${item.path}`) ? "Save or cancel the typed notes first" : null;
     if (undoNotice.undo.kind !== "rename" && undoNotice.undo.kind !== "move") return null;
@@ -1427,7 +1467,7 @@ function App() {
     return "problem" in plan ? null : relocationBlock(plan.targets);
   }
 
-  const refusal = (error: AppError): UndoFailure => ({ problem: [error.message, error.details].filter(Boolean).join(": ").replace(/[^.!?]$/, "$&.") });
+  const refusal = (error: AppError): { problem: string } => ({ problem: [error.message, error.details].filter(Boolean).join(": ").replace(/[^.!?]$/, "$&.") });
 
   async function undoLatest(): Promise<void> {
     const undo = undoNotice?.undo;
@@ -1502,10 +1542,21 @@ function App() {
     const plan = planNotesUndo(undo, assetsById);
     if ("problem" in plan) { setUndoFailure(plan); return; }
     dismissError();
-    if (plan.asset) {
-      const outcome = await restoreNotes(plan.asset, undo.item.before);
+    const { changes } = plan;
+    if (changes.length === 1) {
+      const outcome = await restoreNotes(changes[0]!.asset, changes[0]!.notes);
       if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
       if (outcome.status !== "done") return;
+    } else if (changes.length > 1) {
+      const outcome = await changeNotes(changes);
+      if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
+      if (outcome.status !== "done") return;
+      if (outcome.result.error) {
+        const rest = remainingNotesUndo(undo, changes, outcome.result);
+        setUndoNotice((notice) => rest && notice ? { ...notice, undo: rest } : null);
+        setUndoFailure({ kind: "notes", targets: changes.map(({ asset }) => asset), result: outcome.result });
+        return;
+      }
     }
     setUndoNotice({ text: undo.doneText, undo: null });
   }
@@ -1883,7 +1934,7 @@ function App() {
                 <button type="button" className="quiet-button" data-tag-key={`rename-notice:${notice.key}`} disabled={busy} aria-label={`Review outcome and retry: ${from} to ${to}`} onClick={(event) => resumeRename(notice, event.currentTarget)}>Review outcome and retry</button>
               </div>;
             })}</section>}
-            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || renameBlock(selectedAssets) !== null} title={renameBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("rename", selectedAssets)}><Pencil size={15} /> Rename…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked") || nestedBlock(selectedAssets) !== null} title={nestedBlock(selectedAssets) ?? undefined} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) openDelete(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
+            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length} onClick={() => beginBulkNotes(selectedAssets)}><NotebookPen size={15} /> Add notes…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || renameBlock(selectedAssets) !== null} title={renameBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("rename", selectedAssets)}><Pencil size={15} /> Rename…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked") || nestedBlock(selectedAssets) !== null} title={nestedBlock(selectedAssets) ?? undefined} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) openDelete(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
             {tagMenu && createPortal(<div ref={tagMenuRef} className="asset-context-menu tag-rename-menu" role="menu" aria-label={`Actions for ${tagMenu.exactSource !== null ? `tag ${tagMenu.exactSource}` : `prefix group ${tagMenu.prefixSource}:`}`} style={{ left: tagMenu.x, top: tagMenu.y }} onKeyDown={handleTagMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}>
               <div className="context-menu-title" title={tagMenu.exactSource ?? `${tagMenu.prefixSource}:`}>{tagMenu.exactSource !== null ? `Tag ${tagMenu.exactSource}` : `Prefix group ${tagMenu.prefixSource}:`}</div>
               {tagMenuFilter !== null && (queryTags.excluded.has(tagMenuFilter)
@@ -1895,7 +1946,7 @@ function App() {
                 ? <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><PinOff size={14} /><span>Unpin category {tagMenuPrefix}</span></button>
                 : <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><Pin size={14} /><span>Pin category {tagMenuPrefix}</span></button>)}
             </div>, document.body)}
-            {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {navigator.platform.toLowerCase().includes("mac") ? "Finder" : "File Explorer"}</button>{filtering && <button role="menuitem" type="button" disabled={browseBlocked} onClick={() => showInFolder(contextTarget.asset)}><FolderOpen size={14} /> Show in its folder</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" disabled={busy || !isDesktop || !menuTargets.every(canEditTags)} onClick={() => beginTagEdit(menuTargets)}><Tag size={14} /> Edit tags{menuTargets.length > 1 ? ` of ${menuTargets.length} items` : ""}…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || renameBlock(menuTargets) !== null} title={renameBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("rename", menuTargets)}><Pencil size={14} /> Rename…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("move", menuTargets)}><FolderInput size={14} /> Move{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} to…</button>{contextTarget.asset.kind === "file" && menuTargets.length === 1 && <button role="menuitem" type="button" disabled={busy || !isDesktop || copiesBlock(contextTarget.asset) !== null} title={copiesBlock(contextTarget.asset) ?? undefined} onClick={() => { const chosenFile = contextTarget.asset; setContextTarget(null); dismissError(); setDuplicatesOpen({ chosenFile }); }}><Files size={14} /> Find copies…</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginRestore(menuTargets)}><Upload size={14} /> Restore{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} from backup…</button><ForgetPlaceItem libraryId={library?.id ?? null} assets={menuTargets} onResize={fitContextMenu} onDone={() => setContextTarget(null)} /><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop || nestedBlock(menuTargets) !== null} title={nestedBlock(menuTargets) ?? undefined}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
+            {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {navigator.platform.toLowerCase().includes("mac") ? "Finder" : "File Explorer"}</button>{filtering && <button role="menuitem" type="button" disabled={browseBlocked} onClick={() => showInFolder(contextTarget.asset)}><FolderOpen size={14} /> Show in its folder</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" disabled={busy || !isDesktop || !menuTargets.every(canEditTags)} onClick={() => beginTagEdit(menuTargets)}><Tag size={14} /> Edit tags{menuTargets.length > 1 ? ` of ${menuTargets.length} items` : ""}…</button>{menuTargets.length > 1 && <button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginBulkNotes(menuTargets)}><NotebookPen size={14} /> Add notes to {menuTargets.length} items…</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop || renameBlock(menuTargets) !== null} title={renameBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("rename", menuTargets)}><Pencil size={14} /> Rename…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("move", menuTargets)}><FolderInput size={14} /> Move{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} to…</button>{contextTarget.asset.kind === "file" && menuTargets.length === 1 && <button role="menuitem" type="button" disabled={busy || !isDesktop || copiesBlock(contextTarget.asset) !== null} title={copiesBlock(contextTarget.asset) ?? undefined} onClick={() => { const chosenFile = contextTarget.asset; setContextTarget(null); dismissError(); setDuplicatesOpen({ chosenFile }); }}><Files size={14} /> Find copies…</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginRestore(menuTargets)}><Upload size={14} /> Restore{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} from backup…</button><ForgetPlaceItem libraryId={library?.id ?? null} assets={menuTargets} onResize={fitContextMenu} onDone={() => setContextTarget(null)} /><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop || nestedBlock(menuTargets) !== null} title={nestedBlock(menuTargets) ?? undefined}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
             {exportResult && <div className="operation-notice" role="status"><strong>JSON backup exported</strong><code title={exportResult.path}>{exportResult.path}</code><span>{exportResult.assetCount} metadata item{exportResult.assetCount === 1 ? "" : "s"} included.</span></div>}
             {scanning && <div className="scan-progress" role="status"><span className="progress-spinner" /><span>Scanning library…</span>{earlierRows && assets.length > 0 && <span className="scan-earlier-rows">{earlierRows.kind === "saved" ? `Showing the catalog saved ${earlierRows.scannedAt ? formatDate(earlierRows.scannedAt) : "earlier"}; changes appear when the scan finishes` : "Showing the earlier results until the scan finishes"}</span>}<strong>{progress.toLocaleString()} entries visited</strong><button type="button" className="scan-cancel-button" onClick={() => void cancelScan()} aria-label="Stop scanning" title="Stop scanning"><X size={14} /> Stop</button></div>}
             <div className="table-scroll" tabIndex={-1} ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}>{layout === "cards" ? <CardGrid restoreFocus={cardFocus} assets={filtered} libraryId={library?.id ?? null} showFolders={showsBelow} searchWords={searchWords} selectedIds={selectedIds} folderTree={folderTree} thumbnails={thumbnails} scrollRef={tableScrollRef} scrollTop={scrollTop} viewportHeight={tableHeight} onSelect={(event, asset) => { setContextTarget(null); selectRow(event, asset.id); }} onOpen={openAsset} onContextMenu={openContextMenu} onChoose={chooseCard} onEditTags={busy || !isDesktop ? null : openTags} /> : <table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
@@ -1908,6 +1959,7 @@ function App() {
       {inspectorOpen && <aside className="inspector" aria-label="Asset details"><div className="inspector-top"><span>Details</span><button type="button" className="icon-button" onClick={() => { setInspectorOpen(false); trackUsage({ name: "details_panel_close" }); }} title="Hide details" aria-label="Hide details"><PanelRightClose size={17} /></button></div>{selected ? <div className="inspector-body" data-inspected-id={selected.id}><div className="inspector-icon"><AssetIcon asset={selected} size={26} /></div><div className="inspector-label">{selected.kind === "folder" ? "Folder" : `${selected.extension?.toUpperCase() ?? "Unknown"} file`}</div><h2 title={selected.name}>{selected.name}</h2><p className="inspector-description">{selected.relativePath}</p>{library && <AssetPreview key={`${library.id}:${selected.id}`} asset={selected} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onShown={showPreviewUsed} onOpen={previewKind(selected) !== null ? () => setPreviewTargetId(selected.id) : undefined} />}{selectedIds.length > 1 && <div className="selection-note">{selectedIds.length} rows selected · showing most recent</div>}<div className="detail-divider" /><div className="detail-heading"><span>Tags <span className="tag-count">{selected.tags.length}</span></span>{selectedIds.length <= 1 && canEditTags(selected) && <button type="button" className="notes-edit-button" disabled={!isDesktop || busy} onClick={(event) => openTags(selected, event.currentTarget)}>Edit tags</button>}</div><div className="inspector-tags">{selected.tags.length ? selected.tags.map((tag) => <button className="tag-chip" key={tag} type="button" onClick={() => addFilter(tag)} title={`Filter by ${tag}`}>{tag}</button>) : <span className="empty-inspector-tags">{selected.metadataState === "blocked" ? "Tags unavailable while metadata has an issue." : "No tags yet."}</span>}</div>{selected.metadataState === "blocked" && <p className="metadata-warning" role="status"><CircleAlert size={13} /> Metadata needs attention. Tag editing is disabled until issue is resolved.</p>}{selected.metadataId && <p className="metadata-id">Metadata ID · {selected.metadataId}</p>}{<div className="notes-section"><div className="detail-heading notes-heading"><span>Notes</span>{!notesEditorOpen && selected.status !== "missing" && selected.metadataState === "valid" && selected.metadataId && selectedIds.length <= 1 && <button type="button" className="notes-edit-button" disabled={!isDesktop || busy} onClick={() => beginNotesEdit(selected)}>Edit notes</button>}</div>{notesEditorOpen && notesDraft ? <div className="notes-editor"><label className="sr-only" htmlFor="asset-notes-editor">Notes</label><textarea id="asset-notes-editor" aria-label="Notes" maxLength={64 * 1024} value={notesDraft.value} disabled={Boolean(editingNotesAssetId)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancelNotesEdit(); } }} onChange={(event) => { setNotesDraft({ ...notesDraft, value: event.target.value }); }} />{notesChangedMeanwhile && <p className="notes-changed" role="status">{NOTES_ALSO_CHANGED}</p>}<div className="notes-editor-meta"><span>{notesDraftBytes.toLocaleString()} / 65,536 UTF-8 bytes</span>{notesDraftBytes > 64 * 1024 && <span role="alert">Notes exceed the 64 KiB UTF-8 limit.</span>}</div><div className="notes-editor-actions"><button type="button" className="quiet-button" aria-label="Cancel notes" disabled={Boolean(editingNotesAssetId)} onClick={cancelNotesEdit}>Cancel</button><button type="button" className="primary-button" aria-label="Save notes" disabled={Boolean(editingNotesAssetId) || notesDraftBytes > 64 * 1024} onClick={() => void saveNotesEdit(selected)}>{editingNotesAssetId === selected.id ? "Saving…" : "Save"}</button></div></div> : selected.notes ? <p className="notes-text">{selected.notes}</p> : <p className="notes-empty">{selected.status === "missing" ? "Notes unavailable while asset is missing." : selected.metadataState === "blocked" ? "Notes unavailable while metadata has an issue." : selected.metadataState === "valid" && selected.metadataId ? "No notes yet." : "Save metadata first to add notes."}</p>}</div>}<div className="detail-divider" /><div className="detail-heading">File details</div><dl className="detail-list"><div><dt>Location</dt><dd title={selected.relativePath}>{selected.relativePath}</dd></div><div><dt>Modified</dt><dd>{formatDate(selected.modifiedAt)}</dd></div><div><dt>Size</dt><dd>{selected.kind === "folder" ? "—" : formatSize(selected.sizeBytes)}</dd></div><div><dt>Scan state</dt><dd><Status asset={selected} /></dd></div></dl><div className="inspector-actions"><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Missing asset cannot be opened" : "Open with system default application"} onClick={() => void runAction(selected, "open")}><ExternalLink size={14} /> Open</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Missing asset cannot be revealed" : "Reveal in file manager"} onClick={() => void runAction(selected, "reveal")}><FolderSearch size={14} /> Reveal</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Full path unavailable for missing asset" : "Copy full path"} onClick={() => void runAction(selected, "copyFullPath")}><Copy size={14} /> Full path</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "File actions unavailable for missing asset" : "Copy path relative to library"} onClick={() => void copyRelativePath(selected)}><Copy size={14} /> Relative path</button>{selected.status === "missing" && <button type="button" className="inspector-wide" disabled={busy || selected.metadataState !== "valid" || !selected.metadataId || !selected.metadataRevision} title="Move this entry's tags and notes to a renamed file in the same folder" onClick={() => void beginReconnect(selected)}><Wrench size={14} /> Reconnect metadata</button>}{selected.status === "missing" && <button type="button" className="inspector-danger" disabled={busy || selected.metadataState !== "valid" || !selected.metadataId || !selected.metadataRevision} title="Remove this entry's tags and notes from the folder's metadata" onClick={() => beginRemoveMissing(selected)}><Trash2 size={14} /> Remove missing entry</button>}{selected.relativePath !== "." && selected.status !== "missing" && <button type="button" className="inspector-danger" disabled={busy || !isDesktop || selected.metadataState === "blocked"} title="Move this item to Trash / Recycle Bin" onClick={() => requestDelete(selected, false)}><Trash2 size={14} /> Delete this item</button>}</div>{selected.status === "missing" && <p className="metadata-warning">This entry points to a missing file. Reconnect it to a renamed file, or remove the entry if the file was deleted on purpose. The app may move or remove this entry by itself once it knows what happened to the file. On some drives that takes 7 days.</p>}</div> : <div className="inspector-empty"><div className="empty-outline"><Tag size={24} /></div><strong>Nothing selected</strong><p>Select a row to see its tags, notes and file details.</p></div>}</aside>}
       {!inspectorOpen && <button className="show-inspector" type="button" onClick={() => setInspectorOpen(true)} title="Show details" aria-label="Show details"><PanelRightOpen size={18} /></button>}
       {tagPopover && tagTarget && <TagPopover key={tagTarget.id} asset={tagTarget} place={tagPopover.place} availableTags={availableTags} disabled={!isDesktop || !canEditTags(tagTarget) || (busy && editingAssetId === null)} saving={editingAssetId !== null} onAdd={(tag) => editTags(tagTarget, [tag], [], noteTags)} onRemove={(tag) => editTags(tagTarget, [], [tag], noteTags)} onClose={() => setTagPopover(null)} />}
+      {notesTargetIds && notesTargets.length > 0 && <BulkNotesDialog assets={notesTargets} busy={bulkEditing} onCancel={() => setNotesTargetIds(null)} onConfirm={addNotes} />}
       {bulkTargets && <BulkTagDialog assets={bulkTargets} availableTags={availableTags} busy={bulkEditing} onCancel={() => setBulkTargets(null)} onConfirm={async (addTags, removeTags) => { const outcome = await bulkEditTags(bulkTargets, addTags, removeTags, noteTags); if (outcome === true || isStaleRefreshed(outcome)) setBulkTargets(null); return outcome === true; }} />}
       {savedSearchDialogOpen && <SavedSearchDialog filters={currentFilters} searches={librarySavedSearches} busy={savingSearch} onCancel={() => setSavedSearchDialogOpen(false)} onSave={saveSearch} onDelete={async (search) => { const deleted = await deleteSearch(search.id); if (deleted) setSavedSearchDialogOpen(false); return deleted; }} />}
       {libraryRemoval && <RemoveLibraryDialog library={libraryRemoval} savedSearchCount={(savedSearches ?? []).filter((search) => search.libraryId === libraryRemoval.id).length} onCancel={() => setLibraryRemoval(null)} onConfirm={() => void confirmRemoveLibrary()} />}

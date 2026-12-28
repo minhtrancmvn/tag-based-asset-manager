@@ -1431,3 +1431,14 @@ Design: `docs/design/find-copies.md`. Built on `feature/find-copies` with the co
 - When the chosen file itself can't be compared, the dialog says why instead of "No copies".
 
 Checks: Rust 1,071 + 2 and frontend 2,310 tests, clippy, format and type check pass. DUPLICATES-05 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Adding notes to several items (2026-12-29)
+
+Design: `docs/design/bulk-notes.md`. Built on `feature/bulk-notes`.
+
+- **Add notes to N items…** in the right-click menu of a selection and **Add notes…** in the bar above the list add one text below the notes of every selected item. Items that never had metadata get it, and items that already have the text are skipped.
+- The new command `change_notes` shares its checks and its single write for each sidecar with the bulk tag edit. After a stop halfway the dialog stays open and a second try finishes the rest.
+- One Undo takes back everything the dialog saved.
+- The bar above the list wraps in a narrow window. With the new button, **Delete selected** would otherwise have been cut off.
+
+Checks: Rust 1,075 + 2 and frontend 2,329 tests, clippy, format and type check pass. NOTES-01 passes in the real app on one Mac for what was run. The app was not tried on Windows.

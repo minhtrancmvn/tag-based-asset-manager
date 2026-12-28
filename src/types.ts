@@ -59,6 +59,12 @@ export interface TagChange extends BulkTagTarget {
   removeTags: string[];
 }
 
+/** One item of a notes change, with its complete new notes; an empty text removes them. */
+export interface NotesChange extends BulkTagTarget {
+  notes: string;
+}
+
+/** What an edit of several items' tags or notes saved, and why it stopped if it did. */
 export interface BulkTagResult {
   assets: Asset[];
   error: AppError | null;

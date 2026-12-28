@@ -179,6 +179,29 @@ fn sidecar_lock_each_writer_waits_change_tags() {
 }
 
 #[test]
+fn sidecar_lock_each_writer_waits_change_notes() {
+    let library = library();
+    let target = library.target("a.stl");
+    assert_waits(
+        &library,
+        || library.sidecar(),
+        || {
+            let result = change_notes_domain(
+                &library.state,
+                "library",
+                &[NotesChange {
+                    asset_id: target.asset_id.clone(),
+                    expected_revision: target.expected_revision.clone(),
+                    notes: "new".into(),
+                }],
+            )
+            .unwrap();
+            assert!(result.error.is_none());
+        },
+    );
+}
+
+#[test]
 fn sidecar_lock_each_writer_waits_reconnect() {
     let library = library();
     let missing = library.asset("gone.stl");

@@ -70,6 +70,7 @@ const actions = {
   restoreNotes: vi.fn<ReturnType<typeof useLibrary>["restoreNotes"]>(),
   bulkEditTags: vi.fn<ReturnType<typeof useLibrary>["bulkEditTags"]>(),
   changeTags: vi.fn<ReturnType<typeof useLibrary>["changeTags"]>(),
+  changeNotes: vi.fn<ReturnType<typeof useLibrary>["changeNotes"]>(),
   saveSearch: vi.fn<(_: string, __: import("./types").SearchFilters, ___?: string) => Promise<boolean>>(),
   deleteSearch: vi.fn<(_: string) => Promise<boolean>>(),
   setCategoryPinned: vi.fn<(_: string, __: boolean) => Promise<boolean>>(),
@@ -170,7 +171,7 @@ function setLibraryResult(overrides: Partial<{
     restoreNotes: actions.restoreNotes,
     editingNotesAssetId: null,
     bulkEditTags: actions.bulkEditTags,
-    changeTags: actions.changeTags,
+    changeTags: actions.changeTags, changeNotes: actions.changeNotes,
     bulkEditing: false,
     savedSearches: [],
     pinnedCategories: [],
@@ -7322,6 +7323,137 @@ describe("rename and move", () => {
       await submit("Undo");
       expect(line()).toBe("Undone: added flexi to a.stl");
       expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" }).value).toBe("typed");
+    });
+  });
+
+  describe("notes for several items", () => {
+    const withNotes = (name: string, notes?: string, over: Partial<Asset> = {}) => row(name, { metadataRevision: `r-${notes ?? ""}`, ...(notes === undefined ? {} : { notes, metadataId: `id-${name}`, metadataState: "valid" }), ...over });
+    const start = [withNotes("a.stl", "old"), withNotes("b.stl"), withNotes("c.stl")];
+    const dialog = () => screen.queryByRole("dialog", { name: /^Add notes to / });
+    const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text to add" });
+    const save = () => within(dialog()!).getByRole<HTMLButtonElement>("button", { name: "Add notes" });
+    const type = (value: string) => fireEvent.change(field(), { target: { value } });
+    const line = () => document.querySelector(".move-notice")!.textContent;
+    const sent = (call: number) => actions.changeNotes.mock.calls[call]![0].map(({ asset, notes }) => [asset.name, notes]);
+    const noted = (names: string[]) => start.map((item) => names.includes(item.name) ? withNotes(item.name, item.notes ? `${item.notes}\nnew` : "new") : item);
+    const reason = { message: "Bulk notes edit partially applied", path: "/lib/.asset-tags.json", details: "Disk is full" };
+
+    function open(rows = start) {
+      setLibraryResult({ assets: rows });
+      const view = render(<App />);
+      const show = (next: Asset[], over = {}) => { setLibraryResult({ assets: next, ...over }); view.rerender(<App />); };
+      /** Saves the notes of the items named, as the hook does. */
+      const saving = (names: string[], error: typeof reason | null = null) => actions.changeNotes.mockImplementationOnce(async (changes, onChanged) => {
+        const after = noted(names);
+        const saved = after.filter((item) => changes.some(({ asset }) => asset.id === item.id) && item.notes?.endsWith("new"));
+        show(after);
+        onChanged?.(changes.map(({ asset }) => asset), saved);
+        return { status: "done", result: { assets: saved, error }, refreshed: false };
+      });
+      fireEvent.click(rowNamed(rows[0]!.name));
+      for (const item of rows.slice(1)) fireEvent.click(rowNamed(item.name), { ctrlKey: true });
+      return { show, saving };
+    }
+    const openFromMenu = (name = "a.stl") => fireEvent.click(menu(name).getByRole("menuitem", { name: "Add notes to 3 items…" }));
+
+    it("adds the text below the old notes, says so, and one Undo takes it back", async () => {
+      const { saving } = open();
+      openFromMenu();
+      expect(document.activeElement).toBe(field());
+      expect(save().disabled).toBe(true);
+      type("  new\n");
+      expect(dialog()!.textContent).toContain("2 items get their first notes. 1 item keeps its notes and gets this text below them.");
+      saving(["a.stl", "b.stl", "c.stl"]);
+      await act(async () => { fireEvent.click(save()); });
+      expect(sent(0)).toEqual([["a.stl", "old\nnew"], ["b.stl", "new"], ["c.stl", "new"]]);
+      expect(dialog()).toBeNull();
+      expect(line()).toBe("Added notes to 3 items");
+      actions.changeNotes.mockResolvedValueOnce({ status: "done", result: { assets: start, error: null }, refreshed: false });
+      await act(async () => { fireEvent.keyDown(document.body, { key: "z", metaKey: true }); });
+      expect(sent(1)).toEqual([["a.stl", "old"], ["b.stl", ""], ["c.stl", ""]]);
+      expect(line()).toBe("Undone: added notes to 3 items");
+    });
+
+    it("stays open after a stop halfway, sends only the rest, and still undoes everything", async () => {
+      const { saving } = open();
+      fireEvent.click(screen.getByRole("button", { name: "Add notes…" }));
+      type("new");
+      saving(["a.stl"], reason);
+      await act(async () => { fireEvent.click(save()); });
+      expect(within(dialog()!).getByRole("alert").textContent).toBe("Added notes to 1 of 3 items. Disk is full: /lib/.asset-tags.json. Choose Add notes again for the rest.");
+      expect(field().value).toBe("new");
+      expect(dialog()!.textContent).toContain("1 item already has this text and stays as it is.");
+      saving(["a.stl", "b.stl", "c.stl"]);
+      await act(async () => { fireEvent.click(save()); });
+      expect(sent(1).map(([name]) => name)).toEqual(["b.stl", "c.stl"]);
+      expect(line()).toBe("Added notes to 3 items");
+      actions.changeNotes.mockResolvedValueOnce({ status: "done", result: { assets: start.slice(0, 1), error: reason }, refreshed: false });
+      await submit("Undo");
+      expect(sent(2)).toHaveLength(3);
+      const failed = screen.getByRole("dialog", { name: "Undo didn't finish" });
+      expect(failed.textContent).toContain("1 of 3 items changed back.");
+      expect(failed.textContent).toContain("Notes not changed back");
+      await submit("Close");
+      actions.changeNotes.mockResolvedValueOnce({ status: "stale" });
+      await submit("Undo");
+      expect(sent(3).map(([name]) => name)).toEqual(["b.stl", "c.stl"]);
+    });
+
+    it("keeps the typed text when items changed outside, and works with the fresh rows", async () => {
+      const { show } = open();
+      openFromMenu();
+      type("new");
+      actions.changeNotes.mockImplementationOnce(async () => { show([start[0]!, withNotes("b.stl", "synced"), start[2]!]); return { status: "stale-refreshed" }; });
+      await act(async () => { fireEvent.click(save()); });
+      expect(within(dialog()!).getByRole("alert").textContent).toContain("Some items changed outside the app, so nothing was saved.");
+      expect(dialog()!.textContent).toContain("2 items keep their notes");
+      actions.changeNotes.mockResolvedValueOnce({ status: "refused", error: { message: "Library folder unavailable", path: null, details: null } });
+      await act(async () => { fireEvent.click(save()); });
+      expect(sent(1)[1]).toEqual(["b.stl", "synced\nnew"]);
+      expect(within(dialog()!).getByRole("alert").textContent).toBe("Library folder unavailable.");
+      expect(document.activeElement).toBe(field());
+    });
+
+    it("names items that can't be changed and saves nothing", () => {
+      open([start[0]!, start[1]!, withNotes("c.stl", undefined, { metadataState: "blocked" })]);
+      openFromMenu();
+      type("new");
+      expect(within(dialog()!).getByRole("region", { name: /can't be changed/ }).textContent).toBe("c.stl");
+      expect(save().disabled).toBe(true);
+      fireEvent.keyDown(field(), { key: "Escape" });
+      expect(dialog()).toBeNull();
+      expect(document.activeElement).toBe(rowNamed("a.stl"));
+    });
+
+    it("never meets a typed note, because selecting several items closes the field", async () => {
+      open([start[0]!, start[1]!]);
+      fireEvent.click(rowNamed("a.stl"));
+      await submit("Edit notes");
+      fireEvent.click(rowNamed("b.stl"), { ctrlKey: true });
+      expect(screen.queryByRole("textbox", { name: "Notes" })).toBeNull();
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add notes…" }).disabled).toBe(false);
+    });
+
+    it("is off while every item has the text, and isn't offered for one item", () => {
+      const { show } = open();
+      openFromMenu();
+      show(start.map((item) => withNotes(item.name, "new")));
+      type("new");
+      expect(dialog()!.textContent).toContain("3 items already have this text");
+      expect(save().disabled).toBe(true);
+      fireEvent.click(within(dialog()!).getByRole("button", { name: "Cancel" }));
+      fireEvent.click(rowNamed("b.stl"));
+      expect(menu("b.stl").queryByRole("menuitem", { name: /^Add notes/ })).toBeNull();
+    });
+
+    it("holds refresh back while it is open, and closes when a scan starts", () => {
+      const { show } = open();
+      expect(lastBlockedPush()).toBe(false);
+      openFromMenu();
+      expect(lastBlockedPush()).toBe(true);
+      expect(dialog()).not.toBeNull();
+      show(start, { scanning: true });
+      expect(dialog()).toBeNull();
     });
   });
 

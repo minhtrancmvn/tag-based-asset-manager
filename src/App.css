@@ -377,8 +377,8 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .filter-menu .select-menu-popup { min-width: max-content; }
 
 
-.bulk-action-bar { display: flex; align-items: center; flex: 0 0 auto; min-height: 42px; padding: 0 calc(var(--gutter) - 8px) 0 var(--gutter); gap: 6px; border-bottom: 1px solid var(--line); background: var(--selection); color: var(--selection-ink); font-size: var(--fs-body); }
-.bulk-action-bar > span { margin-right: auto; }
+.bulk-action-bar { display: flex; flex-wrap: wrap; align-items: center; flex: 0 0 auto; min-height: 42px; padding: 0 calc(var(--gutter) - 8px) 0 var(--gutter); gap: 6px; border-bottom: 1px solid var(--line); background: var(--selection); color: var(--selection-ink); font-size: var(--fs-body); }
+.bulk-action-bar > span { margin-right: auto; white-space: nowrap; }
 .bulk-action-bar strong { font-weight: 600; font-variant-numeric: tabular-nums; }
 .bulk-action-bar .quiet-button { color: var(--selection-ink); }
 .bulk-action-bar .quiet-button:hover:not(:disabled) { background: color-mix(in srgb, var(--selection-ink) 9%, transparent); }
@@ -663,6 +663,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .dialog-field:has(> select)::after { content: ""; position: absolute; right: 15px; bottom: 15px; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); pointer-events: none; }
 .dialog-field:has(> select:disabled)::after { border-color: var(--disabled-ink); }
 .dialog-field textarea { min-height: 64px; resize: vertical; font-family: var(--mono); font-size: var(--fs-small); }
+.bulk-notes-dialog textarea { min-height: 120px; max-height: 40vh; font-family: inherit; font-size: var(--fs-body); line-height: 1.5; }
 .dialog-field textarea::placeholder, .dialog-field input::placeholder { color: var(--muted); }
 .dialog-field input:read-only { background: var(--panel); }
 .dialog-field input:disabled, .dialog-field textarea:disabled, .dialog-field select:disabled { border-color: var(--line); background: var(--disabled-bg); color: var(--disabled-ink); }

@@ -247,6 +247,16 @@ pub struct TagChange {
     pub remove_tags: Vec<String>,
 }
 
+/// One item of `change_notes`, with its complete new notes; an empty text removes them.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotesChange {
+    pub asset_id: String,
+    pub expected_revision: String,
+    pub notes: String,
+}
+
+/// What an edit of several items' tags or notes saved, and why it stopped if it did.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BulkTagResult {
@@ -1440,6 +1450,19 @@ pub async fn change_tags(
         .map_err(|error| AppError::from(format!("Tag change task failed: {error}")))?
 }
 
+/// Replaces the notes of several items, each with its own text. Adds notes to a selection, and takes that back.
+#[tauri::command]
+pub async fn change_notes(
+    library_id: String,
+    changes: Vec<NotesChange>,
+    state: State<'_, BackendState>,
+) -> CommandResult<BulkTagResult> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || change_notes_domain(&state, &library_id, &changes))
+        .await
+        .map_err(|error| AppError::from(format!("Notes change task failed: {error}")))?
+}
+
 #[tauri::command]
 pub async fn edit_notes(
     library_id: String,
@@ -1923,6 +1946,44 @@ fn change_tags_with_writer(
     write_tag_edits(state, library_id, &edits, writer)
 }
 
+fn change_notes_domain(
+    state: &BackendState,
+    library_id: &str,
+    changes: &[NotesChange],
+) -> CommandResult<BulkTagResult> {
+    change_notes_with_writer(state, library_id, changes, manifest::write_atomic)
+}
+
+fn change_notes_with_writer(
+    state: &BackendState,
+    library_id: &str,
+    changes: &[NotesChange],
+    writer: impl FnMut(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
+) -> CommandResult<BulkTagResult> {
+    if let Some(change) = changes
+        .iter()
+        .find(|change| change.notes.len() > manifest::MAX_NOTES_BYTES)
+    {
+        return Err(AppError {
+            message: manifest::NOTES_TOO_LONG.into(),
+            path: change.asset_id.strip_prefix("path:").map(str::to_string),
+            details: None,
+        });
+    }
+    let targets: Vec<_> = changes
+        .iter()
+        .map(|change| (change.asset_id.as_str(), change.expected_revision.as_str()))
+        .collect();
+    write_entries(
+        state,
+        library_id,
+        "Bulk notes edit",
+        &targets,
+        |index, manifest, key| manifest::mutate_notes(manifest, key, &changes[index].notes),
+        writer,
+    )
+}
+
 struct TagEdit<'a> {
     asset_id: &'a str,
     expected_revision: &'a str,
@@ -1930,7 +1991,7 @@ struct TagEdit<'a> {
     remove_tags: &'a [String],
 }
 
-struct PreparedTagGroup {
+struct PreparedGroup {
     manifest: manifest::Manifest,
     original: Option<Vec<u8>>,
     assets: Vec<Asset>,
@@ -1965,23 +2026,12 @@ fn still_holds(path: &Path, original: Option<&[u8]>) -> bool {
     }
 }
 
-/// Checks every edit before the first write, then writes each owning sidecar once and stops at the first failure.
 fn write_tag_edits(
     state: &BackendState,
     library_id: &str,
     edits: &[TagEdit<'_>],
-    mut writer: impl FnMut(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
+    writer: impl FnMut(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
 ) -> CommandResult<BulkTagResult> {
-    let _sidecar_writes = state.sidecar_write_guard();
-    if edits.is_empty() {
-        return Err(AppError::from("Select at least one asset"));
-    }
-    let mut seen = HashSet::new();
-    for edit in edits {
-        if !seen.insert(edit.asset_id) {
-            return Err(AppError::from("Duplicate bulk target asset ID"));
-        }
-    }
     if edits
         .iter()
         .flat_map(|edit| edit.add_tags.iter().chain(edit.remove_tags))
@@ -1989,22 +2039,64 @@ fn write_tag_edits(
     {
         return Err(AppError::from("Tag cannot be empty"));
     }
+    let targets: Vec<_> = edits
+        .iter()
+        .map(|edit| (edit.asset_id, edit.expected_revision))
+        .collect();
+    write_entries(
+        state,
+        library_id,
+        "Bulk tag edit",
+        &targets,
+        |index, manifest, key| {
+            manifest::mutate_tags(
+                manifest,
+                key,
+                edits[index].add_tags,
+                edits[index].remove_tags,
+            )
+        },
+        writer,
+    )
+}
+
+/// Changes the entries of `targets` (row ID and expected revision) with `mutate`, which gets each target's index and
+/// says whether it changed anything. Checks every target before the first write, then writes each owning sidecar once
+/// and stops at the first failure, which it reports under the name `what`.
+fn write_entries(
+    state: &BackendState,
+    library_id: &str,
+    what: &str,
+    targets: &[(&str, &str)],
+    mutate: impl Fn(usize, &mut manifest::Manifest, &str) -> (manifest::Entry, bool),
+    mut writer: impl FnMut(&Path, Option<&[u8]>, &[u8]) -> Result<(), String>,
+) -> CommandResult<BulkTagResult> {
+    let _sidecar_writes = state.sidecar_write_guard();
+    if targets.is_empty() {
+        return Err(AppError::from("Select at least one asset"));
+    }
+    let mut seen = HashSet::new();
+    for (asset_id, _) in targets {
+        if !seen.insert(asset_id) {
+            return Err(AppError::from("Duplicate bulk target asset ID"));
+        }
+    }
     let mut inner = state
         .inner
         .lock()
         .map_err(|_| AppError::from("Library state unavailable"))?;
     inner.rename.note_mutation();
     let root = approved_edit_root(&inner, library_id)?;
-    let mut groups: BTreeMap<PathBuf, PreparedTagGroup> = BTreeMap::new();
+    let mut groups: BTreeMap<PathBuf, PreparedGroup> = BTreeMap::new();
     let mut selected_ids = HashSet::new();
     let mut reads = SidecarReads::default();
-    for edit in edits {
+    for (index, (asset_id, expected_revision)) in targets.iter().enumerate() {
         let prepared = prepare_tag_target_with(
             &inner,
             library_id,
             &root,
-            edit.asset_id,
-            edit.expected_revision,
+            asset_id,
+            expected_revision,
             &mut reads,
         )?;
         let source = match &prepared.current.content {
@@ -2025,19 +2117,14 @@ fn write_tag_edits(
         }
         let group = groups
             .entry(prepared.owner_dir.clone())
-            .or_insert_with(|| PreparedTagGroup {
+            .or_insert_with(|| PreparedGroup {
                 manifest: source
                     .map_or_else(manifest::Manifest::empty, |(manifest, _)| manifest.clone()),
                 original: source.map(|(_, bytes)| bytes.clone()),
                 assets: Vec::new(),
                 changed: false,
             });
-        let (entry, changed) = manifest::mutate_tags(
-            &mut group.manifest,
-            &prepared.key,
-            edit.add_tags,
-            edit.remove_tags,
-        );
+        let (entry, changed) = mutate(index, &mut group.manifest, &prepared.key);
         group.changed |= changed;
         group.assets.push(prepared.with_entry(&entry));
     }
@@ -2102,7 +2189,7 @@ fn write_tag_edits(
                     &bytes,
                 )
             }) {
-                let message = format!("Bulk tag edit partially applied: {} of {} selected assets completed; remaining changes were not applied", assets.len(), edits.len());
+                let message = format!("{what} partially applied: {} of {} selected assets completed; remaining changes were not applied", assets.len(), targets.len());
                 return Ok(BulkTagResult {
                     assets,
                     error: Some(AppError {
