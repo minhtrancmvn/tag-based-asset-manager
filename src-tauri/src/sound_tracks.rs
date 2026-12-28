@@ -14,14 +14,11 @@
 use crate::mkv_index::{
     children, codec_name, language_of, read_track, text_of, Source, AUDIO, MAX_HEADER_BYTES,
 };
+use crate::mp4_boxes::{Boxes, Place, MAX_ENTRY_BYTES};
 use serde::Serialize;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek};
 
 const MAX_TRACKS: usize = 40;
-/// Most boxes looked at on one level of an MP4 file.
-const MAX_BOXES: usize = 10_000;
-/// Most of a sound track's description read to learn its format.
-const MAX_ENTRY_BYTES: u64 = 4 * 1024;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -167,112 +164,7 @@ pub fn mkv_track(entry: &[u8]) -> SoundTrack {
     }
 }
 
-/// The numbers the classic Macintosh gave to languages, which MOV files still use. The common ones.
-const MAC_LANGUAGES: [(u16, &str); 38] = [
-    (0, "eng"),
-    (1, "fra"),
-    (2, "deu"),
-    (3, "ita"),
-    (4, "nld"),
-    (5, "swe"),
-    (6, "spa"),
-    (7, "dan"),
-    (8, "por"),
-    (9, "nor"),
-    (10, "heb"),
-    (11, "jpn"),
-    (12, "ara"),
-    (13, "fin"),
-    (14, "ell"),
-    (15, "isl"),
-    (17, "tur"),
-    (18, "hrv"),
-    (19, "zho"),
-    (20, "urd"),
-    (21, "hin"),
-    (22, "tha"),
-    (23, "kor"),
-    (24, "lit"),
-    (25, "pol"),
-    (26, "hun"),
-    (27, "est"),
-    (28, "lav"),
-    (32, "rus"),
-    (33, "zho"),
-    (37, "ron"),
-    (38, "ces"),
-    (39, "slk"),
-    (40, "slv"),
-    (42, "srp"),
-    (44, "bul"),
-    (45, "ukr"),
-    (80, "vie"),
-];
-
-struct Boxes<R> {
-    file: R,
-    length: u64,
-}
-
-#[derive(Clone, Copy)]
-struct Place {
-    kind: [u8; 4],
-    at: u64,
-    body: u64,
-    end: u64,
-}
-
 impl<R: Read + Seek> Boxes<R> {
-    fn read(&mut self, at: u64, count: u64) -> Option<Vec<u8>> {
-        if at.checked_add(count)? > self.length {
-            return None;
-        }
-        self.file.seek(SeekFrom::Start(at)).ok()?;
-        let mut bytes = vec![0; usize::try_from(count).ok()?];
-        self.file.read_exact(&mut bytes).ok()?;
-        Some(bytes)
-    }
-
-    fn at(&mut self, at: u64, until: u64) -> Option<Place> {
-        let head = self.read(at, 8)?;
-        let mut body = at + 8;
-        let size = match u32::from_be_bytes(head[..4].try_into().ok()?) {
-            0 => until - at,
-            1 => {
-                body += 8;
-                u64::from_be_bytes(self.read(at + 8, 8)?.try_into().ok()?)
-            }
-            size => u64::from(size),
-        };
-        let end = at.checked_add(size)?;
-        (end >= body && end <= until).then_some(Place {
-            kind: head[4..].try_into().ok()?,
-            at,
-            body,
-            end,
-        })
-    }
-
-    /// The first box named `kind` between `from` and `until`.
-    fn find(&mut self, from: u64, until: u64, kind: &[u8; 4]) -> Option<Place> {
-        let mut at = from;
-        for _ in 0..MAX_BOXES {
-            let found = self.at(at, until)?;
-            if found.kind == *kind {
-                return Some(found);
-            }
-            at = found.end;
-        }
-        None
-    }
-
-    fn inside(&mut self, mut place: Place, path: &[&[u8; 4]]) -> Option<Place> {
-        for kind in path {
-            place = self.find(place.body, place.end, kind)?;
-        }
-        Some(place)
-    }
-
     fn sound(&mut self, track: Place) -> Option<(SoundTrack, Option<Switch>)> {
         let handler = self.inside(track, &[b"mdia", b"hdlr"])?;
         if self.read(handler.body + 8, 4)? != b"soun" {
@@ -296,33 +188,6 @@ impl<R: Read + Seek> Boxes<R> {
                 on: Some((header.body + 3, flags | 1)),
             }),
         ))
-    }
-
-    fn title(&mut self, track: Place) -> Option<String> {
-        let name = self.inside(track, &[b"udta", b"name"])?;
-        let bytes = self.read(name.body, (name.end - name.body).min(MAX_ENTRY_BYTES))?;
-        let text = String::from_utf8_lossy(&bytes);
-        let shown = text.chars().filter(|letter| !letter.is_control());
-        Some(shown.take(200).collect::<String>().trim().to_string())
-    }
-
-    /// Three letters of five bits each, or in many MOV files a small number from `MAC_LANGUAGES`.
-    fn language(&mut self, track: Place) -> Option<String> {
-        let header = self.inside(track, &[b"mdia", b"mdhd"])?;
-        let wide = self.read(header.body, 1)?[0] == 1;
-        let stored = self.read(header.body + if wide { 32 } else { 20 }, 2)?;
-        let packed = u16::from_be_bytes([stored[0], stored[1]]);
-        if packed < 0x400 {
-            let known = MAC_LANGUAGES.iter().find(|(number, _)| *number == packed)?;
-            return Some(known.1.into());
-        }
-        let letters: String = [10, 5, 0]
-            .map(|shift| char::from(0x60 + (packed >> shift & 31) as u8))
-            .iter()
-            .collect();
-        let known = letters.bytes().all(|letter| letter.is_ascii_lowercase())
-            && !matches!(letters.as_str(), "und" | "mis" | "mul" | "zxx");
-        known.then_some(letters)
     }
 
     fn format(&mut self, track: Place) -> Option<(&'static str, &'static str)> {
@@ -374,21 +239,11 @@ fn object_type(entry: &[u8]) -> Option<u8> {
 
 fn mp4<R: Read + Seek>(file: R, length: u64) -> Vec<(SoundTrack, Option<Switch>)> {
     let mut boxes = Boxes { file, length };
-    let mut sounds = Vec::new();
-    let Some(movie) = boxes.find(0, length, b"moov") else {
-        return sounds;
-    };
-    let mut at = movie.body;
-    for _ in 0..MAX_BOXES {
-        let Some(found) = boxes.at(at, movie.end) else {
-            break;
-        };
-        if found.kind == *b"trak" {
-            sounds.extend(boxes.sound(found));
-        }
-        at = found.end;
-    }
-    sounds
+    let tracks = boxes.tracks();
+    tracks
+        .into_iter()
+        .filter_map(|track| boxes.sound(track))
+        .collect()
 }
 
 #[cfg(test)]

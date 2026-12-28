@@ -16,10 +16,10 @@ use std::io::{Read, Seek};
 /// Read at a time: small where the table says where to look, large for a pass over the whole file.
 const TABLE_BUFFER: usize = 4 * 1024;
 const PASS_BUFFER: usize = 256 * 1024;
-const MAX_TRACKS: usize = 40;
+pub(crate) const MAX_TRACKS: usize = 40;
 /// Largest line, also after unpacking, and most text read for one track.
-const MAX_LINE_BYTES: u64 = 64 * 1024;
-const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_LINE_BYTES: u64 = 64 * 1024;
+pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 /// How far into the film data its first picture and sound are looked for.
 const START_BYTES: u64 = 16 * 1024 * 1024;
 /// A line that doesn't say how long it stays is shown until the next one, but no longer than this.

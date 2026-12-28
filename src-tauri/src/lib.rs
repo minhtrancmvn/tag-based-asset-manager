@@ -11,6 +11,8 @@ mod media_stream;
 mod mkv_index;
 mod mkv_subtitles;
 mod model_mesh;
+mod mp4_boxes;
+mod mp4_subtitles;
 mod player_prefs;
 mod reconcile;
 mod reconcile_apply;

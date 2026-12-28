@@ -860,8 +860,8 @@ pub(super) fn prepare_video_domain(
     cancelled: &dyn Fn() -> bool,
 ) -> CommandResult<crate::media_stream::VideoSource> {
     use crate::media_stream::{
-        is_mkv, is_webm, Delivery, VideoSource, MAX_UNASKED_READ, MAX_WHOLE_WEBM, MKV_NEEDS_INDEX,
-        WEBM_NEEDS_WHOLE,
+        is_mkv, is_mp4, is_webm, Delivery, VideoSource, MAX_UNASKED_READ, MAX_WHOLE_WEBM,
+        MKV_NEEDS_INDEX, PLAYER_LISTS_SUBTITLES, WEBM_NEEDS_WHOLE,
     };
     let scanned = open_scanned_video(state, library_id, asset_id)?;
     let delivery = match (
@@ -891,11 +891,17 @@ pub(super) fn prepare_video_domain(
     } else {
         sounds = crate::sound_tracks::list(&scanned.file, scanned.length, &scanned.extension);
     }
+    let hidden = if PLAYER_LISTS_SUBTITLES && is_mp4(&scanned.extension) {
+        crate::mp4_subtitles::hiding(&scanned.file, scanned.length)
+    } else {
+        Vec::new()
+    };
     Ok(playable_source(
         library_id,
         scanned,
         prefix,
         sounds,
+        hidden,
         delivery,
         |entry| registry.register(entry),
     ))
@@ -927,6 +933,7 @@ pub(super) fn prepare_video_thumbnail_domain(
         scanned,
         prefix,
         Default::default(),
+        Vec::new(),
         // The first part of a WebM is enough for a picture.
         Delivery::InParts,
         |entry| registry.register_thumbnail(entry),
@@ -954,6 +961,7 @@ fn playable_source(
     scanned: ScannedFile,
     prefix: Vec<u8>,
     sounds: crate::sound_tracks::Sounds,
+    hidden: Vec<(u64, Vec<u8>)>,
     delivery: crate::media_stream::Delivery,
     register: impl FnOnce(crate::media_stream::MediaEntry) -> String,
 ) -> crate::media_stream::VideoSource {
@@ -982,6 +990,7 @@ fn playable_source(
             mime,
             prefix: std::sync::Arc::new(prefix),
             sounds: std::sync::Arc::new(sounds),
+            hidden: std::sync::Arc::new(hidden),
             whole: delivery == Delivery::Whole,
         }),
         only_start: delivery == Delivery::OnlyStart,
@@ -1070,14 +1079,23 @@ pub(super) fn load_subtitles_domain(
         }
     }
     let video = open_scanned_video(state, library_id, asset_id).ok();
-    if let Some(video) = video.filter(|video| crate::media_stream::is_mkv(&video.extension)) {
-        subtitles.inside = crate::mkv_subtitles::list(&video.file, video.length);
+    if let Some(video) = video {
+        use crate::media_stream::{is_mkv, is_mp4, PLAYER_LISTS_SUBTITLES};
+        if is_mkv(&video.extension) {
+            subtitles.inside = crate::mkv_subtitles::list(&video.file, video.length);
+        } else if is_mp4(&video.extension) {
+            subtitles.inside = crate::mp4_subtitles::list(&video.file, video.length);
+            if PLAYER_LISTS_SUBTITLES {
+                // Its own menu may still offer these.
+                subtitles.inside.unsupported = 0;
+            }
+        }
     }
     Ok(subtitles)
 }
 
-/// Reads one subtitle track stored inside an MKV file. `read_all` allows passing over a very large file when its table
-/// doesn't list the track.
+/// Reads one subtitle track stored inside an MKV, MP4, M4V or MOV file. `read_all` allows passing over a very large MKV
+/// when its table doesn't list the track; the others never need that.
 pub(super) fn load_inside_subtitles_domain(
     state: &BackendState,
     library_id: &str,
@@ -1086,18 +1104,23 @@ pub(super) fn load_inside_subtitles_domain(
     read_all: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> CommandResult<crate::mkv_subtitles::Loaded> {
-    use crate::media_stream::{is_mkv, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
-    let video = open_scanned_preview_file(state, library_id, asset_id, is_mkv, u64::MAX, "")?;
-    crate::mkv_subtitles::load(
-        &video.file,
-        video.length,
-        track,
-        MKV_NEEDS_INDEX,
-        read_all,
-        MAX_UNASKED_READ,
-        cancelled,
-    )
-    .ok_or_else(|| AppError::from("These subtitles couldn't be read."))
+    use crate::media_stream::{is_mkv, is_mp4, MAX_UNASKED_READ, MKV_NEEDS_INDEX};
+    let may_hold = |extension: &str| is_mkv(extension) || is_mp4(extension);
+    let video = open_scanned_preview_file(state, library_id, asset_id, may_hold, u64::MAX, "")?;
+    let found = if is_mp4(&video.extension) {
+        crate::mp4_subtitles::load(&video.file, video.length, track, cancelled)
+    } else {
+        crate::mkv_subtitles::load(
+            &video.file,
+            video.length,
+            track,
+            MKV_NEEDS_INDEX,
+            read_all,
+            MAX_UNASKED_READ,
+            cancelled,
+        )
+    };
+    found.ok_or_else(|| AppError::from("These subtitles couldn't be read."))
 }
 
 /// Answers one request from the webview's video player. `token` names a video `prepare_video_domain` registered; the
@@ -1119,9 +1142,10 @@ pub(super) fn serve_media_domain(
     let Some(entry) = registry.lookup(token) else {
         return MediaResponse::plain(404, "Not found");
     };
-    let Some(changes) = sound.map_or(Some(Vec::new()), |nth| entry.sounds.changes(nth)) else {
+    let Some(mut changes) = sound.map_or(Some(Vec::new()), |nth| entry.sounds.changes(nth)) else {
         return MediaResponse::plain(404, "Not found");
     };
+    changes.extend(entry.hidden.iter().cloned());
     let approved = state
         .inner
         .lock()
@@ -2613,6 +2637,111 @@ mod tests {
             assert!(read(library, id, track).is_err(), "{library} {id} {track}");
         }
         assert_eq!(fs::read(root.join("film.mkv")).unwrap(), film);
+    }
+
+    #[test]
+    fn subtitles_inside_an_mp4_are_read_and_hidden_where_the_player_lists_them_too() {
+        use crate::media_stream::{MediaRegistry, VideoSource, PLAYER_LISTS_SUBTITLES};
+        use crate::mkv_subtitles::Loaded;
+        let film = include_bytes!("../tests/fixtures/subtitles.mp4");
+        let sounds = include_bytes!("../tests/fixtures/sounds.mp4");
+        // The same film with closed captions in place of the second track.
+        let mut captions = film.to_vec();
+        let entries = captions.windows(4).enumerate();
+        let second = entries.filter(|(_, name)| name == b"tx3g").nth(1).unwrap();
+        let at = second.0;
+        captions[at..at + 4].copy_from_slice(b"c608");
+        let (_dir, root, state) = tag_test_library();
+        let names = [
+            "film.mp4",
+            "film.M4V",
+            "captions.mp4",
+            "sounds.mp4",
+            "changed.mp4",
+            "film.avi",
+        ];
+        for name in names {
+            fs::write(root.join(name), film).unwrap();
+        }
+        fs::write(root.join("captions.mp4"), &captions).unwrap();
+        fs::write(root.join("sounds.mp4"), sounds).unwrap();
+        let _ = targets_for(&state, &root, &names);
+        fs::write(root.join("changed.mp4"), [&film[..], b"more"].concat()).unwrap();
+        let inside = |name: &str| {
+            let id = format!("path:{name}");
+            let found = load_subtitles_domain(&state, "library", &id)
+                .unwrap()
+                .inside;
+            (found.tracks.len(), found.unsupported)
+        };
+        assert_eq!(inside("film.mp4"), (2, 0));
+        assert_eq!(inside("film.M4V"), (2, 0));
+        // Where the player has a menu of its own, it may still offer them.
+        let left = usize::from(!PLAYER_LISTS_SUBTITLES);
+        assert_eq!(inside("captions.mp4"), (1, left));
+        for name in ["sounds.mp4", "changed.mp4", "film.avi"] {
+            assert_eq!(inside(name), (0, 0), "{name}");
+        }
+        let read = |name: &str, track| {
+            let id = format!("path:{name}");
+            load_inside_subtitles_domain(&state, "library", &id, track, false, &|| false)
+        };
+        assert!(matches!(read("film.mp4", 3), Ok(Loaded::Cues { cues }) if cues.len() == 3));
+        for (name, track) in [("film.mp4", 1), ("changed.mp4", 3), ("film.avi", 3)] {
+            assert!(read(name, track).is_err(), "{name} {track}");
+        }
+
+        let registry = MediaRegistry::default();
+        let served = |id: &str| {
+            let source =
+                prepare_video_domain(&state, &registry, "library", id, false, &|| false).unwrap();
+            let VideoSource::Playable { token, .. } = source else {
+                panic!("{id} should play");
+            };
+            serve_media_domain(&state, &registry, &token, None, false).body
+        };
+        let body = served("path:film.mp4");
+        let hidden = |bytes: &[u8]| {
+            let found = crate::mp4_subtitles::list(std::io::Cursor::new(bytes), bytes.len() as u64);
+            found.tracks.is_empty()
+        };
+        assert_eq!(body.len(), film.len());
+        assert_eq!(hidden(&body), PLAYER_LISTS_SUBTITLES);
+        assert_eq!(served("path:sounds.mp4"), sounds);
+        assert_eq!(fs::read(root.join("film.mp4")).unwrap(), film);
+    }
+
+    #[test]
+    fn hidden_subtitles_stay_hidden_with_every_sound_track_and_every_part() {
+        use crate::media_stream::{MediaEntry, MediaRegistry};
+        let film = include_bytes!("../tests/fixtures/sounds.mp4");
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("film.mp4"), film).unwrap();
+        let _ = targets_for(&state, &root, &["film.mp4"]);
+        let scanned = open_scanned_video(&state, "library", "path:film.mp4").unwrap();
+        let sounds = crate::sound_tracks::list(&scanned.file, scanned.length, "mp4");
+        let registry = MediaRegistry::default();
+        let token = registry.register(MediaEntry {
+            library_id: "library".into(),
+            root: scanned.root,
+            path: scanned.path,
+            length: scanned.length,
+            modified: scanned.modified,
+            mime: "video/mp4",
+            prefix: Default::default(),
+            sounds: std::sync::Arc::new(sounds),
+            hidden: std::sync::Arc::new(vec![(10, b"free".to_vec())]),
+            whole: false,
+        });
+        for address in [token.clone(), format!("{token}-1")] {
+            let serve = |range: Option<&str>| {
+                serve_media_domain(&state, &registry, &address, range, false).body
+            };
+            assert_eq!(serve(None)[10..14], *b"free");
+            // Cut by the edge of a part.
+            assert_eq!(serve(Some("bytes=0-11"))[10..], *b"fr");
+            assert_eq!(serve(Some("bytes=12-20"))[..2], *b"ee");
+        }
     }
 
     #[test]
