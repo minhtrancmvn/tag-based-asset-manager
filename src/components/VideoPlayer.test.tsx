@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
 import type { SoundTrack } from "../videoSource";
+import { playerPrefs, rememberLanguage } from "../playerPrefs";
 import { VideoPlayer } from "./VideoPlayer";
 
 // Native writes the same shapes (`the_page_gets_the_shapes_in_the_fixture` in mkv_subtitles_tests.rs).
@@ -16,6 +17,7 @@ const pause = vi.fn();
 const load = vi.fn();
 
 beforeEach(() => {
+  rememberLanguage({ sound: null, subtitles: null });
   pause.mockReset();
   load.mockReset();
   Object.defineProperty(HTMLMediaElement.prototype, "pause", { configurable: true, value: pause });
@@ -249,6 +251,67 @@ describe("VideoPlayer", () => {
     });
   });
 
+  describe("the remembered subtitle language", () => {
+    async function open(files: string[], read = vi.fn(async (_track: number | null): Promise<InsideSubtitles | null> => cues!)) {
+      const { tracks, menu } = textTracks();
+      const loadSubtitles = vi.fn().mockResolvedValue({ tracks: files.map((label) => ({ label, cues: [{ start: 1, end: 2, text: label }] })), failed: [], inside });
+      const view = render(<VideoPlayer url={url} label="film.mkv" loadSubtitles={loadSubtitles} loadInsideSubtitles={read} />);
+      const video = screen.getByLabelText("Video film.mkv") as HTMLVideoElement;
+      metadata(video, 10, 640, 360);
+      const select = await screen.findByRole("combobox", { name: "Subtitles" }) as HTMLSelectElement;
+      const pick = (index: number) => act(async () => { fireEvent.change(select, { target: { value: String(index) } }); });
+      const play = () => act(async () => { fireEvent.play(video); });
+      return { tracks, menu, read, select, pick, play, view };
+    }
+    const modes = (tracks: { mode: string }[]) => tracks.map(({ mode }) => mode === "showing");
+
+    it("turns on a file at once in the next video, until Off is chosen", async () => {
+      const first = await open(["en", "vi"]);
+      expect(first.select.value).toBe("-1");
+      await first.pick(1);
+      expect(playerPrefs().subtitles).toBe("vi");
+      cleanup();
+      const next = await open(["vie", "en"]);
+      expect(next.select.value).toBe("0");
+      expect(modes(next.tracks)).toEqual([true, false, false, false, false]);
+      await next.play();
+      expect(next.read).not.toHaveBeenCalled();
+      await next.pick(-1);
+      cleanup();
+      expect((await open(["vi"])).select.value).toBe("-1");
+    });
+
+    it("shows a track inside the video as chosen, but reads it only once the video is played", async () => {
+      rememberLanguage({ subtitles: "vi" });
+      const { select, tracks, read, play } = await open(["en"]);
+      expect(select.value).toBe("2");
+      expect(modes(tracks)).toEqual([false, false, true, false]);
+      expect(read).not.toHaveBeenCalled();
+      await play();
+      expect(read.mock.calls).toEqual([[5, false]]);
+      expect(tracks[2]!.cues).toHaveLength(1);
+      await play();
+      expect(read).toHaveBeenCalledOnce();
+    });
+
+    it("doesn't read it when something else was chosen before playing", async () => {
+      rememberLanguage({ subtitles: "vi" });
+      const { read, pick, play } = await open(["en"]);
+      await pick(0);
+      await play();
+      expect(read).not.toHaveBeenCalled();
+      expect(playerPrefs().subtitles).toBe("en");
+    });
+
+    it("isn't lost when reading fails", async () => {
+      rememberLanguage({ subtitles: "vi" });
+      const { select, play } = await open([], vi.fn(async () => { throw new Error("no"); }));
+      await play();
+      expect(select.value).toBe("-1");
+      expect(playerPrefs().subtitles).toBe("vi");
+    });
+  });
+
   describe("sound tracks", () => {
     // Native writes the same shape (`real_files_give_the_list_in_the_fixture` in sound_tracks_tests.rs).
     const sounds = JSON.parse(readFileSync(resolve("fixtures/sound-tracks.json"), "utf8")) as SoundTrack[];
@@ -345,6 +408,45 @@ describe("VideoPlayer", () => {
       const none = open([], [dts, dts]);
       expect(none.list()).toBeNull();
       expect(none.video.getAttribute("src")).toBe(url);
+    });
+
+    it("remembers a language once it plays, and forgets it with the video's own track", () => {
+      const film = [{ ...sounds[0]!, language: "eng" }, { ...sounds[1]!, language: "vie", preferred: true }, { ...sounds[2]!, language: "" }];
+      const first = open([], film);
+      first.loaded();
+      first.pick(0);
+      expect(playerPrefs().sound).toBeNull();
+      first.loaded();
+      expect(playerPrefs().sound).toBe("en");
+      cleanup();
+      const next = open([], film);
+      expect(next.list()!.value).toBe("0");
+      expect(next.video.getAttribute("src")).toBe(`${url}-0`);
+      next.loaded();
+      next.pick(1);
+      next.loaded();
+      expect(playerPrefs().sound).toBeNull();
+      expect(next.video.getAttribute("src")).toBe(`${url}-1`);
+    });
+
+    it("goes back to the video's own track when the remembered language can't be played, and doesn't remember a failed choice", () => {
+      rememberLanguage({ sound: "en" });
+      const film = [{ ...sounds[0]!, language: "en" }, { ...sounds[1]!, language: "vi", preferred: true }, { ...sounds[2]!, language: "fr" }];
+      const { video, pick, loaded } = open([], film);
+      expect(video.getAttribute("src")).toBe(`${url}-0`);
+      fireEvent.error(video);
+      expect(video.getAttribute("src")).toBe(`${url}-1`);
+      expect(screen.getByRole("alert").textContent).toBe("This sound track couldn't be played.");
+      loaded();
+      pick(2);
+      fireEvent.error(video);
+      loaded();
+      expect(playerPrefs().sound).toBe("en");
+      cleanup();
+      const broken = open([], film);
+      fireEvent.error(broken.video);
+      fireEvent.error(broken.video);
+      expect(screen.getByRole("alert").textContent).toContain("This video can't be played here");
     });
 
     it("starts another video with its own track", () => {

@@ -1,3 +1,4 @@
+mod app_data_file;
 mod app_updates;
 mod backend;
 mod catalog_cache;
@@ -10,6 +11,7 @@ mod media_stream;
 mod mkv_index;
 mod mkv_subtitles;
 mod model_mesh;
+mod player_prefs;
 mod reconcile;
 mod reconcile_apply;
 mod shown_path;
@@ -79,6 +81,7 @@ pub fn run() {
             app.manage(backend);
             app.manage(backend::ImportState::default());
             app.manage(layout_prefs::LayoutStore::new(&data_dir));
+            app.manage(player_prefs::PlayerStore::new(&data_dir));
             // A stored opt-in resumes sending and records `app_open`.
             usage.restore(consent, client_id);
             app.manage(usage);
@@ -91,6 +94,8 @@ pub fn run() {
             backend::set_app_theme,
             layout_prefs::load_layout,
             layout_prefs::save_layout,
+            player_prefs::load_player_prefs,
+            player_prefs::save_player_prefs,
             backend::choose_library,
             backend::activate_library,
             backend::remove_library,

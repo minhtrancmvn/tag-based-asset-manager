@@ -39,6 +39,17 @@ function languageName(code: string): string {
   }
 }
 
+/** The usual form of a language code (`eng` and `ENG` as `en`), or null for one that names no single language. */
+export function languageTag(code: string): string | null {
+  try {
+    const { language, baseName } = new Intl.Locale(OLDER_CODES[code.toLowerCase()] ?? code.replace(/_/g, "-"));
+    if (/^(?:und|mis|mul|zxx)$/.test(language)) return null;
+    return new Intl.DisplayNames(["en"], { type: "language", fallback: "none" }).of(language) ? baseName : null;
+  } catch {
+    return null;
+  }
+}
+
 /** "English (SDH)" for a subtitle or sound track inside the video; `position` counts from 1 and names a track that says nothing. */
 export function insideLabel({ title, language }: Omit<InsideTrack, "number"> & Partial<InsideTrack>, position: number): string {
   const name = language && languageName(OLDER_CODES[language.toLowerCase()] ?? language);
