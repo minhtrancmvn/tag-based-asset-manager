@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatSize } from "../catalog";
+import { formatDuration, formatSize } from "../catalog";
 import { fileLanguage, insideLanguage, playerPrefs, rememberLanguage, soundAfterChoice, startSound, startSubtitles, subtitlesAfterChoice, type SubtitleLanguage } from "../playerPrefs";
 import { insideLabel, subtitleFileNames, unshownSubtitles, type InsideSubtitles, type SubtitleCue, type Subtitles } from "../subtitles";
 import { closePlayer, continueAt, filmKey, keepPlace, knownPlace, loadPlace, openPlayer, placeAt, SAVE_EVERY, type Film } from "../watchPlace";
@@ -38,15 +38,6 @@ const NO_SOUNDS: SoundTrack[] = [];
 
 function addCues(track: TextTrack, cues: SubtitleCue[]) {
   for (const cue of cues) track.addCue(new VTTCue(cue.start, cue.end, cue.text));
-}
-
-function duration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "";
-  const total = Math.round(seconds);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const rest = String(total % 60).padStart(2, "0");
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
 }
 
 /**
@@ -131,7 +122,7 @@ export function VideoPlayer({ url, label, large = false, film, onlyStart = false
     setContinued(null);
   }
 
-  /** The preview window closed: this player goes to where the film was stopped there. */
+  /** The place was changed elsewhere, in the preview window or by forgetting it: this player goes there. */
   function followPlace(watched: Film) {
     const video = videoRef.current;
     if (!video || !film || !video.paused || soundSwitch.current || filmKey(watched) !== filmKey(film)) return;
@@ -329,7 +320,7 @@ export function VideoPlayer({ url, label, large = false, film, onlyStart = false
           const video = event.currentTarget;
           continueAfterSwitch(video);
           const size = video.videoWidth > 0 ? `${video.videoWidth} × ${video.videoHeight}` : "";
-          setFacts([duration(video.duration), size].filter(Boolean).join(" · "));
+          setFacts([formatDuration(video.duration), size].filter(Boolean).join(" · "));
           if (shownFor.current !== url) {
             onShownRef.current?.();
             length.current = video.duration;
@@ -357,7 +348,7 @@ export function VideoPlayer({ url, label, large = false, film, onlyStart = false
       {!failed && onlyStart && <p className="video-player-status">Only the beginning plays here, because this WebM is larger than 256 MB. Use Open to watch all of it.</p>}
       {!failed && continued !== null && (
         <div className="video-continued">
-          <p className="video-player-status" role="status">{`Continues at ${duration(continued)}`}</p>
+          <p className="video-player-status" role="status">{`Continues at ${formatDuration(continued)}`}</p>
           <button type="button" className="secondary-button" onClick={startOver}>Start from the beginning</button>
         </div>
       )}

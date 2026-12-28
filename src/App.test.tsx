@@ -8,6 +8,7 @@ import * as appUpdatesModule from "./appUpdates";
 import { DEVELOPMENT_VERSION, getAppVersion } from "./appVersion";
 import { useRememberedLayout } from "./layoutPrefs";
 import { useLibrary } from "./useLibrary";
+import { filmOf, keepPlace, knownPlace } from "./watchPlace";
 import { watchWindowVisibility } from "./windowVisibility";
 import { deriveRenameMigration } from "./tagRename";
 import { themePalettes } from "./themes";
@@ -5488,6 +5489,64 @@ describe("card view", () => {
     const menu = screen.getByRole("menu", { name: "Actions for Alpha.stl" });
     expect(within(menu).getByRole("menuitem", { name: /Reveal/ })).toBeTruthy();
     expect(cards()[1].getAttribute("aria-selected")).toBe("true");
+  });
+
+  describe("forgetting where a film stopped", () => {
+    const films = [file("One.mkv", { sizeBytes: 9001 }), file("Two.mp4", { sizeBytes: 9002 }), file("Three.mp4", { sizeBytes: 9003 })];
+    const [one, two, three] = films.map((item) => filmOf(library.id, item)!);
+    const node = (item: Asset) => cards().find((card) => card.getAttribute("data-asset-id") === item.id)!;
+    const bars = () => document.querySelectorAll(".card-progress").length;
+    const entry = () => screen.queryByRole("menuitem", { name: /^Forget/ });
+    beforeEach(() => {
+      setLibraryResult({ assets: [alpha, ...films] });
+      actions.previewVideo.mockResolvedValue(null);
+      actions.previewModel.mockResolvedValue(null);
+      keepPlace(one!, { at: 300, length: 1000 });
+      keepPlace(two!, { at: 300, length: 1000 });
+      keepPlace(three!, null);
+    });
+
+    it("is offered only for a film with a place", () => {
+      render(<App />);
+      useCards();
+      expect(bars()).toBe(2);
+      for (const item of [alpha, films[2]!]) {
+        fireEvent.contextMenu(node(item));
+        expect(entry()).toBeNull();
+      }
+      fireEvent.contextMenu(node(films[0]!));
+      expect(entry()!.textContent).toBe(" Forget where it stopped");
+      fireEvent.click(entry()!);
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect([knownPlace(one!), knownPlace(two!)?.at, bars()]).toEqual([null, 300, 1]);
+    });
+
+    it("counts for all films of the selection", () => {
+      render(<App />);
+      useCards();
+      fireEvent.click(node(alpha));
+      for (const item of films) fireEvent.click(node(item), { metaKey: true });
+      fireEvent.contextMenu(node(alpha));
+      expect(entry()!.textContent).toBe(" Forget where 2 films stopped");
+      fireEvent.click(entry()!);
+      expect([knownPlace(one!), knownPlace(two!), bars()]).toEqual([null, null, 0]);
+    });
+
+    it("works from the list, and puts the menu in place again when the entry comes late", () => {
+      keepPlace(one!, null);
+      const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const height = this.querySelectorAll("button").length * 30;
+        return { x: 0, y: 0, left: 0, top: 0, right: 224, bottom: height, width: 224, height, toJSON: () => ({}) };
+      });
+      render(<App />);
+      fireEvent.contextMenu(document.querySelector(`[data-asset-id="${films[0]!.id}"]`)!, { clientX: 10, clientY: window.innerHeight - 1 });
+      const top = () => Number.parseFloat(screen.getByRole("menu").style.top);
+      const before = top();
+      act(() => keepPlace(one!, { at: 300, length: 1000 }));
+      expect(entry()).not.toBeNull();
+      expect(top()).toBe(before - 30);
+      rect.mockRestore();
+    });
   });
 
   it("selects with Enter and opens the preview window with Space, only for previewable files", async () => {

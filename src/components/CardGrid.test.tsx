@@ -7,6 +7,7 @@ import { collageFor } from "./AssetCard";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { IDLE_THUMBNAIL, thumbnailKind, type ThumbnailState } from "../thumbnails";
 import type { Asset } from "../types";
+import { filmOf, keepPlace } from "../watchPlace";
 
 afterEach(cleanup);
 
@@ -51,7 +52,7 @@ function grid(assets: Asset[], overrides: Partial<ComponentProps<typeof CardGrid
   const thumbs = fakeThumbnails();
   const folderTree = new Map<string, Asset[]>();
   const props: ComponentProps<typeof CardGrid> = {
-    assets, selectedIds: [], folderTree, thumbnails: thumbs.api, scrollRef: createRef<HTMLDivElement>(),
+    assets, libraryId: "one", selectedIds: [], folderTree, thumbnails: thumbs.api, scrollRef: createRef<HTMLDivElement>(),
     scrollTop: 0, viewportHeight: 600, ...handlers, ...overrides,
   };
   const view = render(<div ref={props.scrollRef as React.RefObject<HTMLDivElement>}><CardGrid {...props} /></div>);
@@ -236,6 +237,39 @@ describe("collageFor", () => {
   });
 });
 
+describe("how far a film was watched", () => {
+  const bar = (card: HTMLElement) => card.querySelector<HTMLElement>(".card-progress > span")?.style.width ?? null;
+  // Places last as long as the app, so every test has films of its own size.
+  const film = (name: string, sizeBytes: number, extra: Partial<Asset> = {}) => asset(name, { sizeBytes, ...extra });
+  const stopAt = (item: Asset, at: number | null) => act(() => keepPlace(filmOf("one", item)!, at === null ? null : { at, length: 6900 }));
+
+  it("shows a bar, a tooltip and words for a stopped film, and follows it until it is forgotten", () => {
+    const movie = film("Film.mkv", 91);
+    stopAt(movie, 2530);
+    grid([movie]);
+    const card = screen.getByRole("option");
+    expect(bar(card)).toBe("37%");
+    expect(card.title).toBe("Film.mkv\nStopped at 42:10 of 1:55:00");
+    expect(within(card).getByText("37% watched")).toBeTruthy();
+    stopAt(movie, 3450);
+    expect(bar(card)).toBe("50%");
+    stopAt(movie, null);
+    expect(bar(card)).toBeNull();
+    expect(card.title).toBe("Film.mkv");
+    expect(within(card).queryByText(/watched/)).toBeNull();
+  });
+
+  it("shows none on other cards, and draws only the film's own card again", () => {
+    const [movie, other] = [film("a.mp4", 92), film("b.mp4", 93)];
+    const missing = film("c.mp4", 92, { status: "missing" });
+    const { thumbs } = grid([movie, other, missing, film("d.png", 92), folder("e")]);
+    const drawn = vi.spyOn(thumbs.api, "keyFor");
+    stopAt(movie, 690);
+    expect(screen.getAllByRole("option").map(bar)).toEqual(["10%", null, null, null, null]);
+    expect(new Set(drawn.mock.calls.map(([item]) => item.name))).toEqual(new Set(["a.mp4"]));
+  });
+});
+
 describe("reconcile: CardGrid restored focus", () => {
   const many = Array.from({ length: 300 }, (_, index) => asset(`file-${index}.txt`));
 
@@ -243,7 +277,7 @@ describe("reconcile: CardGrid restored focus", () => {
     const scrollRef = createRef<HTMLDivElement>();
     const thumbs = fakeThumbnails();
     const props: ComponentProps<typeof CardGrid> = {
-      assets: many, selectedIds: [], folderTree: new Map(), thumbnails: thumbs.api, scrollRef, scrollTop: 0, viewportHeight: 600,
+      assets: many, libraryId: "one", selectedIds: [], folderTree: new Map(), thumbnails: thumbs.api, scrollRef, scrollTop: 0, viewportHeight: 600,
       onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(),
     };
     const draw = (extra: Partial<ComponentProps<typeof CardGrid>>) => (

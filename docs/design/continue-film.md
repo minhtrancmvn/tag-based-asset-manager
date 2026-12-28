@@ -85,8 +85,8 @@ There is no button to clear all places. **Start from the beginning** forgets one
 
 ## Left out
 
-- A progress bar on the cards, a "watched" mark and a list of films to continue.
-- A setting to turn it off, and a button to clear all places.
+- A progress bar on the cards; it was built afterwards, see [card-progress.md](card-progress.md). A "watched" mark and a list of films to continue.
+- A setting to turn it off, and a button to clear all places. A single film can be forgotten from its right-click menu since the cards show the bar.
 - Sharing the place between computers.
 - Remembering volume, speed, sound track or subtitles for each single film.
 - The page of a PDF or the view of a model.

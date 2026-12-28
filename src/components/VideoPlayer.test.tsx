@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
 import type { SoundTrack } from "../videoSource";
 import { playerPrefs, rememberLanguage } from "../playerPrefs";
-import { keepPlace, knownPlace, type Film } from "../watchPlace";
+import { forgetPlace, keepPlace, knownPlace, type Film } from "../watchPlace";
 import { VideoPlayer } from "./VideoPlayer";
 
 // Native writes the same shapes (`the_page_gets_the_shapes_in_the_fixture` in mkv_subtitles_tests.rs).
@@ -582,6 +582,20 @@ describe("VideoPlayer", () => {
       expect(panel.line()).toBe("Continues at 10:00");
       (await open({ large: true })).view.unmount();
       expect(panel.video.currentTime).toBe(600);
+    });
+
+    it("goes to the beginning when a paused film is forgotten, and saves a playing one again", async () => {
+      keepPlace(film, { at: 300, length: 1000 });
+      const { view, video, line, play, reach } = await open();
+      act(() => forgetPlace(film));
+      expect([video.currentTime, line()]).toEqual([0, null]);
+      await play();
+      await reach(200);
+      act(() => forgetPlace(film));
+      expect([video.currentTime, knownPlace(film)]).toEqual([200, null]);
+      await reach(211);
+      expect(knownPlace(film)?.at).toBe(211);
+      view.unmount();
     });
 
     it("doesn't move a panel that shows another film", async () => {

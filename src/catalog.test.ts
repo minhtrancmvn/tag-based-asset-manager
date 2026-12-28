@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addExcludedTag, addRequiredTag, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
+import { addExcludedTag, addRequiredTag, formatDuration, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
 import type { CatalogQuery, QueryToken } from "./catalog";
 import type { Asset } from "./types";
 import { mockAssets } from "./data/mockAssets";
@@ -417,5 +417,11 @@ describe("tag exclusion", () => {
     expect(isQueryTag("-dash")).toBe(false);
     expect(isQueryTag('"quoted')).toBe(false);
     expect(isQueryTag("  ")).toBe(false);
+  });
+});
+
+describe("formatDuration", () => {
+  it.each([[5, "0:05"], [2530, "42:10"], [6900, "1:55:00"], [3599.6, "1:00:00"], [NaN, ""], [Infinity, ""]])("%s", (seconds, expected) => {
+    expect(formatDuration(seconds)).toBe(expected);
   });
 });

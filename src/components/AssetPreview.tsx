@@ -7,6 +7,7 @@ import type { VideoSource } from "../videoSource";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
 import { previewKind } from "../previewKinds";
 import { toAppError } from "../native";
+import { filmOf } from "../watchPlace";
 import { formatSize } from "../catalog";
 import { ModelViewer } from "./ModelViewer";
 import { PdfViewer } from "./PdfViewer";
@@ -71,7 +72,7 @@ export function PreviewBody(props: PreviewBodyProps) {
   }
   if (props.loadVideo && kind === "video") {
     return <VideoPreviewBody key={`${libraryId}\u0000${asset.id}`} asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo}
-      render={({ url, sounds, onlyStart }) => <VideoPlayer url={url} onlyStart={onlyStart} film={asset.sizeBytes !== null && asset.modifiedAt !== null ? { libraryId, sizeBytes: asset.sizeBytes, modifiedAt: asset.modifiedAt } : undefined} sounds={sounds} label={asset.name} large={large} loadSubtitles={props.loadSubtitles && (() => props.loadSubtitles!(asset))} loadInsideSubtitles={props.loadInsideSubtitles && ((track, readAll) => props.loadInsideSubtitles!(asset, track, readAll))} onShown={() => onShown?.("video")} />} />;
+      render={({ url, sounds, onlyStart }) => <VideoPlayer url={url} onlyStart={onlyStart} film={filmOf(libraryId, asset) ?? undefined} sounds={sounds} label={asset.name} large={large} loadSubtitles={props.loadSubtitles && (() => props.loadSubtitles!(asset))} loadInsideSubtitles={props.loadInsideSubtitles && ((track, readAll) => props.loadInsideSubtitles!(asset, track, readAll))} onShown={() => onShown?.("video")} />} />;
   }
   return <FilePreviewBody {...props} />;
 }

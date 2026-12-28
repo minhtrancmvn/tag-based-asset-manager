@@ -1,10 +1,12 @@
 import { memo, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { CircleAlert } from "lucide-react";
-import { formatSize } from "../catalog";
+import { formatDuration, formatSize } from "../catalog";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { thumbnailKind } from "../thumbnails";
 import type { Asset } from "../types";
 import { useThumbnail } from "../useThumbnail";
+import { useWatchPlace } from "../useWatchPlace";
+import { filmOf, percentWatched } from "../watchPlace";
 import { AssetIcon } from "./AssetIcon";
 
 /** Tags shown on a card before the rest collapse into "+N". The details panel lists them all. */
@@ -14,6 +16,7 @@ export const FOLDER_COLLAGE_SIZE = 4;
 
 export interface AssetCardProps {
   asset: Asset;
+  libraryId: string | null;
   /** What is directly inside this folder (from the scan index); undefined for files. */
   folderChildren: readonly Asset[] | undefined;
   selected: boolean;
@@ -87,10 +90,12 @@ function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage
 }
 
 function AssetCardView({
-  asset, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
+  asset, libraryId, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
   onClick, onDoubleClick, onContextMenu, onKeyDown, onFocus,
 }: AssetCardProps) {
   const problem = problemLabel(asset);
+  const place = useWatchPlace(filmOf(libraryId, asset));
+  const percent = place && percentWatched(place);
   const collage = useMemo(() => collageFor(asset, folderChildren), [asset, folderChildren]);
   const visibleTags = useMemo(() => asset.tags.slice(0, VISIBLE_TAGS), [asset.tags]);
   const hiddenTags = asset.tags.length - visibleTags.length;
@@ -104,7 +109,7 @@ function AssetCardView({
       data-asset-id={asset.id}
       tabIndex={tabbable ? 0 : -1}
       style={{ width }}
-      title={asset.relativePath}
+      title={place ? `${asset.relativePath}\nStopped at ${formatDuration(place.at)} of ${formatDuration(place.length)}` : asset.relativePath}
       onClick={(event) => onClick(event, asset)}
       onDoubleClick={(event) => onDoubleClick(event, asset)}
       onContextMenu={(event) => onContextMenu(event, asset)}
@@ -116,10 +121,12 @@ function AssetCardView({
           ? <FolderThumbnail asset={asset} collage={collage} thumbnails={thumbnails} />
           : <FileThumbnail asset={asset} thumbnails={thumbnails} />}
         {problem && <span className="card-problem"><CircleAlert size={12} aria-hidden="true" /> {problem}</span>}
+        {percent !== null && <span className="card-progress" aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>}
       </div>
       <div className="card-text">
         <strong className="card-name">{asset.name}</strong>
         <span className="card-meta">{metaLine(asset)}</span>
+        {percent !== null && <span className="sr-only">{percent}% watched</span>}
         <span className="card-tags">
           {visibleTags.map((tag) => <span className="tag-chip tag-small" key={tag} title={tag}>{tag}</span>)}
           {hiddenTags > 0 && <span className="card-more-tags" title={asset.tags.slice(VISIBLE_TAGS).join(", ")}>+{hiddenTags}</span>}

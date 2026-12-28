@@ -1,6 +1,6 @@
 # How far a film was watched, on the cards
 
-Status: proposed on 2026-12-28, waiting for the owner's approval. Nothing is built yet. It takes up "A progress bar on the cards", which [continue-film.md](continue-film.md) left out.
+Status: approved by the owner and built on 2026-12-28 on `feature/card-progress`. The app test passed on one Mac; it was not run on Windows, see PREVIEW-33 in the [manual test plan](../manual-test-plan.md). It takes up "A progress bar on the cards", which [continue-film.md](continue-film.md) left out.
 
 ## Problem
 
@@ -11,7 +11,7 @@ The app remembers where a film was stopped, but shows it only after the film is 
 - In Cards, a film that was stopped somewhere has a thin bar along the bottom of its picture. The filled part shows how far it was watched.
 - Resting the mouse on the card also says "Stopped at 42:10 of 1:55:00", below the path. Screen readers say "37% watched" with the card.
 - The bar grows while the film plays, and goes away when the film is watched to the end or started from the beginning.
-- The right-click menu of such a film has a new entry, **Forget where it stopped**. The bar goes away, and the film starts at the beginning next time. With several items selected, it counts for all films among them.
+- The right-click menu of such a film has a new entry, **Forget where it stopped**. The bar goes away, and the film starts at the beginning next time. With several items selected, it counts for all films among them and says how many: **Forget where 2 films stopped**.
 - The bar appears exactly when the film would continue somewhere. Videos under 5 minutes, films stopped in the first minute, and films watched to the last 5% have none.
 - The List, folders and their small pictures don't change.
 
@@ -24,7 +24,7 @@ The app remembers where a film was stopped, but shows it only after the film is 
 | The menu entry | Part of this | A place is now visible to anyone who looks at the screen, so it should be quick to remove without opening the film |
 | In the List | No | A column for a few films takes room from all others. It can follow if wanted |
 | On folder cards | No | One bar can't speak for several films |
-| Colour | The theme's accent colour on a dark strip | It must be seen on light and dark pictures, in every theme |
+| Colour | The theme's accent colour, mixed half with white, on a dark strip | It must be seen on light and dark pictures, in every theme. The pure accent of the light themes has a contrast of only 1.6 to 1 on the strip over a white picture; mixed it has at least 4.1 to 1 in all themes |
 | Usage event | None | As for the rest of the player |
 
 ## Approaches
@@ -40,7 +40,7 @@ The app remembers where a film was stopped, but shows it only after the film is 
 - **Short bars.** The filled part is at least 4 pixels wide, so a film stopped early in a long running time still shows it.
 - **Copies.** Two exact copies with the same time share one place, so both show the bar, as both would continue there.
 - **Forgetting a film that is open.** If it is paused in the details panel, the player goes to the beginning too. If it is playing, its place is saved again a few seconds later.
-- **When the entry is there.** Only when at least one of the chosen films has a place. It works while a scan runs, because it touches no library.
+- **When the entry is there.** Only when at least one of the chosen films has a place. As before, the right-click menu doesn't open while a scan or another operation runs.
 
 ## Changes
 
