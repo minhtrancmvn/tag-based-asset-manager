@@ -1296,3 +1296,13 @@ Design: `docs/design/delete-subtitles.md`. Built on `feature/delete-subtitles`.
 - Only the page changed. The native Delete already takes several items.
 
 Checks: Rust 1,017 + 2 and frontend 2,108 tests, clippy, format and type check pass. MOVE-69 to MOVE-71 pass in the real app on one Mac. The app was not tried on Windows.
+
+## Remembering the sound and subtitle language (2026-12-28)
+
+Design: `docs/design/remember-language.md`. Built on `feature/remember-language`.
+
+- The language last chosen in the Sound and Subtitles lists is used for the next videos, in every library and after a restart. Off, or the film's own default sound, ends it.
+- It is kept in `player.json` in the app's data folder. `app_data_file.rs` now holds the reading and writing that `layout_prefs.rs` had for itself.
+- Remembered subtitles inside an MKV are read only when the video is first played.
+
+Checks: Rust 1,020 + 2 and frontend 2,153 tests, clippy, format and type check pass. PREVIEW-28 passes in the real app on one Mac. The app was not tried on Windows.

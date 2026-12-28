@@ -1,6 +1,6 @@
 # Remembering the sound and subtitle language
 
-Status: proposed on 2026-12-28, waiting for the owner's approval. Nothing is built. It takes up "Remembering a language", which [sound-tracks.md](sound-tracks.md) left out.
+Status: approved by the owner and built on 2026-12-28 on `feature/remember-language`. The app test passed on one Mac; it was not run on Windows. It takes up "Remembering a language", which [sound-tracks.md](sound-tracks.md) left out.
 
 ## Problem
 
@@ -61,9 +61,9 @@ Every film starts with the sound track it marks as default and with subtitles of
 - Frontend: the language comparison, regions included; which track starts; what each choice does to the memory; a film without the language; a failed read or a failed sound track; inside subtitles are not read before the first play; nothing changes for a video without choices.
 - In the real app on macOS and Windows, with made-up films: sound and subtitles in two films, after a restart, both ways of ending it, and an MKV with subtitles inside.
 
-## To check while building
+## The player's own menu
 
-The web view's own player menu can switch subtitles too, which matters in full screen. It looks the same to the app as a track that the web view turned on by itself because of a system setting. If the test shows that neither web view does that, a choice in this menu is remembered as well. Until then only the list under the player counts.
+The web view's own player menu can switch subtitles too, which matters in full screen. It looks the same to the app as a track that the web view turned on by itself because of a system setting. A choice there would be remembered only if neither web view ever does that. On one Mac with the standard settings the web view turned nothing on. A Mac with captions switched on in the system settings, and Windows, were not tried. So only the list under the player counts, and a choice in the player's own menu holds for the open film only.
 
 ## Risks
 

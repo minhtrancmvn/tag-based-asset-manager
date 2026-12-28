@@ -59,7 +59,7 @@ On macOS the index of an MKV holds one sound track today. It will hold all that 
 
 | Question | Decision | Why |
 |----------|----------|-----|
-| Remember the choice or a favourite language | No, each film starts with its default | No one has asked, and it needs a new setting. It can be added later |
+| Remember the choice or a favourite language | Left out at first, built afterwards | See [Remembering the sound and subtitle language](remember-language.md) |
 | Preview window and details panel | Both | They share the player |
 | Card thumbnails | Unchanged | They have no sound |
 | Which tracks can be played | On macOS, the index decides for MKV. The page also asks the web view about each track's format | What Windows plays depends on the computer |
@@ -96,7 +96,7 @@ No change to the content security policy or the frontend's permissions, no new k
 
 ## Left out
 
-- Remembering a language.
+- Remembering a language. Built afterwards, see [the design](remember-language.md).
 - Playing two tracks at once.
 - Decoding DTS or TrueHD.
 - Choosing between several pictures in one film.
