@@ -275,7 +275,7 @@ describe("sorting and formatting", () => {
     expect(sorted[0].sizeBytes).toBeNull();
     expect(sorted[sorted.length - 1]?.name).toBe("Fox in motion.zip");
   });
-  it.each([[null, "—"], [0, "0 B"], [512, "512 B"], [1536, "1.5 KB"], [1572864, "1.5 MB"]])("formats size %s", (bytes, expected) => {
+  it.each([[null, "—"], [0, "0 B"], [512, "512 B"], [1536, "1.5 KB"], [1572864, "1.5 MB"], [1024 ** 3 * 1.5, "1.5 GB"]])("formats size %s", (bytes, expected) => {
     expect(formatSize(bytes as number | null)).toBe(expected);
   });
 });

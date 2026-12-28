@@ -25,7 +25,7 @@ import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
-  ReconcileResult, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
+  ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -116,6 +116,8 @@ export type NewFolderOutcome =
   | { status: "refused"; error: AppError }
   | StaleRefreshed
   | { status: "stale" | "unavailable" };
+
+export type FindDuplicatesResult = DuplicatesOutcome | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
 
 const CHANGED_ONE = "This item changed outside the app. The list is updated; try again.";
 const CHANGED_SOME = "Some items changed outside the app. The list is updated; try again.";
@@ -313,6 +315,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const [importPreviewing, setImportPreviewing] = useState(false);
   const [importApplying, setImportApplying] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
+  /** The duplicate search native is working on, so it can be stopped. */
+  const activeSearch = useRef<{ libraryId: string; searchId: string; cancelled: boolean } | null>(null);
   /** The backup preview native is working on, so it can be stopped. */
   const activeImport = useRef<{ libraryId: string; scanId: string; cancelled: boolean } | null>(null);
   const [refreshProblem, setRefreshProblem] = useState<string | null>(null);
@@ -1285,8 +1289,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
     return removed;
   }, [client, runRepair, applyRepairScan, trackUsage, dismissCleanupNotice]);
-  /** `false` means that some items may be in the Trash although the delete did not finish. */
-  const deleteAssets = useCallback(async (targets: Asset[], onDeleted?: AssetsDeleted): Promise<boolean | "nothing-moved" | StaleRefreshed> => {
+  /** `false` means that some items may be in the Trash although the delete did not finish. `keep`: copies that must still be there. */
+  const deleteAssets = useCallback(async (targets: Asset[], onDeleted?: AssetsDeleted, keep: string[] = []): Promise<boolean | "nothing-moved" | StaleRefreshed> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0) return "nothing-moved";
     if (targets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return "nothing-moved";
@@ -1298,7 +1302,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setDeleting(true);
     setError(null);
     try {
-      const result = await client.deleteAssets(libraryId, targets.map((asset) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision! })));
+      const result = await client.deleteAssets(libraryId, targets.map((asset) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision! })), ...(keep.length > 0 ? [keep] : []));
       answered = true;
       if (!current()) return false;
       const requested = new Map(targets.map((asset) => [asset.id, asset]));
@@ -1583,6 +1587,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (running?.kind === "preview" && !running.cancelled) void client.cancelScan(running.libraryId, running.scanId).catch(() => {});
     const importing = activeImport.current;
     if (importing && !importing.cancelled) void client.cancelScan(importing.libraryId, importing.scanId).catch(() => {});
+    const searching = activeSearch.current;
+    if (searching && !searching.cancelled) void client.cancelScan(searching.libraryId, searching.searchId).catch(() => {});
   }, [client]);
 
   const previewTagRename = useCallback(async (input: RenamePreviewInput): Promise<RenamePreviewResult> => {
@@ -1745,6 +1751,45 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client, trackUsage, dismissCleanupNotice]);
 
+  /** Reads files to find those with the same contents. Changes nothing. */
+  const findDuplicates = useCallback(async (folderId: string, onProgress: (progress: DuplicateProgress) => void): Promise<FindDuplicatesResult> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const request = { libraryId, searchId: crypto.randomUUID(), cancelled: false };
+    activeSearch.current = request;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    let askedAgain = false;
+    setError(null);
+    try {
+      const outcome = await client.findDuplicates(libraryId, folderId, request.searchId, (update) => {
+        if (!live() || update.searchId !== request.searchId) return;
+        if (!request.cancelled) { onProgress(update); return; }
+        // A stop sent before native knew the search has to be sent again.
+        if (askedAgain) return;
+        askedAgain = true;
+        void client.cancelScan(libraryId, request.searchId).catch(() => {});
+      });
+      if (!live()) return { status: "stale" };
+      return request.cancelled ? { status: "cancelled" } : outcome;
+    } catch (failure) {
+      if (!live()) return { status: "stale" };
+      return request.cancelled ? { status: "cancelled" } : { status: "failed", error: toAppError(failure) };
+    } finally {
+      activeSearch.current = null;
+      endOperation();
+    }
+  }, [client]);
+
+  const cancelFindDuplicates = useCallback((): void => {
+    const request = activeSearch.current;
+    if (!request || request.cancelled) return;
+    request.cancelled = true;
+    // Best effort: the search's own answer settles it either way.
+    void client.cancelScan(request.libraryId, request.searchId).catch(() => {});
+  }, [client]);
+
   /** Native asks for the file, then compares it with a fresh scan. Nothing is written and the rows stay as they are. */
   const previewBackupImport = useCallback(async (itemIds?: string[]): Promise<BackupImportPreviewResult> => {
     const libraryId = stateRef.current.activeLibraryId;
@@ -1856,7 +1901,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

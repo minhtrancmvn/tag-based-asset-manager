@@ -110,6 +110,7 @@ fn undo_delete_brings_a_video_and_its_subtitles_back() {
         &library.state,
         "library",
         &library.targets(&all),
+        &[],
         |path: &Path| library.trash(path),
         &count,
         &save,
@@ -154,6 +155,7 @@ fn undo_delete_is_offered_only_when_every_place_is_known() {
             &library.state,
             "library",
             &targets,
+            &[],
             |path: &Path| place(&library, path),
             &manifest::write_atomic,
             &save,
@@ -192,6 +194,7 @@ fn undo_delete_covers_what_a_stopped_delete_moved() {
         &library.state,
         "library",
         &targets,
+        &[],
         |path: &Path| match path.ends_with("keep.stl") {
             true => Err("no".into()),
             false => library.trash(path),

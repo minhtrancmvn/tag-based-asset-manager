@@ -2838,11 +2838,13 @@ pub async fn refresh_library(
 pub async fn delete_assets(
     library_id: String,
     targets: Vec<BulkTagTarget>,
+    keep: Option<Vec<String>>,
     state: State<'_, BackendState>,
 ) -> CommandResult<asset_operations::TrashResult> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        asset_operations::delete_assets_domain(&state, &library_id, &targets)
+        let keep = keep.unwrap_or_default();
+        asset_operations::delete_assets_domain(&state, &library_id, &targets, &keep)
     })
     .await
     .unwrap_or_else(|error| {
@@ -3095,6 +3097,12 @@ pub(crate) fn serve_media_request(
 
 #[path = "asset_operations.rs"]
 mod asset_operations;
+
+#[path = "duplicates.rs"]
+mod duplicates;
+pub use duplicates::{
+    __cmd__find_duplicates, __tauri_command_name_find_duplicates, find_duplicates,
+};
 
 #[path = "undo_delete.rs"]
 mod undo_delete;

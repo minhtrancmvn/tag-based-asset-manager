@@ -171,6 +171,32 @@ export interface PreviewResult {
   message: string | null;
 }
 
+/** Progress of a duplicate search: first the beginnings of all files that share a size, then those still alike in full. */
+export interface DuplicateProgress {
+  searchId: string;
+  stage: "beginnings" | "contents";
+  doneBytes: number;
+  totalBytes: number;
+}
+
+/** Row IDs of files with exactly the same contents, at least two. */
+export interface DuplicateGroup {
+  sizeBytes: number;
+  assetIds: string[];
+}
+
+export interface Duplicates {
+  /** The groups that waste most first. */
+  groups: DuplicateGroup[];
+  groupsLeftOut: number;
+  /** Files that were not compared, by reason. */
+  onlineOnly: number;
+  changed: number;
+  unreadable: number;
+}
+
+export type DuplicatesOutcome = { status: "found"; result: Duplicates } | { status: "cancelled" };
+
 export interface ScanProgress {
   libraryId: string;
   scanId: string;

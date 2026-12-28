@@ -291,5 +291,11 @@ Not included: a setting to turn it off, a button to empty the cache, drawing pic
 
 The owner approved the design on 2026-12-28. Not included: searching notes, paths or the contents of files, searching several libraries at once, filters for size, date or model dimensions, and renaming results from several folders in one step.
 
+## FIND-DUPLICATES — Files with the same contents
+
+**Status:** Implemented on 2026-12-28 on `feature/find-duplicates`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/find-duplicates.md) and DUPLICATES-01 to DUPLICATES-03 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-28. Not included: similar models (the same shape in another format or scale), copies in different libraries, whole folders that are copies, a search for the copies of one file, pictures of the files in the dialog, and taking over tags from deleted copies.
+
 ## Broader deferred capabilities
 

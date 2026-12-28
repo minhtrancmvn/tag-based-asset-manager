@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  AppError, Asset, BackupImportPreviewOutcome, RenameApplyResult, UsageConsentResult, UsageSummary, RenameCollision, RenameDiscardReason, RenameMapping, RenameOutcome, RenamePreview, RenamePreviewOutcome,
+  AppError, Asset, BackupImportPreviewOutcome, DuplicateProgress, DuplicatesOutcome, RenameApplyResult, UsageConsentResult, UsageSummary, RenameCollision, RenameDiscardReason, RenameMapping, RenameOutcome, RenamePreview, RenamePreviewOutcome,
   ReconcileResult, RefreshOutcome, RenamePreviewRequest, RenameSavedSearchReplacement, RenameSkippedRow, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters,
   WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
@@ -93,6 +93,19 @@ describe("native DTO bridge", () => {
       ["undo_delete", { libraryId: "root1", undoId: "undo-1" }],
       ["preview_asset", { libraryId: "root1", assetId: "path:photo.png" }],
     ]);
+  });
+  it("searches duplicates by row ID with a typed progress channel, and names the staying copies in Delete", async () => {
+    const outcome = JSON.parse(readFileSync(resolve("fixtures/duplicates-result.json"), "utf8")) as DuplicatesOutcome;
+    mocks.invoke.mockResolvedValueOnce(outcome);
+    const progress = vi.fn();
+    expect(await nativeClient.findDuplicates("root1", "path:F", "search1", progress)).toBe(outcome);
+    expect(mocks.invoke).toHaveBeenLastCalledWith("find_duplicates", { libraryId: "root1", folderId: "path:F", searchId: "search1", onProgress: mocks.channels[0] });
+    const update: DuplicateProgress = { searchId: "search1", stage: "contents", doneBytes: 1, totalBytes: 2 };
+    (mocks.channels[0] as unknown as { onmessage: (progress: DuplicateProgress) => void }).onmessage(update);
+    expect(progress).toHaveBeenCalledWith(update);
+    const targets = [{ assetId: "path:b.stl", expectedRevision: "rev" }];
+    await nativeClient.deleteAssets("root1", targets, ["path:a.stl"]);
+    expect(mocks.invoke).toHaveBeenLastCalledWith("delete_assets", { libraryId: "root1", targets, keep: ["path:a.stl"] });
   });
   it("rename, move and new folder: sends IDs and one name, never a path", async () => {
     await nativeClient.renameAssets("root1", [{ assetId: "path:F/film.mp4", newName: "b", subtitleIds: ["path:F/film.srt"] }]);

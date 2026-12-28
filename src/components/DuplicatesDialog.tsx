@@ -1,0 +1,175 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { formatDate, formatSize } from "../catalog";
+import { copiesOf, copyToKeep, leftOutTexts, lostText, stayingCopies, wastedBytes, type Copies } from "../duplicates";
+import { parentFolder } from "../folderBrowse";
+import { plural } from "../plural";
+import type { Asset, DuplicateProgress, Duplicates } from "../types";
+import type { FindDuplicatesResult } from "../useLibrary";
+import { PagedList } from "./PagedList";
+import { useDialogKeys } from "./useDialogKeys";
+
+interface DuplicatesDialogProps {
+  assetsById: ReadonlyMap<string, Asset>;
+  /** The open folder, or null in the library folder. */
+  folder: Asset | null;
+  /** The library is on a network or cloud drive. */
+  onNetwork: boolean;
+  /** Another dialog lies on top. */
+  covered: boolean;
+  onSearch: (folderId: string, onProgress: (progress: DuplicateProgress) => void) => Promise<FindDuplicatesResult>;
+  onStop: () => void;
+  onShow: (asset: Asset) => void;
+  /** `keep`: one copy of each group that stays. */
+  onDelete: (assets: Asset[], keep: string[]) => void;
+  onClose: () => void;
+}
+
+type Stage =
+  | { kind: "start"; message: string | null }
+  | { kind: "searching"; progress: DuplicateProgress | null; stopping: boolean }
+  | { kind: "result"; result: Duplicates };
+
+const LIBRARY_FOLDER = "path:.";
+const NO_GROUPS: Duplicates["groups"] = [];
+
+export function DuplicatesDialog({ assetsById, folder, onNetwork, covered, onSearch, onStop, onShow, onDelete, onClose }: DuplicatesDialogProps) {
+  const titleId = useId();
+  const scopeName = useId();
+  const [scope, setScope] = useState(LIBRARY_FOLDER);
+  const [stage, setStage] = useState<Stage>({ kind: "start", message: null });
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const mounted = useRef(true);
+  const mainButton = useRef<HTMLButtonElement>(null);
+  const closing = useRef(false);
+
+  function close(): void {
+    if (stage.kind === "searching") { closing.current = true; onStop(); }
+    onClose();
+  }
+  const { dialogRef, onKeyDown } = useDialogKeys(false, close);
+
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // Each step has its own main button, and the one that had the focus is gone.
+  useEffect(() => { if (!covered) mainButton.current?.focus(); }, [stage.kind, covered]);
+
+  async function search(): Promise<void> {
+    setChosen(new Set());
+    setStage({ kind: "searching", progress: null, stopping: false });
+    const outcome = await onSearch(scope, (progress) => {
+      if (mounted.current) setStage((current) => current.kind === "searching" ? { ...current, progress } : current);
+    });
+    if (!mounted.current || closing.current) return;
+    if (outcome.status === "found") setStage({ kind: "result", result: outcome.result });
+    else setStage({ kind: "start", message: outcome.status === "cancelled" ? "Search stopped. Nothing is shown, because only a part was compared." : outcome.status === "failed" ? outcome.error.message : "The search could not run. Wait for the scan to finish and try again." });
+  }
+
+  const groups = stage.kind === "result" ? stage.result.groups : NO_GROUPS;
+  const copies = useMemo(() => copiesOf(groups, assetsById), [groups, assetsById]);
+  const targets = useMemo(() => copies.flatMap(({ assets }) => assets.filter((asset) => chosen.has(asset.id))), [copies, chosen]);
+
+  function choose(id: string, checked: boolean): void {
+    setChosen((current) => {
+      const next = new Set(current);
+      if (checked) next.add(id); else next.delete(id);
+      return next;
+    });
+  }
+  function chooseAllButOne(all: readonly Copies[]): void {
+    setChosen((current) => {
+      const next = new Set(current);
+      for (const { assets } of all) {
+        const stays = copyToKeep(assets);
+        for (const asset of assets) if (asset === stays) next.delete(asset.id); else next.add(asset.id);
+      }
+      return next;
+    });
+  }
+
+  function renderGroup(group: Copies, index: number) {
+    const { assets, sizeBytes } = group;
+    const left = assets.filter((asset) => !chosen.has(asset.id)).length;
+    const lost = lostText(assets, chosen);
+    return (
+      <li key={assets[0]!.id}>
+        <div className="duplicate-group" role="group" aria-label={`Group ${index + 1}: ${assets[0]!.name}`}>
+          <div className="duplicate-group-heading"><strong>{plural(assets.length, "copy", "copies")} of {formatSize(sizeBytes)}</strong><button className="quiet-button" type="button" onClick={() => chooseAllButOne([group])}>Choose all but one</button></div>
+          {assets.map((asset) => {
+            const last = left === 1 && !chosen.has(asset.id);
+            const place = parentFolder(asset.relativePath) || "Library folder";
+            return (
+              <div className="duplicate-copy" key={asset.id}>
+                <label title={last ? "One copy always stays" : asset.relativePath}>
+                  <input type="checkbox" checked={chosen.has(asset.id)} disabled={last} aria-label={`Delete ${asset.relativePath}`} onChange={(event) => choose(asset.id, event.target.checked)} />
+                  <span className="duplicate-name">
+                    <span>{asset.name}</span>
+                    <small>{place} · {formatDate(asset.modifiedAt)}{asset.notes?.trim() ? " · has notes" : ""}{last ? " · stays" : ""}</small>
+                    {asset.tags.length > 0 && <span className="duplicate-tags">{asset.tags.map((tag) => <span className="tag-chip" key={tag}>{tag}</span>)}</span>}
+                  </span>
+                </label>
+                <button className="quiet-button" type="button" aria-label={`Show ${asset.relativePath} in its folder`} onClick={() => onShow(asset)}>Show in its folder</button>
+              </div>
+            );
+          })}
+          {lost && <p className="duplicate-lost" role="status">{lost}</p>}
+        </div>
+      </li>
+    );
+  }
+
+  const files = copies.reduce((sum, { assets }) => sum + assets.length, 0);
+  const chosenBytes = targets.reduce((sum, asset) => sum + (asset.sizeBytes ?? 0), 0);
+  const leftOut = stage.kind === "result" ? leftOutTexts(stage.result) : [];
+
+  return (
+    <div className="dialog-backdrop" inert={covered ? true : undefined} onMouseDown={(event) => { if (event.target === event.currentTarget && stage.kind === "start") close(); }}>
+      <section ref={dialogRef} className="workflow-dialog duplicates-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
+        <div className="workflow-dialog-heading"><div><h2 id={titleId}>Find duplicates</h2><p className="dialog-subtitle">Files with exactly the same contents, whatever their names.</p></div><button className="icon-button" type="button" aria-label="Close duplicates" onClick={close}><X size={17} /></button></div>
+
+        {stage.kind === "start" && <>
+          {stage.message && <div className="dialog-error" role="alert">{stage.message}</div>}
+          <fieldset className="duplicates-scope">
+            <legend>Look in</legend>
+            <label><input type="radio" name={scopeName} checked={scope === LIBRARY_FOLDER} onChange={() => setScope(LIBRARY_FOLDER)} /> Whole library</label>
+            {folder && <label><input type="radio" name={scopeName} checked={scope === folder.id} onChange={() => setScope(folder.id)} /> <span>This folder and below: {folder.relativePath}</span></label>}
+          </fieldset>
+          <p className="dialog-hint duplicates-hint">Only files that share their size with another one are read. Nothing is changed.</p>
+          {onNetwork && <div className="bulk-warning" role="note">This library is on a network or cloud drive. Reading its files can take long and may download files that are only online.</div>}
+          <div className="dialog-actions"><button className="secondary-button" type="button" onClick={close}>Cancel</button><button ref={mainButton} className="primary-button" type="button" onClick={() => void search()}>Start</button></div>
+        </>}
+
+        {stage.kind === "searching" && <>
+          <SearchProgress progress={stage.progress} stopping={stage.stopping} />
+          <div className="dialog-actions"><button ref={mainButton} className="secondary-button" type="button" disabled={stage.stopping} onClick={() => { setStage({ ...stage, stopping: true }); onStop(); }}>Stop</button></div>
+        </>}
+
+        {stage.kind === "result" && <>
+          <p className="duplicates-summary" role="status">
+            {copies.length === 0 ? <strong>No duplicates found.</strong> : <><strong>{plural(copies.length, "group")}, {plural(files, "file")}.</strong> Up to {formatSize(wastedBytes(copies))} could be freed once the Trash / Recycle Bin is emptied.</>}
+          </p>
+          {copies.length > 0 && <>
+            <div className="duplicates-choices"><button className="secondary-button" type="button" onClick={() => chooseAllButOne(copies)}>Choose all but one in every group</button><button className="quiet-button" type="button" disabled={targets.length === 0} onClick={() => setChosen(new Set())}>Clear choice</button></div>
+            <PagedList label="Groups of duplicates" noun="groups" items={copies} render={renderGroup} />
+          </>}
+          {leftOut.length > 0 && <div className="duplicates-left-out">{leftOut.map((text) => <p key={text}>{text}</p>)}</div>}
+          <div className="dialog-actions">
+            <button ref={mainButton} className="secondary-button" type="button" onClick={close}>Close</button>
+            {copies.length > 0 && <button className="danger-button" type="button" disabled={targets.length === 0} onClick={() => onDelete(targets, stayingCopies(copies, chosen))}>{targets.length === 0 ? "Delete…" : `Delete ${plural(targets.length, "item")} (${formatSize(chosenBytes)})…`}</button>}
+          </div>
+        </>}
+      </section>
+    </div>
+  );
+}
+
+function SearchProgress({ progress, stopping }: { progress: DuplicateProgress | null; stopping: boolean }) {
+  const { stage, doneBytes, totalBytes } = progress ?? { stage: "beginnings", doneBytes: 0, totalBytes: 0 };
+  const text = stopping ? "Stopping…" : stage === "beginnings" ? "Reading the beginning of files with the same size" : "Comparing files that begin the same";
+  return (
+    <div className="duplicates-progress">
+      <p role="status">{text}</p>
+      <progress aria-label="Search progress" max={Math.max(totalBytes, 1)} value={Math.min(doneBytes, totalBytes)} />
+      {totalBytes > 0 && <small>{formatSize(doneBytes)} of {formatSize(totalBytes)}</small>}
+    </div>
+  );
+}

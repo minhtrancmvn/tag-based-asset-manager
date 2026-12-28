@@ -1,6 +1,6 @@
 # Finding duplicate files
 
-Status: proposed on 2026-12-28, waiting for the owner's approval.
+Status: approved by the owner and built on 2026-12-28 on `feature/find-duplicates`. The app test on one Mac passed; the app was not run on Windows, and hard drives, network drives and cloud folders were not tried. See DUPLICATES-01 to DUPLICATES-03 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -43,8 +43,8 @@ The same model gets downloaded twice, or is copied into several projects, often 
 
 1. The rows of the last scan are grouped by size. Folders, missing entries, blocked rows and empty files are left out. A size that occurs once needs no reading, which is true for most files.
 2. Two names for the same file on disk (hard links) are not copies. They count as one, because deleting one frees nothing.
-3. Of the files that share a size, the first 64 KiB are read. Files that differ there are done.
-4. Files that still match are compared in full, in steps of 1 MiB, each with one member of every group found so far for that size. Small files that were read completely in step 3 are finished already.
+3. Of the files that share a size, the first 64 KiB are read and remembered as a SHA-256 checksum, so the beginnings of many files take little memory. Files that differ there are done.
+4. Files that still match are compared in full, in steps of 1 MiB, each with one member of every group found so far for that size. Small files that were read completely in step 3 are finished already: for those, the same checksum of the whole contents counts as the same contents.
 5. Right before a file is read, it is checked like for a preview: still a regular file inside the library, not a link, with the size and time of the scan. After reading, size and time are checked again. A file that fails is left out and counted as changed.
 6. A file only in the cloud is recognized by a flag of the system before it is opened (`SF_DATALESS` on macOS; `RECALL_ON_DATA_ACCESS`, `RECALL_ON_OPEN` or `OFFLINE` on Windows).
 

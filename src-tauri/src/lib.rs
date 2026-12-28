@@ -115,6 +115,7 @@ pub fn run() {
             watch::watch_library,
             watch::unwatch_library,
             web_link::open_web_link,
+            backend::find_duplicates,
             backend::delete_assets,
             backend::undo_delete,
             backend::rename_assets,

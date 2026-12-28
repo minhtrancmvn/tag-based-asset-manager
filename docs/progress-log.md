@@ -1369,3 +1369,15 @@ Design: `docs/design/library-search.md`. Built on `feature/library-search`, with
 - Sorting uses one reused comparer and happens before filtering, so typing never sorts again.
 
 Checks: Rust 1,048 + 2 and frontend 2,215 tests, clippy, format and type check pass. SEARCH-01 to SEARCH-03 pass in the real app on one Mac for what was run; the test plan names what was only checked by automated tests. The app was not tried on Windows.
+
+## Finding duplicates (2026-12-28)
+
+Design: `docs/design/find-duplicates.md`. Built on `feature/find-duplicates`, with the new native command `find_duplicates`; no new package and no change to the tag files.
+
+- **Find duplicates** in the sidebar compares the contents of files that share a size, in the whole library or in the open folder and below, with progress and Stop. The beginnings are compared first, then the whole files.
+- Nothing is chosen ahead. **Choose all but one** keeps a copy with tags or notes, then the oldest, then the one with the shortest path. One copy of every group always stays.
+- `delete_assets` takes the staying copies too and refuses the whole Delete when one of them is gone or changed.
+- Sizes from 1 GB on are now shown in GB everywhere in the app.
+- Files only in the cloud are never read; the test for them now also works on Windows.
+
+Checks: Rust 1,063 + 2 and frontend 2,245 tests, clippy, format and type check pass. DUPLICATES-01 to DUPLICATES-03 pass in the real app on one Mac for what was run. The app was not tried on Windows.
