@@ -1,4 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { thumbnailKind } from "./thumbnails";
+import type { Asset } from "./types";
 
 /**
  * Where films were stopped (docs/design/continue-film.md). Native keeps the places in `watch-places.json`; this module
@@ -32,12 +34,38 @@ export function continueAt(place: WatchPlace | null | undefined, length: number)
   return Math.max(0, place.at - STEP_BACK);
 }
 
+/** The film in a catalog row, or null for anything the player doesn't play. */
+export function filmOf(libraryId: string | null | undefined, asset: Asset): Film | null {
+  if (!libraryId || asset.sizeBytes === null || asset.modifiedAt === null || thumbnailKind(asset) !== "video") return null;
+  return { libraryId, sizeBytes: asset.sizeBytes, modifiedAt: asset.modifiedAt };
+}
+
+/** How much of the film was watched, in percent; a place shows as at least 1. */
+export function percentWatched(place: WatchPlace): number {
+  return Math.max(1, Math.round((place.at / place.length) * 100));
+}
+
 export function filmKey({ libraryId, sizeBytes, modifiedAt }: Film): string {
   return [libraryId, sizeBytes, modifiedAt].join("\u0000");
 }
 
 const places = new Map<string, WatchPlace | null>();
+/** Questions to native that aren't answered yet. */
+const asking = new Map<string, Promise<void>>();
+const listeners = new Set<() => void>();
 let saving: Promise<unknown> = Promise.resolve();
+
+/** Calls `listener` whenever a film's place appears, changes or goes away. */
+export function subscribePlaces(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function setPlace(key: string, place: WatchPlace | null): void {
+  const visible = Boolean(place ?? places.get(key));
+  places.set(key, place);
+  if (visible) for (const listener of [...listeners]) listener();
+}
 
 /** The place of this session, without asking native. */
 export function knownPlace(film: Film): WatchPlace | null | undefined {
@@ -48,10 +76,17 @@ export function knownPlace(film: Film): WatchPlace | null | undefined {
 export async function loadPlace(film: Film): Promise<WatchPlace | null> {
   const key = filmKey(film);
   if (!places.has(key) && isTauri()) {
-    const { libraryId, sizeBytes, modifiedAt } = film;
-    const saved = await invoke<WatchPlace | null>("load_watch_place", { libraryId, sizeBytes, modifiedAt }).catch(() => null);
-    // A place noted meanwhile is newer.
-    if (!places.has(key)) places.set(key, saved ?? null);
+    let answer = asking.get(key);
+    if (!answer) {
+      const { libraryId, sizeBytes, modifiedAt } = film;
+      answer = invoke<WatchPlace | null>("load_watch_place", { libraryId, sizeBytes, modifiedAt }).catch(() => null).then((saved) => {
+        asking.delete(key);
+        // A place noted meanwhile is newer.
+        if (!places.has(key)) setPlace(key, saved ?? null);
+      });
+      asking.set(key, answer);
+    }
+    await answer;
   }
   return places.get(key) ?? null;
 }
@@ -59,7 +94,7 @@ export async function loadPlace(film: Film): Promise<WatchPlace | null> {
 export function keepPlace(film: Film, place: WatchPlace | null): void {
   const before = knownPlace(film);
   if (before !== undefined && before?.at === place?.at && before?.length === place?.length) return;
-  places.set(filmKey(film), place);
+  setPlace(filmKey(film), place);
   if (!isTauri()) return;
   const { libraryId, sizeBytes, modifiedAt } = film;
   // One after the other, so the last place is the one that stays.
@@ -70,7 +105,7 @@ export function keepPlace(film: Film, place: WatchPlace | null): void {
 export interface OpenPlayer {
   /** Another player opened in front of this one. */
   covered: () => void;
-  /** The player in front closed, after `film` was watched there. */
+  /** The place of `film` was changed elsewhere: in the player in front, which closed, or by forgetting it. */
   uncovered: (film: Film) => void;
 }
 
@@ -85,4 +120,10 @@ export function openPlayer(player: OpenPlayer, inFront: boolean): void {
 export function closePlayer(player: OpenPlayer, watched: Film | null): void {
   open.delete(player);
   if (watched) for (const other of open) other.uncovered(watched);
+}
+
+/** The film starts at its beginning next time. A paused player that shows it goes there now; one that plays saves a new place. */
+export function forgetPlace(film: Film): void {
+  keepPlace(film, null);
+  for (const player of open) player.uncovered(film);
 }

@@ -1034,6 +1034,9 @@ h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
 .card-folder-badge { position: absolute; bottom: 8px; left: 8px; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--paper); }
 .card-folder-badge .icon-folder { color: var(--accent); }
 .card-problem { position: absolute; top: 8px; left: 8px; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--radius-chip); background: var(--error-bg); color: var(--error-ink); font-size: var(--fs-small); font-weight: 500; }
+/* Half white keeps every theme's accent visible on the strip, on light pictures too. */
+.card-progress { position: absolute; right: 0; bottom: 0; left: 0; height: 5px; background: rgb(0 0 0 / .72); }
+.card-progress > span { display: block; min-width: 4px; height: 100%; background: color-mix(in srgb, var(--accent) 50%, white); }
 .card-text { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 10px 12px; overflow: hidden; }
 .card-name { overflow: hidden; color: var(--ink); font-size: var(--fs-body); font-weight: 600; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .card-meta { color: var(--muted); font-size: var(--fs-small); line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -1348,3 +1348,13 @@ Design: `docs/design/ass-subtitles.md`. Built on `feature/ass-subtitles`.
 - `.srt` and `.vtt` files stay first for the same language, so a remembered language starts with the same file as before.
 
 Checks: Rust 1,047 + 2 and frontend 2,176 tests, clippy, format and type check pass. PREVIEW-32 passes in the real app on one Mac. The app was not tried on Windows.
+
+## How far a film was watched, on the cards (2026-12-28)
+
+Design: `docs/design/card-progress.md`. Built on `feature/card-progress`, without native changes.
+
+- A film that was stopped somewhere has a bar along the bottom of its card's picture, a tooltip with the time, and a text for screen readers. The bar follows the player.
+- **Forget where it stopped** in the right-click menu removes the place of one film or of all selected ones. A paused player that shows the film goes to the beginning.
+- The bar uses the accent colour mixed half with white, because the pure accent of the light themes could hardly be seen over light pictures.
+
+Checks: Rust 1,047 + 2 and frontend 2,196 tests, clippy, format and type check pass. PREVIEW-33 passes in the real app on one Mac. The app was not tried on Windows.
