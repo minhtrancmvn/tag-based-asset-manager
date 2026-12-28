@@ -299,5 +299,11 @@ The owner approved the design on 2026-12-28. Not included: similar models (the s
 
 Tags of deleted copies were only named at first. Adding them to the copy that stays followed on `feature/keep-duplicate-tags` ([design](design/keep-duplicate-tags.md), DUPLICATES-04). Notes are still only named. **Find copies…** in the right-click menu of a file followed on `feature/find-copies` ([design](design/find-copies.md), DUPLICATES-05).
 
+## BULK-NOTES — Adding notes to several items
+
+**Status:** Implemented on 2026-12-29 on `feature/bulk-notes`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/bulk-notes.md) and NOTES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-29. Not included: replacing, searching and replacing, or clearing notes of several items, and notes for a single item that never had a tag.
+
 ## Broader deferred capabilities
 

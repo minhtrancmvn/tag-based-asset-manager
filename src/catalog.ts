@@ -320,3 +320,8 @@ export function formatDate(value: string | null): string {
   if (!value) return "—";
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(value));
 }
+
+/** Whether this item's tags and notes can be changed at all. */
+export function canEditTags(asset: Asset): boolean {
+  return asset.status !== "missing" && asset.metadataState !== "blocked" && Boolean(asset.metadataRevision);
+}

@@ -309,6 +309,10 @@ pub fn edit_entry(
     Ok((entry, bytes))
 }
 
+/// The longest notes one item can have, in UTF-8.
+pub const MAX_NOTES_BYTES: usize = 64 * 1024;
+pub const NOTES_TOO_LONG: &str = "Notes exceed the 64 KiB UTF-8 limit";
+
 pub fn edit_notes(
     directory: &Path,
     key: &str,
@@ -316,8 +320,8 @@ pub fn edit_notes(
     notes: &str,
 ) -> Result<(Entry, Vec<u8>, bool), String> {
     validate_key(key)?;
-    if notes.len() > 64 * 1024 {
-        return Err("Notes exceed the 64 KiB UTF-8 limit".into());
+    if notes.len() > MAX_NOTES_BYTES {
+        return Err(NOTES_TOO_LONG.into());
     }
     let path = directory.join(MANIFEST_NAME);
     let current = read(directory);

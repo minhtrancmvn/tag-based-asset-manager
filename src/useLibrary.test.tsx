@@ -36,6 +36,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     editNotes: vi.fn(async (_libraryId, _assetId, _revision, notes) => ({ ...scanResult.assets[0], notes: notes || undefined, metadataId: "new-uuid", metadataRevision: "rev-notes", metadataState: "valid" as const, status: "ready" as const })),
     bulkEditTags: vi.fn().mockResolvedValue({ assets: [], error: null }),
     changeTags: vi.fn().mockResolvedValue({ assets: [], error: null }),
+    changeNotes: vi.fn().mockResolvedValue({ assets: [], error: null }),
     saveSearch: vi.fn().mockResolvedValue(registered), deleteSearch: vi.fn().mockResolvedValue(registered),
     setCategoryPinned: vi.fn().mockResolvedValue(registered), renamePinnedCategory: vi.fn().mockResolvedValue(registered),
     performAction: vi.fn().mockResolvedValue(undefined),
@@ -1530,6 +1531,23 @@ describe("usage events fire only after success", () => {
     expect(result.current.assets[0]!.tags).toEqual(["old"]);
     await act(async () => { expect(await result.current.changeTags([{ asset: committed, addTags: [], removeTags: ["x"] }, { asset: secondRow, addTags: [], removeTags: ["x"] }])).toMatchObject({ status: "done", result: { error: failure } }); });
     await act(async () => { expect(await result.current.changeTags([{ asset: committed, addTags: [], removeTags: ["x"] }])).toEqual({ status: "refused", error: failure }); });
+    expect(result.current.error).toBeNull();
+    expect(sent(api)).toEqual([]);
+  });
+
+  it("changes the notes of several items without a usage event, and tells the caller what was saved before a stop", async () => {
+    const committed = { ...scanResult.assets[0]!, notes: "old\nnew", metadataRevision: "rev2" };
+    const api = client({ changeNotes: vi.fn().mockResolvedValueOnce({ assets: [committed], error: failure }).mockRejectedValueOnce(failure) });
+    const { result } = await loadedHook(api);
+    const asset = result.current.assets[0]!;
+    const changed = vi.fn();
+    const changes = [{ asset, notes: "old\nnew" }, { asset: secondRow, notes: "new" }];
+    await act(async () => { expect(await result.current.changeNotes(changes, changed)).toMatchObject({ status: "done", result: { error: failure } }); });
+    expect(api.changeNotes).toHaveBeenCalledWith("root1", changes.map(({ asset: { id, metadataRevision }, notes }) => ({ assetId: id, expectedRevision: metadataRevision, notes })));
+    expect(changed.mock.calls).toEqual([[[asset, secondRow], [committed]]]);
+    expect(result.current.assets[0]!.notes).toBe("old\nnew");
+    await act(async () => { expect(await result.current.changeNotes([{ asset: committed, notes: "x" }], changed)).toEqual({ status: "refused", error: failure }); });
+    expect(changed).toHaveBeenCalledOnce();
     expect(result.current.error).toBeNull();
     expect(sent(api)).toEqual([]);
   });

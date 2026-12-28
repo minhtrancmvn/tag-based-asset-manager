@@ -1,6 +1,6 @@
 import { memo, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { CircleAlert, Plus } from "lucide-react";
-import { formatDuration, formatSize, notesExcerpt } from "../catalog";
+import { canEditTags, formatDuration, formatSize, notesExcerpt } from "../catalog";
 import { parentFolder } from "../folderBrowse";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { thumbnailKind } from "../thumbnails";
@@ -39,11 +39,6 @@ export interface AssetCardProps {
   onFocus: (asset: Asset) => void;
   /** Opens the item's tags beside the button; null while no tag can be changed. */
   onEditTags: ((asset: Asset, button: HTMLElement) => void) | null;
-}
-
-/** Whether this item's tags can be changed at all. */
-export function canEditTags(asset: Asset): boolean {
-  return asset.status !== "missing" && asset.metadataState !== "blocked" && Boolean(asset.metadataRevision);
 }
 
 /** Folders with thumbnailed files inside, as the first few of them. Pure, so the cards stay cheap to render. */

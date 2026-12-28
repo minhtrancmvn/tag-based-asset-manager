@@ -1,6 +1,6 @@
 # Undo for notes edits
 
-Status: approved by the owner on 2026-12-26, built on `feature/undo-notes`. It extends [undo-tags.md](undo-tags.md), which left notes out.
+Status: approved by the owner on 2026-12-26, built on `feature/undo-notes`. It extends [undo-tags.md](undo-tags.md), which left notes out. Notes added to several items at once followed in [bulk-notes.md](bulk-notes.md).
 
 ## Problem
 

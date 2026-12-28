@@ -14,12 +14,13 @@ export type UndoFailure =
   | { problem: string }
   | { kind: "rename" | "move"; targets: Asset[]; result: AssetMoveResult }
   | { kind: "tags"; targets: Asset[]; result: BulkTagResult }
+  | { kind: "notes"; targets: Asset[]; result: BulkTagResult }
   | { kind: "tag-rename"; targets: Asset[]; tags: BulkTagResult | null; leftOut: LeftOut[]; keptSearches: string[]; error: AppError | null }
   | { kind: "import"; undo: ImportUndo; result: UndoImportResult; leftOut: LeftOut[] }
   | { kind: "delete"; targets: DeletedItem[]; result: UndoDeleteResult; /** Copies that still have the tags they got before the Delete. */ tagsLeft?: LeftOut[] };
 
-/** What an undone tag edit that stopped halfway did. */
-function TagOutcome({ targets, result }: { targets: readonly Asset[]; result: BulkTagResult }) {
+/** What an undone tag or notes edit that stopped halfway did. */
+function TagOutcome({ targets, result, what = "Tags" }: { targets: readonly Asset[]; result: BulkTagResult; what?: "Tags" | "Notes" }) {
   const back = new Set(result.assets.map((asset) => asset.id));
   const left = targets.filter((asset) => !back.has(asset.id));
   const { error } = result;
@@ -27,7 +28,7 @@ function TagOutcome({ targets, result }: { targets: readonly Asset[]; result: Bu
     <>
       <p className="bulk-target-summary" role="status">{back.size} of {targets.length} {targets.length === 1 ? "item" : "items"} changed back.</p>
       {error && <div className="dialog-error" role="alert">{error.details ?? error.message}{error.path && <> <code>{error.path}</code></>}</div>}
-      {left.length > 0 && <div className="move-outcome-group"><strong>Tags not changed back</strong><PagedList label="Items not changed back" noun="items" items={left} render={(asset) => <li key={asset.id}><span>{asset.relativePath}</span></li>} /></div>}
+      {left.length > 0 && <div className="move-outcome-group"><strong>{what} not changed back</strong><PagedList label="Items not changed back" noun="items" items={left} render={(asset) => <li key={asset.id}><span>{asset.relativePath}</span></li>} /></div>}
     </>
   );
 }
@@ -107,7 +108,7 @@ export function UndoMoveDialog({ failure, onClose }: { failure: UndoFailure; onC
           : failure.kind === "delete" ? <DeleteOutcome {...failure} />
           : failure.kind === "import" ? <ImportOutcome {...failure} />
           : failure.kind === "tag-rename" ? <TagRenameOutcome {...failure} />
-          : failure.kind === "tags" ? <TagOutcome targets={failure.targets} result={failure.result} />
+          : failure.kind === "tags" || failure.kind === "notes" ? <TagOutcome targets={failure.targets} result={failure.result} what={failure.kind === "notes" ? "Notes" : "Tags"} />
           : <MoveOutcome targets={failure.targets} result={failure.result} action={failure.kind === "rename" ? "renamed back" : "moved back"} />}
         <div className="dialog-actions"><button ref={closeRef} className="primary-button" type="button" onClick={onClose}>Close</button></div>
       </section>

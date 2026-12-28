@@ -155,6 +155,8 @@ This cleanup was tested in the app on one Mac (local APFS, exFAT, OneDrive and i
 
 `edit_notes` replaces the optional `notes` of one existing entry (at most 64 KiB of UTF-8) under the same revision check, and an empty text removes the field. The page uses the same command to undo the latest notes edit, only while the notes are still the ones that edit saved.
 
+`change_notes` replaces the notes of several items, each with its own complete text and expected revision. It shares its checks, the single write for each sidecar and its result with the tag commands above. Unlike `edit_notes`, it gives an item without an entry one with a new UUID, as a first tag does. The page uses it to add a text below the notes of a selection and to undo that; an undone first note leaves the entry without notes.
+
 `LibraryState`, `ScanResult`, `ScanProgress`, `ScanIssue` and `AppError` carry typed command/results. App-local settings remain separate from this sidecar schema.
 
 ## Tag and prefix-group rename

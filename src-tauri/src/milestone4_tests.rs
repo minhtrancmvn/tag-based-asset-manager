@@ -416,3 +416,162 @@ fn a_sidecar_that_changed_after_it_was_read_is_noticed() {
     assert!(!still_holds(&path, Some(b"old")));
     assert!(still_holds(&path, Some(b"new")));
 }
+
+fn note(result: &ScanResult, path: &str, notes: &str) -> NotesChange {
+    let target = targets(result, &[path]).remove(0);
+    NotesChange {
+        asset_id: target.asset_id,
+        expected_revision: target.expected_revision,
+        notes: notes.into(),
+    }
+}
+
+fn saved_items(directory: &Path) -> serde_json::Value {
+    let bytes = fs::read(directory.join(manifest::MANIFEST_NAME)).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["items"].clone()
+}
+
+#[test]
+fn change_notes_gives_each_item_its_own_text_in_one_write_per_sidecar() {
+    let (_dir, root, state) = fixture();
+    fs::create_dir(root.join("Folder")).unwrap();
+    for name in ["bare.stl", "Folder/model.stl"] {
+        fs::write(root.join(name), name).unwrap();
+    }
+    let before = after_bulk_edit(&root, &state);
+    let mut writes = Vec::new();
+    let result = change_notes_with_writer(
+        &state,
+        "library",
+        &[
+            note(&before, "a.stl", "keep\r\nDòng một"),
+            note(&before, "Folder/model.stl", "inside"),
+            note(&before, "b.stl", ""),
+            note(&before, "bare.stl", "first"),
+            note(&before, "Folder", "the folder"),
+        ],
+        |path, expected, bytes| {
+            writes.push(path.to_path_buf());
+            manifest::write_atomic(path, expected, bytes)
+        },
+    )
+    .unwrap();
+    assert_eq!(writes.len(), 2);
+    assert!(result.error.is_none());
+    assert_eq!(result.assets.len(), 5);
+    let items = saved_items(&root);
+    assert_eq!(items["a.stl"]["notes"], "keep\r\nDòng một");
+    assert_eq!(items["a.stl"]["tags"], serde_json::json!(["flexi"]));
+    assert_eq!(items["b.stl"]["custom"], true);
+    assert_eq!(items["b.stl"]["notes"], serde_json::Value::Null);
+    assert_eq!(items["bare.stl"]["notes"], "first");
+    let inside = saved_items(&root.join("Folder"));
+    assert_eq!(inside["."]["notes"], "the folder");
+    assert_eq!(inside["model.stl"]["notes"], "inside");
+    assert_ne!(inside["."]["id"], inside["model.stl"]["id"]);
+    // The rows it returns can be edited again without a scan, and taking the text back keeps the entry.
+    let back = change_notes_domain(
+        &state,
+        "library",
+        &result
+            .assets
+            .iter()
+            .map(|asset| NotesChange {
+                asset_id: asset.id.clone(),
+                expected_revision: asset.metadata_revision.clone(),
+                notes: if asset.name == "a.stl" { "keep" } else { "" }.into(),
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert!(back.error.is_none());
+    let restored = saved_items(&root);
+    assert_eq!(restored["a.stl"]["notes"], "keep");
+    assert_eq!(restored["bare.stl"]["id"], items["bare.stl"]["id"]);
+    assert_eq!(restored["bare.stl"]["notes"], serde_json::Value::Null);
+    let again = scan(&root, &state);
+    for asset in &back.assets {
+        let fresh = again.assets.iter().find(|row| row.id == asset.id).unwrap();
+        assert_eq!(fresh.metadata_revision, asset.metadata_revision);
+    }
+}
+
+#[test]
+fn change_notes_writes_nothing_when_one_item_is_refused_or_nothing_changes() {
+    let (_dir, root, state) = fixture();
+    for folder in ["blocked", "open"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("x.stl"), b"x").unwrap();
+    }
+    let after = after_bulk_edit(&root, &state);
+    let bytes = fs::read(root.join(manifest::MANIFEST_NAME)).unwrap();
+    let never = |_: &Path, _: Option<&[u8]>, _: &[u8]| -> Result<(), String> { panic!("wrote") };
+    let first = note(&after, "a.stl", "new");
+    let refused = |other: NotesChange| {
+        change_notes_with_writer(&state, "library", &[first.clone(), other], never).unwrap_err()
+    };
+    let stale = NotesChange {
+        expected_revision: "old".into(),
+        ..note(&after, "b.stl", "new")
+    };
+    assert_eq!(
+        refused(stale).message,
+        "Metadata changed since scan; rescan before editing"
+    );
+    let long = refused(note(&after, "b.stl", &"é".repeat(32 * 1024 + 1)));
+    assert_eq!(long.message, "Notes exceed the 64 KiB UTF-8 limit");
+    assert_eq!(long.path.as_deref(), Some("b.stl"));
+    assert_eq!(
+        refused(first.clone()).message,
+        "Duplicate bulk target asset ID"
+    );
+    fs::write(root.join("blocked").join(manifest::MANIFEST_NAME), "{").unwrap();
+    assert!(refused(note(&after, "blocked/x.stl", "new"))
+        .message
+        .contains("blocked"));
+    assert!(change_notes_with_writer(&state, "library", &[], never).is_err());
+    let same = [
+        note(&after, "a.stl", "keep"),
+        note(&after, "open/x.stl", ""),
+    ];
+    let same = change_notes_with_writer(&state, "library", &same, never).unwrap();
+    assert!(same.error.is_none());
+    assert_eq!(same.assets.len(), 2);
+    assert_eq!(fs::read(root.join(manifest::MANIFEST_NAME)).unwrap(), bytes);
+    // Exactly the limit is fine.
+    let longest = note(&after, "a.stl", &"é".repeat(32 * 1024));
+    assert!(change_notes_domain(&state, "library", &[longest]).is_ok());
+}
+
+#[test]
+fn change_notes_reports_the_first_folder_when_the_second_fails() {
+    let (_dir, root, state) = fixture();
+    for folder in ["A", "B"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("x.stl"), b"x").unwrap();
+    }
+    let before = scan(&root, &state);
+    let result = change_notes_with_writer(
+        &state,
+        "library",
+        &[
+            note(&before, "B/x.stl", "two"),
+            note(&before, "A/x.stl", "one"),
+        ],
+        |path, expected, bytes| {
+            if path.starts_with(root.join("B")) {
+                return Err("disk full".into());
+            }
+            manifest::write_atomic(path, expected, bytes)
+        },
+    )
+    .unwrap();
+    assert_eq!(result.assets.len(), 1);
+    assert_eq!(result.assets[0].notes.as_deref(), Some("one"));
+    let error = result.error.unwrap();
+    assert!(error
+        .message
+        .starts_with("Bulk notes edit partially applied: 1 of 2"));
+    assert_eq!(error.details.as_deref(), Some("disk full"));
+    assert!(!root.join("B").join(manifest::MANIFEST_NAME).exists());
+}
