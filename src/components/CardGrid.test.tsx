@@ -52,7 +52,7 @@ function grid(assets: Asset[], overrides: Partial<ComponentProps<typeof CardGrid
   const thumbs = fakeThumbnails();
   const folderTree = new Map<string, Asset[]>();
   const props: ComponentProps<typeof CardGrid> = {
-    assets, libraryId: "one", showFolders: false, selectedIds: [], folderTree, thumbnails: thumbs.api, scrollRef: createRef<HTMLDivElement>(),
+    assets, libraryId: "one", showFolders: false, searchWords: [], selectedIds: [], folderTree, thumbnails: thumbs.api, scrollRef: createRef<HTMLDivElement>(),
     scrollTop: 0, viewportHeight: 600, ...handlers, ...overrides,
   };
   const view = render(<div ref={props.scrollRef as React.RefObject<HTMLDivElement>}><CardGrid {...props} /></div>);
@@ -294,7 +294,7 @@ describe("reconcile: CardGrid restored focus", () => {
     const scrollRef = createRef<HTMLDivElement>();
     const thumbs = fakeThumbnails();
     const props: ComponentProps<typeof CardGrid> = {
-      assets: many, libraryId: "one", showFolders: false, selectedIds: [], folderTree: new Map(), thumbnails: thumbs.api, scrollRef, scrollTop: 0, viewportHeight: 600,
+      assets: many, libraryId: "one", showFolders: false, searchWords: [], selectedIds: [], folderTree: new Map(), thumbnails: thumbs.api, scrollRef, scrollTop: 0, viewportHeight: 600,
       onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onEditTags: null,
     };
     const draw = (extra: Partial<ComponentProps<typeof CardGrid>>) => (
@@ -335,4 +335,22 @@ describe("reconcile: CardGrid restored focus", () => {
     show({ restoreFocus: { id: "path:file-1.txt" } });
     expect(document.activeElement).toBe(input);
   });
+});
+
+it("shows where the notes hold a searched word in place of the type and size, as plain text", () => {
+  const found = asset("part.stl", { notes: "printed in PETG <b>slowly</b>" });
+  const named = asset("petg box.stl", { notes: "petg" });
+  const props: ComponentProps<typeof CardGrid> = {
+    assets: [found, named], libraryId: "one", showFolders: true, searchWords: ["petg"], selectedIds: [], folderTree: new Map(), thumbnails: fakeThumbnails().api,
+    scrollRef: createRef<HTMLDivElement>(), scrollTop: 0, viewportHeight: 600, onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onEditTags: null,
+  };
+  render(<CardGrid {...props} />);
+  const [first, second] = screen.getAllByRole("option");
+  expect(first.querySelector(".card-notes")!.textContent).toBe("Notes: printed in PETG <b>slowly</b>");
+  expect(first.querySelector("mark")!.textContent).toBe("PETG");
+  expect(first.querySelector("b")).toBeNull();
+  expect(first.querySelector(".card-meta")).toBeNull();
+  expect(first.querySelector(".card-folder")!.textContent).toBe("Library folder");
+  expect(second.querySelector(".card-notes")).toBeNull();
+  expect(second.querySelector(".card-meta")!.textContent).toContain("STL");
 });

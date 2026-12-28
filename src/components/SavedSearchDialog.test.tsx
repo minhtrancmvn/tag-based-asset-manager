@@ -28,7 +28,7 @@ describe("SavedSearchDialog", () => {
 
   it("summarises the name text and the tags separately", () => {
     render(<SavedSearchDialog filters={{ ...filters, query: 'favorite -status:printed "flexi dragon"' }} searches={[]} busy={false} onCancel={vi.fn()} onSave={vi.fn(async () => true)} onDelete={vi.fn(async () => true)} />);
-    expect(screen.getByText("Name: flexi dragon")).toBeTruthy();
+    expect(screen.getByText("Text: flexi dragon")).toBeTruthy();
     expect(screen.getByText("Tags: favorite, not status:printed")).toBeTruthy();
     expect(screen.queryByText(/^Query:/)).toBeNull();
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultFilters, describeFilters, deserializeFilters, hasPathText, migratePathText, serializeFilters } from "./savedSearches";
+import { defaultFilters, describeFilters, deserializeFilters, findsOnlyPaths, hasPathText, migratePathText, serializeFilters } from "./savedSearches";
 
 describe("saved-search filter serialization", () => {
   it("round trips query, view, ANY and folder filtering", () => {
@@ -40,5 +40,14 @@ describe("saved searches with folder path text", () => {
 
 it("describes filters in one line, without those that let everything through", () => {
   expect(describeFilters(defaultFilters)).toBe("no filters");
-  expect(describeFilters({ query: 'red -status:done blue "big gear"', view: "untagged", matchMode: "any", kind: "file" })).toBe("tags red, blue, not status:done; any of the tags; name “big gear”; untagged only; files only");
+  expect(describeFilters({ query: 'red -status:done blue "big gear"', view: "untagged", matchMode: "any", kind: "file" })).toBe("tags red, blue, not status:done; any of the tags; text “big gear”; untagged only; files only");
+});
+
+it("takes text with a slash for a folder path only when nothing in the library holds it", () => {
+  const item = (notes?: string) => ({ id: "a", name: "gear.stl", relativePath: "Models/gear.stl", kind: "file", extension: "stl", modifiedAt: null, sizeBytes: 1, tags: [], status: "untagged", notes }) as const;
+  const assets = (notes?: string) => [{ ...item(notes), tags: [] as string[] }];
+  expect(findsOnlyPaths('red "0.2/0.4"', assets("nozzle 0.2/0.4"))).toBe(false);
+  expect(findsOnlyPaths('red "0.2/0.4"', assets())).toBe(true);
+  expect(findsOnlyPaths('"Models/gear"', assets("petg"))).toBe(true);
+  expect(findsOnlyPaths('"gear"', assets())).toBe(false);
 });

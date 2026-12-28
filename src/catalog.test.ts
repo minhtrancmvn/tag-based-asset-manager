@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addExcludedTag, addRequiredTag, formatDuration, formatSize, isQueryTag, matchesAsset, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
+import { addExcludedTag, addRequiredTag, formatDuration, formatSize, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
 import type { CatalogQuery, QueryToken } from "./catalog";
 import type { Asset } from "./types";
 import { mockAssets } from "./data/mockAssets";
@@ -423,5 +423,57 @@ describe("tag exclusion", () => {
 describe("formatDuration", () => {
   it.each([[5, "0:05"], [2530, "42:10"], [6900, "1:55:00"], [3599.6, "1:00:00"], [NaN, ""], [Infinity, ""]])("%s", (seconds, expected) => {
     expect(formatDuration(seconds)).toBe(expected);
+  });
+});
+
+describe("notes search", () => {
+  const item = (notes?: string, tags: string[] = []) => ({ ...mockAssets[0]!, name: "Flexi Dragon.stl", relativePath: "Models/Flexi Dragon.stl", tags, notes });
+  const finds = (query: string, notes?: string, tags?: string[]) => matchesAsset(item(notes, tags), parseQuery(query), "all");
+  const line = (notes: string | undefined, ...words: string[]) => {
+    const found = notesExcerpt(item(notes), words);
+    return found && `${found.before}[${found.match}]${found.after}`;
+  };
+
+  it("finds each word in the name or in the notes", () => {
+    expect(finds('"dragon petg"', "PETG,\nno supports")).toBe(true);
+    expect(finds('"supports petg"', "PETG,\nno supports")).toBe(true);
+    expect(finds('"dragon pla"', "PETG,\nno supports")).toBe(false);
+    expect(finds('"petg"')).toBe(false);
+    expect(finds('"models"', "PETG")).toBe(false);
+  });
+
+  it("finds an accented word in either stored form, together with tags", () => {
+    for (const notes of ["Résumé".normalize("NFC"), "Résumé".normalize("NFD")]) {
+      for (const typed of ["résumé".normalize("NFC"), "résumé".normalize("NFD")]) expect(finds(`done "${typed}"`, notes, ["done"])).toBe(true);
+    }
+    expect(finds('done "petg"', "petg")).toBe(false);
+    expect(finds('-done "petg"', "petg", ["done"])).toBe(false);
+  });
+
+  it("shows the first word the name lacks, on one line", () => {
+    expect(line("PETG, no\n\nsupports", "dragon", "petg")).toBe("[PETG], no supports");
+    expect(line("Printed with\r\nPETG", "petg")).toBe("Printed with [PETG]");
+    expect(line("a b", "dragon")).toBeNull();
+    expect(line("a b")).toBeNull();
+    expect(line(undefined, "petg")).toBeNull();
+  });
+
+  it("cuts long notes at whole words and never inside a character", () => {
+    expect(line(`${"word ".repeat(50)}petg ${"more ".repeat(50)}`, "petg")).toMatch(/^… word word \[petg\]( more){32}…$/);
+    expect(line(`${"x".repeat(50)}petg`, "petg")).toBe(`…${"x".repeat(14)}[petg]`);
+    for (const pad of ["", "x"]) {
+      const text = line(`${"😀".repeat(50)}${pad}petg${pad}${"😀".repeat(200)}`, "petg")!;
+      // `encodeURIComponent` refuses half of a character.
+      expect(() => encodeURIComponent(text)).not.toThrow();
+    }
+  });
+
+  it("starts with the found word when asked to", () => {
+    expect(notesExcerpt(item("Printed in PETG, slowly"), ["petg"], 0)).toEqual({ before: "…", match: "PETG", after: ", slowly" });
+    expect(notesExcerpt(item("PETG, slowly"), ["petg"], 0)).toEqual({ before: "", match: "PETG", after: ", slowly" });
+  });
+
+  it("marks the right place after a letter that gets longer in lower case", () => {
+    expect(line("İİİ petg", "petg")).toBe("İİİ [petg]");
   });
 });

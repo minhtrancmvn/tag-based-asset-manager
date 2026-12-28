@@ -335,7 +335,7 @@ describe("scanned library UI", () => {
 
   it("filters filename text entered with native smart quotes", () => {
     render(<App />);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '“Gear"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: '“Gear"' } });
     expect(assetRows().map((row) => row.getAttribute("title"))).toEqual(["Gear.stl"]);
   });
 
@@ -346,7 +346,7 @@ describe("scanned library UI", () => {
     fireEvent.click(sidebar.getByRole("button", { name: "gear1" }));
     fireEvent.click(sidebar.getByRole("button", { name: "favorite1" }));
     chooseFilter("Required tag match", "Any tag");
-    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '“Missing Phrase"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: '“Missing Phrase"' } });
     expect(assetRows()).toEqual([]);
   });
 
@@ -357,7 +357,7 @@ describe("scanned library UI", () => {
     setLibraryResult({ assets: [root, folder, nested] });
     const { rerender } = render(<App />);
     fireEvent.doubleClick(within(screen.getByRole("table")).getByText("Models", { selector: ".folder-name" }));
-    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
     fireEvent.change(search, { target: { value: "Gear" } });
     const row = assetRows()[0];
     fireEvent.click(row);
@@ -379,7 +379,7 @@ describe("scanned library UI", () => {
     rerender(<App />);
 
     expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("Models");
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("Gear");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("Gear");
     expect(assetRows()[0].getAttribute("aria-selected")).toBe("true");
     expect(document.documentElement.dataset.theme).toBe("aurora");
     expect(document.documentElement.style.getPropertyValue("--floor")).toBe(themePalettes.aurora.floor);
@@ -496,7 +496,7 @@ describe("scanned library UI", () => {
     const nestedFile: Asset = { ...assets[0], id: "nested-gear", name: "Gear.stl", relativePath: "Models/Gear.stl", tags: [], status: "untagged" };
     const partsFolder: Asset = { ...kitFolder, id: "parts", name: "Parts", relativePath: "Models/Parts", tags: ["parts"] };
     const deepFile: Asset = { ...assets[0], id: "deep", name: "Deep.stl", relativePath: "Models/Parts/Deep.stl", tags: [], status: "untagged" };
-    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
     const rowNames = () => assetRows().map((row) => within(row).getAllByText(/./)[0].textContent);
     const open = (name: string) => fireEvent.doubleClick(within(screen.getByRole("table")).getByText(name, { selector: ".folder-name" }));
     const crumb = (name: string) => fireEvent.click(within(screen.getByRole("navigation", { name: "Folder path" })).getByRole("button", { name }));
@@ -591,7 +591,7 @@ describe("scanned library UI", () => {
     const flexi: Asset = { ...assets[0], id: "flexi", name: "Flexi Dragon.stl", relativePath: "Flexi Dragon.stl", tags: ["favorite", "printed"], status: "ready" };
     const cat: Asset = { ...assets[0], id: "cat", name: "Flexi Cat.stl", relativePath: "Flexi Cat.stl", tags: [], status: "untagged" };
     const sidebar = () => screen.getByRole("complementary", { name: "Library navigation" });
-    const box = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    const box = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
     const tag = (name: string) => within(sidebar()).getByRole("button", { name });
     const rowIds = () => assetRows().map((row) => row.getAttribute("data-asset-id"));
 
@@ -599,7 +599,7 @@ describe("scanned library UI", () => {
 
     it("searches names, every word in any order, and keeps tags out of the box", () => {
       render(<App />);
-      expect(box().placeholder).toBe("Search names");
+      expect(box().placeholder).toBe("Search names and notes");
       fireEvent.change(box(), { target: { value: "dragon flexi" } });
       expect(rowIds()).toEqual(["flexi"]);
       fireEvent.change(box(), { target: { value: "flexi" } });
@@ -700,10 +700,40 @@ describe("scanned library UI", () => {
       setLibraryResult({ assets: [flexi, cat], savedSearches: [old, plain] });
       render(<App />);
       const notice = within(sidebar()).getByRole("status", { name: "Saved searches with folder paths" });
-      expect(notice.textContent).toContain("1 saved search looks for folder paths. Search now matches names only.");
+      expect(notice.textContent).toContain("1 saved search looks for folder paths. Search now looks in names and notes only.");
       await act(async () => { fireEvent.click(within(notice).getByRole("button", { name: "Update to names" })); });
       expect(actions.saveSearch).toHaveBeenCalledTimes(1);
       expect(actions.saveSearch).toHaveBeenCalledWith("Old gear", { query: 'favorite "Gear"', view: "all", matchMode: "any", kind: "file" }, "old");
+    });
+
+    it("finds notes, shows the place, and follows a saved edit", () => {
+      const noted = { ...cat, notes: "Printed in PETG" };
+      setLibraryResult({ assets: [flexi, noted] });
+      const view = render(<App />);
+      fireEvent.change(box(), { target: { value: "cat petg" } });
+      expect(rowIds()).toEqual(["cat"]);
+      expect(assetRows()[0].querySelector(".name-notes")!.textContent).toBe("Notes: …PETG");
+      expect(assetRows()[0].querySelector("mark")!.textContent).toBe("PETG");
+      fireEvent.change(box(), { target: { value: "cat" } });
+      expect(assetRows()[0].querySelector(".name-notes")).toBeNull();
+      fireEvent.change(box(), { target: { value: "petg" } });
+      setLibraryResult({ assets: [{ ...flexi, notes: "petg too" }, { ...cat, notes: "PLA" }] });
+      view.rerender(<App />);
+      expect(rowIds()).toEqual(["flexi"]);
+    });
+
+    it("doesn't take text with a slash that notes hold for a folder path, and waits for the scan", () => {
+      const ratio: import("./types").SavedSearch = { id: "ratio", libraryId: library.id, name: "Ratio", filters: { query: '"0.2/0.4"', view: "all", matchMode: "all", kind: "all" } };
+      const offer = () => within(sidebar()).queryByRole("status", { name: "Saved searches with folder paths" });
+      setLibraryResult({ assets: [flexi, { ...cat, notes: "nozzle 0.2/0.4" }], savedSearches: [ratio] });
+      const view = render(<App />);
+      expect(offer()).toBeNull();
+      setLibraryResult({ assets: [flexi, cat], savedSearches: [ratio], scanning: true });
+      view.rerender(<App />);
+      expect(offer()).toBeNull();
+      setLibraryResult({ assets: [flexi, cat], savedSearches: [ratio] });
+      view.rerender(<App />);
+      expect(offer()).not.toBeNull();
     });
 
     it("hides the migration offer for the session when declined", () => {
@@ -720,7 +750,7 @@ describe("scanned library UI", () => {
     const pla: Asset = { ...assets[0], id: "pla", name: "Pla.stl", relativePath: "Pla.stl", tags: ["material:pla", "favorite"], status: "ready" };
     const petg: Asset = { ...assets[0], id: "petg", name: "Petg.stl", relativePath: "Petg.stl", tags: ["material:petg", "status:printed"], status: "ready" };
     const sidebar = () => screen.getByRole("complementary", { name: "Library navigation" });
-    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
     const header = (group: string) => [...sidebar().querySelectorAll<HTMLButtonElement>(".group-toggle")].find((button) => button.querySelector("span")?.textContent === group)!;
     const shownTags = () => [...sidebar().querySelectorAll(".tag-nav")].map((button) => button.textContent);
 
@@ -848,7 +878,7 @@ describe("scanned library UI", () => {
     expect(within(screen.getByRole("table")).getByText(catalog[499].name, { selector: ".name-content span" })).toBeTruthy();
     fireEvent.doubleClick(within(screen.getByRole("table")).getByText(catalog[499].name, { selector: ".name-content span" }));
     expect(actions.performAction).toHaveBeenCalledWith(catalog[499], "open");
-    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '"synthetic-000001"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: '"synthetic-000001"' } });
     expect(assetRows()).toHaveLength(1);
     expect(within(assetRows()[0]).getByText(catalog[1].name, { selector: ".name-content span" })).toBeTruthy();
   });
@@ -947,7 +977,7 @@ describe("scanned library UI", () => {
     setLibraryResult({ assets: [{ ...assets[0], metadataState: "blocked", status: "warning" }], issues: [] });
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '"not-this-file"' } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: '"not-this-file"' } });
     expect(assetRows()).toHaveLength(0);
   });
   it("shows library identity and root path only in the sidebar", () => {
@@ -1106,10 +1136,10 @@ describe("scanned library UI", () => {
   it("resets filters and selection when active library changes", () => {
     const { rerender } = render(<App />);
     fireEvent.click(assetRows()[0]);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "Gear" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "Gear" } });
     setLibraryResult({ state: { libraries: [library, secondLibrary], activeLibraryId: secondLibrary.id }, library: secondLibrary, assets: [] });
     rerender(<App />);
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("");
     expect(screen.queryByText("Gear.stl")).toBeNull();
     expect(screen.getAllByText("Archive").length).toBeGreaterThan(0);
   });
@@ -1231,7 +1261,7 @@ describe("scanned library UI", () => {
     expect(screen.getByRole("button", { name: "Untagged2" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Needs attention0" })).toBeTruthy();
     expect(screen.getAllByRole("combobox", { name: "Add tag" })).toHaveLength(2);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "Gear" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "Gear" } });
     expect(assetRows()).toHaveLength(1);
     expect(within(screen.getByRole("table")).getByText("Gear.stl", { selector: ".name-cell .name-content span" })).toBeTruthy();
     fireEvent.click(assetRows()[0]);
@@ -1257,14 +1287,14 @@ describe("scanned library UI", () => {
     expect(filter.title).toBe("Filter by oole:identity");
     fireEvent.click(filter);
     expect(filter.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("");
     expect(assetRows()).toHaveLength(1);
     expect(assetRows()[0].getAttribute("data-asset-id")).toBe(tagged.id);
   });
   it("adds a tag clicked in a row to the search once, even when two clicks land before a render", () => {
     setLibraryResult({ assets: [{ ...assets[0], tags: ["favorite"], status: "ready" }] });
     render(<App />);
-    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
     const sidebarFavorite = () => within(screen.getByRole("complementary", { name: "Library navigation" })).getByRole("button", { name: "favorite1" });
     const chip = within(assetRows()[0]).getByRole("button", { name: "favorite" });
     act(() => { chip.click(); chip.click(); });
@@ -1278,7 +1308,7 @@ describe("scanned library UI", () => {
     const pla: Asset = { ...assets[0], id: "pla", name: "Pla.stl", relativePath: "Pla.stl", tags: ["favorite", "material:pla"], status: "ready" };
     const petg: Asset = { ...assets[0], id: "petg", name: "Petg.stl", relativePath: "Petg.stl", tags: ["material:petg"], status: "ready" };
     const sidebar = () => screen.getByRole("complementary", { name: "Library navigation" });
-    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
     const tag = (name: string) => within(sidebar()).getByRole("button", { name });
     const rowIds = () => assetRows().map((row) => row.getAttribute("data-asset-id"));
     const exclude = (name: string, value: string) => {
@@ -1613,12 +1643,12 @@ describe("scanned library UI", () => {
     const storedSearch: import("./types").SavedSearch = { id: "saved-1", libraryId: secondLibrary.id, name: "Gear OR flexi folders", filters: { query: "category:gear style:flexi", view: "all", matchMode: "any", kind: "folder" } };
     setLibraryResult({ state: { ...libraryState, activeLibraryId: secondLibrary.id }, library: secondLibrary, assets: [], savedSearches: [storedSearch] });
     rerender(<App />);
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("");
     expect(screen.queryByRole("combobox", { name: "Required tag match" })).toBeNull();
     expect(screen.getByRole("combobox", { name: "Asset kind" }).textContent).toBe("Files & folders");
     fireEvent.click(screen.getByRole("button", { name: /Gear OR flexi folders/ }));
     // The stored query holds only tags: the box stays empty and the sidebar shows both as checked.
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("");
     expect(sidebarTag("gear0").getAttribute("aria-pressed")).toBe("true");
     expect(sidebarTag("flexi0").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("combobox", { name: "Required tag match" }).textContent).toBe("Any tag");
@@ -2171,7 +2201,7 @@ describe("scanned library UI", () => {
 
       const { container } = render(<App />);
 
-      const searchInput = screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+      const searchInput = screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
       fireEvent.change(searchInput, { target: { value: "Gear" } });
       fireEvent.click(assetRows()[0]);
       expect(assetRows()[0].getAttribute("aria-selected")).toBe("true");
@@ -2654,7 +2684,7 @@ describe("tag rename integration", () => {
     return screen.getByRole("dialog", { name: /^Rename (tag|prefix group)$/ });
   }
   function searchBox(): HTMLInputElement {
-    return screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    return screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
   }
   function notices(): HTMLElement | null {
     return screen.queryByRole("region", { name: "Unfinished tag renames" });
@@ -4158,7 +4188,7 @@ describe("usage events from the app", () => {
   const tagged: Asset = { ...assets[0]!, tags: ["favorite"], metadataState: "valid", metadataId: "uuid-1", metadataRevision: "rev-1" };
   const gearRow = () => assetRows().find((row) => row.getAttribute("title") === "Gear.stl")!;
   const tracked = (mocks: UsageMocks) => mocks.trackUsage.mock.calls.map(([event]) => event);
-  const searchBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+  const searchBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
   const sidebarTag = (container: HTMLElement) => container.querySelector<HTMLElement>('.tag-nav[title="Filter by favorite"]')!;
   // Tag filters show in the sidebar, never in the name box.
   const checkedTags = () => [...document.querySelectorAll('.tag-nav[aria-pressed="true"]')].map((button) => button.textContent);
@@ -4726,7 +4756,7 @@ describe("background refresh", () => {
       const catalog = catalogRows(100);
       setLibraryResult({ assets: catalog });
       const { rerender } = render(<App />);
-      fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: '"synthetic"' } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: '"synthetic"' } });
       setLibraryResult({ assets: [...catalogRows(40, "synthetic-a"), ...catalog] });
       rerender(<App />);
       expect(tableScroll().scrollTop).toBe(0);
@@ -4763,7 +4793,7 @@ describe("background refresh", () => {
       const catalog = catalogRows(10);
       setLibraryResult({ assets: catalog });
       const { rerender } = render(<App />);
-      const search = screen.getByRole("textbox", { name: "Search names" });
+      const search = screen.getByRole("textbox", { name: "Search names and notes" });
       act(() => search.focus());
       setLibraryResult({ assets: catalog.slice(1) });
       rerender(<App />);
@@ -5153,7 +5183,7 @@ describe("preview window", () => {
   });
 
   describe("app-wide keys", () => {
-    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+    const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
 
     it("opens the preview of the selected file with Space when nothing has the focus, and closes it with Space", async () => {
       render(<App />);
@@ -5400,7 +5430,7 @@ describe("search below the open folder", () => {
     row("Other/Dragon.txt", { extension: "txt", tags: ["done"] }), row("Other/gone.stl", { status: "missing", tags: ["x"] }),
   ];
   const paths = () => assetRows().map((item) => item.getAttribute("title"));
-  const find = (text: string) => fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: text } });
+  const find = (text: string) => fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: text } });
   const open = (name: string) => fireEvent.doubleClick(within(screen.getByRole("table")).getByText(name, { selector: ".folder-name" }));
   const line = (path: string) => assetRows().find((item) => item.getAttribute("title") === path)!;
   const sidebar = () => within(screen.getByRole("complementary", { name: "Library navigation" }));
@@ -5465,7 +5495,7 @@ describe("search below the open folder", () => {
     // Now in A/B, with a search remembered for A.
     expect(paths()).toEqual(["A/B/C", "A/B/dragon wing.stl"]);
     fireEvent.click(screen.getByRole("button", { name: "Library" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "C" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "C" } });
     fireEvent.doubleClick(within(line("A/B/C")).getByText("C"));
     expect(paths()).toEqual(["A/B/C/tail.stl"]);
     const up = () => fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
@@ -6039,7 +6069,7 @@ describe("reconcile focus after rows change", () => {
     const { rerender } = render(<App />);
     if (layout === "cards") showCards();
     fireEvent.click(layout === "cards" ? card("synthetic-1")! : rowNode("synthetic-1")!);
-    const search = screen.getByRole("textbox", { name: "Search names" });
+    const search = screen.getByRole("textbox", { name: "Search names and notes" });
     act(() => search.focus());
     setLibraryResult({ assets: rows().filter((row) => row.id !== "synthetic-1") });
     rerender(<App />);
@@ -6343,7 +6373,7 @@ describe("rename and move", () => {
   it("F2 does nothing in a text field, for a missing row or while busy", () => {
     setLibraryResult({ assets: [...tree, row("gone.stl", { status: "missing" })] });
     const view = render(<App />);
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search names" }), { key: "F2" });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search names and notes" }), { key: "F2" });
     fireEvent.keyDown(rowNamed("gone.stl"), { key: "F2" });
     expect(screen.queryByRole("dialog")).toBeNull();
     setLibraryResult({ assets: tree, actionBusy: true });
@@ -6611,7 +6641,7 @@ describe("rename and move", () => {
 
     it("leaves the key alone in a text field, on repeat, with Shift, with a menu open and without the notice", async () => {
       await moveAway();
-      await key({}, screen.getByRole("textbox", { name: "Search names" }));
+      await key({}, screen.getByRole("textbox", { name: "Search names and notes" }));
       await key({ repeat: true });
       await key({ shiftKey: true });
       menu("z.stl");
@@ -7389,7 +7419,7 @@ describe("rename and move", () => {
       const view = render(<App />);
       fireEvent.doubleClick(rowNamed("Models"));
       fireEvent.click(screen.getByRole("button", { name: layout }));
-      fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "nothing has this name" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "nothing has this name" } });
       willMake(view, dir("Models/New folder"));
       button().focus();
       fireEvent.click(button());
@@ -7399,7 +7429,7 @@ describe("rename and move", () => {
       expect(actions.createFolder.mock.calls[0]).toEqual([tree[1], "New folder"]);
       expect(screen.queryByRole("dialog")).toBeNull();
       // The search would have hidden it.
-      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("");
+      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("");
       const item = document.querySelector<HTMLElement>("[data-asset-id='path:Models/New folder']")!;
       expect(item.getAttribute("aria-selected")).toBe("true");
       expect(document.activeElement).toBe(item);
@@ -7408,7 +7438,7 @@ describe("rename and move", () => {
     it("makes one from the Move dialog and keeps the selection and the filters", async () => {
       setLibraryResult({ assets: tree });
       const view = render(<App />);
-      const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" });
+      const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" });
       fireEvent.change(search(), { target: { value: "gear" } });
       fireEvent.click(rowNamed("Gear.stl"));
       fireEvent.click(menu("Gear.stl").getByRole("menuitem", { name: "Move to…" }));
@@ -7425,12 +7455,12 @@ describe("rename and move", () => {
     it("keeps filters that show the folder", async () => {
       setLibraryResult({ assets: tree });
       const view = render(<App />);
-      fireEvent.change(screen.getByRole("textbox", { name: "Search names" }), { target: { value: "new" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "new" } });
       willMake(view, dir("New folder"));
       fireEvent.click(button());
       expect(screen.getByText("In Workshop")).toBeTruthy();
       await submit("Make folder");
-      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names" }).value).toBe("new");
+      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("new");
     });
 
     it("is off while busy, and absent in the browser", () => {

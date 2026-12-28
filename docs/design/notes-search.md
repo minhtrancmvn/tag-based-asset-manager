@@ -1,6 +1,6 @@
 # Searching in notes
 
-Status: proposed on 2026-12-28, waiting for the owner's approval. Nothing is built.
+Status: approved by the owner and built on 2026-12-28 on `feature/notes-search`. The app test on one Mac passed for what was run; the app was not run on Windows. See SEARCH-04 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -33,7 +33,7 @@ An item can hold notes: how it was printed, where it came from, what went wrong.
 ## Rules
 
 - **Comparing.** As for names: capitals don't matter, both ways of storing "é" are equal, and a word may be part of a longer one. Folder paths still don't count.
-- **The line from the notes.** It shows the first place of the first word that is missing in the name, on one line, with line breaks turned into spaces. It is plain text, never HTML. If the folder line is shown as well, both are shown on a card; in the List the notes come before the folder.
+- **The line from the notes.** It shows the first place of the first word that is missing in the name, on one line, with line breaks turned into spaces. It is plain text, never HTML. If the folder line is shown as well, both are shown on a card; in the List the notes come before the folder. The List has little room beside the name, so there the line starts with the found word; the app test showed the word cut off otherwise.
 - **Row and card sizes** stay the same, so scrolling is not affected.
 - **Screen readers** read the line as "Notes:" and the text.
 - **Editing.** Unsaved notes are not searched. When saved notes no longer match, the item leaves the results, as with tags.
@@ -60,7 +60,7 @@ Keeping the prepared text between key presses would bring the last three to 2 to
 
 - `src/catalog.ts`: `matchesAsset` compares notes, too; a new function returns the line from the notes, or nothing when the name holds every word.
 - `src/App.tsx`: the texts of the box, the line in the List, the condition for the path offer.
-- `src/components/AssetCard.tsx`, `CardGrid.tsx`, `src/App.css`: the line on the card.
+- `src/components/NotesLine.tsx` (new), `AssetCard.tsx`, `CardGrid.tsx`, `src/App.css`: the line on the card.
 - `src/savedSearches.ts`, `src/components/SavedSearchDialog.tsx`: "Name" becomes "Text" in the summaries.
 - README, manual test plan, progress log, `CLAUDE.md`.
 - No Rust code, no new command, and no change to tag files, settings, the content security policy or the capabilities.
