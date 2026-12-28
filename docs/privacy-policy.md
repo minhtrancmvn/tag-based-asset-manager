@@ -6,7 +6,7 @@ Tag-based Asset Manager is a desktop app that catalogs and tags files in folders
 
 ## What the app stores, all on your device
 
-- App settings: the folders you add as libraries, your saved searches and pinned categories, your theme, your usage data choice and, if you said yes, a random ID, kept in the app's own data folder on your computer.
+- App settings: the folders you add as libraries, your saved searches and pinned categories, your theme, the sound and subtitle language you last chose in the video player, your usage data choice and, if you said yes, a random ID, kept in the app's own data folder on your computer.
 - A copy of each library's last catalog (the file and folder names, paths, sizes, dates, tags and notes the app shows), kept in the same data folder so the next start can show it before the scan finishes. It never leaves your computer and is deleted when you remove the library from the app.
 - Small pictures of your photos, PDFs, videos and 3D models, as shown on the cards, kept in the app's cache folder on your computer so the next start can show them at once. They never leave your computer. They stay there when the app is closed, also for files on a drive you have unplugged. The picture of a file you deleted, moved or changed is removed after the next scan that can read the whole library, and all pictures together take at most about 500 MB.
 - Tags and notes: kept in `.asset-tags.json` files inside the folders you tag. The app also keeps copies of them in its own data folder, as described here.

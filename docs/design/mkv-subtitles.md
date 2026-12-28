@@ -57,7 +57,7 @@ mkvmerge packs some subtitle types with zlib by default, so blocks packed with z
 
 | Question | Decision | Why |
 |----------|----------|-----|
-| Start with the default or forced subtitles on | No, always off | The same as for subtitle files. It can be added when somebody asks |
+| Start with the default or forced subtitles on | No | The same as for subtitle files. Since [the language is remembered](remember-language.md), a language chosen before is on, and its lines are read at the first play |
 | Remember what was read | While the video stays open | Switching back and forth shouldn't read again |
 | The player's own subtitle menu | Lists the same tracks; choosing there also starts the reading | Both already follow each other |
 | Preview window and details panel | Both, as for subtitle files | They share the player |

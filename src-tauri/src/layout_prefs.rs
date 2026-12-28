@@ -1,21 +1,15 @@
 //! How the catalog window is arranged (list or cards, open panels, columns, sort order), remembered between starts.
 //!
-//! Kept in a file of its own in the app's data folder, apart from `settings.json`: saving a column width then never
-//! waits for the backend lock, never counts as a library change, and never touches a library. A file that is missing,
-//! damaged or of another version counts as "nothing remembered", so the window opens with its defaults.
+//! Kept in a file of its own (`app_data_file.rs`). One that is missing, damaged or of another version counts as "nothing
+//! remembered", so the window opens with its defaults.
 
+use crate::app_data_file::AppDataFile;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::Path;
 use tauri::State;
-use uuid::Uuid;
 
 const VERSION: u32 = 1;
 const FILE: &str = "layout.json";
-/// The real file is under 1 KiB.
-const MAX_BYTES: u64 = 64 * 1024;
 /// The narrowest a column can be dragged in the window, and a limit that keeps a damaged file from hiding the others.
 const MIN_WIDTH: f64 = 82.0;
 const MAX_WIDTH: f64 = 2000.0;
@@ -102,60 +96,27 @@ struct LayoutFile {
 }
 
 #[derive(Clone)]
-pub struct LayoutStore {
-    path: PathBuf,
-    /// One save at a time.
-    write: Arc<Mutex<()>>,
-}
+pub struct LayoutStore(AppDataFile);
 
 impl LayoutStore {
     pub fn new(app_data: &Path) -> Self {
-        Self {
-            path: app_data.join(FILE),
-            write: Arc::default(),
-        }
+        Self(AppDataFile::new(app_data, FILE))
     }
 
     fn load(&self) -> Option<LayoutPrefs> {
-        let metadata = fs::symlink_metadata(&self.path).ok()?;
-        if !metadata.is_file() || metadata.len() > MAX_BYTES {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        fs::File::open(&self.path)
-            .ok()?
-            .take(MAX_BYTES)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        let file: LayoutFile = serde_json::from_slice(&bytes).ok()?;
+        let file: LayoutFile = serde_json::from_slice(&self.0.read()?).ok()?;
         (file.version == VERSION).then(|| file.layout.clamped())
     }
 
-    /// Writes the whole file through a temporary one, so a crash leaves the previous layout.
     fn save(&self, layout: LayoutPrefs) -> Result<(), String> {
-        let _one_at_a_time = self.write.lock().unwrap_or_else(PoisonError::into_inner);
-        let folder = self.path.parent().ok_or("Invalid layout path")?;
         let bytes = serde_json::to_vec_pretty(&LayoutFile {
             version: VERSION,
             layout: layout.clamped(),
         })
         .map_err(|error| error.to_string())?;
-        fs::create_dir_all(folder).map_err(|error| error.to_string())?;
-        let temp = folder.join(format!(".layout-{}.tmp", Uuid::new_v4()));
-        let written = (|| {
-            let mut out = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temp)?;
-            out.write_all(&bytes)?;
-            out.sync_all()?;
-            drop(out);
-            fs::rename(&temp, &self.path)
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        written.map_err(|error| format!("Could not save the window layout: {error}"))
+        self.0
+            .save(&bytes)
+            .map_err(|error| format!("Could not save the window layout: {error}"))
     }
 }
 
@@ -178,6 +139,7 @@ pub async fn save_layout(layout: LayoutPrefs, store: State<'_, LayoutStore>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     /// The exact object the window sends; `layoutPrefs.test.ts` pins the same file.
     const SAMPLE: &str = include_str!("../../fixtures/layout-prefs.json");

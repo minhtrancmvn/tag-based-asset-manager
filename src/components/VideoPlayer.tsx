@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatSize } from "../catalog";
+import { fileLanguage, insideLanguage, playerPrefs, rememberLanguage, soundAfterChoice, startSound, startSubtitles, subtitlesAfterChoice, type SubtitleLanguage } from "../playerPrefs";
 import { insideLabel, subtitleLabel, unshownSubtitles, type InsideSubtitles, type SubtitleCue, type Subtitles } from "../subtitles";
 import { soundAddress, soundChoices, type SoundTrack } from "../videoSource";
 
@@ -20,7 +21,7 @@ interface VideoPlayerProps {
 }
 
 /** One entry of the subtitle list. `number` is set while its lines still have to be read from the video. */
-interface Entry { name: string; track: TextTrack; number: number | null }
+interface Entry extends SubtitleLanguage { name: string; track: TextTrack; number: number | null }
 
 /** Where reading a chosen track stands: running, waiting for the person's word (with the file's size), or failed. */
 type Reading = { kind: "running" } | { kind: "ask"; index: number; bytes: number } | { kind: "failed" };
@@ -50,12 +51,15 @@ function duration(seconds: number): string {
 export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loadSubtitles, loadInsideSubtitles, onShown }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   /** Which sound tracks this computer plays; asked once per video. */
-  const { choices, first, unplayable } = useMemo(() => {
+  const offered = useMemo(() => {
     const probe = sounds.length ? document.createElement("video") : null;
     return soundChoices(sounds, (type) => (probe?.canPlayType(type) ?? "") !== "");
   }, [sounds]);
+  const { choices, first, unplayable } = offered;
+  /** Fixed when the video opens: a later choice, here or in the other player, doesn't change a running one. */
+  const start = useMemo(() => startSound(sounds, offered, playerPrefs().sound), [url, sounds, offered]);
   const [picked, setPicked] = useState<{ url: string; sound: number } | null>(null);
-  const sound = picked?.url === url ? picked.sound : first;
+  const sound = picked?.url === url ? picked.sound : start;
   const soundSwitch = useRef<SoundSwitch | null>(null);
   const [soundFailed, setSoundFailed] = useState(false);
   const [facts, setFacts] = useState<string>("");
@@ -73,6 +77,8 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
   const [reading, setReading] = useState<Reading | null>(null);
   /** The running read; a later choice puts another in its place, and its answer no longer counts. */
   const running = useRef<object | null>(null);
+  /** The remembered subtitles are inside the video and wait for its first play: reading can fetch the whole file. */
+  const readAtPlay = useRef(false);
   const loadSubtitlesRef = useRef(loadSubtitles);
   loadSubtitlesRef.current = loadSubtitles;
   const loadInsideRef = useRef(loadInsideSubtitles);
@@ -85,16 +91,16 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
     void loadSubtitlesRef.current().then((found) => {
       if (!found || videoRef.current !== video) return;
       // Added by script, so no subtitles need an address of their own.
-      const add = (name: string, cues: SubtitleCue[], number: number | null): Entry => {
+      const add = (name: string, cues: SubtitleCue[], number: number | null, language: SubtitleLanguage): Entry => {
         const track = video.addTextTrack("subtitles", name);
         track.mode = "hidden";
         addCues(track, cues);
         track.mode = "disabled";
-        return { name, track, number };
+        return { name, track, number, ...language };
       };
       entriesRef.current = [
-        ...found.tracks.map(({ label: name, cues }) => add(subtitleLabel(name), cues, null)),
-        ...(loadInsideRef.current ? found.inside.tracks : []).map((inside, at) => add(insideLabel(inside, at + 1), [], inside.number)),
+        ...found.tracks.map((file) => add(subtitleLabel(file.label), file.cues, null, fileLanguage(file))),
+        ...(loadInsideRef.current ? found.inside.tracks : []).map((inside, at) => add(insideLabel(inside, at + 1), [], inside.number, insideLanguage(inside))),
       ];
       // The player's own menu can switch them too; the list below then follows it.
       video.textTracks.addEventListener?.("change", () => {
@@ -104,6 +110,16 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
       });
       setEntries(entriesRef.current);
       setSubtitles(found);
+      const wanted = startSubtitles(entriesRef.current, playerPrefs().subtitles);
+      if (wanted < 0) return;
+      if (entriesRef.current[wanted]!.number === null || !video.paused) {
+        choose(wanted);
+        return;
+      }
+      entriesRef.current[wanted]!.track.mode = "showing";
+      chosenRef.current = wanted;
+      setChosen(wanted);
+      readAtPlay.current = true;
     }).catch(() => {
       // The video plays without them.
     });
@@ -115,12 +131,19 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
     void loadInsideRef.current?.(null).catch(() => {});
   }
 
+  /** A choice in the list, unlike one the player makes by itself, is remembered for the next videos. */
+  function pickSubtitles(index: number) {
+    choose(index);
+    rememberLanguage({ subtitles: subtitlesAfterChoice(entriesRef.current[index] ?? null, playerPrefs().subtitles) });
+  }
+
   function choose(index: number) {
     entriesRef.current.forEach(({ track }, at) => { track.mode = at === index ? "showing" : "disabled"; });
     follow(index);
   }
 
   function follow(index: number) {
+    readAtPlay.current = false;
     chosenRef.current = index;
     setChosen(index);
     if ((entriesRef.current[index]?.number ?? null) !== null) {
@@ -169,6 +192,8 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
     const from = soundSwitch.current;
     if (!from) return;
     soundSwitch.current = null;
+    // Only a track that plays is worth remembering, and going back after a failure is no choice.
+    if (sound !== null && sound !== from.back) rememberLanguage({ sound: soundAfterChoice(sounds, offered, sound, playerPrefs().sound) });
     video.currentTime = from.at;
     video.playbackRate = from.rate;
     if (from.playing) void video.play().catch(() => {});
@@ -179,6 +204,10 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
     if (from && from.back !== null && from.back !== sound) {
       setSoundFailed(true);
       setPicked({ url, sound: from.back });
+    } else if (!from && picked?.url !== url && first !== null && start !== first && shownFor.current !== url) {
+      // The remembered language can't be played after all; the video's own track may.
+      setSoundFailed(true);
+      setPicked({ url, sound: first });
     } else {
       setFailed(true);
     }
@@ -195,6 +224,7 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
     setChosen(-1);
     chosenRef.current = -1;
     setReading(null);
+    readAtPlay.current = false;
     const video = videoRef.current;
     return () => {
       // Closing the preview or selecting another file must stop the download and the sound at once.
@@ -226,6 +256,7 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
           shownFor.current = url;
           askForSubtitles(video);
         }}
+        onPlay={() => { if (readAtPlay.current) follow(chosenRef.current); }}
         onError={loadFailed}
       />
       {failed
@@ -244,7 +275,7 @@ export function VideoPlayer({ url, label, large = false, sounds = NO_SOUNDS, loa
       {!failed && entries.length > 0 && (
         <label className="video-player-choice">
           <span>Subtitles</span>
-          <select value={chosen} onChange={(event) => choose(Number(event.target.value))}>
+          <select value={chosen} onChange={(event) => pickSubtitles(Number(event.target.value))}>
             <option value={-1}>Off</option>
             {entries.map(({ name }, index) => <option key={index} value={index}>{name}</option>)}
           </select>

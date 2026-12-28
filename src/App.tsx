@@ -56,6 +56,7 @@ import type { RenameMapping, RenameMode } from "./tagRename";
 import { themeCssVariables } from "./themes";
 import { getAppVersion } from "./appVersion";
 import { useRememberedLayout } from "./layoutPrefs";
+import { loadPlayerPrefs } from "./playerPrefs";
 import { watchWindowVisibility } from "./windowVisibility";
 import appIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
@@ -237,6 +238,7 @@ function App() {
   const [visibleColumns, setVisibleColumns] = useState({ path: true, modified: true, size: true, status: true });
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [columnWidths, setColumnWidths] = useState(defaultWidths);
+  useEffect(() => { void loadPlayerPrefs(); }, []);
   useRememberedLayout({ layout, sortKey, sortDirection, sidebarOpen, inspectorOpen, visibleColumns, columnWidths }, (saved) => {
     setLayout(saved.layout);
     setSortKey(saved.sortKey);
