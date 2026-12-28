@@ -74,5 +74,5 @@ The web view's own player menu can switch subtitles too, which matters in full s
 
 - A settings page, and a list of languages in order of preference.
 - Remembering "SDH", "forced" or commentary.
-- Remembering a choice, the position or the volume for each single film.
+- Remembering a choice or the volume for each single film. The position followed in [continue-film.md](continue-film.md).
 - Taking the languages from the system settings.

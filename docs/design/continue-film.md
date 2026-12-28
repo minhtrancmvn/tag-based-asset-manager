@@ -1,6 +1,6 @@
 # Continuing a film where you stopped
 
-Status: proposed on 2026-12-28, waiting for the owner's approval. Nothing is built. It takes up "the position", which [remember-language.md](remember-language.md) left out.
+Status: approved by the owner and built on 2026-12-28 on `feature/continue-film`. The app test passed on one Mac; it was not run on Windows. It takes up "the position", which [remember-language.md](remember-language.md) left out.
 
 ## Problem
 
@@ -71,10 +71,12 @@ There is no button to clear all places. **Start from the beginning** forgets one
 - Frontend: the limits at 5 minutes, 1 minute and 5%; nothing is saved without playing; the 5 seconds back; another length; the button; changing the sound track; both players; a save that fails.
 - In the real app on macOS and Windows, with made-up films as MP4, MOV, MKV and WebM: pause, another file, closing the preview, closing the app while it plays, a rename, a move, watching to the end, and an MKV with a remembered language.
 
-## To check while building
+## Found while building
 
-- Whether both web views show the picture at the new place before the first play. If one stays black there, the line under the player still names the time.
-- What happens today when the preview window opens while the details panel plays. If both keep playing, the details panel is paused, because otherwise two players would save different places.
+- WebKit shows the picture at the new place before the first play, for MP4, MOV, MKV and WebM. WebView2 was not tried.
+- Before this change the details panel went on playing behind the preview window. It is now paused when the window opens, for every video.
+- For a WebM, WebKit reports a shorter length once it plays. The app therefore goes by the length the film had when it opened.
+- On macOS a WebM over 4 MiB stops early. The cause is older than this feature and is not fixed here. Its place is kept up to that point.
 
 ## Risks
 

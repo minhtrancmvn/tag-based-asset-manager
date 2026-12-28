@@ -94,12 +94,14 @@ export function VideoPlayer({ url, label, large = false, film, sounds = NO_SOUND
   /** The place may differ from what another player of the same film shows. */
   const placeChanged = useRef(false);
   const savedAt = useRef(0);
+  /** The film's length when it opened: for a WebM, WebKit reports a shorter one once it plays. */
+  const length = useRef(NaN);
 
   /** Goes to where the film was stopped, once its length is known. It stays paused. */
   function continueFilm(video: HTMLVideoElement) {
     if (!film) return;
     void loadPlace(film).then((place) => {
-      const at = continueAt(place, video.duration);
+      const at = continueAt(place, length.current);
       // Somebody who is already playing or looking for a place isn't interrupted.
       if (at === null || videoRef.current !== video || played.current || soundSwitch.current || video.currentTime > 0) return;
       video.currentTime = at;
@@ -108,9 +110,9 @@ export function VideoPlayer({ url, label, large = false, film, sounds = NO_SOUND
   }
 
   function notePlace(video: HTMLVideoElement) {
-    // While another sound track loads, the player stands at 0.
-    if (!film || !played.current || soundSwitch.current) return;
-    const place = placeAt(video.currentTime, video.duration);
+    // While another sound track loads, or once the video was let go, the player stands at 0.
+    if (!film || !played.current || soundSwitch.current || Number.isNaN(video.duration)) return;
+    const place = placeAt(video.currentTime, length.current);
     if (place === undefined) return;
     savedAt.current = video.currentTime;
     placeChanged.current = true;
@@ -132,7 +134,7 @@ export function VideoPlayer({ url, label, large = false, film, sounds = NO_SOUND
     const video = videoRef.current;
     if (!video || !film || !video.paused || soundSwitch.current || filmKey(watched) !== filmKey(film)) return;
     const place = knownPlace(film);
-    if (place && continueAt(place, video.duration) === null) return;
+    if (place && continueAt(place, length.current) === null) return;
     video.currentTime = place?.at ?? 0;
     setContinued(place?.at ?? null);
   }
@@ -285,6 +287,7 @@ export function VideoPlayer({ url, label, large = false, film, sounds = NO_SOUND
     played.current = false;
     placeChanged.current = false;
     savedAt.current = 0;
+    length.current = NaN;
     const video = videoRef.current;
     const player = {
       covered: () => {
@@ -326,6 +329,7 @@ export function VideoPlayer({ url, label, large = false, film, sounds = NO_SOUND
           setFacts([duration(video.duration), size].filter(Boolean).join(" · "));
           if (shownFor.current !== url) {
             onShownRef.current?.();
+            length.current = video.duration;
             continueFilm(video);
           }
           shownFor.current = url;

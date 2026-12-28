@@ -531,6 +531,14 @@ describe("VideoPlayer", () => {
       expect((await open({ length: 1010 })).video.currentTime).toBe(0);
     });
 
+    it("goes by the length the film had when it opened", async () => {
+      const { video, play, reach } = await open();
+      await play();
+      Object.defineProperty(video, "duration", { configurable: true, value: 160 });
+      await reach(120);
+      expect(knownPlace(film)).toEqual({ at: 120, length: 1000 });
+    });
+
     it("leaves clips alone", async () => {
       const { play, reach, stop } = await open({ length: 200 });
       await play();
