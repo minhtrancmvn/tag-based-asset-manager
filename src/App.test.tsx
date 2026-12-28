@@ -86,10 +86,10 @@ const actions = {
   reconnectAsset: vi.fn<(_: Asset, __: Asset) => Promise<boolean | StaleRefreshed>>(),
   removeMissingEntry: vi.fn<(_: Asset) => Promise<boolean | StaleRefreshed>>(),
   undoBackupImport: vi.fn<ReturnType<typeof useLibrary>["undoBackupImport"]>(),
-  undoDelete: vi.fn<(undoId: string) => Promise<import("./useLibrary").UndoDeleteOutcome>>(),
+  undoDelete: vi.fn<ReturnType<typeof useLibrary>["undoDelete"]>(),
   findDuplicates: vi.fn<ReturnType<typeof useLibrary>["findDuplicates"]>(),
   cancelFindDuplicates: vi.fn<() => void>(),
-  deleteAssets: vi.fn<(_: Asset[], onDeleted?: import("./useLibrary").AssetsDeleted, keep?: string[]) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
+  deleteAssets: vi.fn<(_: Asset[], onDeleted?: import("./useLibrary").AssetsDeleted, staying?: import("./useLibrary").StayingCopies) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
   renameAssets: vi.fn<ReturnType<typeof useLibrary>["renameAssets"]>(),
   moveAssets: vi.fn<(_: Asset[], __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
@@ -6671,9 +6671,9 @@ describe("rename and move", () => {
     const finder = () => screen.queryByRole("dialog", { name: "Find duplicates" });
     const press = (name: string | RegExp) => fireEvent.click(within(finder()!).getByRole("button", { name }));
 
-    async function search() {
+    async function search(rows: Asset[] = before) {
       actions.findDuplicates.mockResolvedValue({ status: "found", result: { groups: [{ sizeBytes: 100, assetIds: ["path:a.stl", "path:b.stl", "path:c.stl"] }], groupsLeftOut: 0, onlineOnly: 0, changed: 0, unreadable: 0 } });
-      setLibraryResult({ assets: before });
+      setLibraryResult({ assets: rows });
       const view = render(<App />);
       fireEvent.click(screen.getByRole("button", { name: "Find duplicates" }));
       await act(async () => { press("Start"); });
@@ -6694,10 +6694,100 @@ describe("rename and move", () => {
       });
       await submit("Review delete");
       await submit("Delete 2 items");
-      expect(actions.deleteAssets).toHaveBeenCalledExactlyOnceWith([before[1], before[2]], expect.any(Function), ["path:a.stl"]);
+      expect(actions.deleteAssets).toHaveBeenCalledExactlyOnceWith([before[1], before[2]], expect.any(Function), { keep: ["path:a.stl"], changes: [], onAdded: expect.any(Function) });
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(document.querySelector(".move-notice")!.textContent).toBe("Moved 2 items to Trash / Recycle Bin");
       expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    });
+
+    describe("keeping their tags", () => {
+      const tagged = [row("a.stl", { sizeBytes: 100, tags: ["one"] }), row("b.stl", { sizeBytes: 100, tags: ["project:lamp"] }), row("c.stl", { sizeBytes: 100, tags: ["one"] })];
+      const [stays] = tagged as [Asset];
+      const after = { ...stays, tags: ["one", "project:lamp"], metadataRevision: "rev-added" };
+      const line = () => document.querySelector(".move-notice")?.textContent;
+      const show = (view: { rerender: (ui: React.ReactElement) => void }, rows: Asset[]) => { setLibraryResult({ assets: rows }); view.rerender(<App />); };
+
+      /** Chooses b.stl and c.stl and goes to the last step of Delete. */
+      async function review() {
+        const view = await search(tagged);
+        press("Choose all but one in every group");
+        press(/^Delete 2 items/);
+        await submit("Review delete");
+        return view;
+      }
+      /** The hook adds the tag and moves the files. */
+      const deletes = (view: Awaited<ReturnType<typeof review>>) => actions.deleteAssets.mockImplementation(async (targets, onDeleted, staying) => {
+        if (staying!.changes.length > 0) staying!.onAdded([stays], [after]);
+        onDeleted?.(targets, "undo-1");
+        show(view, [after]);
+        return true;
+      });
+      const everything = { restored: ["path:b.stl", "path:c.stl"], notRestored: [], withoutTags: [], error: null };
+
+      it("adds what would be lost, says so, and hands it to the one Undo", async () => {
+        const view = await review();
+        expect(screen.getByText("project:lamp is added to a.stl, which stays.")).toBeTruthy();
+        deletes(view);
+        await submit("Delete 2 items");
+        expect(actions.deleteAssets.mock.calls[0]![2]!.changes).toEqual([{ asset: stays, addTags: ["project:lamp"], removeTags: [] }]);
+        expect(line()).toContain("Moved 2 items to Trash / Recycle Bin and added project:lamp to a.stl");
+        actions.undoDelete.mockImplementation(async (_id, _added, rows) => { expect(rows!()).toEqual([after]); show(view, tagged); return { status: "done", result: everything, tags: { left: null, leftOut: [] } }; });
+        await submit("Undo");
+        expect(actions.undoDelete.mock.calls[0]![1]!.items).toMatchObject([{ id: "path:a.stl", added: ["project:lamp"] }]);
+        expect(line()).toBe("Brought back 2 items and removed project:lamp from a.stl");
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+
+      it("adds nothing when the box is off", async () => {
+        await search(tagged);
+        press("Choose all but one in every group");
+        fireEvent.click(screen.getByRole("checkbox", { name: "Add to a.stl: project:lamp" }));
+        press(/^Delete 2 items/);
+        expect(screen.queryByText(/which stays/)).toBeNull();
+        actions.deleteAssets.mockResolvedValue("nothing-moved");
+        await submit("Review delete");
+        await submit("Delete 2 items");
+        expect(actions.deleteAssets.mock.calls[0]![2]!.changes).toEqual([]);
+      });
+
+      it("offers to remove the tags when nothing was moved, and doesn't add them again in the next try", async () => {
+        const view = await review();
+        actions.deleteAssets.mockImplementationOnce(async (_targets, _onDeleted, staying) => { staying!.onAdded([stays], [after]); show(view, [after, ...tagged.slice(1)]); return "nothing-moved"; });
+        await submit("Delete 2 items");
+        expect(line()).toContain("Added project:lamp to a.stl");
+        deletes(view);
+        await submit("Delete 2 items");
+        expect(actions.deleteAssets.mock.calls[1]![2]!.changes).toEqual([]);
+        // The Undo still covers the first try.
+        expect(line()).toContain("and added project:lamp to a.stl");
+      });
+
+      it("offers the rest when the files are back and the tags are not off yet", async () => {
+        const view = await review();
+        deletes(view);
+        await submit("Delete 2 items");
+        actions.undoDelete.mockImplementation(async (_id, added) => { show(view, [after, ...tagged.slice(1)]); return { status: "done", result: everything, tags: { left: added!, leftOut: [{ id: "path:a.stl", relativePath: "a.stl", reason: "Disk is full" }] } }; });
+        await submit("Undo");
+        const failure = screen.getByRole("dialog", { name: "Undo didn't finish" });
+        expect(failure.textContent).toContain("Added tags not removed");
+        expect(failure.textContent).toContain("Disk is full");
+        fireEvent.click(within(failure).getByRole("button", { name: "Close" }));
+        expect(line()).toContain("Brought back 2 items. Still added: project:lamp to a.stl");
+        actions.changeTags.mockResolvedValue({ status: "done", refreshed: false, result: { assets: [stays], error: null } });
+        await submit("Undo");
+        expect(actions.changeTags).toHaveBeenCalledExactlyOnceWith([{ asset: after, addTags: [], removeTags: ["project:lamp"] }]);
+        expect(line()).toBe("Removed project:lamp from a.stl");
+      });
+
+      it("says that the tags stay when a file came back without its own", async () => {
+        const view = await review();
+        deletes(view);
+        await submit("Delete 2 items");
+        actions.undoDelete.mockImplementation(async () => { show(view, [after, ...tagged.slice(1)]); return { status: "done", result: { ...everything, withoutTags: ["path:b.stl"] } }; });
+        await submit("Undo");
+        expect(screen.getByRole("dialog", { name: "Undo didn't finish" }).textContent).toContain("The tags stay, because not every item got its own back.");
+        expect(line()).toBe("Brought back 2 items");
+      });
     });
 
     it("comes back with the same choice after Cancel, and after a Delete that moved nothing", async () => {

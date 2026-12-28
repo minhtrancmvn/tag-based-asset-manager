@@ -62,13 +62,29 @@ describe("DuplicatesDialog", () => {
     await press("Start");
     fireEvent.click(screen.getAllByRole("button", { name: "Choose all but one" })[0]!);
     expect(checked()).toEqual([wyrm]);
+    const keepTags = screen.getByRole<HTMLInputElement>("checkbox", { name: "Add to Old/dragon.stl: theme:dragon" });
+    expect(keepTags.checked).toBe(true);
+    expect(screen.queryByText(/^Tags only on/)).toBeNull();
+    fireEvent.click(keepTags);
     expect(screen.getByText("Tags only on copies you delete: theme:dragon.")).toBeTruthy();
+    fireEvent.click(keepTags);
     await press("Choose all but one in every group");
     expect(checked()).toEqual([wyrm, boxGear]);
     await press("Delete 2 items (2.0 KB)…");
-    expect(props.onDelete).toHaveBeenCalledExactlyOnceWith([wyrm, boxGear], [dragon.id, gear.id]);
+    expect(props.onDelete).toHaveBeenCalledExactlyOnceWith([wyrm, boxGear], [dragon.id, gear.id], [{ to: dragon, tags: ["theme:dragon"] }]);
     await press("Clear choice");
     expect(checked()).toEqual([]);
+  });
+
+  it("follows the choice with the tags, and leaves them out for a group where they are off", async () => {
+    const { props } = open();
+    await press("Start");
+    fireEvent.click(box(dragon));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Add to New/wyrm.stl: status:printed" }));
+    await press(/^Delete 1 item/);
+    expect(props.onDelete).toHaveBeenLastCalledWith([dragon], [wyrm.id], []);
+    fireEvent.click(box(dragon));
+    expect(screen.queryByRole("checkbox", { name: /^Add to/ })).toBeNull();
   });
 
   it("never lets the last copy of a group be chosen", async () => {

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { formatDate, formatSize } from "../catalog";
-import { copiesOf, copyToKeep, leftOutTexts, lostText, stayingCopies, wastedBytes, type Copies } from "../duplicates";
+import { copiesOf, copyToKeep, leftOutTexts, lostText, stayingCopies, tagAddition, wastedBytes, type Copies, type TagAddition } from "../duplicates";
 import { parentFolder } from "../folderBrowse";
 import { plural } from "../plural";
 import type { Asset, DuplicateProgress, Duplicates } from "../types";
@@ -20,8 +20,8 @@ interface DuplicatesDialogProps {
   onSearch: (folderId: string, onProgress: (progress: DuplicateProgress) => void) => Promise<FindDuplicatesResult>;
   onStop: () => void;
   onShow: (asset: Asset) => void;
-  /** `keep`: one copy of each group that stays. */
-  onDelete: (assets: Asset[], keep: string[]) => void;
+  /** `keep`: one copy of each group that stays. `additions`: the tags such copies get first. */
+  onDelete: (assets: Asset[], keep: string[], additions: TagAddition[]) => void;
   onClose: () => void;
 }
 
@@ -39,6 +39,8 @@ export function DuplicatesDialog({ assetsById, folder, onNetwork, covered, onSea
   const [scope, setScope] = useState(LIBRARY_FOLDER);
   const [stage, setStage] = useState<Stage>({ kind: "start", message: null });
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  /** Groups whose lost tags are not to be kept, by the ID of their first copy. */
+  const [declined, setDeclined] = useState<ReadonlySet<string>>(new Set());
   const mounted = useRef(true);
   const mainButton = useRef<HTMLButtonElement>(null);
   const closing = useRef(false);
@@ -55,6 +57,7 @@ export function DuplicatesDialog({ assetsById, folder, onNetwork, covered, onSea
 
   async function search(): Promise<void> {
     setChosen(new Set());
+    setDeclined(new Set());
     setStage({ kind: "searching", progress: null, stopping: false });
     const outcome = await onSearch(scope, (progress) => {
       if (mounted.current) setStage((current) => current.kind === "searching" ? { ...current, progress } : current);
@@ -68,13 +71,11 @@ export function DuplicatesDialog({ assetsById, folder, onNetwork, covered, onSea
   const copies = useMemo(() => copiesOf(groups, assetsById), [groups, assetsById]);
   const targets = useMemo(() => copies.flatMap(({ assets }) => assets.filter((asset) => chosen.has(asset.id))), [copies, chosen]);
 
-  function choose(id: string, checked: boolean): void {
-    setChosen((current) => {
-      const next = new Set(current);
-      if (checked) next.add(id); else next.delete(id);
-      return next;
-    });
-  }
+  const put = (id: string, isIn: boolean) => (current: ReadonlySet<string>) => {
+    const next = new Set(current);
+    if (isIn) next.add(id); else next.delete(id);
+    return next;
+  };
   function chooseAllButOne(all: readonly Copies[]): void {
     setChosen((current) => {
       const next = new Set(current);
@@ -89,9 +90,12 @@ export function DuplicatesDialog({ assetsById, folder, onNetwork, covered, onSea
   function renderGroup(group: Copies, index: number) {
     const { assets, sizeBytes } = group;
     const left = assets.filter((asset) => !chosen.has(asset.id)).length;
-    const lost = lostText(assets, chosen);
+    const key = assets[0]!.id;
+    const addition = tagAddition(assets, chosen);
+    const adds = addition !== null && !declined.has(key);
+    const lost = lostText(assets, chosen, adds);
     return (
-      <li key={assets[0]!.id}>
+      <li key={key}>
         <div className="duplicate-group" role="group" aria-label={`Group ${index + 1}: ${assets[0]!.name}`}>
           <div className="duplicate-group-heading"><strong>{plural(assets.length, "copy", "copies")} of {formatSize(sizeBytes)}</strong><button className="quiet-button" type="button" onClick={() => chooseAllButOne([group])}>Choose all but one</button></div>
           {assets.map((asset) => {
@@ -100,7 +104,7 @@ export function DuplicatesDialog({ assetsById, folder, onNetwork, covered, onSea
             return (
               <div className="duplicate-copy" key={asset.id}>
                 <label title={last ? "One copy always stays" : asset.relativePath}>
-                  <input type="checkbox" checked={chosen.has(asset.id)} disabled={last} aria-label={`Delete ${asset.relativePath}`} onChange={(event) => choose(asset.id, event.target.checked)} />
+                  <input type="checkbox" checked={chosen.has(asset.id)} disabled={last} aria-label={`Delete ${asset.relativePath}`} onChange={(event) => setChosen(put(asset.id, event.target.checked))} />
                   <span className="duplicate-name">
                     <span>{asset.name}</span>
                     <small>{place} · {formatDate(asset.modifiedAt)}{asset.notes?.trim() ? " · has notes" : ""}{last ? " · stays" : ""}</small>
@@ -111,6 +115,7 @@ export function DuplicatesDialog({ assetsById, folder, onNetwork, covered, onSea
               </div>
             );
           })}
+          {addition && <label className="duplicate-adds"><input type="checkbox" checked={adds} onChange={(event) => setDeclined(put(key, !event.target.checked))} /> <span>Add to {addition.to.relativePath}: <strong>{addition.tags.join(", ")}</strong></span></label>}
           {lost && <p className="duplicate-lost" role="status">{lost}</p>}
         </div>
       </li>
@@ -154,7 +159,7 @@ export function DuplicatesDialog({ assetsById, folder, onNetwork, covered, onSea
           {leftOut.length > 0 && <div className="duplicates-left-out">{leftOut.map((text) => <p key={text}>{text}</p>)}</div>}
           <div className="dialog-actions">
             <button ref={mainButton} className="secondary-button" type="button" onClick={close}>Close</button>
-            {copies.length > 0 && <button className="danger-button" type="button" disabled={targets.length === 0} onClick={() => onDelete(targets, stayingCopies(copies, chosen))}>{targets.length === 0 ? "Delete…" : `Delete ${plural(targets.length, "item")} (${formatSize(chosenBytes)})…`}</button>}
+            {copies.length > 0 && <button className="danger-button" type="button" disabled={targets.length === 0} onClick={() => onDelete(targets, stayingCopies(copies, chosen), copies.flatMap(({ assets }) => declined.has(assets[0]!.id) ? [] : tagAddition(assets, chosen) ?? []))}>{targets.length === 0 ? "Delete…" : `Delete ${plural(targets.length, "item")} (${formatSize(chosenBytes)})…`}</button>}
           </div>
         </>}
       </section>

@@ -1381,3 +1381,13 @@ Design: `docs/design/find-duplicates.md`. Built on `feature/find-duplicates`, wi
 - Files only in the cloud are never read; the test for them now also works on Windows.
 
 Checks: Rust 1,063 + 2 and frontend 2,245 tests, clippy, format and type check pass. DUPLICATES-01 to DUPLICATES-03 pass in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Keeping tags when deleting duplicates (2026-12-28)
+
+Design: `docs/design/keep-duplicate-tags.md`. Built on `feature/keep-duplicate-tags`, without native code.
+
+- In **Find duplicates**, tags that only the deleted copies have are added to the copy that stays. Each group has a checkbox for it, checked at the start.
+- The tags are written before the Delete. If that fails, nothing is deleted.
+- One Undo brings the files back and then removes the added tags. They stay while a file is still in the Trash or came back without its own tags.
+
+Checks: Rust 1,063 + 2 and frontend 2,268 tests, clippy, format and type check pass. DUPLICATES-04 passes in the real app on one Mac. The app was not tried on Windows.

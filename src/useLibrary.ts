@@ -19,13 +19,14 @@ import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
 import { sizeRange, trackUsage as sendUsageEvent } from "./usage";
 import type { UsageEvent } from "./usage";
 import { remainingRenameItems, sameFilters } from "./renameUndo";
-import type { RenameChange, RenameUndo } from "./renameUndo";
-import type { TagChangeRequest } from "./tagUndo";
+import type { LeftOut, RenameChange, RenameUndo } from "./renameUndo";
+import { planAddedUndo } from "./deleteUndo";
+import { remainingTagUndo, type TagChangeRequest, type TagUndo } from "./tagUndo";
 import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, RenameApplyResult, RenameDiscardReason,
-  ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
+  ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -88,12 +89,17 @@ export type NativeUndoOutcome<T> =
   | { status: "stale" | "unavailable" };
 
 /** `done` with an `error` or `withoutTags` in the result: it went only partly back. */
-export type UndoDeleteOutcome = NativeUndoOutcome<UndoDeleteResult>;
+export type UndoDeleteOutcome = NativeUndoOutcome<UndoDeleteResult> & { tags?: AddedTagsUndone };
+/** What became of the tags added before the Delete: `left` can be tried again, `leftOut` says why some stay. */
+export interface AddedTagsUndone { left: TagUndo | null; leftOut: LeftOut[] }
 /** `done` with an `error` or `leftAlone` in the result: it went only partly back. */
 export type UndoImportOutcome = NativeUndoOutcome<UndoImportResult>;
 
 /** Gets the rows a Delete moved, also one that stopped halfway, and the ID for its undo, if there is one. */
 export type AssetsDeleted = (moved: Asset[], undoId: string | null) => void;
+
+/** For duplicates: the copies that must still be there, and the tags some of them get before anything is deleted. */
+export interface StayingCopies { keep: string[]; changes: TagChangeRequest[]; onAdded: TagsChanged }
 
 /** Gets the rows from before a tag edit and the ones native returned, also for a bulk edit that stopped halfway. */
 export type TagsChanged = (before: Asset[], after: Asset[]) => void;
@@ -118,6 +124,8 @@ export type NewFolderOutcome =
   | { status: "stale" | "unavailable" };
 
 export type FindDuplicatesResult = DuplicatesOutcome | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
+
+const tagChanges = (changes: readonly TagChangeRequest[]): TagChange[] => changes.map(({ asset, addTags, removeTags }) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision!, addTags, removeTags }));
 
 const CHANGED_ONE = "This item changed outside the app. The list is updated; try again.";
 const CHANGED_SOME = "Some items changed outside the app. The list is updated; try again.";
@@ -1056,7 +1064,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const changeTags = useCallback((changes: readonly TagChangeRequest[]): Promise<TagChangeOutcome> => (
     runTagEdit(
       changes.map(({ asset }) => asset),
-      (libraryId) => client.changeTags(libraryId, changes.map(({ asset, addTags, removeTags }) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision!, addTags, removeTags }))),
+      (libraryId) => client.changeTags(libraryId, tagChanges(changes)),
       () => {},
       false,
     )
@@ -1087,7 +1095,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (changes.length > 0) {
         const outcome = await commitTagEdit(
           libraryId, changes.map(({ asset }) => asset),
-          () => client.changeTags(libraryId, changes.map(({ asset, addTags, removeTags }) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision!, addTags, removeTags }))),
+          () => client.changeTags(libraryId, tagChanges(changes)),
           () => {}, false, current,
         );
         if (outcome.status !== "done") return outcome;
@@ -1289,12 +1297,15 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
     return removed;
   }, [client, runRepair, applyRepairScan, trackUsage, dismissCleanupNotice]);
-  /** `false` means that some items may be in the Trash although the delete did not finish. `keep`: copies that must still be there. */
-  const deleteAssets = useCallback(async (targets: Asset[], onDeleted?: AssetsDeleted, keep: string[] = []): Promise<boolean | "nothing-moved" | StaleRefreshed> => {
+  /** `false` means that some items may be in the Trash although the delete did not finish. */
+  const deleteAssets = useCallback(async (targets: Asset[], onDeleted?: AssetsDeleted, staying?: StayingCopies): Promise<boolean | "nothing-moved" | StaleRefreshed> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || targets.length === 0) return "nothing-moved";
     if (targets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return "nothing-moved";
     if (new Set(targets.map((asset) => asset.id)).size !== targets.length) return "nothing-moved";
+    const { keep = [], changes = [] } = staying ?? {};
+    const receivers = changes.map(({ asset }) => asset);
+    if (receivers.some((asset) => asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision)) return "nothing-moved";
     let answered = false;
     beginOperation();
     const generation = scanGeneration.current;
@@ -1302,6 +1313,13 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setDeleting(true);
     setError(null);
     try {
+      // The tags first: if anything stops here, no copy that still has them is gone.
+      if (changes.length > 0) {
+        const tagged = await commitTagEdit(libraryId, receivers, () => client.changeTags(libraryId, tagChanges(changes)), (rows) => staying?.onAdded(receivers, rows), true, current);
+        if (tagged.status === "stale-refreshed") return { status: "stale-refreshed" };
+        if (tagged.status !== "done") return tagged.status === "stale" ? false : "nothing-moved";
+        if (tagged.result.error) return tagged.refreshed ? { status: "stale-refreshed" } : "nothing-moved";
+      }
       const result = await client.deleteAssets(libraryId, targets.map((asset) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision! })), ...(keep.length > 0 ? [keep] : []));
       answered = true;
       if (!current()) return false;
@@ -1348,7 +1366,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client, trackUsage, recoverStale, dismissCleanupNotice]);
   /** Runs an undo that native does by an ID, and refreshes once inside the operation if it changed anything. */
-  const runNativeUndo = useCallback(async <T,>(request: (libraryId: string) => Promise<T>, changed: (result: T) => boolean, settings?: (result: T) => LibraryState | null): Promise<NativeUndoOutcome<T>> => {
+  const runNativeUndo = useCallback(async <T,>(request: (libraryId: string) => Promise<T>, changed: (result: T) => boolean, settings?: (result: T) => LibraryState | null, then?: (libraryId: string, result: T, fresh: ScanResult | null, live: () => boolean) => Promise<void>): Promise<NativeUndoOutcome<T>> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1366,7 +1384,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
         dismissCleanupNotice();
         setValidation(null);
         setExportResult(null);
-        await refreshInOperation(libraryId);
+        const fresh = await refreshInOperation(libraryId);
+        if (then && live()) await then(libraryId, result, fresh, live);
       }
       return live() ? { status: "done", result } : { status: "stale" };
     } catch (failure) {
@@ -1380,9 +1399,26 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client, applySettings, dismissCleanupNotice, refreshInOperation]);
   /** Brings back what a Delete moved and refreshes once inside the operation, so the rows return with it. */
-  const undoDelete = useCallback((undoId: string): Promise<UndoDeleteOutcome> => (
-    runNativeUndo((libraryId) => client.undoDelete(libraryId, undoId), (result) => result.restored.length > 0)
-  ), [client, runNativeUndo]);
+  /**
+   * `added` are tags that staying copies got before the Delete. They go only once every file is back with its own tags,
+   * so they always exist somewhere. `rows` gives the rows on screen, for when the refresh brings no new ones.
+   */
+  const undoDelete = useCallback(async (undoId: string, added: TagUndo | null = null, rows: () => readonly Asset[] = () => []): Promise<UndoDeleteOutcome> => {
+    let tags: AddedTagsUndone | undefined;
+    const outcome = await runNativeUndo((libraryId) => client.undoDelete(libraryId, undoId), (result) => result.restored.length > 0, undefined, async (libraryId, result, fresh, live) => {
+      if (!added || result.error || result.notRestored.length > 0 || result.withoutTags.length > 0) return;
+      const { changes, leftOut } = planAddedUndo(added, new Map((fresh?.assets ?? rows()).map((asset) => [asset.id, asset])));
+      tags = { left: null, leftOut };
+      if (changes.length === 0) return;
+      const undone = await commitTagEdit(libraryId, changes.map(({ asset }) => asset), () => client.changeTags(libraryId, tagChanges(changes)), () => {}, false, live);
+      const committed = undone.status === "done" ? undone.result : { assets: [], error: null };
+      const left = undone.status === "done" && !committed.error ? null : remainingTagUndo(added, changes, committed);
+      const failure = undone.status === "refused" ? undone.error : committed.error;
+      const reason = failure ? failure.details ?? failure.message : CHANGED_ONE;
+      tags = { left, leftOut: [...leftOut, ...(left?.items ?? []).map((item) => ({ id: item.id, relativePath: item.id.slice("path:".length), reason }))] };
+    });
+    return outcome.status === "done" && tags ? { ...outcome, tags } : outcome;
+  }, [client, runNativeUndo, commitTagEdit]);
   /** Takes the latest backup import back. No usage event; its errors go to the caller. */
   const undoBackupImport = useCallback((undoId: string): Promise<UndoImportOutcome> => (
     runNativeUndo((libraryId) => client.undoBackupImport(libraryId, undoId), (result) => result.undone.length > 0, (result) => result.libraryState)
