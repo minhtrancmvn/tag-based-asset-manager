@@ -1317,3 +1317,14 @@ Design: `docs/design/continue-film.md`. Built on `feature/continue-film`.
 - Found and not fixed: on macOS a WebM over 4 MiB stops early, because WebKit takes the first part it gets for the whole file.
 
 Checks: Rust 1,027 + 2 and frontend 2,173 tests, clippy, format and type check pass. PREVIEW-29 passes in the real app on one Mac, apart from the older WebM bug. The app was not tried on Windows.
+
+## WebM videos that stopped early on macOS (2026-12-28)
+
+Built on `fix/webm-stops-early`.
+
+- Cause: for a WebM, WebKit sends its last request without a range and takes the answer for the whole file. The app sent the first 4 MiB, so the video ended there.
+- A WebM being played is now sent whole for that request, on macOS only and up to 256 MB. Playing one takes four to five times its size in memory for a moment.
+- A larger one still plays its beginning, and the player says so.
+- On macOS, selecting a WebM now reads the whole file. In a cloud folder that downloads it, as for an MKV.
+
+Checks: Rust 1,029 + 2 and frontend 2,174 tests, clippy, format and type check pass. PREVIEW-30 passes in the real app on one Mac. The app was not tried on Windows.

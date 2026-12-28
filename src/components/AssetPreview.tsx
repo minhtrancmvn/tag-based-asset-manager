@@ -71,7 +71,7 @@ export function PreviewBody(props: PreviewBodyProps) {
   }
   if (props.loadVideo && kind === "video") {
     return <VideoPreviewBody key={`${libraryId}\u0000${asset.id}`} asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo}
-      render={({ url, sounds }) => <VideoPlayer url={url} film={asset.sizeBytes !== null && asset.modifiedAt !== null ? { libraryId, sizeBytes: asset.sizeBytes, modifiedAt: asset.modifiedAt } : undefined} sounds={sounds} label={asset.name} large={large} loadSubtitles={props.loadSubtitles && (() => props.loadSubtitles!(asset))} loadInsideSubtitles={props.loadInsideSubtitles && ((track, readAll) => props.loadInsideSubtitles!(asset, track, readAll))} onShown={() => onShown?.("video")} />} />;
+      render={({ url, sounds, onlyStart }) => <VideoPlayer url={url} onlyStart={onlyStart} film={asset.sizeBytes !== null && asset.modifiedAt !== null ? { libraryId, sizeBytes: asset.sizeBytes, modifiedAt: asset.modifiedAt } : undefined} sounds={sounds} label={asset.name} large={large} loadSubtitles={props.loadSubtitles && (() => props.loadSubtitles!(asset))} loadInsideSubtitles={props.loadInsideSubtitles && ((track, readAll) => props.loadInsideSubtitles!(asset, track, readAll))} onShown={() => onShown?.("video")} />} />;
   }
   return <FilePreviewBody {...props} />;
 }

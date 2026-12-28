@@ -76,7 +76,7 @@ There is no button to clear all places. **Start from the beginning** forgets one
 - WebKit shows the picture at the new place before the first play, for MP4, MOV, MKV and WebM. WebView2 was not tried.
 - Before this change the details panel went on playing behind the preview window. It is now paused when the window opens, for every video.
 - For a WebM, WebKit reports a shorter length once it plays. The app therefore goes by the length the film had when it opened.
-- On macOS a WebM over 4 MiB stops early. The cause is older than this feature and is not fixed here. Its place is kept up to that point.
+- On macOS a WebM over 4 MiB stopped early. The cause was older than this feature and was fixed afterwards on `fix/webm-stops-early`.
 
 ## Risks
 

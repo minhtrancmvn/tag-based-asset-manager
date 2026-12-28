@@ -41,6 +41,16 @@ pub const MKV_NEEDS_INDEX: bool = cfg!(target_os = "macos");
 /// folder downloading, all of it.
 pub const MAX_UNASKED_READ: u64 = 1024 * 1024 * 1024;
 
+/// WebKit asks for a WebM without a range and takes the answer for the whole file, so with a part of it the video ends
+/// early. There the whole file is sent at once.
+pub const WEBM_NEEDS_WHOLE: bool = cfg!(target_os = "macos");
+/// Of a larger WebM only the beginning plays there: playing one whole takes four to five times its size in memory.
+pub const MAX_WHOLE_WEBM: u64 = 256 * 1024 * 1024;
+
+pub fn is_webm(extension: &str) -> bool {
+    extension.eq_ignore_ascii_case("webm")
+}
+
 pub fn is_mkv(extension: &str) -> bool {
     extension.eq_ignore_ascii_case("mkv")
 }
@@ -72,6 +82,9 @@ pub enum VideoSource {
         mime_type: String,
         /// The sound tracks of a video that has more than one, else empty.
         sounds: Vec<SoundTrack>,
+        /// Only the beginning plays: a WebM over `MAX_WHOLE_WEBM` where it is needed whole.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        only_start: bool,
     },
     /// An MKV file so large that reading it once for its index waits for the person's word.
     NeedsFullRead {
@@ -80,6 +93,17 @@ pub enum VideoSource {
     Unsupported {
         message: String,
     },
+}
+
+/// How much of a video the player gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// Part after part, as the player asks for them.
+    InParts,
+    /// All of it for a request without a range (`WEBM_NEEDS_WHOLE`).
+    Whole,
+    /// The first part, which the player takes for the whole video.
+    OnlyStart,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +119,8 @@ pub struct MediaEntry {
     pub prefix: Arc<Vec<u8>>,
     /// The sound tracks to choose from (`sound_tracks`).
     pub sounds: Arc<Sounds>,
+    /// A request without a range gets the whole file instead of its first part (`WEBM_NEEDS_WHOLE`).
+    pub whole: bool,
 }
 
 impl MediaEntry {
@@ -268,7 +294,17 @@ pub fn respond(
     read: impl FnOnce(u64, u64) -> std::io::Result<Vec<u8>>,
 ) -> MediaResponse {
     let length = entry.served_length();
-    match parse_range(range_header, length) {
+    let whole = entry.whole && range_header.is_none() && length > 0;
+    let part = if whole {
+        ByteRange::Satisfiable {
+            start: 0,
+            end: length - 1,
+        }
+    } else {
+        parse_range(range_header, length)
+    };
+    let status = if whole { 200 } else { 206 };
+    match part {
         ByteRange::NotSatisfiable if length == 0 && range_header.is_none() => {
             let mut response = MediaResponse::plain(200, "");
             response.headers = common_headers(entry.mime, 0);
@@ -284,10 +320,12 @@ pub fn respond(
         ByteRange::Satisfiable { start, end } => {
             let count = end - start + 1;
             let mut headers = common_headers(entry.mime, count);
-            headers.push(("Content-Range", format!("bytes {start}-{end}/{length}")));
+            if !whole {
+                headers.push(("Content-Range", format!("bytes {start}-{end}/{length}")));
+            }
             if head {
                 return MediaResponse {
-                    status: 206,
+                    status,
                     headers,
                     body: Vec::new(),
                 };
@@ -309,7 +347,7 @@ pub fn respond(
                         }
                     }
                     MediaResponse {
-                        status: 206,
+                        status,
                         headers,
                         body,
                     }
