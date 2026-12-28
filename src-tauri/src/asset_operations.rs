@@ -863,6 +863,34 @@ pub(super) fn preview_model_domain(
     cancelled: &dyn Fn() -> bool,
     step: StepMesher<'_>,
 ) -> CommandResult<Vec<u8>> {
+    let any_size = crate::model_mesh::MAX_FILE_BYTES;
+    model_domain(state, library_id, asset_id, cancelled, step, any_size)
+}
+
+/// Largest STEP file read for a card picture. The helper needs about 16 times the file's size in memory, and cards
+/// read files nobody asked for one by one.
+const MAX_STEP_THUMBNAIL_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Like `preview_model_domain`, for a card picture: a larger STEP file is refused before it is read.
+pub(super) fn model_thumbnail_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    cancelled: &dyn Fn() -> bool,
+    step: StepMesher<'_>,
+) -> CommandResult<Vec<u8>> {
+    let max_step = MAX_STEP_THUMBNAIL_BYTES;
+    model_domain(state, library_id, asset_id, cancelled, step, max_step)
+}
+
+fn model_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    cancelled: &dyn Fn() -> bool,
+    step: StepMesher<'_>,
+    max_step_bytes: u64,
+) -> CommandResult<Vec<u8>> {
     use crate::model_mesh::{self, ModelError, ModelFormat};
     let ScannedFile {
         file,
@@ -880,6 +908,11 @@ pub(super) fn preview_model_domain(
     let format = ModelFormat::from_extension(&extension)
         .expect("the extension was accepted by `ModelFormat::from_extension`");
     if format == ModelFormat::Step {
+        if length > max_step_bytes {
+            return Err(AppError::from(
+                "This STEP file is too large for a card picture.",
+            ));
+        }
         let mut source = Vec::with_capacity(length as usize);
         file.take(model_mesh::MAX_FILE_BYTES + 1)
             .read_to_end(&mut source)
@@ -2230,6 +2263,41 @@ mod tests {
                 .message,
             crate::model_mesh::ModelError::TimedOut.message()
         );
+    }
+
+    #[test]
+    fn a_card_refuses_a_large_step_file_that_the_details_panel_still_reads() {
+        let (_dir, root, state) = tag_test_library();
+        for (name, length) in [
+            ("fits.step", MAX_STEP_THUMBNAIL_BYTES),
+            ("large.stp", MAX_STEP_THUMBNAIL_BYTES + 1),
+        ] {
+            let file = fs::File::create(root.join(name)).unwrap();
+            file.set_len(length).unwrap();
+        }
+        let _ = targets_for(&state, &root, &["fits.step", "large.stp"]);
+        let read = std::cell::Cell::new(0);
+        let mesher = |source: &[u8], _: &dyn Fn() -> bool| {
+            read.set(source.len() as u64);
+            Ok(b"mesh".to_vec())
+        };
+        let card = |id| model_thumbnail_domain(&state, "library", id, &never, &mesher);
+        assert_eq!(card("path:fits.step").unwrap(), b"mesh");
+        assert_eq!(read.replace(0), MAX_STEP_THUMBNAIL_BYTES);
+        assert!(card("path:large.stp").is_err());
+        assert_eq!(read.get(), 0);
+        preview_model_domain(&state, "library", "path:large.stp", &never, &mesher).unwrap();
+        assert_eq!(read.get(), MAX_STEP_THUMBNAIL_BYTES + 1);
+    }
+
+    #[test]
+    fn a_card_reads_other_models_whatever_the_step_limit() {
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("part.stl"), binary_stl(2)).unwrap();
+        let _ = targets_for(&state, &root, &["part.stl"]);
+        let id = "path:part.stl";
+        let bytes = model_domain(&state, "library", id, &never, &in_process_step, 1).unwrap();
+        assert_eq!(&bytes[..4], b"TAMM");
     }
 
     #[test]

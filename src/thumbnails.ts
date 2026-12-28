@@ -6,16 +6,25 @@ export type ThumbnailKind = "image" | "pdf" | "video" | "model";
 
 /** Video types the webview can play, so the only ones that can give a frame. Mirrors `playable_mime` in media_stream.rs. */
 const PLAYABLE_VIDEO = new Set(["mp4", "m4v", "mov", "webm", "mkv"]);
-/** STEP is left out on purpose: its mesher runs in a helper process for up to 30 seconds per file. */
+/** Read in a helper process that may take up to 15 seconds for a card, so they get a queue of their own. */
 const STEP_EXTENSIONS = new Set(["step", "stp"]);
 
 export function thumbnailKind(asset: Pick<Asset, "kind" | "status" | "extension" | "name">): ThumbnailKind | null {
   const kind = previewKind(asset);
   if (kind === "image" || kind === "pdf") return kind;
-  const extension = (asset.extension ?? asset.name.split(".").pop() ?? "").toLowerCase();
-  if (kind === "video") return PLAYABLE_VIDEO.has(extension) ? "video" : null;
-  if (kind === "model") return STEP_EXTENSIONS.has(extension) ? null : "model";
+  if (kind === "video") return PLAYABLE_VIDEO.has(extensionOf(asset)) ? "video" : null;
+  if (kind === "model") return "model";
   return null;
+}
+
+/** The queue this asset's picture is drawn in. */
+export function thumbnailLane(asset: Pick<Asset, "extension" | "name">, kind: ThumbnailKind): ThumbnailJob["lane"] {
+  if (kind !== "model") return "light";
+  return STEP_EXTENSIONS.has(extensionOf(asset)) ? "step" : "model";
+}
+
+function extensionOf(asset: Pick<Asset, "extension" | "name">): string {
+  return (asset.extension ?? asset.name.split(".").pop() ?? "").toLowerCase();
 }
 
 /** Longest thumbnail side in pixels. Cards show a 4:3 frame; this is twice the usual card for sharp high-density screens. */
@@ -35,7 +44,7 @@ const LOADING: ThumbnailState = { status: "loading" };
 const NONE: ThumbnailState = { status: "none" };
 
 /** `saved` reads kept pictures, so they never wait behind a film or a model being drawn. */
-export type ThumbnailLane = "saved" | "light" | "model";
+export type ThumbnailLane = "saved" | "light" | "model" | "step";
 
 export interface ThumbnailJob {
   /** Names the file and its scanned size and time, so a changed file asks again. */
@@ -74,8 +83,8 @@ export interface ThumbnailStoreOptions {
  */
 export class ThumbnailStore {
   private readonly entries = new Map<string, Entry>();
-  private readonly queues: Record<ThumbnailLane, string[]> = { saved: [], light: [], model: [] };
-  private readonly running: Record<ThumbnailLane, number> = { saved: 0, light: 0, model: 0 };
+  private readonly queues: Record<ThumbnailLane, string[]> = { saved: [], light: [], model: [], step: [] };
+  private readonly running: Record<ThumbnailLane, number> = { saved: 0, light: 0, model: 0, step: 0 };
   private readonly limit: number;
   private readonly lanes: Record<ThumbnailLane, number>;
   /** Raised by `clear`; a job that finishes under an older number is dropped. */
@@ -83,7 +92,7 @@ export class ThumbnailStore {
 
   constructor(options: ThumbnailStoreOptions = {}) {
     this.limit = options.limit ?? 400;
-    this.lanes = { saved: 6, light: 3, model: 1, ...options.lanes };
+    this.lanes = { saved: 6, light: 3, model: 1, step: 1, ...options.lanes };
   }
 
   get(key: string): ThumbnailState {

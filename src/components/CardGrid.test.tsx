@@ -168,10 +168,10 @@ describe("CardGrid interaction", () => {
 describe("CardGrid thumbnails", () => {
   it("asks for a thumbnail only for files that can have one, and lets go when the card goes", () => {
     const thumbs = fakeThumbnails();
-    const view = grid([asset("a.png"), asset("notes.txt"), asset("a.step")], { thumbnails: thumbs.api });
-    expect(thumbs.requested).toEqual(["path:a.png"]);
+    const view = grid([asset("a.png"), asset("notes.txt"), asset("b.step")], { thumbnails: thumbs.api });
+    expect(thumbs.requested).toEqual(["path:a.png", "path:b.step"]);
     view.unmount();
-    expect(thumbs.released).toEqual(["path:a.png"]);
+    expect(thumbs.released).toEqual(["path:a.png", "path:b.step"]);
   });
 
   it("shows the default icon until the picture is ready, then the picture", () => {

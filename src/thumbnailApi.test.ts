@@ -50,6 +50,20 @@ describe("createThumbnailApi", () => {
     expect(client.saveThumbnail).not.toHaveBeenCalled();
   });
 
+  it("draws STL and photo cards while a STEP file is still being read", async () => {
+    const { api, client, state } = setup(null);
+    const named = (name: string): Asset => ({ ...asset, id: `path:${name}`, name, relativePath: name, extension: name.split(".").pop() as string });
+    loadThumbnail.mockImplementation((_client, _library, of: Asset) => (of.name === "slow.step" ? new Promise(() => {}) : Promise.resolve("data:drawn")));
+    const [slow, second, stl, photo] = ["slow.step", "second.stp", "part.stl", "a.png"].map(named);
+    for (const one of [slow, second, stl, photo]) api.request(one);
+    await flush();
+    expect(state(slow)).toEqual({ status: "loading" });
+    expect(state(second)).toEqual({ status: "loading" });
+    expect(state(stl)).toEqual({ status: "ready", url: "data:drawn" });
+    expect(state(photo)).toEqual({ status: "ready", url: "data:drawn" });
+    expect(client.saveThumbnail).toHaveBeenCalledTimes(2);
+  });
+
   it("neither looks for nor keeps a picture of a file whose time isn't known", async () => {
     const { api, client, state } = setup("data:kept");
     const unknown = { ...asset, modifiedAt: null };

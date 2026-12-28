@@ -283,7 +283,7 @@ Subtitles that go along with their video were left out at first, too, and were b
 
 **Status:** Implemented on 2026-12-27 on `feature/keep-thumbnails`. Tested in the app on one Mac and one Windows 11 PC. See the [design](design/keep-thumbnails.md) and CARDS-09 in the [manual test plan](manual-test-plan.md).
 
-Not included: a setting to turn it off, a button to empty the cache, drawing pictures ahead, and pictures for STEP, Office and text files.
+Not included: a setting to turn it off, a button to empty the cache, drawing pictures ahead, and pictures for Office and text files. Pictures for STEP files followed on `feature/step-thumbnails` ([design](design/step-thumbnails.md), CARDS-10).
 
 ## LIBRARY-SEARCH — Search in all folders below
 

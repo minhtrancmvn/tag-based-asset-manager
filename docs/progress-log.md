@@ -1391,3 +1391,13 @@ Design: `docs/design/keep-duplicate-tags.md`. Built on `feature/keep-duplicate-t
 - One Undo brings the files back and then removes the added tags. They stay while a file is still in the Trash or came back without its own tags.
 
 Checks: Rust 1,063 + 2 and frontend 2,268 tests, clippy, format and type check pass. DUPLICATES-04 passes in the real app on one Mac. The app was not tried on Windows.
+
+## Card pictures for STEP files (2026-12-28)
+
+Design: `docs/design/step-thumbnails.md`. Built on `feature/step-thumbnails`, without a new command or package.
+
+- STEP files show their model on the cards, also in a folder's small pictures. The pictures are kept like all others.
+- They are read by the existing helper process, one at a time and in a queue of their own, so a slow file holds up no other kind of card. A card gives up after 15 seconds and skips files over 64 MiB; the details panel keeps its limits.
+- Measured before building: 205 files from the FreeCAD parts library, 90% within 0.3 seconds, the slowest 8.4 seconds, at most 813 MB of memory for a file of 52 MB.
+
+Checks: Rust 1,065 + 2 and frontend 2,271 tests, clippy, format and type check pass. CARDS-10 passes in the real app on one Mac. The app was not tried on Windows.
