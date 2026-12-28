@@ -75,4 +75,4 @@ The player finds subtitles by name: `film.srt` or `film.en.srt` in the same fold
 
 - Other subtitle formats (`.ass`, `.sub`, `.idx`), which the player doesn't read.
 - Posters, `.nfo` files and other files that share a name.
-- Taking subtitles along on Delete.
+- Taking subtitles along on Delete. Added later, see [delete-subtitles.md](delete-subtitles.md).

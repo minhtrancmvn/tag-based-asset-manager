@@ -1286,3 +1286,13 @@ Design: `docs/design/keep-thumbnails.md`. Built on `feature/keep-thumbnails`.
 - The privacy policy says that these pictures are stored.
 
 Checks: Rust 1,016 + 2 and frontend 2,090 tests, clippy, format and type check pass. CARDS-09 passes in the real app on one Mac and one Windows 11 PC, with made-up files.
+
+## Deleting a video's subtitles with it (2026-12-28)
+
+Design: `docs/design/delete-subtitles.md`. Built on `feature/delete-subtitles`.
+
+- The Delete dialog of a video lists its subtitle files and takes them along, unless the checkbox is turned off. They are the same files as for Rename and Move; one that another video uses stays.
+- Undo brings the video and its subtitles back in one step.
+- Only the page changed. The native Delete already takes several items.
+
+Checks: Rust 1,017 + 2 and frontend 2,108 tests, clippy, format and type check pass. MOVE-69 to MOVE-71 pass in the real app on one Mac. The app was not tried on Windows.

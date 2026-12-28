@@ -1,6 +1,6 @@
 # Deleting a video's subtitles with it
 
-Status: proposed on 2026-12-28, waiting for the owner's approval. Nothing is built. It takes up the item "Taking subtitles along on Delete" that [move-subtitles.md](move-subtitles.md) left out.
+Status: approved by the owner and built on 2026-12-28 on `feature/delete-subtitles`. Tried in the app on one Mac, not on Windows, see MOVE-69 to MOVE-71 in the [manual test plan](../manual-test-plan.md). It takes up the item "Taking subtitles along on Delete" that [move-subtitles.md](move-subtitles.md) left out.
 
 ## Problem
 
@@ -10,7 +10,7 @@ Renaming or moving a video takes its subtitle files along. Delete doesn't: `film
 
 - The Delete dialog of a video with subtitle files has the checkbox known from Rename and Move: "Also delete its subtitles", or "their subtitles" for several videos. It is on each time the dialog opens.
 - With the checkbox on, the subtitle files are in the dialog's list like every other item, each with its tags, and the counts and the button include them: "Delete 3 items". With it off, they leave the list and the counts.
-- With the checkbox off, a line says that these files stay in the folder.
+- With the checkbox off, a line names these files, three at most and then "and 4 more", and says that they stay in the folder.
 - Subtitle files that can't go along are named with the reason, as in the other two dialogs: "film.srt stays, because another video uses it".
 - The confirmation keeps its two steps. Changing the checkbox after "Review delete" goes back to the first step, so what is confirmed is always what was reviewed.
 - Afterwards the line below the list says "Moved film.mp4 to Trash / Recycle Bin with 2 subtitle files". With several selected items it says "Moved 5 items to Trash / Recycle Bin", as now, and the number includes the subtitles.
@@ -48,7 +48,7 @@ Renaming or moving a video takes its subtitle files along. Delete doesn't: `film
 
 - `src/components/DeleteAssetsDialog.tsx`: takes the subtitle files, shows the checkbox, and builds the list, the counts and the text about tags and notes from everything that will be deleted.
 - `src/components/MoveOutcome.tsx`: `SubtitleChoice` learns the action "delete", with its own line for the checkbox being off and without the names under the checkbox.
-- `src/App.tsx`: finds the subtitles with `subtitlesOf` when the dialog opens, and closes the dialog when one of them changes meanwhile, as it does for the selected items.
+- `src/App.tsx`: finds the subtitles with `subtitlesOf` when the dialog opens, and closes the dialog when one of them changes meanwhile, as it does for the selected items. The row's menu, the details panel and the button for a selection all open the dialog this way.
 - `src/deleteUndo.ts`: the two texts, also for what is left after an Undo that stopped halfway.
 - Docs: README, `move-subtitles.md`, `undo-delete.md`, backlog, manual test plan, progress log, `CLAUDE.md`.
 - No change to native code, the sidecar format, the content security policy or the capabilities.

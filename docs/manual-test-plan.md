@@ -593,6 +593,9 @@ Use a disposable library with tagged files in two folders, a tagged folder with 
 | MOVE-66 | Select a file and a folder and restore both; also choose an item that is newer than the backup | Both are restored. The newer item is listed as not in the backup and keeps its tags |
 | MOVE-67 | Rename a file in the app after the backup, then restore it | It gets its old tags under its new name |
 | MOVE-68 | Restore a folder with 4,000 items, then Undo | Both finish within a few seconds |
+| MOVE-69 | Delete a tagged video with `film.srt` and a tagged `film.en.srt` beside it, then Undo, and play it | The dialog lists all three and the button counts them. All go to the Trash / Recycle Bin and come back in one step with their tags, and the player offers the subtitles |
+| MOVE-70 | Do the same, but turn the checkbox off after **Review delete** | The dialog goes back to the first step and says that the subtitle files stay. Only the video is deleted |
+| MOVE-71 | Delete one of two videos that use the same subtitle file | The dialog says that another video uses the file, and it stays |
 
 MOVE-15 to MOVE-20 were run on macOS on 2026-12-25 (Apple Silicon, APFS, debug bundle of `feature/new-folder-drag` with its own identifier, a throwaway library, real pointer events, files checked from outside the app). All pass. For Windows see below.
 
@@ -629,6 +632,8 @@ MOVE-64 to MOVE-68 were run on macOS on 2026-12-26 (Apple Silicon, APFS, debug b
 MOVE-15 to MOVE-62 and MOVE-64 to MOVE-68 were run on Windows 11 on 2026-12-26 (NTFS, and a small virtual exFAT drive for MOVE-36 and MOVE-43; a release build of `feature/restore-selected` with its own identifier, built on that PC; throwaway libraries). The app was driven through the web view's debugging port, the native file windows were answered on the desktop, and files were checked from outside the app. Everything that was run passes. In MOVE-49 the rename took 1.8 s and the undo 3.0 s; in MOVE-68 the restore took 2.3 s and the undo 0.6 s. Read-only folders were made with a deny rule. **Copy full path** and the library's folder in the sidebar no longer show the `\\?\` prefix.
 
 Not tried on Windows: MOVE-63; dragging cards, a drag at the edge of a long list, a drag that leaves the window, and an item with a metadata problem (MOVE-17 to MOVE-20); switching the library (MOVE-25); renaming a video in a selection (MOVE-34); editing the saved search (MOVE-47). In MOVE-43 the content of the exFAT drive's Recycle Bin was not looked at. In MOVE-55 a folder tag that was in its parent's file came back in the folder's own file, as `metadata-format.md` says for new folder tags.
+
+MOVE-69 to MOVE-71 were run on macOS on 2026-12-28 (Apple Silicon, APFS, debug bundle of `feature/delete-subtitles` with its own identifier, a throwaway library, the real Trash). All pass. After Undo every file had the same content and time as before and the tag file held the same entries. In MOVE-69 the player offered its subtitle menu; no subtitle was turned on. Not run on Windows.
 
 Found in MOVE-47 on Windows: if a file was deleted outside the app and the list didn't show that yet, Undo refused with "Could not inspect path component: … (os error 2)", and trying again gave the same message until the list was refreshed, which can take up to 30 seconds. Nothing was changed. Fixed afterwards: tag and notes edits, and their Undo, now read the list again and say that the items changed outside the app. A native test showed the same message on macOS before the fix and passes with it. In the running app on macOS, Undo for a tag edit and Delete now say that the item changed outside the app and update the list. Not run again on Windows.
 
