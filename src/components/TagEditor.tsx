@@ -11,6 +11,8 @@ interface TagEditorProps {
   onFilter?: (tag: string) => void;
   onAdd: (tag: string) => Promise<boolean>;
   onRemove: (tag: string) => Promise<boolean>;
+  /** Escape in the field. Without it the focus goes back to the row. */
+  onCancel?: () => void;
   /** The typed draft. App owns it, keyed by asset, so it survives the row remounting after a refresh. */
   value: string;
   onValueChange: (value: string) => void;
@@ -20,7 +22,7 @@ function stopRowEvent(event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement
   event.stopPropagation();
 }
 
-export function TagEditor({ tags, availableTags, disabled = false, busy = false, compact = false, onFilter, onAdd, onRemove, value, onValueChange }: TagEditorProps) {
+export function TagEditor({ tags, availableTags, disabled = false, busy = false, compact = false, onFilter, onAdd, onRemove, onCancel, value, onValueChange }: TagEditorProps) {
   const inputId = useId();
   const addPending = useRef(false);
 
@@ -44,6 +46,7 @@ export function TagEditor({ tags, availableTags, disabled = false, busy = false,
   /** Gives up the typed text and goes back to the row. */
   function cancel(input: HTMLInputElement): void {
     onValueChange("");
+    if (onCancel) { onCancel(); return; }
     const row = input.closest<HTMLElement>("[data-asset-id]");
     if (row) row.focus({ preventScroll: true });
     else input.blur();

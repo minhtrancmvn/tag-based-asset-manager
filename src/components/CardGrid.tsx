@@ -23,6 +23,8 @@ export interface CardGridProps {
   onContextMenu: (event: MouseEvent<HTMLElement>, asset: Asset) => void;
   /** Enter or Space on a card: select it alone, and with Space open its preview window. */
   onChoose: (asset: Asset, openPreview: boolean) => void;
+  /** The tag button on a card; null while no tag can be changed. */
+  onEditTags: ((asset: Asset, button: HTMLElement) => void) | null;
   /** Focus this card, because the focused row went away. A new object asks again. `take`: also when something else has the focus. */
   restoreFocus?: { id: string; take?: boolean } | null;
 }
@@ -33,7 +35,7 @@ const FALLBACK_WIDTH = 960;
 /** The catalog as cards: a windowed grid, so only the cards near the viewport exist. */
 export function CardGrid({
   assets, libraryId, showFolders, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
-  onSelect, onOpen, onContextMenu, onChoose, restoreFocus,
+  onSelect, onOpen, onContextMenu, onChoose, onEditTags, restoreFocus,
 }: CardGridProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(FALLBACK_WIDTH);
@@ -165,6 +167,7 @@ export function CardGrid({
             onContextMenu={onContextMenu}
             onKeyDown={handleKeyDown}
             onFocus={handleFocus}
+            onEditTags={onEditTags}
           />
         ))}
       </div>

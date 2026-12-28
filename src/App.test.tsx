@@ -5615,6 +5615,83 @@ describe("card view", () => {
     expect(screen.getByRole("button", { name: "Edit tags in bulk" })).toBeTruthy();
   });
 
+  describe("tags", () => {
+    const cardOf = (item: Asset) => cards().find((node) => node.getAttribute("data-asset-id") === item.id)!;
+    const box = () => screen.queryByRole("dialog", { name: /^Tags of / });
+    const entry = (name: string) => screen.getByRole<HTMLButtonElement>("menuitem", { name });
+    const enter = async (tag: string) => {
+      const input = within(box()!).getByRole("combobox", { name: "Add tag" });
+      fireEvent.change(input, { target: { value: tag } });
+      await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    };
+
+    it.each([["a file", alpha], ["a folder", models]])("tags %s from its card and gives the focus back to the card", async (_what, item) => {
+      actions.editTags.mockResolvedValue(true);
+      render(<App />);
+      useCards();
+      fireEvent.click(cardOf(item).querySelector(".card-edit-tags")!);
+      expect(box()!.textContent).toContain(`Tags of ${item.name}`);
+      await enter("New");
+      expect(actions.editTags.mock.lastCall!.slice(0, 3)).toEqual([item, ["new"], []]);
+      fireEvent.keyDown(within(box()!).getByRole("combobox", { name: "Add tag" }), { key: "Escape" });
+      expect(box()).toBeNull();
+      expect(document.activeElement).toBe(cardOf(item));
+    });
+
+    it("opens from the menu for one item, and in the bulk dialog for a selection", () => {
+      render(<App />);
+      useCards();
+      fireEvent.contextMenu(cardOf(alpha));
+      fireEvent.click(entry("Edit tags…"));
+      expect(box()!.textContent).toContain("Tags of Alpha.stl");
+      expect(screen.queryByRole("menu")).toBeNull();
+      fireEvent.click(within(box()!).getByRole("button", { name: "Close tags" }));
+      fireEvent.click(cardOf(alpha));
+      fireEvent.click(cardOf(models), { ctrlKey: true });
+      fireEvent.contextMenu(cardOf(models));
+      fireEvent.click(entry("Edit tags of 2 items…"));
+      expect(box()).toBeNull();
+      expect(within(screen.getByRole("dialog", { name: "Review tag changes" })).getByText("2 selected assets")).toBeTruthy();
+    });
+
+    it("opens from the details panel and returns there", () => {
+      render(<App />);
+      useCards();
+      fireEvent.click(cardOf(alpha));
+      const button = screen.getByRole("button", { name: "Edit tags" });
+      button.focus();
+      fireEvent.click(button);
+      fireEvent.click(within(box()!).getByRole("button", { name: "Done" }));
+      expect(document.activeElement).toBe(button);
+    });
+
+    it("offers nothing for an item whose tags can't be changed, or while something runs", () => {
+      const blocked = { ...alpha, metadataState: "blocked" as const };
+      setLibraryResult({ assets: [blocked, beta] });
+      const view = render(<App />);
+      useCards();
+      expect(cardOf(blocked).querySelector(".card-edit-tags")).toBeNull();
+      fireEvent.click(cardOf(blocked));
+      expect(screen.queryByRole("button", { name: "Edit tags" })).toBeNull();
+      fireEvent.contextMenu(cardOf(blocked));
+      expect(entry("Edit tags…").disabled).toBe(true);
+      setLibraryResult({ assets: [blocked, beta], actionBusy: true });
+      view.rerender(<App />);
+      expect(document.querySelector(".card-edit-tags")).toBeNull();
+    });
+
+    it("holds back a refresh while it is open, and closes when its item goes away", () => {
+      const view = render(<App />);
+      useCards();
+      fireEvent.click(cardOf(alpha).querySelector(".card-edit-tags")!);
+      expect(lastBlockedPush()).toBe(true);
+      setLibraryResult({ assets: [beta] });
+      view.rerender(<App />);
+      expect(box()).toBeNull();
+      expect(lastBlockedPush()).toBe(false);
+    });
+  });
+
   it("keeps the selection when switching layout", () => {
     render(<App />);
     useCards();

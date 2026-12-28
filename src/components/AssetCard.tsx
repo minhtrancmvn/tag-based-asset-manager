@@ -1,5 +1,5 @@
 import { memo, useMemo, type KeyboardEvent, type MouseEvent } from "react";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, Plus } from "lucide-react";
 import { formatDuration, formatSize } from "../catalog";
 import { parentFolder } from "../folderBrowse";
 import type { ThumbnailApi } from "../thumbnailApi";
@@ -34,6 +34,13 @@ export interface AssetCardProps {
   onContextMenu: (event: MouseEvent<HTMLElement>, asset: Asset) => void;
   onKeyDown: (event: KeyboardEvent<HTMLElement>, asset: Asset) => void;
   onFocus: (asset: Asset) => void;
+  /** Opens the item's tags beside the button; null while no tag can be changed. */
+  onEditTags: ((asset: Asset, button: HTMLElement) => void) | null;
+}
+
+/** Whether this item's tags can be changed at all. */
+export function canEditTags(asset: Asset): boolean {
+  return asset.status !== "missing" && asset.metadataState !== "blocked" && Boolean(asset.metadataRevision);
 }
 
 /** Folders with thumbnailed files inside, as the first few of them. Pure, so the cards stay cheap to render. */
@@ -94,13 +101,15 @@ function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage
 
 function AssetCardView({
   asset, libraryId, showFolder, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
-  onClick, onDoubleClick, onContextMenu, onKeyDown, onFocus,
+  onClick, onDoubleClick, onContextMenu, onKeyDown, onFocus, onEditTags,
 }: AssetCardProps) {
   const problem = problemLabel(asset);
   const place = useWatchPlace(filmOf(libraryId, asset));
   const percent = place && percentWatched(place);
   const collage = useMemo(() => collageFor(asset, folderChildren), [asset, folderChildren]);
   const visibleTags = useMemo(() => asset.tags.slice(0, VISIBLE_TAGS), [asset.tags]);
+  const editTags = canEditTags(asset) ? onEditTags : null;
+  const untagged = asset.tags.length === 0;
   const hiddenTags = asset.tags.length - visibleTags.length;
   return (
     <div
@@ -134,7 +143,21 @@ function AssetCardView({
         <span className="card-tags">
           {visibleTags.map((tag) => <span className="tag-chip tag-small" key={tag} title={tag}>{tag}</span>)}
           {hiddenTags > 0 && <span className="card-more-tags" title={asset.tags.slice(VISIBLE_TAGS).join(", ")}>+{hiddenTags}</span>}
-          {asset.tags.length === 0 && asset.metadataState !== "blocked" && <span className="card-untagged">Untagged</span>}
+          {untagged && asset.metadataState !== "blocked" && <span className={editTags ? "sr-only" : "card-untagged"}>Untagged</span>}
+          {editTags && (
+            // For the mouse only: a card is one option of a list, so nothing inside it can be reached another way. Its menu
+            // and the details panel offer the same.
+            <button
+              type="button"
+              className={`card-edit-tags${untagged ? " card-edit-tags-empty" : ""}`}
+              tabIndex={-1}
+              aria-hidden="true"
+              title="Edit tags"
+              onClick={(event) => { event.stopPropagation(); editTags(asset, event.currentTarget); }}
+            >
+              <Plus size={12} />{untagged && "Add tag"}
+            </button>
+          )}
         </span>
       </div>
     </div>
