@@ -341,4 +341,8 @@ The owner approved the design on 2026-12-30. Not included: moving the originals,
 
 The owner approved the design on 2026-12-30. Not included: choosing another folder in the dialog, an entry in the row menu, a keyboard shortcut, and files and folders in one window on macOS.
 
+## COPY-FILES — Copying files with Cmd/Ctrl+C
+
+**Status:** Design waiting for the owner's approval. See the [design](design/copy-files.md).
+
 ## Broader deferred capabilities
