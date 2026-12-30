@@ -103,14 +103,14 @@ impl Drops {
             DragDropEvent::Enter { paths, position } => {
                 self.count = paths.len();
                 self.latest = None;
-                (self.count > 0).then(|| DropSignal::Over {
+                (self.count > 0).then_some(DropSignal::Over {
                     x: position.x / scale,
                     y: position.y / scale,
                     view_height,
                     count: self.count,
                 })
             }
-            DragDropEvent::Over { position } => (self.count > 0).then(|| DropSignal::Over {
+            DragDropEvent::Over { position } => (self.count > 0).then_some(DropSignal::Over {
                 x: position.x / scale,
                 y: position.y / scale,
                 view_height,
