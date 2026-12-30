@@ -1,4 +1,5 @@
-//! Copies files and folders dropped on the app into a folder of the library. Rules: `docs/design/drag-in.md`.
+//! Copies files and folders dropped on the app, or chosen in the system's window, into a folder of the library. Rules:
+//! `docs/design/drag-in.md` and `docs/design/add-files.md`.
 //!
 //! The page names a drop by its ID and never sees a path outside the library. The originals are only read. Copies are
 //! made in a hidden working folder and get their names at the very end, so nothing half-copied is ever on show, and
@@ -21,11 +22,12 @@ use crate::reconcile_apply::read_sidecar;
 use crate::sightings::uuid_key;
 use std::time::{Duration, Instant};
 use tauri::Manager;
+use tauri_plugin_dialog::DialogExt;
 
 /// Time between two progress messages.
 const PROGRESS_PAUSE: Duration = Duration::from_millis(100);
 
-const NOT_THERE: &str = "These files are no longer waiting to be added. Drop them again";
+const NOT_THERE: &str = "These files are no longer waiting to be added. Choose them again";
 
 /// One dropped item as the dialog shows it. Shapes here are pinned by `fixtures/drop.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -75,6 +77,14 @@ pub struct DropResult {
 pub enum DropOutcome {
     Done { result: DropResult },
     Cancelled,
+}
+
+/// The system's window shows files or folders. Windows has none for both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChosenKind {
+    Files,
+    Folders,
 }
 
 /// What reaches the disk, replaced in tests.
@@ -468,6 +478,53 @@ fn add(
     // A refresh that listed the folder before this must not be applied after it.
     state.note_sidecar_written();
     Ok(result)
+}
+
+/// The ID of the chosen items, which then wait like dropped ones. None when nothing was chosen.
+pub(super) fn choose_files_domain(
+    state: &BackendState,
+    drops: &DropState,
+    library_id: &str,
+    pick: impl FnOnce() -> CommandResult<Option<Vec<PathBuf>>>,
+) -> CommandResult<Option<String>> {
+    if !lock(state)?
+        .libraries
+        .iter()
+        .any(|library| library.id == library_id)
+    {
+        return Err(AppError::from("Unknown library ID"));
+    }
+    let paths = pick()?.filter(|paths| !paths.is_empty());
+    Ok(paths.map(|paths| drops.keep(paths)))
+}
+
+/// Opens the system's window. The page learns only the ID of what was chosen, never a path.
+#[tauri::command]
+pub async fn choose_files(
+    library_id: String,
+    kind: ChosenKind,
+    app: tauri::AppHandle,
+) -> CommandResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        choose_files_domain(
+            &app.state::<BackendState>(),
+            &app.state::<DropState>(),
+            &library_id,
+            || {
+                let window = app.dialog().file();
+                let chosen = match kind {
+                    ChosenKind::Files => window.blocking_pick_files(),
+                    ChosenKind::Folders => window.blocking_pick_folders(),
+                };
+                chosen
+                    .map(|chosen| chosen.into_iter().map(|path| path.into_path()).collect())
+                    .transpose()
+                    .map_err(|error| AppError::from(format!("Invalid selected path: {error}")))
+            },
+        )
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Choosing the files failed: {error}")))?
 }
 
 #[tauri::command]

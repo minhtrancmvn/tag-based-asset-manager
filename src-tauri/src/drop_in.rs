@@ -34,6 +34,9 @@ pub enum DropSignal {
     Left,
 }
 
+/// The page takes one at a time and forgets the others, so more than this were lost on the way.
+const MOST_WAITING: usize = 4;
+
 #[derive(Default)]
 struct Drops {
     listener: Option<Channel<DropSignal>>,
@@ -41,8 +44,9 @@ struct Drops {
     own_drag: bool,
     /// Items of the drag over the window. None for a drag without files.
     count: usize,
-    /// The latest drop only.
-    latest: Option<(String, Vec<PathBuf>)>,
+    /// Items the page was told about and isn't done with, by ID: dropped, or chosen in the system's window. The newest
+    /// last.
+    waiting: Vec<(String, Vec<PathBuf>)>,
 }
 
 #[derive(Default)]
@@ -62,18 +66,20 @@ impl DropState {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Paths of the drop with this ID, while it is the latest.
+    /// Paths of the items with this ID, until the page is done with them.
     pub(crate) fn paths(&self, drop_id: &str) -> Option<Vec<PathBuf>> {
         let drops = self.lock();
-        let (id, paths) = drops.latest.as_ref()?;
-        (id == drop_id).then(|| paths.clone())
+        let (_, paths) = drops.waiting.iter().find(|(id, _)| id == drop_id)?;
+        Some(paths.clone())
     }
 
     pub(crate) fn forget(&self, drop_id: &str) {
-        let mut drops = self.lock();
-        if drops.latest.as_ref().is_some_and(|(id, _)| id == drop_id) {
-            drops.latest = None;
-        }
+        self.lock().waiting.retain(|(id, _)| id != drop_id);
+    }
+
+    /// Keeps chosen items like dropped ones, and returns their ID.
+    pub(crate) fn keep(&self, paths: Vec<PathBuf>) -> String {
+        self.lock().keep(paths)
     }
 
     pub(crate) fn ignore_own_drag(&self) -> OwnDrag<'_> {
@@ -84,7 +90,7 @@ impl DropState {
     #[cfg(test)]
     pub(crate) fn with_drop(drop_id: &str, paths: Vec<PathBuf>) -> Self {
         Self(Mutex::new(Drops {
-            latest: Some((drop_id.to_string(), paths)),
+            waiting: vec![(drop_id.to_string(), paths)],
             ..Drops::default()
         }))
     }
@@ -111,6 +117,15 @@ impl DropState {
 }
 
 impl Drops {
+    fn keep(&mut self, paths: Vec<PathBuf>) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.waiting.push((id.clone(), paths));
+        if self.waiting.len() > MOST_WAITING {
+            self.waiting.remove(0);
+        }
+        id
+    }
+
     fn signal(
         &mut self,
         event: &DragDropEvent,
@@ -129,7 +144,6 @@ impl Drops {
         match event {
             DragDropEvent::Enter { paths, position } => {
                 self.count = paths.len();
-                self.latest = None;
                 (self.count > 0).then_some(DropSignal::Over {
                     x: position.x / scale,
                     y: position.y / scale,
@@ -148,8 +162,7 @@ impl Drops {
                 if paths.is_empty() {
                     return None;
                 }
-                let drop_id = uuid::Uuid::new_v4().to_string();
-                self.latest = Some((drop_id.clone(), paths.clone()));
+                let drop_id = self.keep(paths.clone());
                 Some(DropSignal::Dropped {
                     x: position.x / scale,
                     y: position.y / scale,
@@ -167,13 +180,15 @@ impl Drops {
     }
 }
 
-/// The page listens from now on. A reloaded page takes the place of the one before.
+/// The page listens from now on. A reloaded page takes the place of the one before, and knows none of its items.
 #[tauri::command]
 pub fn watch_drops(on_signal: Channel<DropSignal>, drops: State<'_, DropState>) {
-    drops.lock().listener = Some(on_signal);
+    let mut drops = drops.lock();
+    drops.listener = Some(on_signal);
+    drops.waiting.clear();
 }
 
-/// The page is done with a drop it won't add.
+/// The page is done with dropped or chosen items.
 #[tauri::command]
 pub fn forget_drop(drop_id: String, drops: State<'_, DropState>) {
     drops.forget(&drop_id);
@@ -189,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drop_names_no_path_and_only_the_latest_is_kept() {
+    fn a_drop_names_no_path_and_waits_until_the_page_is_done() {
         let mut drops = Drops::default();
         let paths = vec![PathBuf::from("/secret/a.stl"), PathBuf::from("/secret/b")];
         let enter = DragDropEvent::Enter {
@@ -208,12 +223,33 @@ mod tests {
         let text = serde_json::to_string(&signal).unwrap();
         assert!(!text.contains("secret"), "{text}");
         assert!(text.contains(r#""phase":"dropped""#) && text.contains(r#""dropId":""#));
-        let first = drops.latest.clone().unwrap();
-        assert_eq!(first.1, paths);
-        drops.signal(&event, 1.0, 700.0);
-        assert_ne!(drops.latest.clone().unwrap().0, first.0);
-        drops.signal(&enter, 1.0, 700.0);
-        assert!(drops.latest.is_none());
+        let state = DropState(Mutex::new(drops));
+        let first = state.lock().waiting[0].0.clone();
+        // Neither another drag over the window nor its drop takes the first ones away: their dialog may be open.
+        state.lock().signal(&enter, 1.0, 700.0);
+        state.lock().signal(&event, 1.0, 700.0);
+        let second = state.lock().waiting[1].0.clone();
+        assert_ne!(first, second);
+        state.forget(&second);
+        assert_eq!(state.paths(&second), None);
+        assert_eq!(state.paths(&first), Some(paths));
+        state.forget(&first);
+        assert!(state.lock().waiting.is_empty());
+    }
+
+    #[test]
+    fn only_a_few_sets_wait() {
+        let state = DropState::default();
+        let ids: Vec<_> = (0..=MOST_WAITING)
+            .map(|number| state.keep(vec![PathBuf::from(number.to_string())]))
+            .collect();
+        assert_eq!(state.paths(&ids[0]), None);
+        for (number, id) in ids.iter().enumerate().skip(1) {
+            assert_eq!(
+                state.paths(id),
+                Some(vec![PathBuf::from(number.to_string())])
+            );
+        }
     }
 
     #[test]
@@ -234,7 +270,7 @@ mod tests {
             for event in &events {
                 assert_eq!(state.lock().signal(event, 1.0, 700.0), None);
             }
-            assert!(state.lock().latest.is_none());
+            assert!(state.lock().waiting.is_empty());
         }
         for event in &events {
             assert!(state.lock().signal(event, 1.0, 700.0).is_some());
@@ -250,7 +286,7 @@ mod tests {
         };
         let taken = state.on_event(&event, 1.0, 700.0);
         assert_eq!(taken, !cfg!(windows));
-        assert_eq!(state.lock().latest.is_some(), !cfg!(windows));
+        assert_eq!(state.lock().waiting.is_empty(), cfg!(windows));
         let _own_drag = state.ignore_own_drag();
         assert!(!state.on_event(&event, 1.0, 700.0));
     }

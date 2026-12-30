@@ -1,6 +1,6 @@
 # Add files with a button
 
-Status: waiting for the owner's approval (2026-12-30). It builds on [drag-in.md](drag-in.md), which left this out, and needs that change merged first.
+Status: approved by the owner on 2026-12-30, on for Windows at once. Built on `feature/add-files`. It builds on [drag-in.md](drag-in.md), which left this out.
 
 ## Problem
 
@@ -44,7 +44,7 @@ The target is always the open folder, also while a search shows items from its s
 
 - `choose_files(library_id, kind)`, new, in `drop_add.rs`; `kind` is `files` or `folders`. It checks that the library is approved, opens the system's window with the calls the plugin already offers (`blocking_pick_files`, `blocking_pick_folders`) away from the main thread, stores the paths under a new ID, and returns the ID, or nothing after Cancel. The window is a parameter of the inner function, so tests open none.
 - It doesn't check `SYSTEM_DRAGS`, which stays the switch for dragging only.
-- **Waiting items must survive a drag.** Today only the latest drop is kept, and another drag that merely enters the window clears it. If the dialog is open at that moment, **Add** then answers that the files are no longer waiting. Nothing is lost, but the user has to start again. This was read in the code, not tried. With the button it gets more likely, so each set of items is kept under its own ID until the page is done with it: after adding, on closing the dialog, or when a drop is refused. A page that reloads clears all of them, and at most four are kept.
+- **Waiting items must survive a drag.** Before this change only the latest drop was kept, and another drag that merely entered the window cleared it. If the dialog was open at that moment, **Add** answered that the files were no longer waiting. Nothing was lost, but the user had to start again. Now each set of items is kept under its own ID until the page is done with it: after adding, on closing the dialog, or when a drop is refused. A page that reloads clears all of them, and at most four are kept.
 - The message "Drop them again" becomes "Choose them again", which fits both ways.
 
 ### Page

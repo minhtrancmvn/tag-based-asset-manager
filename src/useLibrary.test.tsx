@@ -52,7 +52,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     undoDelete: vi.fn().mockResolvedValue({ restored: [], notRestored: [], withoutTags: [], error: null }),
     renameAssets: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")), createFolder: vi.fn().mockRejectedValue(new Error("no new folder in this test")),
     listMoveFolders: vi.fn().mockResolvedValue({ status: "cancelled" }), moveToLibrary: vi.fn().mockResolvedValue({ status: "cancelled" }), undoLibraryMove: vi.fn().mockResolvedValue({ status: "cancelled" }),
-    previewDrop: vi.fn().mockResolvedValue({ status: "cancelled" }), addDropped: vi.fn().mockResolvedValue({ status: "cancelled" }),
+    chooseFiles: vi.fn().mockResolvedValue(null), previewDrop: vi.fn().mockResolvedValue({ status: "cancelled" }), addDropped: vi.fn().mockResolvedValue({ status: "cancelled" }),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
@@ -4378,6 +4378,31 @@ describe("new folder", () => {
       await act(async () => { expect(await result.current.createFolder(parent, "New")).toEqual({ status: "unavailable" }); });
     }
     expect(api.createFolder).not.toHaveBeenCalled();
+  });
+});
+
+describe("choosing files to add", () => {
+  it("lets nothing else run while the system's window is open", async () => {
+    let settle = (_id: string | null) => {};
+    const api = client({ chooseFiles: vi.fn(() => new Promise<string | null>((done) => { settle = done; })) });
+    const { result } = await loadedHook(api);
+    let answer: Promise<string | null> = Promise.resolve(null);
+    act(() => { answer = result.current.chooseFiles("folders"); });
+    expect(api.chooseFiles).toHaveBeenCalledWith("root1", "folders");
+    expect(result.current.actionBusy).toBe(true);
+    await act(async () => { expect(await result.current.chooseFiles("files")).toBeNull(); });
+    expect(api.chooseFiles).toHaveBeenCalledTimes(1);
+    await act(async () => { settle("c1"); expect(await answer).toBe("c1"); });
+    expect(result.current.actionBusy).toBe(false);
+  });
+
+  it("gives null after Cancel, and shows an error", async () => {
+    const api = client({ chooseFiles: vi.fn().mockResolvedValueOnce(null).mockRejectedValueOnce({ message: "No window", path: null, details: null }) });
+    const { result } = await loadedHook(api);
+    await act(async () => { expect(await result.current.chooseFiles("files")).toBeNull(); });
+    expect(result.current.error).toBeNull();
+    await act(async () => { expect(await result.current.chooseFiles("files")).toBeNull(); });
+    expect(result.current.error).toMatchObject({ message: "No window" });
   });
 });
 

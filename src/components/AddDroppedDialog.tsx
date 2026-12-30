@@ -10,7 +10,7 @@ import { useDialogKeys } from "./useDialogKeys";
 
 interface AddDroppedDialogProps {
   folderName: string;
-  /** Looks at the dropped items. Changes nothing. */
+  /** Looks at the items. Changes nothing. */
   onPreview: () => Promise<PreviewDropOutcome>;
   onAdd: (onProgress: (progress: LibraryMoveProgress) => void) => Promise<AddDroppedOutcome>;
   /** Stops the preview or the copying. The call's own answer settles whether it did. */
@@ -25,10 +25,10 @@ type Step =
   | { kind: "partly"; result: DropResult }
   | { kind: "failed" };
 
-const CANT_NOW = "The items can't be added right now. Close this and drop them again.";
+const CANT_NOW = "The items can't be added right now. Close this and choose them again.";
 const errorText = (error: AppError) => [error.message, error.details].filter(Boolean).join(": ");
 
-/** Asks before dropped files are copied into the library, and shows how that goes. */
+/** Asks before dropped or chosen files are copied into the library, and shows how that goes. */
 export function AddDroppedDialog({ folderName, onPreview, onAdd, onStop, onClose }: AddDroppedDialogProps) {
   const titleId = useId();
   const [step, setStep] = useState<Step>({ kind: "reading" });

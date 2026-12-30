@@ -1,6 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
-  DropOutcome, DropPreview, DropSignal, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress,
+  ChosenKind, DropOutcome, DropPreview, DropSignal, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress,
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, DuplicateProgress, DuplicatesOutcome, ExportResult, LibraryState, ProgramChoice,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
   AssetMoveResult, NotesChange, SearchFilters, TagChange, TrashResult, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
@@ -43,6 +43,8 @@ export interface LibraryClient {
   /** Takes back the latest move to another library, named by its `undoId`. */
   undoLibraryMove: (libraryId: string, undoId: string, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<LibraryMoveOutcome>;
   /** Looks at the items of a drop, named by the ID the drop came with. Changes nothing. */
+  /** Opens the system's window. The ID of what was chosen, for `previewDrop` and `addDropped`; null after Cancel. */
+  chooseFiles: (libraryId: string, kind: ChosenKind) => Promise<string | null>;
   previewDrop: (libraryId: string, folderId: string, dropId: string, runId: string) => Promise<DropPreview>;
   /** Copies the items of a drop into a scanned folder. A rejection or a stop added nothing. */
   addDropped: (libraryId: string, folderId: string, dropId: string, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<DropOutcome>;
@@ -192,6 +194,7 @@ export const nativeClient: LibraryClient = {
   listMoveFolders: (libraryId, targetId, runId, onProgress) => invoke<LibraryFoldersOutcome>("list_move_folders", { libraryId, targetId, runId, onProgress: channelFor(onProgress) }),
   moveToLibrary: (libraryId, assetIds, listingId, folderId, runId, onProgress) => invoke<LibraryMoveOutcome>("move_to_library", { libraryId, assetIds, listingId, folderId, runId, onProgress: channelFor(onProgress) }),
   undoLibraryMove: (libraryId, undoId, runId, onProgress) => invoke<LibraryMoveOutcome>("undo_library_move", { libraryId, undoId, runId, onProgress: channelFor(onProgress) }),
+  chooseFiles: (libraryId, kind) => invoke<string | null>("choose_files", { libraryId, kind }),
   previewDrop: (libraryId, folderId, dropId, runId) => invoke<DropPreview>("preview_drop", { libraryId, folderId, dropId, runId }),
   addDropped: (libraryId, folderId, dropId, runId, onProgress) => invoke<DropOutcome>("add_dropped", { libraryId, folderId, dropId, runId, onProgress: channelFor(onProgress) }),
   createFolder: (libraryId, parentId, name) => invoke<string>("create_folder", { libraryId, parentId, name }),
@@ -229,7 +232,7 @@ export function watchDrops(onSignal: (signal: DropSignal) => void): void {
   if (isTauri()) void invoke<void>("watch_drops", { onSignal: channelFor(onSignal) });
 }
 
-/** Native can forget the paths of a drop that won't be added. */
+/** Native can forget dropped or chosen items that won't be added. */
 export function forgetDrop(dropId: string): void {
   if (isTauri()) void invoke<void>("forget_drop", { dropId });
 }

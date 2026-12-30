@@ -335,4 +335,10 @@ The owner approved the design on 2026-12-30. Not included: moving files out of t
 
 The owner approved the design on 2026-12-30. Not included: moving the originals, tags in the dialog, a button to add files, pasting files, and dropping on another library or on a tag.
 
+## ADD-FILES — Adding files with a button
+
+**Status:** Implemented on 2026-12-31 on `feature/add-files`. The app on Windows is untested. See the [design](design/add-files.md) and ADD-FILES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-30. Not included: choosing another folder in the dialog, an entry in the row menu, a keyboard shortcut, and files and folders in one window on macOS.
+
 ## Broader deferred capabilities

@@ -36,7 +36,7 @@ If the app can't take the files, for example because a dialog is open or a copy 
 | A folder with a tag file inside | Its tags come along | The tag file travels in the folder, as when copying it in Finder. If one of its IDs is already used in the library, the folder is refused, because two items with one ID block each other's tags |
 | Files that are only in the cloud | Refuse, and ask the user to download them first | As in the move to another library: the download could be long and can't be shown or stopped |
 | Tags in the dialog | Not in the first version | The new items are selected afterwards, so tagging them is one step away |
-| An **Add files…** button for the keyboard | Not in the first version | It would open the system's file picker and then the same dialog, so it is easy to add. Without it, this feature needs a mouse |
+| An **Add files…** button for the keyboard | Not in the first version; built afterwards, see [add-files.md](add-files.md) | It would open the system's file picker and then the same dialog, so it is easy to add. Without it, this feature needs a mouse |
 
 ## What can't be dropped
 
@@ -55,7 +55,7 @@ If the app can't take the files, for example because a dialog is open or a copy 
 
 ### Native: receiving the drop
 
-- `lib.rs` handles the window's drag and drop event. The paths go into one place in memory under a random ID. Only the latest drop is kept. It is forgotten once something was added, when the dialog closes, or when another drop comes.
+- `lib.rs` handles the window's drag and drop event. The paths go into one place in memory under a random ID. It is forgotten once something was added or when the dialog closes, and at most four sets wait at once.
 - The page asks for these events once, through a channel, as it does for changes in the library. It gets the phase, the position and the number of items while dragging, and after a drop the ID.
 - `preview_drop(library_id, folder_id, drop_id, run_id)` looks at the items: name, kind, number of files, size, the name each will get, and the reason if one can't be added. It only reads, can be stopped, and runs off the main thread, because a folder can be large or on a slow drive.
 

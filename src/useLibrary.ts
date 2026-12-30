@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRefreshScheduler } from "./backgroundRefresh";
 import type { RefreshFinish, RefreshScheduler, RefreshStatus } from "./backgroundRefresh";
 import type { LibraryClient } from "./native";
-import { nativeClient, toAppError } from "./native";
+import { forgetDrop, nativeClient, toAppError } from "./native";
 import { FOLDER_UNAVAILABLE_NATIVE } from "./refreshMessages";
 import { followMoves, isInsideFolder } from "./folderBrowse";
 import { isStaleMessage, isStaleRepairMessage, NOTES_ALSO_CHANGED } from "./staleMessages";
@@ -27,7 +27,7 @@ import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, ProgramChoice, RenameApplyResult, RenameDiscardReason,
-  DropOutcome, DropPreview, DropResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
+  ChosenKind, DropOutcome, DropPreview, DropResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -1658,6 +1658,12 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client, dismissCleanupNotice, refreshInOperation, recoverStale]);
   /** Looks at dropped items for the Add dialog. Changes nothing. */
+  const chooseFiles = useCallback(async (kind: ChosenKind): Promise<string | null> => {
+    let chosen: string | null = null;
+    const current = await runNativeOperation(async (libraryId) => { chosen = await client.chooseFiles(libraryId, kind); }, () => true);
+    if (!current && chosen !== null) forgetDrop(chosen);
+    return current ? chosen : null;
+  }, [client, runNativeOperation]);
   const previewDrop = useCallback(async (folder: Asset, dropId: string): Promise<PreviewDropOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
@@ -2127,7 +2133,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

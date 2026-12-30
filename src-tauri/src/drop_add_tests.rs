@@ -1,8 +1,8 @@
 use super::*;
 use crate::backend::asset_move::{rename_new, RenameError};
 use crate::backend::drop_add::{
-    add_dropped_domain, preview_drop_domain, AddedItem, DropOutcome, DropPreview, DropResult,
-    DroppedItem, NotAdded, Tools, DISK,
+    add_dropped_domain, choose_files_domain, preview_drop_domain, AddedItem, ChosenKind,
+    DropOutcome, DropPreview, DropResult, DroppedItem, NotAdded, Tools, DISK,
 };
 use crate::backend::library_move_copy::WORK_PREFIX;
 use crate::drop_in::DropState;
@@ -388,5 +388,41 @@ fn drop_shapes_are_pinned() {
         value(serde_json::to_value(DropOutcome::Cancelled)),
     ] {
         assert_eq!(cancelled, fixture["cancelled"]);
+    }
+}
+
+#[test]
+fn chosen_items_wait_like_dropped_ones_and_cancel_keeps_nothing() {
+    let setup = setup();
+    let state = &setup.library.state;
+    let drops = DropState::default();
+    let file = setup.drop_file("new.stl");
+    let choose = |paths| choose_files_domain(state, &drops, "library", || Ok(paths)).unwrap();
+    assert_eq!(choose(None), None);
+    assert_eq!(choose(Some(vec![])), None);
+    let first = choose(Some(vec![file.clone()])).unwrap();
+    let second = choose(Some(vec![file])).unwrap();
+    assert_ne!(first, second);
+    for id in [&first, &second] {
+        let chosen = ("library", "path:F", id.as_str());
+        let outcome = add_dropped_domain(state, &drops, chosen, "run", &DISK, &mut |_| {}).unwrap();
+        assert!(matches!(outcome, DropOutcome::Done { result } if result.added.len() == 1));
+        assert_eq!(drops.paths(id), None);
+    }
+    assert!(setup.library.root.join("F/new 2.stl").is_file());
+
+    let refused = choose_files_domain(state, &drops, "other", || panic!("opened a window"));
+    assert!(refused.is_err());
+    let broken = choose_files_domain(state, &drops, "library", || Err("no window".into()));
+    assert_eq!(broken.unwrap_err().message, "no window");
+}
+
+#[test]
+fn the_page_says_files_or_folders() {
+    for (text, kind) in [
+        ("\"files\"", ChosenKind::Files),
+        ("\"folders\"", ChosenKind::Folders),
+    ] {
+        assert_eq!(serde_json::from_str::<ChosenKind>(text).unwrap(), kind);
     }
 }
