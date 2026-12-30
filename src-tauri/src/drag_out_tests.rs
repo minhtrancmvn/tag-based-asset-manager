@@ -1,15 +1,15 @@
 use super::*;
 use tempfile::tempdir;
 
-struct Setup {
+pub(in crate::backend) struct Setup {
     _temporary: tempfile::TempDir,
-    root: PathBuf,
-    state: BackendState,
+    pub(in crate::backend) root: PathBuf,
+    pub(in crate::backend) state: BackendState,
 }
 
 impl Setup {
     /// Files by name; a name that ends with `/` is a folder.
-    fn new(names: &[&str]) -> Self {
+    pub(in crate::backend) fn new(names: &[&str]) -> Self {
         let temporary = tempdir().unwrap();
         let root = temporary.path().join("library");
         fs::create_dir(&root).unwrap();
@@ -59,7 +59,7 @@ impl Setup {
     }
 }
 
-fn ids(names: &[&str]) -> Vec<String> {
+pub(in crate::backend) fn ids(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| format!("path:{name}")).collect()
 }
 

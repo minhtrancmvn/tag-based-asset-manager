@@ -1,6 +1,6 @@
 # Copy files with Cmd/Ctrl+C
 
-Status: waiting for the owner's approval. It extends [drag-out.md](drag-out.md), which left the clipboard out.
+Status: approved by the owner on 2026-12-31. Built on `feature/copy-files`. It extends [drag-out.md](drag-out.md), which left the clipboard out.
 
 ## Problem
 
@@ -26,7 +26,7 @@ The first rule that fits applies:
 
 | Situation | Result |
 |---|---|
-| The focus is in a text field, or text is marked | The text, as before |
+| The focus is in a text field, or text is marked outside the list | The text, as before. Text marked only inside the list doesn't count, because Shift-click on rows marks it too |
 | A dialog, the preview window or a menu is open | As before; no files |
 | Items are selected | All selected items |
 | Nothing is selected, but a row or card has the focus | That item |
@@ -61,13 +61,13 @@ The same as with dragging out. A copied file has no tags, because they are in th
 
 - `handleShortcut` in `App.tsx` gets Cmd/Ctrl+C with the rules above. It prevents the web view's own copy only when files are copied. Holding the keys down copies once.
 - `useLibrary.copyFiles` runs `copy_files` as an operation, like Open. While another action runs, and on the saved list shown before the first scan has ended, nothing is copied and the row menu's entry is off.
-- The message goes away with the next change of the library or folder, or with its close button. It says what was copied, not what is on the clipboard now, because another program may replace that at any time.
+- The message goes away with its close button, when another folder or library opens, or with the next change that can be undone. It says what was copied, not what is on the clipboard now, because another program may replace that at any time.
 - An error is shown like one from Open.
 
 ### Native
 
 - `copy_files(library_id, asset_ids)`, new, in `src-tauri/src/copy_files.rs`. It takes row IDs only.
-- The rows are resolved by the checks of dragging out: approved library, row of the last scan, inside the library, not a link, same kind as scanned. `paths_to_drag` becomes shared for that. The checks run off the main thread, and the backend lock is released before the clipboard is used. The clipboard is touched only after every item passed, so a refused copy leaves the earlier content alone.
+- The rows are resolved by the checks of dragging out: approved library, row of the last scan, inside the library, not a link, same kind as scanned. They are shared with it as `outgoing_paths`, which now also names the item that failed. The checks run off the main thread, and the backend lock is released before the clipboard is used. The clipboard is touched only after every item passed, so a refused copy leaves the earlier content alone.
 - **macOS:** `NSPasteboard`, cleared and filled with one file address per item.
 - **Windows:** the shell data object that **Open with** uses, put on the clipboard with `OleSetClipboard` on the main thread, then `OleFlushClipboard`, so the files can still be pasted after the app has closed. Another program can hold the clipboard for a moment, so a refusal is tried again a few times within half a second. Paths are given without the `\\?\` prefix.
 - It writes nothing to the library or the settings, so it needs no sidecar lock and no `note_mutation`.
@@ -77,6 +77,8 @@ No change to the content security policy, the frontend's permissions, the settin
 ### To try first
 
 On macOS the app's menu bar has **Edit > Copy** with the same keys, and the menu could take them before the page sees them. A small trial shows whether the page gets the key press. If not, the page handles the web view's `copy` event instead, which also makes **Edit > Copy** itself work for files. Without marked text, the web view may switch that menu entry off; the trial covers that too. The rules above stay the same either way.
+
+**Result (2026-12-31, one Mac):** the page gets the key press, so nothing more was needed. **Edit > Copy** itself was not tried and only covers text.
 
 ## Tests
 

@@ -41,7 +41,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     saveSearch: vi.fn().mockResolvedValue(registered), deleteSearch: vi.fn().mockResolvedValue(registered),
     setCategoryPinned: vi.fn().mockResolvedValue(registered), renamePinnedCategory: vi.fn().mockResolvedValue(registered),
     performAction: vi.fn().mockResolvedValue(undefined),
-    dragOut: vi.fn(async () => true), listPrograms: vi.fn().mockResolvedValue([]), openWith: vi.fn().mockResolvedValue(undefined), chooseProgram: vi.fn().mockResolvedValue(false),
+    dragOut: vi.fn(async () => true), copyFiles: vi.fn().mockResolvedValue(undefined), listPrograms: vi.fn().mockResolvedValue([]), openWith: vi.fn().mockResolvedValue(undefined), chooseProgram: vi.fn().mockResolvedValue(false),
     validateMetadata: vi.fn().mockResolvedValue({ libraryId: "root1", assetsChecked: 1, issues: [], validatedAt: "2026-10-06T00:00:00Z" }),
     exportMetadata: vi.fn().mockResolvedValue(null),
     getReconnectTargets: vi.fn().mockResolvedValue([]),
@@ -802,6 +802,23 @@ describe("native library lifecycle", () => {
     expect(result.current.actionBusy).toBe(false);
     expect(result.current.error).toBeNull();
     await act(async () => { expect(await result.current.dragOut(targets)).toBe(false); });
+    expect(result.current.error).toEqual(failure);
+    expect(vi.mocked(api.trackUsage).mock.calls).toHaveLength(usage);
+  });
+  it("copies files as an operation, reports no usage and shows an error", async () => {
+    const pending = deferred<void>();
+    const failure = { message: "Asset is unavailable", path: "/lib/a.stl", details: null };
+    const api = client({ copyFiles: vi.fn().mockReturnValueOnce(pending.promise).mockRejectedValueOnce(failure) });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toHaveLength(1));
+    const usage = vi.mocked(api.trackUsage).mock.calls.length;
+    const targets = result.current.assets;
+    let copying!: Promise<boolean>;
+    act(() => { copying = result.current.copyFiles(targets); });
+    expect(api.copyFiles).toHaveBeenCalledWith("root1", ["path:a.stl"]);
+    expect(result.current.actionBusy).toBe(true);
+    await act(async () => { pending.resolve(); expect(await copying).toBe(true); });
+    await act(async () => { expect(await result.current.copyFiles(targets)).toBe(false); });
     expect(result.current.error).toEqual(failure);
     expect(vi.mocked(api.trackUsage).mock.calls).toHaveLength(usage);
   });

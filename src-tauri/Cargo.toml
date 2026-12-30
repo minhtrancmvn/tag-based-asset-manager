@@ -79,8 +79,8 @@ windows-core = "0.62"
 libc = "0.2"
 # Trash: the version `trash` uses, which doesn't say where an item landed (`trash_place.rs`).
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSError", "NSFileManager", "NSGeometry", "NSString", "NSURL"] }
-# Open with (`open_with_macos.rs`) and dragging out of the window (`drag_out_macos.rs`). Versions already in the lock file through Tauri.
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace"] }
+# Open with (`open_with_macos.rs`) and dragging out of the window (`drag_out_macos.rs`), and copying files (`copy_files_macos.rs`). Versions already in the lock file through Tauri.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace"] }
 objc2 = "0.6"
 block2 = "0.6"
 

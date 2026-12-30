@@ -1281,6 +1281,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   }, [client]);
   /** Not usage events: a program's name would say something about the user. */
   /** Holds the operation lock until the drag has ended, so nothing changes the items meanwhile. */
+  const copyFiles = useCallback((targets: readonly Asset[]) =>
+    runNativeOperation((libraryId) => client.copyFiles(libraryId, targets.map((target) => target.id)), () => true), [client, runNativeOperation]);
   const dragOut = useCallback((targets: readonly Asset[]) =>
     runNativeOperation((libraryId) => client.dragOut(libraryId, targets.map((target) => target.id)), () => true), [client, runNativeOperation]);
   const openWith = useCallback((targets: readonly Asset[], program: ProgramChoice) =>
@@ -2131,7 +2133,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     bulkEditTags, changeTags, changeNotes, undoTagRename, bulkEditing, savedSearches: (state.savedSearches ?? []).filter((search) => search.libraryId === state.activeLibraryId),
     pinnedCategories: (state.pinnedCategories ?? []).filter((pin) => pin.libraryId === state.activeLibraryId).map((pin) => pin.name),
     setCategoryPinned,
-    savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, openWith, chooseProgram, actionBusy,
+    savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
     findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,

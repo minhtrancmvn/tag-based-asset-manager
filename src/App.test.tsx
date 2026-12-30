@@ -84,6 +84,7 @@ const actions = {
   dismissError: vi.fn<() => void>(),
   performAction: vi.fn<(_: Asset, __: import("./types").AssetAction) => Promise<boolean>>(),
   listPrograms: vi.fn<ReturnType<typeof useLibrary>["listPrograms"]>(),
+  copyFiles: vi.fn<ReturnType<typeof useLibrary>["copyFiles"]>(async () => true),
   dragOut: vi.fn<ReturnType<typeof useLibrary>["dragOut"]>(async () => true), openWith: vi.fn<ReturnType<typeof useLibrary>["openWith"]>(),
   chooseProgram: vi.fn<ReturnType<typeof useLibrary>["chooseProgram"]>(),
   validateMetadata: vi.fn<() => Promise<boolean>>(),
@@ -192,7 +193,7 @@ function setLibraryResult(overrides: Partial<{
     savingSearch: false,
     saveSearch: actions.saveSearch,
     deleteSearch: actions.deleteSearch,
-    performAction: actions.performAction, listPrograms: actions.listPrograms, dragOut: actions.dragOut, openWith: actions.openWith, chooseProgram: actions.chooseProgram,
+    performAction: actions.performAction, listPrograms: actions.listPrograms, dragOut: actions.dragOut, copyFiles: actions.copyFiles, openWith: actions.openWith, chooseProgram: actions.chooseProgram,
     actionBusy: false,
     validateMetadata: actions.validateMetadata,
     validation: null,
@@ -7664,6 +7665,105 @@ describe("rename and move", () => {
       expect(dialog()).not.toBeNull();
       show(start, { scanning: true });
       expect(dialog()).toBeNull();
+    });
+  });
+
+  describe("copying files", () => {
+    const item = (name: string) => document.querySelector<HTMLElement>(`[data-asset-id='path:${name}']`)!;
+    const press = (target: Element = document.body, init = {}) => fireEvent.keyDown(target, { key: "c", metaKey: true, ...init });
+    const copied = () => actions.copyFiles.mock.calls.map(([targets]) => targets.map((target) => target.name));
+    const line = () => document.querySelector(".copy-notice")!.textContent;
+    const settle = () => act(async () => {});
+    beforeEach(() => { actions.copyFiles.mockReset(); actions.copyFiles.mockResolvedValue(true); setLibraryResult({ assets: tree }); });
+    afterEach(() => { window.getSelection()?.removeAllRanges(); });
+
+    it.each(["List", "Cards"])("copies the selection with Cmd or Ctrl+C: %s", async (layout) => {
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: layout }));
+      fireEvent.click(item("Gear.stl"));
+      fireEvent.click(item("Models"), { metaKey: true });
+      // False: the web view's own copy is prevented.
+      expect(press(item("Other"))).toBe(false);
+      await settle();
+      expect(copied()).toEqual([["Gear.stl", "Models"]]);
+      expect(line()).toMatch(/^Copied 2 items\. Paste them in (Finder|File Explorer)\.$/);
+      fireEvent.click(screen.getByRole("button", { name: "Close the copy message" }));
+      expect(line()).toBe("");
+      press(document.body, { metaKey: false, ctrlKey: true });
+      await settle();
+      expect(copied()).toHaveLength(2);
+    });
+
+    it("copies the focused row when nothing is selected, and else nothing", async () => {
+      render(<App />);
+      expect(press()).toBe(true);
+      expect(copied()).toEqual([]);
+      press(item("Gear.stl"));
+      await settle();
+      expect(copied()).toEqual([["Gear.stl"]]);
+      expect(line()).toMatch(/^Copied Gear\.stl\. Paste it in /);
+    });
+
+    it("leaves text alone: in a field, and marked outside the list", () => {
+      render(<App />);
+      fireEvent.click(item("Gear.stl"));
+      expect(press(screen.getByRole("textbox", { name: "Search names and notes" }))).toBe(true);
+      window.getSelection()!.selectAllChildren(document.querySelector(".inspector")!);
+      expect(press()).toBe(true);
+      expect(copied()).toEqual([]);
+      // Shift-click marks the text of the rows between.
+      window.getSelection()!.selectAllChildren(item("Gear.stl"));
+      expect(press()).toBe(false);
+      expect(copied()).toEqual([["Gear.stl"]]);
+    });
+
+    it("copies once while the keys are held, and not with Shift, Alt, a dialog, a menu or another action", async () => {
+      const { rerender } = render(<App />);
+      fireEvent.click(item("Gear.stl"));
+      press(document.body, { shiftKey: true });
+      press(document.body, { altKey: true });
+      expect(press(document.body, { repeat: true })).toBe(false);
+      fireEvent.contextMenu(item("Gear.stl"));
+      press();
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      press();
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+      setLibraryResult({ assets: tree, actionBusy: true });
+      rerender(<App />);
+      press();
+      expect(copied()).toEqual([]);
+      setLibraryResult({ assets: tree });
+      rerender(<App />);
+      press();
+      await settle();
+      expect(copied()).toEqual([["Gear.stl"]]);
+    });
+
+    it("copies from the row menu, and says nothing when it failed", async () => {
+      actions.copyFiles.mockResolvedValue(false);
+      render(<App />);
+      fireEvent.contextMenu(item("Gear.stl"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }));
+      await settle();
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(line()).toBe("");
+      fireEvent.click(item("Models"), { metaKey: true });
+      fireEvent.contextMenu(item("Models"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy 2 items" }));
+      await settle();
+      expect(copied()).toEqual([["Gear.stl"], ["Gear.stl", "Models"]]);
+    });
+
+    it("drops the message when another folder opens", async () => {
+      render(<App />);
+      fireEvent.click(item("Gear.stl"));
+      press();
+      await settle();
+      expect(line()).not.toBe("");
+      fireEvent.doubleClick(item("Models"));
+      expect(line()).toBe("");
     });
   });
 

@@ -89,6 +89,8 @@ export interface LibraryClient {
   listPrograms: (libraryId: string, assetIds: string[]) => Promise<ProgramChoice[]>;
   /** Resolves when the drag has ended: whether another program took the items. */
   dragOut: (libraryId: string, assetIds: string[]) => Promise<boolean>;
+  /** Puts the items on the system's clipboard, or none of them. */
+  copyFiles: (libraryId: string, assetIds: string[]) => Promise<void>;
   openWith: (libraryId: string, assetIds: string[], programId: string) => Promise<void>;
   /** Asks for a program in the system's file window. `false` when none was chosen. */
   chooseProgram: (libraryId: string, assetIds: string[]) => Promise<boolean>;
@@ -160,6 +162,7 @@ export const nativeClient: LibraryClient = {
   performAction: (libraryId, assetId, action) => invoke<void>("asset_action", { libraryId, assetId, action }),
   listPrograms: (libraryId, assetIds) => invoke<ProgramChoice[]>("list_programs", { libraryId, assetIds }),
   dragOut: (libraryId, assetIds) => invoke<boolean>("drag_out", { libraryId, assetIds }),
+  copyFiles: (libraryId, assetIds) => invoke<void>("copy_files", { libraryId, assetIds }),
   openWith: (libraryId, assetIds, programId) => invoke<void>("open_with", { libraryId, assetIds, programId }),
   chooseProgram: (libraryId, assetIds) => invoke<boolean>("choose_program", { libraryId, assetIds }),
   validateMetadata: (libraryId) => invoke<ValidationReport>("validate_metadata", { libraryId }),
