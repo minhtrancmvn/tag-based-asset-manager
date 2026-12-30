@@ -1490,4 +1490,4 @@ Design: `docs/design/drag-in.md`. Built on `feature/drag-in`.
 - The copies are made in a hidden folder, compared byte by byte, and put in place without replacing anything. A long copy shows progress and can be stopped. The originals are only read.
 - The new items are selected afterwards. Undo puts them in the Trash, unless one was changed since.
 
-Checks: Rust 1,127 + 2 tests pass (13 ignored), frontend 2,407 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. The dragging was tried in the app on one Mac before the copying was built; DRAG-IN-01 has not been run on the finished feature, and nothing was tried on Windows.
+Checks: Rust 1,127 + 2 tests pass (13 ignored), frontend 2,407 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. DRAG-IN-01 passes in the real app on one Mac for what was run. Nothing was tried on Windows.

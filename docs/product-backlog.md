@@ -325,7 +325,7 @@ The owner approved the design on 2026-12-30. Not included: making a new folder i
 
 ## DRAG-IN — Dragging files into the app
 
-**Status:** Implemented on 2026-12-30 on `feature/drag-in`. The dragging was tried in the app on one Mac before the copying was built; the finished feature has only automated tests so far, and Windows is untested. It must not be released before a drop from File Explorer has been seen to leave the original in place. See the [design](design/drag-in.md) and DRAG-IN-01 in the [manual test plan](manual-test-plan.md).
+**Status:** Implemented on 2026-12-30 on `feature/drag-in`. Tested in the app on one Mac with real drags from Finder; the app on Windows is untested. It must not be released before a drop from File Explorer has been seen to leave the original in place. See the [design](design/drag-in.md) and DRAG-IN-01 in the [manual test plan](manual-test-plan.md).
 
 The owner approved the design on 2026-12-30. Not included: moving the originals, tags in the dialog, a button to add files, pasting files, and dropping on another library or on a tag.
 

@@ -88,7 +88,7 @@ export function AddDroppedDialog({ folderName, onPreview, onAdd, onStop, onClose
 
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !running) onClose(); }}>
-      <section ref={dialogRef} className="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={onKeyDown}>
+      <section ref={dialogRef} className="workflow-dialog add-dropped" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={onKeyDown}>
         <div className="workflow-dialog-heading"><div><h2 id={titleId}>Add to library</h2><p className="dialog-subtitle">To {folderName}</p></div><button className="icon-button" type="button" aria-label="Close add to library" onClick={onClose} disabled={running}><X size={17} /></button></div>
         {step.kind === "reading" && <p className="bulk-target-summary" role="status">{stopping ? "Stopping…" : "Looking at the items…"}</p>}
         {step.kind === "adding" && <MoveProgress label="Copy progress" progress={step.progress} stopping={stopping} />}
