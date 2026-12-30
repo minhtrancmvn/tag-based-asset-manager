@@ -81,7 +81,8 @@ describe("PdfViewer", () => {
     fireEvent.change(field, { target: { value: "nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     await screen.findByRole("alert");
-    expect(document.activeElement).toBe(field);
+    // The focus moves in an effect, which can run after the message is on the page.
+    await waitFor(() => expect(document.activeElement).toBe(field));
     expect([field.selectionStart, field.selectionEnd]).toEqual([0, 4]);
     fireEvent.change(field, { target: { value: "no" } });
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
