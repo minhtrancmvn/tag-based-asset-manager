@@ -11,6 +11,17 @@ const SCROLL_EDGE = 44;
 const SCROLL_STEP = 14;
 const SCROLL_EVERY_MS = 16;
 
+/** Scrolls the list one step when the point is near its top or bottom, and says whether it moved. */
+export function scrollAtEdge(scroll: HTMLElement, x: number, y: number): boolean {
+  const box = scroll.getBoundingClientRect();
+  if (x < box.left || x > box.right || y < box.top || y > box.bottom) return false;
+  const step = y < box.top + SCROLL_EDGE ? -SCROLL_STEP : y > box.bottom - SCROLL_EDGE ? SCROLL_STEP : 0;
+  if (step === 0) return false;
+  const before = scroll.scrollTop;
+  scroll.scrollTop = before + step;
+  return scroll.scrollTop !== before;
+}
+
 interface DragToFolderProps {
   /** The scrolling element with the rows or cards; each has `data-asset-id`. */
   scrollRef: RefObject<HTMLElement | null>;
@@ -37,7 +48,19 @@ interface Press {
   targets: Asset[];
   problem: string | null;
   canLeave: boolean;
-  over: { element: Element; folder: Asset } | null;
+  over: FolderUnder | null;
+}
+
+export interface FolderUnder { element: Element; folder: Asset }
+
+/** The folder a drop on `target` would go to: a row or card in the list, or anything with `data-drop-folder`. */
+export function folderUnder(target: Element | null, scroll: HTMLElement | null, assetsById: ReadonlyMap<string, Asset>): FolderUnder | null {
+  const named = target?.closest<HTMLElement>("[data-drop-folder]");
+  const row = named ? null : target?.closest<HTMLElement>("[data-asset-id]");
+  const element = named ?? (row && scroll?.contains(row) ? row : null);
+  const id = named ? `path:${named.dataset.dropFolder}` : row?.dataset.assetId;
+  const folder = element && id !== undefined ? assetsById.get(id) : undefined;
+  return element && folder && folder.kind === "folder" && folder.status !== "missing" ? { element, folder } : null;
 }
 
 const outside = ({ clientX: x, clientY: y }: PointerEvent) => x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight;
@@ -71,14 +94,6 @@ export function DragToFolder(props: DragToFolderProps) {
     let press: Press | null = null;
     let timer: number | null = null;
 
-    const folderAt = (target: Element | null): Press["over"] => {
-      const named = target?.closest<HTMLElement>("[data-drop-folder]");
-      const row = named ? null : target?.closest<HTMLElement>("[data-asset-id]");
-      const element = named ?? (row && live.current.scrollRef.current?.contains(row) ? row : null);
-      const id = named ? `path:${named.dataset.dropFolder}` : row?.dataset.assetId;
-      const folder = element && id !== undefined ? live.current.assetsById.get(id) : undefined;
-      return element && folder && folder.kind === "folder" && folder.status !== "missing" ? { element, folder } : null;
-    };
     const show = (current: Press) => {
       const folder = current.over?.folder;
       setLabel({
@@ -91,7 +106,7 @@ export function DragToFolder(props: DragToFolderProps) {
     const aim = (current: Press, fallback: EventTarget | null) => {
       const { x, y } = point.current;
       const under = document.elementFromPoint?.(x, y) ?? (fallback instanceof Element ? fallback : null);
-      const found = current.problem === null ? folderAt(under) : null;
+      const found = current.problem === null ? folderUnder(under, live.current.scrollRef.current, live.current.assetsById) : null;
       const over = found && canMoveInto(current.targets, found.folder.relativePath) ? found : null;
       if (over?.element === current.over?.element && over?.folder === current.over?.folder) return;
       current.over?.element.removeAttribute("data-drop-over");
@@ -99,18 +114,11 @@ export function DragToFolder(props: DragToFolderProps) {
       current.over = over;
       show(current);
     };
-    const scrollAtEdge = () => {
+    const scrollOn = () => {
       const scroll = live.current.scrollRef.current;
       if (!press || press.phase !== "dragging" || press.problem !== null || !scroll) return;
-      const box = scroll.getBoundingClientRect();
-      const { x, y } = point.current;
-      if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
-      const step = y < box.top + SCROLL_EDGE ? -SCROLL_STEP : y > box.bottom - SCROLL_EDGE ? SCROLL_STEP : 0;
-      if (step === 0) return;
-      const before = scroll.scrollTop;
-      scroll.scrollTop = before + step;
       // Another row is under the resting pointer now.
-      if (scroll.scrollTop !== before) aim(press, null);
+      if (scrollAtEdge(scroll, point.current.x, point.current.y)) aim(press, null);
     };
     /** Takes away everything the drag shows. The press itself lasts until the button is up. */
     const stop = () => {
@@ -131,7 +139,7 @@ export function DragToFolder(props: DragToFolderProps) {
       document.body.classList.add("dragging-items");
       if (problem !== null) document.body.classList.add("dragging-refused");
       window.getSelection()?.removeAllRanges();
-      timer = window.setInterval(scrollAtEdge, SCROLL_EVERY_MS);
+      timer = window.setInterval(scrollOn, SCROLL_EVERY_MS);
       live.current.onDragging(true);
       show(current);
       aim(current, target);

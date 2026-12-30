@@ -3212,6 +3212,7 @@ pub use duplicates::{
 
 #[path = "drag_out.rs"]
 mod drag_out;
+pub(crate) use drag_out::SYSTEM_DRAGS;
 pub use drag_out::{__cmd__drag_out, __tauri_command_name_drag_out, drag_out};
 
 #[path = "open_with.rs"]
@@ -3232,6 +3233,13 @@ pub use library_move::{
 
 #[path = "library_move_copy.rs"]
 mod library_move_copy;
+
+#[path = "drop_add.rs"]
+mod drop_add;
+pub use drop_add::{
+    __cmd__add_dropped, __cmd__preview_drop, __tauri_command_name_add_dropped,
+    __tauri_command_name_preview_drop, add_dropped, preview_drop,
+};
 
 #[path = "undo_delete.rs"]
 mod undo_delete;

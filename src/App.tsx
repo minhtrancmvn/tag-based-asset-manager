@@ -8,11 +8,12 @@ import {
 } from "lucide-react";
 import { addExcludedTag, addRequiredTag, canEditTags, formatDate, formatSize, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
+import { forgetDrop, watchDrops } from "./native";
 import { NOTES_ALSO_CHANGED } from "./staleMessages";
-import type { AssetMoveOutcome, BackupImportApplyResult, NewFolderOutcome, StaleRefreshed } from "./useLibrary";
+import type { AddDroppedOutcome, AssetMoveOutcome, BackupImportApplyResult, NewFolderOutcome, StaleRefreshed } from "./useLibrary";
 import { isRefreshBlocked } from "./backgroundRefresh";
 import type { RefreshBlockFlags } from "./backgroundRefresh";
-import type { AppError, Asset, AssetMoveResult, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
+import type { AppError, Asset, AssetMoveResult, KindFilter, LibraryMoveProgress, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
 import { TagEditor } from "./components/TagEditor";
 import { findsOnlyPaths, migratePathText } from "./savedSearches";
 import { systemDrags } from "./systemDrag";
@@ -35,6 +36,9 @@ import { MoveAssetsDialog } from "./components/MoveAssetsDialog";
 import { NewFolderDialog } from "./components/NewFolderDialog";
 import { ForgetPlaceItem } from "./components/ForgetPlaceItem";
 import { DragToFolder } from "./components/DragToFolder";
+import { DropFromOutside } from "./components/DropFromOutside";
+import { AddDroppedDialog } from "./components/AddDroppedDialog";
+import { addedNotice, planAddUndo, remainingAddUndo, type AddUndo } from "./dropAdd";
 import { BatchRenameDialog } from "./components/BatchRenameDialog";
 import { RenameAssetDialog } from "./components/RenameAssetDialog";
 import { UndoMoveDialog, type UndoFailure } from "./components/UndoMoveDialog";
@@ -224,7 +228,7 @@ function App() {
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, restoreNotes, editingNotesAssetId,
     bulkEditTags, changeTags, changeNotes, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, listPrograms, dragOut, openWith, chooseProgram, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
-    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
+    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, previewDrop, addDropped, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, undoTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
@@ -331,6 +335,8 @@ function App() {
   const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: VideoSubtitles; folder?: Asset } | null>(null);
   /** The folder that the open New folder dialog makes one in. */
   const [newFolderIn, setNewFolderIn] = useState<Asset | null>(null);
+  /** Files dropped from outside, waiting to be added to `folder`. */
+  const [dropped, setDropped] = useState<{ dropId: string; folder: Asset } | null>(null);
   const [dragging, setDragging] = useState(false);
   /** The latest rename, move, tag edit, tag rename or Delete, named below the list with its Undo button; session-only. */
   const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
@@ -374,6 +380,7 @@ function App() {
     if (savedSearchDialogOpen || savingSearch) return "Saved search dialog open. Close dialog before updating.";
     if (deleteTargets !== null || deleting) return "Delete confirmation open. Confirm or cancel delete before updating.";
     if (duplicatesOpen) return "Find duplicates open. Close it before updating.";
+    if (dropped !== null) return "Add to library open. Finish or cancel it before updating.";
     if (relocation !== null || moving) return "Rename or move open. Finish or cancel it before updating.";
     if (newFolderIn !== null) return "New folder open. Finish or cancel it before updating.";
     if (removal !== null) return "Remove entry confirmation open. Confirm or cancel before updating.";
@@ -389,7 +396,7 @@ function App() {
     if (tagRenameRequest !== null) return "Tag rename dialog open. Finish or cancel the rename before updating.";
     if (renameNotices.length > 0) return "Tag rename not finished. Retry it or resolve the rename notice before updating.";
     return null;
-  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, tagPopover, notesTargetIds, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, duplicatesOpen, relocation, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
+  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, tagPopover, notesTargetIds, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, duplicatesOpen, relocation, dropped, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
 
   const getUpdateBlockedReason = useCallback(() => {
     if (updateBlockedReason) return updateBlockedReason;
@@ -402,7 +409,7 @@ function App() {
 
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
-  const otherDialogOpen = tagPopover !== null || notesTargetIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
+  const otherDialogOpen = tagPopover !== null || notesTargetIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null;
 
@@ -744,7 +751,7 @@ function App() {
 
   // A renamed row can sort to another place, so bring it into view and give it the focus its old row had.
   useLayoutEffect(() => {
-    if (revealId === null || relocation !== null || newFolderIn !== null || undoFailure !== null) return;
+    if (revealId === null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null) return;
     setRevealId(null);
     const index = filtered.findIndex((asset) => asset.id === revealId);
     const scroll = tableScrollRef.current;
@@ -758,7 +765,7 @@ function App() {
       setScrollTop(scroll.scrollTop);
     }
     pendingRowFocus.current = revealId;
-  }, [revealId, relocation, newFolderIn, undoFailure, filtered, layout, tableHeight]);
+  }, [revealId, relocation, dropped, newFolderIn, undoFailure, filtered, layout, tableHeight]);
 
   // After the rows change (a refresh or an edit), keep the anchor row where it was on screen and put focus back
   // if the focused row's node went away. Keyed on `assets` identity only; filter and sort changes reset prevRender.
@@ -1414,6 +1421,29 @@ function App() {
     return outcome;
   }
 
+  async function addToFolder(folder: Asset, dropId: string, onProgress: (progress: LibraryMoveProgress) => void): Promise<AddDroppedOutcome> {
+    const outcome = await addDropped(folder, dropId, onProgress);
+    if (outcome.status !== "done" || !library) return outcome;
+    const { result: { added }, assets: rows } = outcome;
+    // One that added nothing leaves the notice of the action before it.
+    setUndoNotice((notice) => addedNotice(added, rows, folder.relativePath === "." ? library.name : folder.relativePath) ?? notice);
+    if (added.length > 0) showAdded(folder.relativePath === "." ? "" : folder.relativePath, added.map((item) => item.id), rows);
+    return outcome;
+  }
+
+  /** Selects new items in `folder`, and opens it or clears the filters where they would not be on screen. */
+  function showAdded(folder: string, ids: string[], rows: Asset[] | null): void {
+    const isNew = new Set(ids);
+    const parsed = parseQuery(query);
+    const found = rows?.filter((row) => isNew.has(row.id)) ?? [];
+    const pass = found.length === ids.length && found.every((row) => matchesAsset(row, parsed, view, matchMode, kindFilter));
+    if (folder !== currentFolder && !(pass && isListed(`${folder}/x`, currentFolder))) { navigateFolder(folder); applyFilters(CLEARED_FILTERS); }
+    else if (!pass) applyFilters(CLEARED_FILTERS);
+    setSelectedIds(ids);
+    setAnchorId(ids[0]!);
+    setRevealId(ids[0]!);
+  }
+
   /** The rows on screen just got new paths: the current folder, its filters and the selection go along. */
   function followRelocation(moves: { from: string; to: string }[]): void {
     const followId = (id: string) => { const row = assetsById.get(id); return row ? `path:${followMoves(row.relativePath, moves)}` : id; };
@@ -1492,7 +1522,26 @@ function App() {
   async function undoLatest(): Promise<void> {
     const undo = undoNotice?.undo;
     if (!undo || !isDesktop || undoBlock() !== null) return;
-    await (undo.kind === "tags" ? undoTags(undo) : undo.kind === "notes" ? undoNotes(undo) : undo.kind === "tag-rename" ? undoRename(undo) : undo.kind === "delete" ? bringBack(undo) : undo.kind === "import" ? undoImport(undo) : undo.kind === "library-move" ? undoMoveAway(undo) : undoMove(undo));
+    await (undo.kind === "tags" ? undoTags(undo) : undo.kind === "notes" ? undoNotes(undo) : undo.kind === "tag-rename" ? undoRename(undo) : undo.kind === "delete" ? bringBack(undo) : undo.kind === "import" ? undoImport(undo) : undo.kind === "library-move" ? undoMoveAway(undo) : undo.kind === "added" ? undoAdded(undo) : undoMove(undo));
+  }
+
+  /** Puts items added from outside in the Trash. What goes wrong is said where every Delete says it. */
+  async function undoAdded(undo: AddUndo): Promise<void> {
+    const plan = planAddUndo(undo, assets);
+    if ("problem" in plan) { setUndoFailure(plan); return; }
+    dismissError();
+    setPreviewTargetId(null);
+    const { targets } = plan;
+    const next = rowAfter(targets);
+    let moved: Asset[] = [];
+    await deleteAssets(targets, (gone) => { moved = gone; });
+    if (moved.length === 0) return;
+    const rest = remainingAddUndo(undo, moved);
+    setUndoNotice((notice) => rest ? notice && { ...notice, undo: rest } : { text: undo.doneText, undo: null });
+    const gone = new Set(moved.map((asset) => asset.id));
+    setSelectedIds((ids) => ids.filter((id) => !gone.has(id)));
+    setAnchorId((id) => id !== null && gone.has(id) ? null : id);
+    setRevealId(next);
   }
 
   async function bringBack(undo: DeleteUndo): Promise<void> {
@@ -2030,6 +2079,8 @@ function App() {
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
       {previewTarget && library && <PreviewDialog key={`${library.id}:${previewTarget.id}`} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={() => setPreviewTargetId(null)} />}
       {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onLeave={(targets) => void dragOut(targets)} />}
+      {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} blocked={busy ? "Wait until the current action is done" : otherDialogOpen || usageDialog !== null || previewTargetId !== null ? "Close the open window first" : null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} onRefused={forgetDrop} onDrop={(dropId, folder) => { setContextTarget(null); dismissError(); setDropped({ dropId, folder }); }} />}
+      {dropped && library && <AddDroppedDialog key={dropped.dropId} folderName={dropped.folder.relativePath === "." ? library.name : dropped.folder.relativePath} onPreview={() => previewDrop(dropped.folder, dropped.dropId)} onAdd={(onProgress) => addToFolder(dropped.folder, dropped.dropId, onProgress)} onStop={stopLibraryMove} onClose={() => { forgetDrop(dropped.dropId); setDropped(null); }} />}
       {newFolderIn && library && <NewFolderDialog parentName={newFolderIn.relativePath === "." ? library.name : newFolderIn.relativePath} siblings={(folderTree.get(newFolderIn.relativePath === "." ? "" : newFolderIn.relativePath) ?? [])} busy={moving} onClose={() => setNewFolderIn(null)} onCreate={(name) => makeFolder(newFolderIn, name)} />}
       {undoFailure && <UndoMoveDialog failure={undoFailure} onClose={() => setUndoFailure(null)} />}
       {relocation?.kind === "rename" && relocation.targets.length > 1 && <BatchRenameDialog targets={relocation.targets} siblings={folderTree.get(parentFolder(relocation.targets[0]!.relativePath)) ?? []} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onRename={renameSelected} />}

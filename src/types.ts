@@ -219,6 +219,33 @@ export interface LibraryMoveResult {
 
 export type LibraryMoveOutcome = { status: "done"; result: LibraryMoveResult } | { status: "cancelled" };
 
+/** A dropped file or folder. Shapes are pinned by `fixtures/drop.json`. */
+export interface DroppedItem {
+  name: string;
+  kind: "file" | "folder";
+  /** The name it gets when its own is taken. */
+  newName: string | null;
+  files: number;
+  sizeBytes: number;
+  /** Why it can't be added. */
+  problem: string | null;
+}
+
+export type DropPreview = { status: "ready"; items: DroppedItem[] } | { status: "cancelled" };
+
+export interface AddedItem {
+  /** Its row ID in the library. */
+  id: string;
+  name: string;
+}
+
+export interface DropResult {
+  added: AddedItem[];
+  notAdded: { name: string; reason: string }[];
+}
+
+export type DropOutcome = { status: "done"; result: DropResult } | { status: "cancelled" };
+
 export interface PreviewResult {
   kind: "text" | "image" | "unsupported";
   content: string | null;
@@ -503,3 +530,9 @@ export interface UndoImportResult {
   keptSearches: string[];
   libraryState: LibraryState | null;
 }
+
+/** Files dragged from another program over the window, or dropped on it. Never a path. */
+export type DropSignal =
+  | { phase: "over"; x: number; y: number; viewHeight: number; count: number }
+  | { phase: "dropped"; x: number; y: number; viewHeight: number; count: number; dropId: string }
+  | { phase: "left" };

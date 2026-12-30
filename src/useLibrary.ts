@@ -27,7 +27,7 @@ import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, ProgramChoice, RenameApplyResult, RenameDiscardReason,
-  LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
+  DropOutcome, DropPreview, DropResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -133,6 +133,16 @@ export type LibraryMoveRun =
   | { status: "stale" | "unavailable" };
 
 export type MoveFoldersResult = LibraryFoldersOutcome | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
+
+export type PreviewDropOutcome = DropPreview | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
+
+/** `assets` are the rows after it, or null when the list could not be read again. */
+export type AddDroppedOutcome =
+  | { status: "done"; result: DropResult; assets: Asset[] | null }
+  | { status: "cancelled" }
+  | { status: "refused"; error: AppError }
+  | StaleRefreshed
+  | { status: "stale" | "unavailable" };
 
 export type FindDuplicatesResult = DuplicatesOutcome | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
 
@@ -1543,7 +1553,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       activeLibraryMove.current = null;
     }
   }, [client]);
-  /** Stops reading another library, or a move while it still copies. The call's own answer settles whether it did. */
+  /** Stops reading another library or dropped items, or a move or an adding while it still copies. The call's own answer settles whether it did. */
   const stopLibraryMove = useCallback((): void => {
     const run = activeLibraryMove.current;
     if (!run || run.cancelled) return;
@@ -1647,6 +1657,55 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setMoving(false);
     }
   }, [client, dismissCleanupNotice, refreshInOperation, recoverStale]);
+  /** Looks at dropped items for the Add dialog. Changes nothing. */
+  const previewDrop = useCallback(async (folder: Asset, dropId: string): Promise<PreviewDropOutcome> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    try {
+      const outcome = await stoppable<LibraryMoveProgress, DropPreview>(libraryId, live, () => {}, (runId) => client.previewDrop(libraryId, folder.id, dropId, runId));
+      return live() ? outcome : { status: "stale" };
+    } catch (failure) {
+      return live() ? { status: "failed", error: toAppError(failure) } : { status: "stale" };
+    } finally {
+      endOperation();
+    }
+  }, [client, stoppable]);
+  /** Copies dropped items into `folder` and refreshes once inside the operation, so the new rows are there when this resolves. */
+  const addDropped = useCallback(async (folder: Asset, dropId: string, onProgress: (progress: LibraryMoveProgress) => void): Promise<AddDroppedOutcome> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setMoving(true);
+    setError(null);
+    try {
+      const outcome = await stoppable<LibraryMoveProgress, DropOutcome>(libraryId, live, onProgress, (runId, report) => client.addDropped(libraryId, folder.id, dropId, runId, report));
+      if (!live()) return { status: "stale" };
+      if (outcome.status === "cancelled") return outcome;
+      const { result } = outcome;
+      if (result.added.length === 0) return { status: "done", result, assets: null };
+      appliedToken.current = null;
+      dismissCleanupNotice();
+      setValidation(null);
+      setExportResult(null);
+      const fresh = await refreshInOperation(libraryId);
+      return live() ? { status: "done", result, assets: fresh?.assets ?? null } : { status: "stale" };
+    } catch (failure) {
+      if (!live()) return { status: "stale" };
+      const native = toAppError(failure);
+      if (await recoverStale(libraryId, native.message, () => ({ message: CHANGED_FOLDER, path: native.path, details: native.message }))) return { status: "stale-refreshed" };
+      // An answer that never came leaves open whether anything was added.
+      scheduler.current?.nudge();
+      return { status: "refused", error: native };
+    } finally {
+      endOperation();
+      if (mounted.current) setMoving(false);
+    }
+  }, [client, stoppable, dismissCleanupNotice, refreshInOperation, recoverStale]);
   const previewAsset = useCallback(async (asset: Asset): Promise<PreviewResult | null> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current || operation.current) return null;
@@ -2068,7 +2127,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

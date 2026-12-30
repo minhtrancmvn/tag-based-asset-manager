@@ -139,6 +139,10 @@ A confirmed **Delete** is not an automatic write. After an item reaches Trash, i
 
 This cleanup was tested in the app on one Mac (local APFS, exFAT, OneDrive and iCloud Drive). The app on Windows, changes made on another computer, Dropbox and CloudMounter are untested.
 
+## Adding files from outside
+
+Files and folders dropped on the app (`add_dropped`) are copied, and no sidecar is written: a new item has no entry until its first tag or note. Sidecars inside a dropped folder are copied unchanged, so its tags come along. A folder is refused when a UUID in one of its sidecars is already in use in the library, or in another folder of the same drop. A sidecar in it that can't be read is copied as it is and reported by the next scan. A name that a Missing entry still holds counts as taken, so a new file never gets the tags of another one by its name. Copies are made in the same hidden folder as for a move to another drive, `.asset-tags.tmp-move-<uuid>`.
+
 ## Moving to another library
 
 A confirmed move to another library (`move_to_library`) carries the entry with its UUID, tags, notes and unknown fields from the sidecar of the old folder to that of the new one. Sidecars inside a moved folder travel in it unchanged, and a folder's entry in its parent goes to the new parent.

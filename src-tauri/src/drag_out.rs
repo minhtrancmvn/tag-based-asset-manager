@@ -3,6 +3,7 @@
 
 use super::milestone5::{existing_asset_path, scanned_row};
 use super::*;
+use crate::drop_in::DropState;
 
 #[cfg(target_os = "macos")]
 #[path = "drag_out_macos.rs"]
@@ -21,7 +22,7 @@ mod system {
 
 /// Whether files can be dragged between the app and other programs. Off on Windows until a real drag worked there.
 /// The page doesn't offer it then either: `systemDrags` in `src/systemDrag.ts`. Turn on both together.
-pub(super) const SYSTEM_DRAGS: bool = !cfg!(windows);
+pub(crate) const SYSTEM_DRAGS: bool = !cfg!(windows);
 
 /// Every chosen item as it is on disk now, or the first problem: a drag never leaves one out silently.
 fn paths_to_drag(
@@ -79,10 +80,12 @@ pub async fn drag_out(
     library_id: String,
     asset_ids: Vec<String>,
     state: State<'_, BackendState>,
+    drops: State<'_, DropState>,
 ) -> CommandResult<bool> {
     if !SYSTEM_DRAGS {
         return Err("Files can't be dragged out of the app on Windows yet".into());
     }
+    let _own_drag = drops.ignore_own_drag();
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         drag_out_domain(&state, &library_id, &asset_ids, |paths| {
