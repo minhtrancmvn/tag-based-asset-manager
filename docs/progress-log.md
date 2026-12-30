@@ -1504,3 +1504,13 @@ Design: `docs/design/drag-in.md`. Built on `feature/drag-in`.
 - A drop brings the app's window to the front. Before, the first click in the dialog did nothing, which the test together with dragging out found.
 
 Checks, with dragging out merged in: Rust 1,134 + 2 tests pass (13 ignored), frontend 2,415 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. DRAG-IN-01 passes in the real app on one Mac for what was run. Nothing was tried on Windows.
+
+## Add files button (2026-12-31)
+
+Design: `docs/design/add-files.md`. Built on `feature/add-files`.
+
+- **Add…** above the list opens a menu with **Files…** and **Folders…**. The chosen items go through the same **Add to library** dialog as dropped ones, into the open folder.
+- It is on for Windows too, because it needs no drag. The system's window belongs to the native side, so the page still gets no path.
+- Up to four sets of chosen or dropped items wait at once, so a drag across the window no longer takes away what an open dialog is about to add.
+
+Checks: Rust 1,137 + 2 tests pass (13 ignored), frontend 2,421 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. ADD-FILES-01 passes in the real app on one Mac for what was run. Nothing was tried on Windows.
