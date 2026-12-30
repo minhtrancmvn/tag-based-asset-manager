@@ -7,6 +7,7 @@ import App from "./App";
 import * as appUpdatesModule from "./appUpdates";
 import { DEVELOPMENT_VERSION, getAppVersion } from "./appVersion";
 import { useRememberedLayout } from "./layoutPrefs";
+import { forgetDrop, watchDrops } from "./native";
 import { useLibrary } from "./useLibrary";
 import { filmOf, keepPlace, knownPlace } from "./watchPlace";
 import { watchWindowVisibility } from "./windowVisibility";
@@ -31,6 +32,7 @@ vi.mock("./windowVisibility", async (importActual) => {
   const actual = await importActual<typeof import("./windowVisibility")>();
   return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
 });
+vi.mock("./native", async (importActual) => ({ ...await importActual<typeof import("./native")>(), watchDrops: vi.fn(), forgetDrop: vi.fn() }));
 vi.mock("./layoutPrefs", () => ({ useRememberedLayout: vi.fn() }));
 vi.mock("./appVersion", () => ({ DEVELOPMENT_VERSION: "Development build · version unavailable", getAppVersion: vi.fn() }));
 vi.mock("./appUpdates", () => ({
@@ -100,6 +102,8 @@ const actions = {
   moveToLibrary: vi.fn<ReturnType<typeof useLibrary>["moveToLibrary"]>(),
   undoLibraryMove: vi.fn<ReturnType<typeof useLibrary>["undoLibraryMove"]>(),
   stopLibraryMove: vi.fn<() => void>(),
+  previewDrop: vi.fn<ReturnType<typeof useLibrary>["previewDrop"]>(),
+  addDropped: vi.fn<ReturnType<typeof useLibrary>["addDropped"]>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
@@ -222,6 +226,8 @@ function setLibraryResult(overrides: Partial<{
     moveToLibrary: actions.moveToLibrary,
     undoLibraryMove: actions.undoLibraryMove,
     stopLibraryMove: actions.stopLibraryMove,
+    previewDrop: actions.previewDrop,
+    addDropped: actions.addDropped,
     createFolder: actions.createFolder,
     moving: false,
     recoveryBusy: false,
@@ -7771,6 +7777,132 @@ describe("rename and move", () => {
       view.rerender(<App />);
       drag(rowNamed("Gear.stl"), rowNamed("Models"));
       expect(label()).toBeNull();
+    });
+  });
+
+  describe("files dropped from another program", () => {
+    let under: Element | null = null;
+    beforeEach(() => { document.elementFromPoint = () => under; });
+    afterEach(() => { Reflect.deleteProperty(document, "elementFromPoint"); });
+    const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
+    const signal = (phase: "over" | "dropped", target: Element) => act(async () => { under = target; vi.mocked(watchDrops).mock.calls.slice(-1)[0]![0]({ phase, x: 5, y: 300, viewHeight: window.innerHeight, count: 1, dropId: "d1" } as import("./types").DropSignal); });
+    const label = () => document.querySelector("[data-testid='outside-drop']")?.textContent ?? null;
+    const now = (path: string) => row(path, { status: "untagged", tags: [] });
+    /** Native's part: the rows are there when the call resolves. */
+    function willAdd(view: { rerender: (ui: React.ReactElement) => void }, ...paths: string[]) {
+      actions.previewDrop.mockResolvedValue({ status: "ready", items: paths.map((path) => ({ name: path.split("/").pop()!, kind: "file", newName: null, files: 1, sizeBytes: 5, problem: null })) });
+      actions.addDropped.mockImplementation(async () => {
+        const assets = [...tree, ...paths.map(now)];
+        setLibraryResult({ assets });
+        view.rerender(<App />);
+        return { status: "done", assets, result: { added: paths.map((path) => ({ id: `path:${path}`, name: path.split("/").pop()! })), notAdded: [] } };
+      });
+    }
+
+    it.each(["List", "Cards"])("adds them to a folder, opens it and selects them: %s", async (layout) => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: layout }));
+      willAdd(view, "Models/new.stl", "Models/b new.stl");
+      const target = document.querySelector("[data-asset-id='path:Models']")!;
+      await signal("over", target);
+      expect(label()).toBe("1 itemAdd to Models");
+      await signal("dropped", target);
+      expect(actions.previewDrop).toHaveBeenCalledWith(tree[1], "d1");
+      expect(actions.addDropped).not.toHaveBeenCalled();
+      await submit("Add 2 items");
+      expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "d1", expect.any(Function));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(forgetDrop).toHaveBeenCalledWith("d1");
+      expect(path()).toContain("Models");
+      const chosen = [...document.querySelectorAll<HTMLElement>("[data-asset-id][aria-selected='true']")].map((item) => item.dataset.assetId);
+      expect(chosen.sort()).toEqual(["path:Models/b new.stl", "path:Models/new.stl"]);
+      await waitFor(() => expect(document.activeElement?.getAttribute("data-asset-id")).toBe("path:Models/new.stl"));
+      expect(screen.getByText("Added 2 items to Models")).toBeTruthy();
+    });
+
+    it("adds to the open folder elsewhere in the list, and clears a search that would hide the new item", async () => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "gear" } });
+      willAdd(view, "new.stl");
+      await signal("dropped", rowNamed("Gear.stl"));
+      expect(actions.previewDrop).toHaveBeenCalledWith(tree[0], "d1");
+      await submit("Add 1 item");
+      expect(screen.getByText(`Added new.stl to ${library.name}`)).toBeTruthy();
+      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("");
+      expect(rowNamed("new.stl").getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("stays in search results that show the new item", async () => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "models" } });
+      willAdd(view, "Models/models new.stl");
+      await signal("dropped", rowNamed("Models"));
+      await submit("Add 1 item");
+      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("models");
+      expect(path()).not.toContain("Models");
+      expect(rowNamed("models new.stl").getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("puts exactly the added items in the Trash on Undo", async () => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      willAdd(view, "new.stl");
+      await signal("dropped", rowNamed("Gear.stl"));
+      await submit("Add 1 item");
+      actions.deleteAssets.mockImplementation(async (targets, onDeleted) => { onDeleted?.(targets, "trash-1"); setLibraryResult({ assets: tree }); view.rerender(<App />); return true; });
+      await submit("Undo");
+      expect(actions.deleteAssets.mock.calls[0]![0].map((asset) => asset.id)).toEqual(["path:new.stl"]);
+      expect(screen.getByText("Moved new.stl to Trash / Recycle Bin")).toBeTruthy();
+      expect(undoButton()).toBeNull();
+    });
+
+    it("deletes nothing on Undo once an added item has changed", async () => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      willAdd(view, "new.stl");
+      await signal("dropped", rowNamed("Gear.stl"));
+      await submit("Add 1 item");
+      setLibraryResult({ assets: [...tree, { ...now("new.stl"), sizeBytes: 999 }] });
+      view.rerender(<App />);
+      await submit("Undo");
+      expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("“new.stl” has changed since it was added.");
+      expect(actions.deleteAssets).not.toHaveBeenCalled();
+    });
+
+    it("keeps the offer when the Delete moved nothing", async () => {
+      setLibraryResult({ assets: tree });
+      const view = render(<App />);
+      willAdd(view, "new.stl");
+      await signal("dropped", rowNamed("Gear.stl"));
+      await submit("Add 1 item");
+      actions.deleteAssets.mockResolvedValue("nothing-moved");
+      await submit("Undo");
+      expect(screen.getByText(`Added new.stl to ${library.name}`)).toBeTruthy();
+      expect(undoButton()).not.toBeNull();
+    });
+
+    it("takes nothing while busy or while a dialog is open, and blocks refresh while its own is", async () => {
+      setLibraryResult({ assets: tree, actionBusy: true });
+      const view = render(<App />);
+      await signal("over", rowNamed("Models"));
+      expect(label()).toBe("1 itemWait until the current action is done");
+      await signal("dropped", rowNamed("Models"));
+      expect(forgetDrop).toHaveBeenCalledWith("d1");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      setLibraryResult({ assets: tree });
+      view.rerender(<App />);
+      willAdd(view, "new.stl");
+      await signal("dropped", rowNamed("Models"));
+      expect(screen.getByRole("dialog", { name: "Add to library" })).toBeTruthy();
+      expect(vi.mocked(useLibrary).mock.results.slice(-1)[0]!.value.setRefreshBlocked).toHaveBeenLastCalledWith(true);
+      await signal("over", rowNamed("Other"));
+      expect(label()).toBe("1 itemClose the open window first");
+      await submit("Cancel");
+      expect(actions.addDropped).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
   });
 

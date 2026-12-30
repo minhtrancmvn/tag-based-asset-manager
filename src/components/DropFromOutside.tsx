@@ -1,20 +1,25 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { FilePlus2 } from "lucide-react";
+import { plural } from "../plural";
 import type { Asset, DropSignal } from "../types";
-import { folderUnder, type FolderUnder } from "./DragToFolder";
+import { folderUnder, scrollAtEdge, type FolderUnder } from "./DragToFolder";
 
 interface DropFromOutsideProps {
   scrollRef: RefObject<HTMLElement | null>;
-  enabled: boolean;
+  /** Why nothing can be added right now, or null. */
+  blocked: string | null;
   assetsById: ReadonlyMap<string, Asset>;
   /** The folder on screen, where a drop on no folder in particular goes. */
   openFolder: Asset | undefined;
   libraryName: string;
   listen: (onSignal: (signal: DropSignal) => void) => void;
+  onDrop: (dropId: string, folder: Asset) => void;
+  /** A drop that goes nowhere. */
+  onRefused: (dropId: string) => void;
 }
 
-/** Shows where files dragged from another program would go. TRIAL: a drop is only named, nothing is copied. */
+/** Shows where files dragged from another program would go, and hands a drop on. */
 export function DropFromOutside(props: DropFromOutsideProps) {
   const live = useRef(props);
   live.current = props;
@@ -39,18 +44,25 @@ export function DropFromOutside(props: DropFromOutsideProps) {
       over = next;
     };
     live.current.listen((signal) => {
-      const { enabled, assetsById, scrollRef, openFolder, libraryName } = live.current;
-      if (signal.phase === "left" || !enabled) { mark(null); setLabel(null); return; }
+      const { blocked, assetsById, scrollRef, openFolder, libraryName, onDrop, onRefused } = live.current;
+      if (signal.phase === "left") { mark(null); setLabel(null); return; }
       // The web view can reach under the title bar; the page starts below it.
-      const { x } = signal, y = signal.y - Math.max(0, signal.viewHeight - window.innerHeight);
+      const { x, count } = signal, y = signal.y - Math.max(0, signal.viewHeight - window.innerHeight);
       const under = document.elementFromPoint(x, y);
-      mark(folderUnder(under, scrollRef.current, assetsById));
-      const folder = over?.folder ?? (under && scrollRef.current?.contains(under) ? openFolder : undefined);
-      const what = signal.count === 1 ? "1 item" : `${signal.count} items`;
-      const name = !folder ? null : folder.relativePath === "." ? libraryName : folder.name;
-      const dropped = signal.phase === "dropped";
-      if (dropped) mark(null);
-      setLabel({ what, where: name === null ? "Drop on a folder" : `${dropped ? "TRIAL: dropped on" : "Add to"} ${name}`, x, y });
+      const target = blocked === null ? folderUnder(under, scrollRef.current, assetsById) : null;
+      const folder = blocked !== null ? undefined : target?.folder ?? (under && scrollRef.current?.contains(under) ? openFolder : undefined);
+      if (signal.phase === "dropped") {
+        mark(null);
+        setLabel(null);
+        if (folder) onDrop(signal.dropId, folder);
+        else onRefused(signal.dropId);
+        return;
+      }
+      mark(target);
+      const name = folder?.relativePath === "." ? libraryName : folder?.name;
+      setLabel({ what: plural(count, "item"), where: blocked ?? (name === undefined ? "Drop on a folder" : `Add to ${name}`), x, y });
+      // The system repeats the signal while the pointer rests, so this keeps scrolling.
+      if (blocked === null && scrollRef.current) scrollAtEdge(scrollRef.current, x, y);
     });
     return () => mark(null);
   }, []);

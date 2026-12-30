@@ -11,6 +11,17 @@ const SCROLL_EDGE = 44;
 const SCROLL_STEP = 14;
 const SCROLL_EVERY_MS = 16;
 
+/** Scrolls the list one step when the point is near its top or bottom, and says whether it moved. */
+export function scrollAtEdge(scroll: HTMLElement, x: number, y: number): boolean {
+  const box = scroll.getBoundingClientRect();
+  if (x < box.left || x > box.right || y < box.top || y > box.bottom) return false;
+  const step = y < box.top + SCROLL_EDGE ? -SCROLL_STEP : y > box.bottom - SCROLL_EDGE ? SCROLL_STEP : 0;
+  if (step === 0) return false;
+  const before = scroll.scrollTop;
+  scroll.scrollTop = before + step;
+  return scroll.scrollTop !== before;
+}
+
 interface DragToFolderProps {
   /** The scrolling element with the rows or cards; each has `data-asset-id`. */
   scrollRef: RefObject<HTMLElement | null>;
@@ -97,18 +108,11 @@ export function DragToFolder(props: DragToFolderProps) {
       current.over = over;
       show(current);
     };
-    const scrollAtEdge = () => {
+    const scrollOn = () => {
       const scroll = live.current.scrollRef.current;
       if (!press || press.phase !== "dragging" || press.problem !== null || !scroll) return;
-      const box = scroll.getBoundingClientRect();
-      const { x, y } = point.current;
-      if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
-      const step = y < box.top + SCROLL_EDGE ? -SCROLL_STEP : y > box.bottom - SCROLL_EDGE ? SCROLL_STEP : 0;
-      if (step === 0) return;
-      const before = scroll.scrollTop;
-      scroll.scrollTop = before + step;
       // Another row is under the resting pointer now.
-      if (scroll.scrollTop !== before) aim(press, null);
+      if (scrollAtEdge(scroll, point.current.x, point.current.y)) aim(press, null);
     };
     /** Takes away everything the drag shows. The press itself lasts until the button is up. */
     const stop = () => {
@@ -129,7 +133,7 @@ export function DragToFolder(props: DragToFolderProps) {
       document.body.classList.add("dragging-items");
       if (problem !== null) document.body.classList.add("dragging-refused");
       window.getSelection()?.removeAllRanges();
-      timer = window.setInterval(scrollAtEdge, SCROLL_EVERY_MS);
+      timer = window.setInterval(scrollOn, SCROLL_EVERY_MS);
       live.current.onDragging(true);
       show(current);
       aim(current, target);

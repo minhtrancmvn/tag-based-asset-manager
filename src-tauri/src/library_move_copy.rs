@@ -1,4 +1,4 @@
-//! Copies for a move to another drive: into a hidden working folder beside their destination, compared with the
+//! Copies for a move to another drive and for files dropped on the app (`drop_add.rs`): into a hidden working folder beside their destination, compared with the
 //! originals byte by byte. Rules: `docs/design/move-library.md`.
 //!
 //! Nothing here changes an original. Whatever ends a move, the working folder goes with everything still in it.
@@ -35,8 +35,8 @@ fn failed(message: &str, path: &Path, error: impl ToString) -> AppError {
     }
 }
 
-const UNREADABLE: &str = "The item can't be read, so it was not moved";
-const NOT_COPIED: &str = "The item could not be copied to the other drive";
+const UNREADABLE: &str = "The item can't be read";
+const NOT_COPIED: &str = "The item could not be copied";
 
 /// What an item to move holds: itself, or everything in it. Two looks at an unchanged item are equal.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,7 +85,7 @@ impl Tree {
         let found = fs::symlink_metadata(&path).map_err(unreadable)?;
         if downloads(&found) {
             return Err(AppError::at_path(
-                "The item is only in the cloud. Download it first, then move it",
+                "The item is only in the cloud. Download it first, then try again",
                 &path,
             )
             .into());
@@ -138,6 +138,14 @@ impl Tree {
     /// A link, or something else that is neither a file nor a folder.
     pub(super) fn link(&self) -> Option<&Path> {
         self.link.as_deref()
+    }
+
+    /// Relative paths of the files. A file's own is empty.
+    pub(super) fn files(&self) -> impl Iterator<Item = &Path> {
+        self.parts
+            .iter()
+            .filter(|part| part.file.is_some())
+            .map(|part| part.relative.as_path())
     }
 
     pub(super) fn bytes(&self) -> u64 {
@@ -238,7 +246,7 @@ impl Work {
             .change(|notes| notes.push(text.to_string()))
             .map_err(|error| {
                 failed(
-                    "The app could not save its notes, so nothing was moved",
+                    "The app could not save its notes, so nothing was changed",
                     folder,
                     error,
                 )
@@ -328,7 +336,7 @@ fn compare(source: &Path, copy: &Path, meter: &mut Meter) -> Result<(), Ended> {
         let count = read(&mut one, &mut left, source)?;
         if count != read(&mut two, &mut right, copy)? || left[..count] != right[..count] {
             return Err(AppError::at_path(
-                "The copy is not the same as the original, so the item was not moved",
+                "The copy is not the same as the original, so it was not used",
                 source,
             )
             .into());

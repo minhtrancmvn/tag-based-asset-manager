@@ -13,6 +13,8 @@ use std::time::Duration;
 /// Shares `Library` and its helpers.
 #[path = "asset_move_tests.rs"]
 mod asset_move_tests;
+#[path = "drop_add_tests.rs"]
+mod drop_add_tests;
 #[path = "duplicates_tests.rs"]
 mod duplicates_tests;
 #[path = "library_move_tests.rs"]

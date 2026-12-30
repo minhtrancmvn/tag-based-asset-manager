@@ -3229,6 +3229,13 @@ pub use library_move::{
 #[path = "library_move_copy.rs"]
 mod library_move_copy;
 
+#[path = "drop_add.rs"]
+mod drop_add;
+pub use drop_add::{
+    __cmd__add_dropped, __cmd__preview_drop, __tauri_command_name_add_dropped,
+    __tauri_command_name_preview_drop, add_dropped, preview_drop,
+};
+
 #[path = "undo_delete.rs"]
 mod undo_delete;
 pub use undo_delete::{__cmd__undo_delete, __tauri_command_name_undo_delete, undo_delete};

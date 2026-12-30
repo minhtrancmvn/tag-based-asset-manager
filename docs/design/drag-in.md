@@ -1,6 +1,6 @@
 # Drag files into the app
 
-Status: approved by the owner on 2026-12-30. The trial passed on macOS; the one on Windows is open. See "To try first". It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out. Dragging files out of the app is a separate change (pull request 88).
+Status: approved by the owner on 2026-12-30 and built on `feature/drag-in`. The trial passed on macOS; the one on Windows is open. See "To try first". It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out. Dragging files out of the app is a separate change (pull request 88).
 
 ## Problem
 
@@ -55,20 +55,20 @@ If the app can't take the files, for example because a dialog is open or a copy 
 
 ### Native: receiving the drop
 
-- `lib.rs` handles the window's drag and drop event. The paths go into one place in memory under a random ID. Only the latest drop is kept. It is used once, and forgotten when the dialog is cancelled or another drop comes.
+- `lib.rs` handles the window's drag and drop event. The paths go into one place in memory under a random ID. Only the latest drop is kept. It is forgotten once something was added, when the dialog closes, or when another drop comes.
 - The page asks for these events once, through a channel, as it does for changes in the library. It gets the phase, the position and the number of items while dragging, and after a drop the ID.
-- `preview_drop(library_id, folder_id, drop_id)` looks at the items: name, kind, number of files, size, the name each will get, and the reason if one can't be added. It only reads, can be stopped, and runs off the main thread, because a folder can be large or on a slow drive.
+- `preview_drop(library_id, folder_id, drop_id, run_id)` looks at the items: name, kind, number of files, size, the name each will get, and the reason if one can't be added. It only reads, can be stopped, and runs off the main thread, because a folder can be large or on a slow drive.
 
 ### Native: adding
 
-`add_dropped(library_id, folder_id, drop_id, run_id)` in a new file `src-tauri/src/drop_in.rs` uses what the move to another library already has (`library_move_copy.rs`):
+`add_dropped(library_id, folder_id, drop_id, run_id)` in `src-tauri/src/drop_add.rs` uses what the move to another library already has (`library_move_copy.rs`):
 
 1. All checks run again. There must be enough free space.
 2. The items are copied into a hidden working folder inside the target folder, noted in the app's data, and compared with the originals byte by byte. Dates and extended attributes are kept. No lock is held.
 3. With the lock for tag files held, the target folder is read again, names that were taken meanwhile get another number, and each copy is renamed to its place with the call that never replaces anything. A name whose tags still wait on a Missing entry counts as taken; otherwise the new file would silently get those tags.
 4. The working folder is deleted. After a crash the next start deletes it.
 
-If the user stops or the copying fails, nothing is added, not even the items that were already copied, and the message says so. In step 3 an item that fails stays out, and the result lists what was added.
+An item that can't be added is skipped and listed, and the others go on. If the user stops or the copying fails, nothing is added, not even the items that were already copied, and the message says so. In step 3 an item that fails stays out, and the result lists what was added.
 
 No tag file is written, so there is nothing to roll back. The command calls `note_mutation`, so a refresh that began earlier can't bring back the old list.
 
@@ -77,7 +77,7 @@ No tag file is written, so there is nothing to roll back. The command calls `not
 - `DragToFolder.tsx` already finds the folder under a position, highlights it and scrolls near the edges. This part is shared, so both kinds of drag behave the same.
 - `AddDroppedDialog.tsx`, new, shows the preview, the progress and the result. While it is open, refresh, cleanup and updates wait.
 - `useLibrary.addDropped` runs the command as an operation, reads the list again, and hands the new row IDs to the app, which clears filters that would hide them and selects them.
-- Undo is the usual Delete of exactly these items. It is offered until the next change, like every other undo.
+- Undo is the usual Delete of exactly these items. It is offered until the next change, like every other undo. It refuses when an added item, or anything inside an added folder, was changed, added or removed since, because it would delete that too.
 
 No change to the content security policy, the frontend's permissions, the settings or the format of tag files, and no usage event.
 
@@ -110,6 +110,8 @@ A real drop needs the real mouse pointer. The owner does these drags by hand, or
 ## Left out
 
 - Moving the originals, or putting them in the Trash afterwards.
+- Keeping a video and its subtitles together when a name is taken. Each file gets its own number, so they can end up with different ones. The dialog shows the names beforehand.
+- Bringing the added copies back after Undo.
 - Dropping on another library, on a tag in the sidebar or on the details panel.
 - Unpacking ZIP files.
 - Pasting files with Cmd/Ctrl+V.

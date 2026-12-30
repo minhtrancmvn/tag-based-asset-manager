@@ -817,7 +817,7 @@ impl ImportState {
     }
 }
 
-fn lock(state: &BackendState) -> CommandResult<MutexGuard<'_, Inner>> {
+pub(super) fn lock(state: &BackendState) -> CommandResult<MutexGuard<'_, Inner>> {
     state
         .inner
         .lock()

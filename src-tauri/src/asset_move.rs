@@ -48,7 +48,7 @@ pub(crate) enum NameProblem {
 }
 
 impl NameProblem {
-    fn message(self) -> &'static str {
+    pub(super) fn message(self) -> &'static str {
         match self {
             Self::Empty => "Enter a name",
             Self::Character => "A name can't contain / \\ : * ? \" < > | or control characters",
@@ -275,7 +275,7 @@ fn same_item(one: &fs::Metadata, two: &fs::Metadata) -> bool {
 }
 
 /// Names that differ only in case or Unicode form are the same on most drives, and look the same to the user.
-fn fold(name: &str) -> String {
+pub(super) fn fold(name: &str) -> String {
     name.nfc()
         .collect::<String>()
         .to_lowercase()

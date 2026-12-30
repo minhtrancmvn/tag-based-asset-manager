@@ -50,6 +50,28 @@ impl DropState {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Paths of the drop with this ID, while it is the latest.
+    pub(crate) fn paths(&self, drop_id: &str) -> Option<Vec<PathBuf>> {
+        let drops = self.lock();
+        let (id, paths) = drops.latest.as_ref()?;
+        (id == drop_id).then(|| paths.clone())
+    }
+
+    pub(crate) fn forget(&self, drop_id: &str) {
+        let mut drops = self.lock();
+        if drops.latest.as_ref().is_some_and(|(id, _)| id == drop_id) {
+            drops.latest = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_drop(drop_id: &str, paths: Vec<PathBuf>) -> Self {
+        Self(Mutex::new(Drops {
+            latest: Some((drop_id.to_string(), paths)),
+            ..Drops::default()
+        }))
+    }
+
     /// `scale` is the window's scale factor, `view_height` the height of its contents in the page's units.
     pub(crate) fn on_event(&self, event: &DragDropEvent, scale: f64, view_height: f64) {
         let mut drops = self.lock();
@@ -122,6 +144,12 @@ impl Drops {
 #[tauri::command]
 pub fn watch_drops(on_signal: Channel<DropSignal>, drops: State<'_, DropState>) {
     drops.lock().listener = Some(on_signal);
+}
+
+/// The page is done with a drop it won't add.
+#[tauri::command]
+pub fn forget_drop(drop_id: String, drops: State<'_, DropState>) {
+    drops.forget(&drop_id);
 }
 
 #[cfg(test)]

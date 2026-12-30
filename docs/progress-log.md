@@ -1481,3 +1481,13 @@ Design: `docs/design/duplicate-pictures.md`. Built on `feature/duplicate-picture
 - The pictures come from the cards: kept ones first, with the same limits, and only for the groups on the page. No native change.
 
 Checks: Rust 1,111 + 2 tests pass (13 ignored), frontend 2,372 tests pass, clippy, format check and type check clean. DUPLICATES-06 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Dragging files into the app (2026-12-30)
+
+Design: `docs/design/drag-in.md`. Built on `feature/drag-in`.
+
+- Files and folders dragged from Finder or File Explorer can be dropped on a folder, a card, the folder path or anywhere in the list. **Add to library** shows what will be added, new names and what can't be, and copies only after a confirmation.
+- The copies are made in a hidden folder, compared byte by byte, and put in place without replacing anything. A long copy shows progress and can be stopped. The originals are only read.
+- The new items are selected afterwards. Undo puts them in the Trash, unless one was changed since.
+
+Checks: Rust 1,127 + 2 tests pass (13 ignored), frontend 2,407 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. The dragging was tried in the app on one Mac before the copying was built; DRAG-IN-01 has not been run on the finished feature, and nothing was tried on Windows.
