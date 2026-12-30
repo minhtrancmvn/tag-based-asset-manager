@@ -149,6 +149,7 @@ pub fn run() {
             backend::asset_action,
             backend::list_programs,
             backend::open_with,
+            backend::drag_out,
             backend::choose_program,
             backend::validate_metadata,
             backend::reconnect_targets,

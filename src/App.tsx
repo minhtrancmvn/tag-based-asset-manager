@@ -15,6 +15,7 @@ import type { RefreshBlockFlags } from "./backgroundRefresh";
 import type { AppError, Asset, AssetMoveResult, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
 import { TagEditor } from "./components/TagEditor";
 import { findsOnlyPaths, migratePathText } from "./savedSearches";
+import { systemDrags } from "./systemDrag";
 import { folderBreadcrumbs, folderIndex, followMoves, holdsAnother, isInsideFolder, itemsBelow, parentFolder, parentFolders } from "./folderBrowse";
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog";
@@ -222,7 +223,7 @@ function App() {
     state, library, assets, issues, loading, scanning, scanStopped, progress, error, cancelScan, earlierRows,
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, restoreNotes, editingNotesAssetId,
     bulkEditTags, changeTags, changeNotes, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
-    performAction, listPrograms, openWith, chooseProgram, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
+    performAction, listPrograms, dragOut, openWith, chooseProgram, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
     getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, undoTagRename, renamePreviewing, renameApplying, renameProgress,
@@ -1384,14 +1385,14 @@ function App() {
   }
 
   /** A drag takes the whole selection when it starts on a part of it, and otherwise selects the row it starts on. */
-  function beginDrag(asset: Asset): { targets: Asset[]; problem: string | null } {
+  function beginDrag(asset: Asset): { targets: Asset[]; problem: string | null; canLeave: boolean } {
     setContextTarget(null);
     const targets = selectedIds.includes(asset.id) ? selectedAssets : [asset];
     if (!selectedIds.includes(asset.id)) {
       setSelectedIds([asset.id]);
       setAnchorId(asset.id);
     }
-    return { targets, problem: relocationBlock(targets) };
+    return { targets, problem: relocationBlock(targets), canLeave: systemDrags() && targets.every((row) => row.relativePath !== "." && row.status !== "missing") };
   }
 
   function beginNewFolder(): void {
@@ -2028,7 +2029,7 @@ function App() {
       )}
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
       {previewTarget && library && <PreviewDialog key={`${library.id}:${previewTarget.id}`} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={() => setPreviewTargetId(null)} />}
-      {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} />}
+      {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onLeave={(targets) => void dragOut(targets)} />}
       {newFolderIn && library && <NewFolderDialog parentName={newFolderIn.relativePath === "." ? library.name : newFolderIn.relativePath} siblings={(folderTree.get(newFolderIn.relativePath === "." ? "" : newFolderIn.relativePath) ?? [])} busy={moving} onClose={() => setNewFolderIn(null)} onCreate={(name) => makeFolder(newFolderIn, name)} />}
       {undoFailure && <UndoMoveDialog failure={undoFailure} onClose={() => setUndoFailure(null)} />}
       {relocation?.kind === "rename" && relocation.targets.length > 1 && <BatchRenameDialog targets={relocation.targets} siblings={folderTree.get(parentFolder(relocation.targets[0]!.relativePath)) ?? []} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onRename={renameSelected} />}

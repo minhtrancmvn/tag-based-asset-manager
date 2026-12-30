@@ -210,6 +210,11 @@ describe("native DTO bridge", () => {
       ["choose_program", { libraryId: "root1", assetIds: ["path:a.stl"] }],
     ]);
   });
+  it("drags out by row IDs only", async () => {
+    mocks.invoke.mockResolvedValueOnce(true);
+    expect(await nativeClient.dragOut("root1", ["path:a.stl", "path:Folder"])).toBe(true);
+    expect(mocks.invoke.mock.calls).toEqual([["drag_out", { libraryId: "root1", assetIds: ["path:a.stl", "path:Folder"] }]]);
+  });
   it("runs reconcile with only the library and run IDs", async () => {
     const tally = { count: 0, first: null };
     const reply: ReconcileResult = { status: "done", moved: { count: 1, first: { path: "a.stl", to: "b.stl" } }, removed: tally, restored: tally, failedWrites: tally, failedCopies: tally };

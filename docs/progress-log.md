@@ -1481,3 +1481,14 @@ Design: `docs/design/duplicate-pictures.md`. Built on `feature/duplicate-picture
 - The pictures come from the cards: kept ones first, with the same limits, and only for the groups on the page. No native change.
 
 Checks: Rust 1,111 + 2 tests pass (13 ignored), frontend 2,372 tests pass, clippy, format check and type check clean. DUPLICATES-06 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Dragging files out of the app (2026-12-30)
+
+Design: `docs/design/drag-out.md`. Built on `feature/drag-out`.
+
+- A drag of rows or cards becomes a drag of the system once the pointer leaves the window. Other programs get the files as if they came from Finder.
+- Only copying is allowed, so nothing changes in the library. The page sends row IDs only, and one missing or changed item stops the whole drag.
+- The trial on macOS found that the web view missed the release of the button after a drop, so the next press marked text. The app now passes it on.
+- Dragging out is off on Windows until a real drag was tried there: `SYSTEM_DRAGS` in `drag_out.rs` and `systemDrags` in `src/systemDrag.ts`. Dragging onto a folder in the app stays as it was on both systems.
+
+Checks: Rust 1,115 + 2 and frontend 2,375 tests, clippy, format and type check pass; one page test ran into its time limit while the Mac was very busy and passed when run again. The Windows code was type-checked on the Mac; it has not run on Windows. DRAG-OUT-01 passes in the real app on one Mac for what was run.

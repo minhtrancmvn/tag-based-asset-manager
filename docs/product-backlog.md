@@ -323,4 +323,10 @@ The owner approved the design on 2026-12-29. Not included: an entry for notes in
 
 The owner approved the design on 2026-12-30. Not included: making a new folder in the other library, dragging items to another library, and moving saved searches or pinned categories along.
 
+## DRAG-OUT — Dragging files out of the app
+
+**Status:** Implemented on 2026-12-30 on `feature/drag-out`. Tried in the app on one Mac. Off on Windows: that part compiles but was never run, so it waits for a real drag there. See the [design](design/drag-out.md) and DRAG-OUT-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-30. Not included: moving files out of the library, taking a drag back into the app, dragging out of macOS full screen, dragging files into the app, and copying files to the clipboard.
+
 ## Broader deferred capabilities

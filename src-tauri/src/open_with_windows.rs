@@ -160,7 +160,7 @@ impl Drop for Ids {
     }
 }
 
-fn data_object(files: &[PathBuf]) -> WinResult<IDataObject> {
+pub(in crate::backend) fn data_object(files: &[PathBuf]) -> WinResult<IDataObject> {
     let mut ids = Ids(Vec::new());
     // SAFETY: the shell fills `id`, which lives in `ids` until the array was made from it.
     unsafe {

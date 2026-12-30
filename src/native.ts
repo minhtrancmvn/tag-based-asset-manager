@@ -81,6 +81,8 @@ export interface LibraryClient {
   performAction: (libraryId: string, assetId: string, action: AssetAction) => Promise<void>;
   /** The programs that can open all of these files. */
   listPrograms: (libraryId: string, assetIds: string[]) => Promise<ProgramChoice[]>;
+  /** Resolves when the drag has ended: whether another program took the items. */
+  dragOut: (libraryId: string, assetIds: string[]) => Promise<boolean>;
   openWith: (libraryId: string, assetIds: string[], programId: string) => Promise<void>;
   /** Asks for a program in the system's file window. `false` when none was chosen. */
   chooseProgram: (libraryId: string, assetIds: string[]) => Promise<boolean>;
@@ -151,6 +153,7 @@ export const nativeClient: LibraryClient = {
   renamePinnedCategory: (libraryId, from, to) => invoke<LibraryState>("rename_pinned_category", { libraryId, from, to }),
   performAction: (libraryId, assetId, action) => invoke<void>("asset_action", { libraryId, assetId, action }),
   listPrograms: (libraryId, assetIds) => invoke<ProgramChoice[]>("list_programs", { libraryId, assetIds }),
+  dragOut: (libraryId, assetIds) => invoke<boolean>("drag_out", { libraryId, assetIds }),
   openWith: (libraryId, assetIds, programId) => invoke<void>("open_with", { libraryId, assetIds, programId }),
   chooseProgram: (libraryId, assetIds) => invoke<boolean>("choose_program", { libraryId, assetIds }),
   validateMetadata: (libraryId) => invoke<ValidationReport>("validate_metadata", { libraryId }),

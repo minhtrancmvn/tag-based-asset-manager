@@ -82,7 +82,7 @@ const actions = {
   dismissError: vi.fn<() => void>(),
   performAction: vi.fn<(_: Asset, __: import("./types").AssetAction) => Promise<boolean>>(),
   listPrograms: vi.fn<ReturnType<typeof useLibrary>["listPrograms"]>(),
-  openWith: vi.fn<ReturnType<typeof useLibrary>["openWith"]>(),
+  dragOut: vi.fn<ReturnType<typeof useLibrary>["dragOut"]>(async () => true), openWith: vi.fn<ReturnType<typeof useLibrary>["openWith"]>(),
   chooseProgram: vi.fn<ReturnType<typeof useLibrary>["chooseProgram"]>(),
   validateMetadata: vi.fn<() => Promise<boolean>>(),
   exportMetadata: vi.fn<() => Promise<boolean>>(),
@@ -187,7 +187,7 @@ function setLibraryResult(overrides: Partial<{
     savingSearch: false,
     saveSearch: actions.saveSearch,
     deleteSearch: actions.deleteSearch,
-    performAction: actions.performAction, listPrograms: actions.listPrograms, openWith: actions.openWith, chooseProgram: actions.chooseProgram,
+    performAction: actions.performAction, listPrograms: actions.listPrograms, dragOut: actions.dragOut, openWith: actions.openWith, chooseProgram: actions.chooseProgram,
     actionBusy: false,
     validateMetadata: actions.validateMetadata,
     validation: null,
@@ -7702,7 +7702,7 @@ describe("rename and move", () => {
       expect(label()).toBe("2 itemsMove to Workshop");
       const crumbs = within(screen.getByRole("navigation", { name: "Folder path" }));
       pointer("pointerMove", crumbs.getByRole("button", { name: "Models" }), 60, 60);
-      expect(label()).toBe("2 itemsDrop on a folder");
+      expect(label()).toBe("2 itemsDrop on a folder, or outside to copy");
       const library = crumbs.getByRole("button", { name: "Library" });
       pointer("pointerMove", library, 60, 60);
       drop(library);
@@ -7731,9 +7731,67 @@ describe("rename and move", () => {
       setLibraryResult({ assets: [...tree, row("bad.stl", { metadataState: "blocked" })] });
       render(<App />);
       drag(rowNamed("bad.stl"), rowNamed("Models"));
-      expect(label()).toBe("bad.stlFix the metadata problem first");
+      expect(label()).toBe("bad.stlFix the metadata problem first. Drop outside to copy");
       drop(rowNamed("Models"));
       expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it.each([["left", -1, 60], ["top", 60, -1], ["right", window.innerWidth, 60], ["bottom", 60, window.innerHeight]])("hands the selection to the system once the pointer leaves on the %s", (_side, x, y) => {
+      actions.dragOut.mockClear();
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.click(rowNamed("Gear.stl"));
+      fireEvent.click(rowNamed("Models"), { metaKey: true });
+      drag(rowNamed("Gear.stl"), rowNamed("Other"));
+      expect(over()).toBe(1);
+      expect(actions.dragOut).not.toHaveBeenCalled();
+      pointer("pointerMove", document.body, x, y);
+      pointer("pointerMove", document.body, x, y);
+      expect(actions.dragOut).toHaveBeenCalledTimes(1);
+      expect(actions.dragOut.mock.calls[0]![0].map((target) => target.id).sort()).toEqual(["path:Gear.stl", "path:Models"]);
+      expect(label()).toBeNull();
+      expect(over()).toBe(0);
+      expect(document.body.className).not.toContain("dragging");
+      // Back in the window, the drag belongs to the system: a folder doesn't take it any more.
+      pointer("pointerMove", rowNamed("Other"), 60, 60);
+      expect(over()).toBe(0);
+      drop(rowNamed("Other"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      drag(rowNamed("Gear.stl"), rowNamed("Other"));
+      expect(over()).toBe(1);
+    });
+
+    it("keeps a drag inside the window on Windows", () => {
+      const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0");
+      try {
+        actions.dragOut.mockClear();
+        setLibraryResult({ assets: tree });
+        render(<App />);
+        drag(rowNamed("Gear.stl"), document.body);
+        expect(label()).toBe("Gear.stlDrop on a folder");
+        pointer("pointerMove", document.body, -5, 60);
+        expect(actions.dragOut).not.toHaveBeenCalled();
+        pointer("pointerMove", rowNamed("Other"), 60, 60);
+        drop(rowNamed("Other"));
+        expect(screen.getByRole("dialog")).toBeTruthy();
+      } finally { agent.mockRestore(); }
+    });
+
+    it("drags out what can't be moved, but nothing when an entry is missing", () => {
+      actions.dragOut.mockClear();
+      setLibraryResult({ assets: [...tree, row("bad.stl", { metadataState: "blocked" }), row("gone.stl", { status: "missing" })] });
+      render(<App />);
+      drag(rowNamed("bad.stl"), document.body);
+      pointer("pointerMove", document.body, -5, 60);
+      expect(actions.dragOut).toHaveBeenCalledTimes(1);
+      drop(document.body);
+      fireEvent.click(rowNamed("Gear.stl"));
+      fireEvent.click(rowNamed("gone.stl"), { metaKey: true });
+      drag(rowNamed("Gear.stl"), document.body);
+      expect(label()).toBe("2 itemsMissing items and the library folder can't be renamed or moved");
+      pointer("pointerMove", document.body, -5, 60);
+      expect(actions.dragOut).toHaveBeenCalledTimes(1);
+      expect(label()).not.toBeNull();
     });
 
     it.each<[string, () => void]>([
