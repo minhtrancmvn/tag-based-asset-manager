@@ -66,7 +66,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(event) = event {
                 let scale = window.scale_factor().unwrap_or(1.0);
-                window.state::<drop_in::DropState>().on_event(event, scale);
+                let height = window
+                    .inner_size()
+                    .map_or(0.0, |size| f64::from(size.height) / scale);
+                window
+                    .state::<drop_in::DropState>()
+                    .on_event(event, scale, height);
             }
         })
         .manage(media_stream::MediaRegistry::default())

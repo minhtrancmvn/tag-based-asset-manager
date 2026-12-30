@@ -7,7 +7,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::ipc::Channel;
 use tauri::{DragDropEvent, State};
 
-/// What the page hears about a drag. Positions are in the page's own units.
+/// What the page hears about a drag. Positions are in the page's own units, but count from the top of the web view, which
+/// on newer macOS versions reaches under the title bar while the page starts below it. `view_height` tells the page how
+/// far.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(
     tag = "phase",
@@ -18,11 +20,13 @@ pub enum DropSignal {
     Over {
         x: f64,
         y: f64,
+        view_height: f64,
         count: usize,
     },
     Dropped {
         x: f64,
         y: f64,
+        view_height: f64,
         count: usize,
         drop_id: String,
     },
@@ -46,10 +50,10 @@ impl DropState {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `scale` is the window's scale factor.
-    pub(crate) fn on_event(&self, event: &DragDropEvent, scale: f64) {
+    /// `scale` is the window's scale factor, `view_height` the height of its contents in the page's units.
+    pub(crate) fn on_event(&self, event: &DragDropEvent, scale: f64, view_height: f64) {
         let mut drops = self.lock();
-        let Some(signal) = drops.signal(event, scale) else {
+        let Some(signal) = drops.signal(event, scale, view_height) else {
             return;
         };
         let listener = drops.listener.clone();
@@ -61,7 +65,12 @@ impl DropState {
 }
 
 impl Drops {
-    fn signal(&mut self, event: &DragDropEvent, scale: f64) -> Option<DropSignal> {
+    fn signal(
+        &mut self,
+        event: &DragDropEvent,
+        scale: f64,
+        view_height: f64,
+    ) -> Option<DropSignal> {
         // On macOS the position comes in points, although its type says pixels.
         let scale = if cfg!(target_os = "macos") {
             1.0
@@ -75,12 +84,14 @@ impl Drops {
                 (self.count > 0).then(|| DropSignal::Over {
                     x: position.x / scale,
                     y: position.y / scale,
+                    view_height,
                     count: self.count,
                 })
             }
             DragDropEvent::Over { position } => (self.count > 0).then(|| DropSignal::Over {
                 x: position.x / scale,
                 y: position.y / scale,
+                view_height,
                 count: self.count,
             }),
             DragDropEvent::Drop { paths, position } => {
@@ -93,6 +104,7 @@ impl Drops {
                 Some(DropSignal::Dropped {
                     x: position.x / scale,
                     y: position.y / scale,
+                    view_height,
                     count: paths.len(),
                     drop_id,
                 })
@@ -130,22 +142,22 @@ mod tests {
             position: at(20.0, 40.0),
         };
         assert!(matches!(
-            drops.signal(&enter, 1.0),
+            drops.signal(&enter, 1.0, 700.0),
             Some(DropSignal::Over { count: 2, .. })
         ));
         let event = DragDropEvent::Drop {
             paths: paths.clone(),
             position: at(20.0, 40.0),
         };
-        let signal = drops.signal(&event, 1.0).unwrap();
+        let signal = drops.signal(&event, 1.0, 700.0).unwrap();
         let text = serde_json::to_string(&signal).unwrap();
         assert!(!text.contains("secret"), "{text}");
         assert!(text.contains(r#""phase":"dropped""#) && text.contains(r#""dropId":""#));
         let first = drops.latest.clone().unwrap();
         assert_eq!(first.1, paths);
-        drops.signal(&event, 1.0);
+        drops.signal(&event, 1.0, 700.0);
         assert_ne!(drops.latest.clone().unwrap().0, first.0);
-        drops.signal(&enter, 1.0);
+        drops.signal(&enter, 1.0, 700.0);
         assert!(drops.latest.is_none());
     }
 
@@ -166,7 +178,7 @@ mod tests {
             },
             DragDropEvent::Leave,
         ] {
-            assert_eq!(drops.signal(&event, 2.0), None);
+            assert_eq!(drops.signal(&event, 2.0, 700.0), None);
         }
     }
 
@@ -185,10 +197,11 @@ mod tests {
             (200.0, 100.0)
         };
         assert_eq!(
-            drops.signal(&over, 1.5),
+            drops.signal(&over, 1.5, 700.0),
             Some(DropSignal::Over {
                 x: expected.0,
                 y: expected.1,
+                view_height: 700.0,
                 count: 1
             })
         );

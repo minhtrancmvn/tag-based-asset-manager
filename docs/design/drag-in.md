@@ -1,6 +1,6 @@
 # Drag files into the app
 
-Status: approved by the owner on 2026-12-30. The trial comes first; see "To try first". It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out. Dragging files out of the app is a separate change (pull request 88).
+Status: approved by the owner on 2026-12-30. The trial passed on macOS; the one on Windows is open. See "To try first". It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out. Dragging files out of the app is a separate change (pull request 88).
 
 ## Problem
 
@@ -91,6 +91,8 @@ What follows was read in the source of the versions in use (Tauri 2.12.1, wry 0.
 4. Together with dragging out: files dragged out of the app and dropped back on it are still ignored.
 
 If one fails, the design is changed and shown to the owner again.
+
+**Result on macOS (2026-12-30, one Mac, real pointer, throwaway files dragged from Finder):** 1 and 3 hold, after one fix. At first a drop landed one row too low: on this macOS version the web view reaches under the title bar, and Tauri counts from its top, while the page starts below the title bar. The native part now sends the height of the web view along, and the page subtracts the difference. After that a folder row, a card, the folder path, an empty place, a file row and the sidebar all gave the right answer, with one item and with several, files and a folder. Escape took the label away. Drops also arrived while Finder was the active program. The dragged originals and the library were unchanged. Nothing is copied in the trial, so this says nothing about copying yet. Still open: 4, a second screen with another scaling, and all of Windows, above all 2.
 
 ## Tests
 

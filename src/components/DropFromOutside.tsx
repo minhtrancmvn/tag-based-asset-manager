@@ -41,14 +41,16 @@ export function DropFromOutside(props: DropFromOutsideProps) {
     live.current.listen((signal) => {
       const { enabled, assetsById, scrollRef, openFolder, libraryName } = live.current;
       if (signal.phase === "left" || !enabled) { mark(null); setLabel(null); return; }
-      const under = document.elementFromPoint(signal.x, signal.y);
+      // The web view can reach under the title bar; the page starts below it.
+      const { x } = signal, y = signal.y - Math.max(0, signal.viewHeight - window.innerHeight);
+      const under = document.elementFromPoint(x, y);
       mark(folderUnder(under, scrollRef.current, assetsById));
       const folder = over?.folder ?? (under && scrollRef.current?.contains(under) ? openFolder : undefined);
       const what = signal.count === 1 ? "1 item" : `${signal.count} items`;
       const name = !folder ? null : folder.relativePath === "." ? libraryName : folder.name;
       const dropped = signal.phase === "dropped";
       if (dropped) mark(null);
-      setLabel({ what, where: name === null ? "Drop on a folder" : `${dropped ? "TRIAL: dropped on" : "Add to"} ${name}`, x: signal.x, y: signal.y });
+      setLabel({ what, where: name === null ? "Drop on a folder" : `${dropped ? "TRIAL: dropped on" : "Add to"} ${name}`, x, y });
     });
     return () => mark(null);
   }, []);
