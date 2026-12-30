@@ -75,5 +75,5 @@ Tags can be changed on many items at once, notes only on one. To write "Printed 
 ## Left out
 
 - Replacing, searching and replacing, or clearing notes of several items.
-- Notes for a single item that never had a tag. The details panel still asks for a tag first, although this command could write them. Changing that would be a small step of its own.
+- Notes for a single item that never had a tag. They followed in [notes-without-tag.md](notes-without-tag.md).
 - Undo for more than one step, redo, and Undo after a restart.

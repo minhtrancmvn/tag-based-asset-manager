@@ -575,3 +575,100 @@ fn change_notes_reports_the_first_folder_when_the_second_fails() {
     assert_eq!(error.details.as_deref(), Some("disk full"));
     assert!(!root.join("B").join(manifest::MANIFEST_NAME).exists());
 }
+
+#[test]
+fn first_notes_of_one_item_follow_the_rules_of_a_first_tag() {
+    let (_dir, root, state) = fixture();
+    for folder in ["Own", "Legacy"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    for name in ["one.stl", "Own/two.stl"] {
+        fs::write(root.join(name), name).unwrap();
+    }
+    let sidecar = serde_json::json!({
+        "schemaVersion": 1,
+        "updatedAt": "2026-01-01T00:00:00Z",
+        "custom": "kept",
+        "items": {
+            "Legacy": { "id": "76bfd01c-2055-43b1-996a-c3f9f4ab8f7e", "tags": ["old"], "extra": 1 },
+        },
+    });
+    fs::write(root.join(manifest::MANIFEST_NAME), sidecar.to_string()).unwrap();
+    let before = scan(&root, &state);
+    let write = |path: &str, text: &str| {
+        let change = note(&before, path, text);
+        edit_notes_domain(
+            &state,
+            "library",
+            &change.asset_id,
+            &change.expected_revision,
+            text,
+        )
+    };
+    // An empty text on an item without an entry changes nothing.
+    let bytes = fs::read(root.join(manifest::MANIFEST_NAME)).unwrap();
+    assert_eq!(write("one.stl", "").unwrap().metadata_id, None);
+    assert_eq!(write("Own", "").unwrap().metadata_id, None);
+    assert_eq!(fs::read(root.join(manifest::MANIFEST_NAME)).unwrap(), bytes);
+    assert!(!root.join("Own").join(manifest::MANIFEST_NAME).exists());
+
+    let saved = ["one.stl", "Own/two.stl", "Own", "Legacy"]
+        .map(|path| write(path, &format!("notes of {path}")).unwrap());
+    for asset in &saved {
+        assert!(asset.metadata_id.is_some());
+        assert_eq!(asset.metadata_state, "valid");
+    }
+    let whole: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join(manifest::MANIFEST_NAME)).unwrap()).unwrap();
+    assert_eq!(whole["custom"], "kept");
+    let items = &whole["items"];
+    assert_eq!(items["one.stl"]["notes"], "notes of one.stl");
+    assert_eq!(items["one.stl"]["tags"], serde_json::json!([]));
+    assert_eq!(items["Legacy"]["notes"], "notes of Legacy");
+    assert_eq!(items["Legacy"]["extra"], 1);
+    assert!(items.get("Own").is_none());
+    let own = saved_items(&root.join("Own"));
+    assert_eq!(own["."]["notes"], "notes of Own");
+    assert_eq!(own["two.stl"]["notes"], "notes of Own/two.stl");
+    assert!(!root.join("Legacy").join(manifest::MANIFEST_NAME).exists());
+
+    // The returned row equals a fresh scan and can be edited at once, as Undo does.
+    let after = scan(&root, &state);
+    for asset in &saved {
+        let fresh = after.assets.iter().find(|row| row.id == asset.id).unwrap();
+        assert_eq!(fresh.metadata_id, asset.metadata_id);
+        assert_eq!(fresh.metadata_revision, asset.metadata_revision);
+        assert_eq!(fresh.notes, asset.notes);
+        assert_eq!(fresh.tags, asset.tags);
+    }
+    let undone = edit_notes_domain(
+        &state,
+        "library",
+        &saved[0].id,
+        &saved[0].metadata_revision,
+        "",
+    )
+    .unwrap();
+    assert_eq!(undone.notes, None);
+    assert_eq!(undone.metadata_id, saved[0].metadata_id);
+}
+
+#[test]
+fn first_notes_are_refused_when_the_item_got_a_tag_after_the_scan() {
+    let (_dir, root, state) = fixture();
+    fs::write(root.join("one.stl"), b"one").unwrap();
+    let before = scan(&root, &state);
+    let none = manifest::revision(&(None::<manifest::Entry>, "one.stl"));
+    manifest::edit_entry(&root, "one.stl", &none, &["outside".into()], &[]).unwrap();
+    let bytes = fs::read(root.join(manifest::MANIFEST_NAME)).unwrap();
+    let change = note(&before, "one.stl", "first");
+    assert!(edit_notes_domain(
+        &state,
+        "library",
+        &change.asset_id,
+        &change.expected_revision,
+        "first"
+    )
+    .is_err());
+    assert_eq!(fs::read(root.join(manifest::MANIFEST_NAME)).unwrap(), bytes);
+}

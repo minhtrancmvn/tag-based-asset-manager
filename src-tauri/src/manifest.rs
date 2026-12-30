@@ -331,9 +331,6 @@ pub fn edit_notes(
         ReadManifest::Blocked { error, .. } => return Err(format!("Manifest is blocked: {error}")),
     };
     let existing = manifest.items.get(key).cloned();
-    if existing.is_none() {
-        return Err("Notes require an existing metadata entry; add a tag first".into());
-    }
     let actual_revision = revision(&(&existing, key));
     if actual_revision != expected_target_revision {
         return Err("Metadata changed since scan; rescan before editing".into());
@@ -694,17 +691,25 @@ mod tests {
     }
 
     #[test]
-    fn notes_edit_does_not_create_identity_for_untracked_entry() {
+    fn first_notes_create_an_entry_and_empty_or_too_long_ones_write_nothing() {
         let dir = tempdir().unwrap();
-        let before = Manifest::empty().serialize().unwrap();
-        fs::write(dir.path().join(MANIFEST_NAME), &before).unwrap();
+        let path = dir.path().join(MANIFEST_NAME);
         let expected = revision(&(None::<Entry>, "asset.stl"));
-        assert!(edit_notes(dir.path(), "asset.stl", &expected, "first note").is_err());
-        assert_eq!(fs::read(dir.path().join(MANIFEST_NAME)).unwrap(), before);
-        assert!(!Manifest::parse(&before)
-            .unwrap()
-            .items
-            .contains_key("asset.stl"));
+        let (entry, _, changed) = edit_notes(dir.path(), "asset.stl", &expected, "").unwrap();
+        assert!(!changed && entry == Entry::absent());
+        let too_long = "n".repeat(MAX_NOTES_BYTES + 1);
+        assert!(edit_notes(dir.path(), "asset.stl", &expected, &too_long).is_err());
+        assert!(edit_notes(dir.path(), "asset.stl", "stale", "first").is_err());
+        assert!(!path.exists());
+
+        let (entry, bytes, changed) =
+            edit_notes(dir.path(), "asset.stl", &expected, "first").unwrap();
+        assert!(changed);
+        assert!(uuid::Uuid::parse_str(&entry.id).is_ok());
+        assert!(entry.tags.is_empty());
+        assert_eq!(entry.notes.as_deref(), Some("first"));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(Manifest::parse(&bytes).unwrap().items["asset.stl"], entry);
     }
 
     #[test]

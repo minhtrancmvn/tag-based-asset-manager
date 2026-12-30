@@ -1452,3 +1452,13 @@ Design: `docs/design/open-with.md`. Built on `feature/open-with`.
 - The page works with row IDs and random program IDs only. Programs inside a library are neither listed nor started.
 
 Checks: Rust 1,089 + 2 and frontend 2,338 tests, clippy, format and type check pass. The Windows part was type-checked on the Mac against the `windows` package; its own tests run only in the Windows checks. OPEN-WITH-01 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Notes for an item without a tag (2026-12-29)
+
+Design: `docs/design/notes-without-tag.md`. Built on `feature/notes-without-tag`.
+
+- The details panel offers **Add notes** for every file and folder that can be edited, also without a tag. The first notes create the entry, as a first tag does. Saving an empty text there writes nothing.
+- `edit_notes` no longer refuses an item without an entry. No other native change.
+- Typed notes stay when the item gets its first tag, and are dropped when another item takes its place.
+
+Checks: Rust 1,091 + 2 and frontend 2,343 tests, clippy, format and type check pass. NOTES-02 passes in the real app on one Mac for what was run. The app was not tried on Windows.

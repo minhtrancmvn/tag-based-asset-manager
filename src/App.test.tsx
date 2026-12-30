@@ -1610,8 +1610,59 @@ describe("scanned library UI", () => {
     render(<App />);
     fireEvent.click(assetRows()[0]);
     expect(screen.queryByRole("button", { name: "Edit notes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add notes" })).toBeNull();
     fireEvent.click(assetRows()[1]);
     expect(screen.queryByRole("button", { name: "Edit notes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add notes" })).toBeNull();
+  });
+
+  describe("notes for an item without metadata", () => {
+    const bare = (over: Partial<Asset> = {}): Asset => ({ ...assets[0], tags: [], notes: undefined, metadataId: undefined, metadataState: "none", metadataRevision: "rev-none", ...over });
+    const notesBox = () => screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Notes" });
+    function type(text: string) {
+      setLibraryResult({ assets: [bare()] });
+      const view = render(<App />);
+      fireEvent.click(assetRows()[0]);
+      expect(screen.getByText("No notes yet.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Add notes" }));
+      fireEvent.change(notesBox()!, { target: { value: text } });
+      return (over: Partial<Asset>) => { setLibraryResult({ assets: [bare(over)] }); view.rerender(<App />); };
+    }
+
+    it("saves the first notes and offers Undo", async () => {
+      const show = type("First");
+      const saved = { metadataId: "new-id", metadataState: "valid" as const, metadataRevision: "rev-1", notes: "First" };
+      actions.editNotes.mockImplementation(async (asset, _notes, _base, onSaved) => { show(saved); onSaved?.(asset, bare(saved)); return true; });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
+      expect(actions.editNotes).toHaveBeenCalledExactlyOnceWith(bare(), "First", "", expect.any(Function));
+      expect(notesBox()).toBeNull();
+      expect(screen.getByText("First", { selector: ".notes-text" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Edit notes" })).toBeTruthy();
+      actions.restoreNotes.mockResolvedValue({ status: "done" });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo" })); });
+      expect(actions.restoreNotes).toHaveBeenCalledExactlyOnceWith(bare(saved), "");
+    });
+
+    it("closes without a write when nothing was typed", async () => {
+      type("");
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
+      expect(actions.editNotes).not.toHaveBeenCalled();
+      expect(notesBox()).toBeNull();
+    });
+
+    it("keeps the text when the item gets its first tag, and drops it when another item then takes its place", () => {
+      const show = type("typed");
+      show({ tags: ["flexi"], metadataId: "new-id", metadataState: "valid", metadataRevision: "rev-1" });
+      expect(notesBox()!.value).toBe("typed");
+      show({ tags: ["flexi"], metadataId: "other", metadataState: "valid", metadataRevision: "rev-2" });
+      expect(notesBox()).toBeNull();
+    });
+
+    it.each<[string, Partial<Asset>]>([["blocked", { metadataState: "blocked" }], ["missing", { status: "missing" }]])("drops the text when the item is %s", (_why, over) => {
+      const show = type("typed");
+      show(over);
+      expect(notesBox()).toBeNull();
+    });
   });
 
   it("disables edits across rows while one metadata edit is in flight", () => {
@@ -5067,7 +5118,7 @@ describe("background refresh", () => {
       actions.editNotes.mockResolvedValue(false);
       render(<App />);
       fireEvent.click(assetRows()[0]);
-      fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add notes" }));
       fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "Typed" } });
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save notes" })); });
       expect(actions.editNotes).toHaveBeenLastCalledWith(bare, "Typed", "", expect.any(Function));
@@ -7302,7 +7353,7 @@ describe("rename and move", () => {
       const saved = noted(after || undefined, { metadataRevision: "r2" });
       actions.editNotes.mockImplementation(async (asset, _notes, _base, onSaved) => { show(view, saved); onSaved?.(asset, saved); return true; });
       fireEvent.click(rowNamed("a.stl"));
-      await submit("Edit notes");
+      await submit(before ? "Edit notes" : "Add notes");
       fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: after } });
       await submit("Save notes");
       return { view, saved };
@@ -7364,7 +7415,7 @@ describe("rename and move", () => {
       await submit("Cancel notes");
       expect(undoButton()!.disabled).toBe(false);
       fireEvent.click(rowNamed("b.stl"));
-      await submit("Edit notes");
+      await submit("Add notes");
       expect(undoButton()!.disabled).toBe(false);
     });
 
