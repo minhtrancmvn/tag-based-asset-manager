@@ -1,6 +1,6 @@
 # Pictures in Find duplicates
 
-Status: proposed on 2026-12-30, waiting for the owner's approval. It extends [find-duplicates.md](find-duplicates.md) and [find-copies.md](find-copies.md), which left pictures out.
+Status: approved by the owner on 2026-12-30 and built on `feature/duplicate-pictures`. The app test on one Mac passed; the app was not run on Windows. See DUPLICATES-06 in the [manual test plan](../manual-test-plan.md). It extends [find-duplicates.md](find-duplicates.md) and [find-copies.md](find-copies.md), which left pictures out.
 
 ## Problem
 
@@ -11,7 +11,7 @@ Find duplicates lists names, folders, dates and tags. Names like `part_03_final(
 - Each group has one picture on its left: the model, image, first page or video frame that the cards show. Its size is 96 by 72 points.
 - Files without a picture, such as text, Office and ZIP files, show their type icon in the same place, so all groups line up.
 - The list appears at once. Pictures come in one after the other, and nothing moves when they do.
-- **Find copies…** on one file has the same picture above its list.
+- **Find copies…** on one file has the same picture above its list, beside **Choose all others**.
 - Nothing else changes: nothing is checked ahead, and the buttons, texts and the Delete dialog stay as they are.
 
 ## Decisions to confirm
