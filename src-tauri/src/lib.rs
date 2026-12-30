@@ -135,6 +135,7 @@ pub fn run() {
             reconcile_apply::reconcile_missing,
             watch::watch_library,
             watch::unwatch_library,
+            backend::choose_files,
             drop_in::watch_drops,
             drop_in::forget_drop,
             backend::preview_drop,

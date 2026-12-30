@@ -13,7 +13,7 @@ import { NOTES_ALSO_CHANGED } from "./staleMessages";
 import type { AddDroppedOutcome, AssetMoveOutcome, BackupImportApplyResult, NewFolderOutcome, StaleRefreshed } from "./useLibrary";
 import { isRefreshBlocked } from "./backgroundRefresh";
 import type { RefreshBlockFlags } from "./backgroundRefresh";
-import type { AppError, Asset, AssetMoveResult, KindFilter, LibraryMoveProgress, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
+import type { AppError, Asset, AssetMoveResult, ChosenKind, KindFilter, LibraryMoveProgress, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
 import { TagEditor } from "./components/TagEditor";
 import { findsOnlyPaths, migratePathText } from "./savedSearches";
 import { systemDrags } from "./systemDrag";
@@ -38,6 +38,7 @@ import { ForgetPlaceItem } from "./components/ForgetPlaceItem";
 import { DragToFolder } from "./components/DragToFolder";
 import { DropFromOutside } from "./components/DropFromOutside";
 import { AddDroppedDialog } from "./components/AddDroppedDialog";
+import { AddMenu } from "./components/AddMenu";
 import { addedNotice, planAddUndo, remainingAddUndo, type AddUndo } from "./dropAdd";
 import { BatchRenameDialog } from "./components/BatchRenameDialog";
 import { RenameAssetDialog } from "./components/RenameAssetDialog";
@@ -228,7 +229,7 @@ function App() {
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, restoreNotes, editingNotesAssetId,
     bulkEditTags, changeTags, changeNotes, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, listPrograms, dragOut, openWith, chooseProgram, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
-    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, previewDrop, addDropped, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
+    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, previewDrop, addDropped, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, undoTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
@@ -335,7 +336,10 @@ function App() {
   const [relocation, setRelocation] = useState<{ kind: "rename" | "move"; targets: Asset[]; subtitles: VideoSubtitles; folder?: Asset } | null>(null);
   /** The folder that the open New folder dialog makes one in. */
   const [newFolderIn, setNewFolderIn] = useState<Asset | null>(null);
-  /** Files dropped from outside, waiting to be added to `folder`. */
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  /** The Add… button gets the focus back once the system's window and the dialog after it are gone. */
+  const [focusAddButton, setFocusAddButton] = useState(false);
+  /** Files dropped from outside or chosen with Add…, waiting to be added to `folder`. */
   const [dropped, setDropped] = useState<{ dropId: string; folder: Asset } | null>(null);
   const [dragging, setDragging] = useState(false);
   /** The latest rename, move, tag edit, tag rename or Delete, named below the list with its Undo button; session-only. */
@@ -748,6 +752,12 @@ function App() {
       focusRecord.current = { rowId: id, node: row, inPanel: false };
     }
   });
+
+  useEffect(() => {
+    if (!focusAddButton || busy || dropped !== null) return;
+    setFocusAddButton(false);
+    if (document.activeElement === null || document.activeElement === document.body) addButtonRef.current?.focus({ preventScroll: true });
+  }, [focusAddButton, busy, dropped]);
 
   // A renamed row can sort to another place, so bring it into view and give it the focus its old row had.
   useLayoutEffect(() => {
@@ -1409,6 +1419,16 @@ function App() {
     setNewFolderIn(parent);
   }
 
+  /** The folder open at the click is the target, whatever is on screen when the system's window closes. */
+  async function chooseToAdd(kind: ChosenKind): Promise<void> {
+    const folder = foldersByPath.get(currentFolder || ".");
+    if (busy || !isDesktop || !library || !folder) return;
+    dismissError();
+    const dropId = await chooseFiles(kind);
+    setFocusAddButton(true);
+    if (dropId !== null) setDropped({ dropId, folder });
+  }
+
   async function makeFolder(parent: Asset, name: string): Promise<NewFolderOutcome> {
     const outcome = await createFolder(parent, name);
     if (outcome.status !== "done") return outcome;
@@ -1427,7 +1447,10 @@ function App() {
     const { result: { added }, assets: rows } = outcome;
     // One that added nothing leaves the notice of the action before it.
     setUndoNotice((notice) => addedNotice(added, rows, folder.relativePath === "." ? library.name : folder.relativePath) ?? notice);
-    if (added.length > 0) showAdded(folder.relativePath === "." ? "" : folder.relativePath, added.map((item) => item.id), rows);
+    if (added.length > 0) {
+      setFocusAddButton(false);
+      showAdded(folder.relativePath === "." ? "" : folder.relativePath, added.map((item) => item.id), rows);
+    }
     return outcome;
   }
 
@@ -2010,7 +2033,7 @@ function App() {
           <section className="catalog-panel" aria-label="Assets catalog">
             <div className="catalog-toolbar">
               <div className="toolbar-title">{library && <button type="button" className="folder-up icon-button" data-drop-folder={currentFolder ? parentFolder(currentFolder) || "." : undefined} onClick={navigateUp} disabled={!currentFolder || browseBlocked} aria-label="Go up one folder" title="Go up one folder"><ArrowUp size={16} /></button>}{library && <nav className="folder-breadcrumbs" aria-label="Folder path"><button type="button" data-drop-folder="." onClick={() => navigateFolder("")} aria-current={!currentFolder ? "location" : undefined}>Library</button>{breadcrumbs.map((crumb) => <span key={crumb.path} className="breadcrumb-segment"><span aria-hidden="true">/</span><button type="button" data-drop-folder={crumb.path} onClick={() => navigateFolder(crumb.path)} aria-current={crumb.path === currentFolder ? "location" : undefined}>{crumb.name}</button></span>)}</nav>}</div>
-              <div className="toolbar-actions">{library && isDesktop && <button className="quiet-button new-folder-button" type="button" onClick={beginNewFolder} disabled={busy || !foldersByPath.has(currentFolder || ".")}><FolderPlus size={16} aria-hidden="true" /> New folder</button>}{library && <div className="view-toggle" role="group" aria-label="Catalog layout"><button type="button" className="view-toggle-button" aria-pressed={layout === "list"} onClick={() => setLayout("list")} aria-label="List" title="Show as a list"><List size={15} aria-hidden="true" /></button><button type="button" className="view-toggle-button" aria-pressed={layout === "cards"} onClick={() => setLayout("cards")} aria-label="Cards" title="Show as cards with thumbnails"><LayoutGrid size={15} aria-hidden="true" /></button></div>}{library && layout === "cards" && <div className="card-sort"><SelectMenu className="filter-menu" label="Sort by" listLabel="Sort order" options={SORT_OPTIONS} value={sortKey} onChange={(value) => { setSortKey(value as SortKey); trackUsage({ name: "sort_change" }); }} disabled={busy} /><button type="button" className="quiet-button icon-button" onClick={() => { setSortDirection((current) => current === "asc" ? "desc" : "asc"); trackUsage({ name: "sort_change" }); }} aria-label={sortDirection === "asc" ? "Sorted ascending, switch to descending" : "Sorted descending, switch to ascending"} title={sortDirection === "asc" ? "Ascending" : "Descending"}>{sortDirection === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}</button></div>}{layout === "list" && <div className="column-menu-wrap"><button className="quiet-button icon-button" type="button" onClick={() => setColumnMenuOpen(!columnMenuOpen)} aria-expanded={columnMenuOpen} aria-label="Choose visible columns" title="Choose visible columns"><Columns3 size={16} aria-hidden="true" /></button>{columnMenuOpen && <div className="column-menu"><strong>Visible columns</strong><p>Name and Tags stay visible.</p>{(["path", "modified", "size", "status"] as const).map((key) => <label key={key}><input type="checkbox" checked={visibleColumns[key]} onChange={() => setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))} /> {key[0].toUpperCase() + key.slice(1)}</label>)}</div>}</div>}</div>
+              <div className="toolbar-actions">{library && isDesktop && <button className="quiet-button new-folder-button" type="button" onClick={beginNewFolder} disabled={busy || !foldersByPath.has(currentFolder || ".")}><FolderPlus size={16} aria-hidden="true" /> New folder</button>}{library && isDesktop && <AddMenu buttonRef={addButtonRef} disabled={busy || !foldersByPath.has(currentFolder || ".")} onChoose={(kind) => void chooseToAdd(kind)} />}{library && <div className="view-toggle" role="group" aria-label="Catalog layout"><button type="button" className="view-toggle-button" aria-pressed={layout === "list"} onClick={() => setLayout("list")} aria-label="List" title="Show as a list"><List size={15} aria-hidden="true" /></button><button type="button" className="view-toggle-button" aria-pressed={layout === "cards"} onClick={() => setLayout("cards")} aria-label="Cards" title="Show as cards with thumbnails"><LayoutGrid size={15} aria-hidden="true" /></button></div>}{library && layout === "cards" && <div className="card-sort"><SelectMenu className="filter-menu" label="Sort by" listLabel="Sort order" options={SORT_OPTIONS} value={sortKey} onChange={(value) => { setSortKey(value as SortKey); trackUsage({ name: "sort_change" }); }} disabled={busy} /><button type="button" className="quiet-button icon-button" onClick={() => { setSortDirection((current) => current === "asc" ? "desc" : "asc"); trackUsage({ name: "sort_change" }); }} aria-label={sortDirection === "asc" ? "Sorted ascending, switch to descending" : "Sorted descending, switch to ascending"} title={sortDirection === "asc" ? "Ascending" : "Descending"}>{sortDirection === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}</button></div>}{layout === "list" && <div className="column-menu-wrap"><button className="quiet-button icon-button" type="button" onClick={() => setColumnMenuOpen(!columnMenuOpen)} aria-expanded={columnMenuOpen} aria-label="Choose visible columns" title="Choose visible columns"><Columns3 size={16} aria-hidden="true" /></button>{columnMenuOpen && <div className="column-menu"><strong>Visible columns</strong><p>Name and Tags stay visible.</p>{(["path", "modified", "size", "status"] as const).map((key) => <label key={key}><input type="checkbox" checked={visibleColumns[key]} onChange={() => setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))} /> {key[0].toUpperCase() + key.slice(1)}</label>)}</div>}</div>}</div>
             </div>
             <div className="filter-bar"><label className="search-field"><Search size={18} aria-hidden="true" /><span className="sr-only">Search names and notes</span><input ref={searchInputRef} title="Search names and notes (⌘F or Ctrl+F)" value={nameText} onChange={(event) => changeSearchText(event.target.value)} onKeyDown={(event) => { if (event.key !== "Escape" || event.nativeEvent.isComposing) return; event.preventDefault(); if (nameText) changeSearchText(""); else event.currentTarget.blur(); }} placeholder="Search names and notes" disabled={!library} />{nameText && <button className="clear-search" type="button" onClick={() => changeSearchText("")} aria-label="Clear search"><X size={15} /></button>}</label>{queryTags.required.size >= 2 && <div className="filter-selector"><span>Match</span><SelectMenu className="filter-menu" label="Required tag match" listLabel="Required tag matching" options={[{ value: "all", label: "All tags" }, { value: "any", label: "Any tag" }]} value={matchMode} onChange={(value) => { setMatchMode(value as TagMatchMode); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>}<div className="filter-selector"><span>In</span><SelectMenu className="filter-menu" label="Search in" listLabel="Where search and filters look" options={[{ value: "below", label: "Subfolders too" }, { value: "folder", label: "This folder only" }]} value={searchBelow ? "below" : "folder"} onChange={(value) => setSearchBelow(value === "below")} disabled={!library} /></div><div className="filter-selector"><span>Kind</span><SelectMenu className="filter-menu" label="Asset kind" listLabel="Asset kinds" options={[{ value: "all", label: "Files & folders" }, { value: "file", label: "Files" }, { value: "folder", label: "Folders" }]} value={kindFilter} onChange={(value) => { setKindFilter(value as KindFilter); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>{(query || matchMode !== "all" || kindFilter !== "all") && <button className="quiet-button clear-filters-button" type="button" onClick={clearFilters}>Clear filters</button>}</div>
             {renameNotices.length > 0 && !tagRenameRequest && <section className="rename-pending" aria-label="Unfinished tag renames">{renameNotices.map((notice) => {

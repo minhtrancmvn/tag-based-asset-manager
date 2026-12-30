@@ -40,6 +40,8 @@ Validate metadata scans fresh state and reports malformed manifests, missing ref
 
 **Dragging out of the app (macOS only for now):** keep dragging until the pointer leaves the window, and the items can be dropped in another program, for example a slicer, a Finder window, or an email. The files are always copied or opened there, never moved, so nothing changes in the library. A copied file has no tags. Once the pointer has left the window, the drag can't end on a folder in the app any more. It doesn't work in macOS full screen, where the pointer can't leave the window, and nothing goes along if one of the items is missing. Items can't be dragged to another library; use **Move to…** for that.
 
+**Adding files:** **Add…**, beside **New folder**, opens the system's window for choosing **Files…** or **Folders…**, several at once, and adds them to the open folder. What happens then is the same as after dragging them in, described next. It works on macOS and Windows.
+
 **Dragging into the app (macOS only for now):** drag files or folders from Finder onto the app to add them to the library. They go to the folder under the pointer, or to the open one when you drop them elsewhere in the list. A dialog shows what will be added, and nothing is copied until you confirm. The originals always stay where they are, and nothing in the library is replaced: if a name is taken, the new item gets a number, such as `dragon 2.stl`. A long copy shows its progress and can be stopped, and then nothing is added. Afterwards the new items are selected, ready for tags. Files that are already in a library, are only in the cloud, or are links are refused with a reason. Tag files inside a dropped folder come along.
 
 ### Renamed, moved and deleted files outside the app

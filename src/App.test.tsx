@@ -102,6 +102,7 @@ const actions = {
   moveToLibrary: vi.fn<ReturnType<typeof useLibrary>["moveToLibrary"]>(),
   undoLibraryMove: vi.fn<ReturnType<typeof useLibrary>["undoLibraryMove"]>(),
   stopLibraryMove: vi.fn<() => void>(),
+  chooseFiles: vi.fn<ReturnType<typeof useLibrary>["chooseFiles"]>(async () => null),
   previewDrop: vi.fn<ReturnType<typeof useLibrary>["previewDrop"]>(),
   addDropped: vi.fn<ReturnType<typeof useLibrary>["addDropped"]>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
@@ -226,6 +227,7 @@ function setLibraryResult(overrides: Partial<{
     moveToLibrary: actions.moveToLibrary,
     undoLibraryMove: actions.undoLibraryMove,
     stopLibraryMove: actions.stopLibraryMove,
+    chooseFiles: actions.chooseFiles,
     previewDrop: actions.previewDrop,
     addDropped: actions.addDropped,
     createFolder: actions.createFolder,
@@ -7940,6 +7942,76 @@ describe("rename and move", () => {
       await submit("Undo");
       expect(screen.getByText(`Added new.stl to ${library.name}`)).toBeTruthy();
       expect(undoButton()).not.toBeNull();
+    });
+
+    describe("Add…", () => {
+      const addButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Add…" });
+      const entry = (name: string) => screen.getByRole("menuitem", { name });
+      beforeEach(() => { actions.chooseFiles.mockReset().mockResolvedValue(null); });
+
+      it.each<["files" | "folders", string]>([["files", "Files…"], ["folders", "Folders…"]])("adds chosen %s to the open folder, also during a search", async (kind, name) => {
+        setLibraryResult({ assets: tree });
+        const view = render(<App />);
+        fireEvent.doubleClick(rowNamed("Models"));
+        fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "zzz" } });
+        willAdd(view, "Models/new.stl");
+        actions.chooseFiles.mockResolvedValue("c1");
+        fireEvent.click(addButton());
+        await act(async () => { fireEvent.click(entry(name)); });
+        expect(actions.chooseFiles).toHaveBeenCalledWith(kind);
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(actions.previewDrop).toHaveBeenCalledWith(tree[1], "c1");
+        await submit("Add 1 item");
+        expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "c1", expect.any(Function));
+        expect(forgetDrop).toHaveBeenCalledWith("c1");
+        expect(screen.getByText("Added new.stl to Models")).toBeTruthy();
+        expect(rowNamed("new.stl").getAttribute("aria-selected")).toBe("true");
+        await waitFor(() => expect(document.activeElement?.getAttribute("data-asset-id")).toBe("path:Models/new.stl"));
+      });
+
+      it("works with the keyboard and gives the focus back", async () => {
+        setLibraryResult({ assets: tree });
+        const view = render(<App />);
+        addButton().focus();
+        fireEvent.keyDown(addButton(), { key: "ArrowDown" });
+        expect(document.activeElement).toBe(entry("Files…"));
+        fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+        expect(document.activeElement).toBe(entry("Folders…"));
+        fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+        fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+        expect(document.activeElement).toBe(entry("Folders…"));
+        fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(document.activeElement).toBe(addButton());
+        // Cancel in the system's window.
+        fireEvent.click(addButton());
+        await act(async () => { fireEvent.click(entry("Files…")); });
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(addButton());
+        // Cancel in the dialog.
+        willAdd(view, "new.stl");
+        actions.chooseFiles.mockResolvedValue("c2");
+        fireEvent.click(addButton());
+        await act(async () => { fireEvent.click(entry("Files…")); });
+        await submit("Cancel");
+        expect(forgetDrop).toHaveBeenCalledWith("c2");
+        expect(actions.addDropped).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(addButton());
+      });
+
+      it("closes on a press elsewhere, and is off while busy", () => {
+        setLibraryResult({ assets: tree });
+        const view = render(<App />);
+        fireEvent.click(addButton());
+        fireEvent.pointerDown(document.body);
+        expect(screen.queryByRole("menu")).toBeNull();
+        fireEvent.click(addButton());
+        setLibraryResult({ assets: tree, actionBusy: true });
+        view.rerender(<App />);
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(addButton().disabled).toBe(true);
+        expect(actions.chooseFiles).not.toHaveBeenCalled();
+      });
     });
 
     it("takes nothing while busy or while a dialog is open, and blocks refresh while its own is", async () => {

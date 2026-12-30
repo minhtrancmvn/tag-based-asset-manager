@@ -536,7 +536,8 @@ button.tag-chip:hover { filter: brightness(.96); }
 .tag-rename-menu { width: min(300px, calc(100vw - 16px)); }
 .tag-rename-menu button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.column-menu-wrap { position: relative; }
+.column-menu-wrap, .add-menu-wrap { position: relative; }
+.add-menu { position: absolute; top: 34px; right: 0; left: auto; width: 160px; }
 .column-menu { position: absolute; z-index: 10; top: 36px; right: 0; display: grid; width: 200px; padding: 12px; gap: 8px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--raised); box-shadow: var(--float-shadow); }
 .column-menu strong { font-size: var(--fs-body); font-weight: 600; }
 .column-menu p { margin: 0 0 2px; color: var(--muted); font-size: var(--fs-small); }
@@ -925,6 +926,7 @@ button.tag-chip:hover { filter: brightness(.96); }
   .sidebar:not(.sidebar-collapsed) { flex-basis: 200px; }
   .topbar-version { display: none; }
   .toolbar-actions .quiet-button { padding: 0 7px; }
+  .add-button > span { display: none; }
   .table-footer > .select-hint { display: none; }
 }
 @media (forced-colors: active) {

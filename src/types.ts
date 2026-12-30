@@ -536,3 +536,6 @@ export type DropSignal =
   | { phase: "over"; x: number; y: number; viewHeight: number; count: number }
   | { phase: "dropped"; x: number; y: number; viewHeight: number; count: number; dropId: string }
   | { phase: "left" };
+
+/** What the system's window for choosing offers. */
+export type ChosenKind = "files" | "folders";
