@@ -4,7 +4,7 @@ import type { RefreshFinish, RefreshScheduler, RefreshStatus } from "./backgroun
 import type { LibraryClient } from "./native";
 import { nativeClient, toAppError } from "./native";
 import { FOLDER_UNAVAILABLE_NATIVE } from "./refreshMessages";
-import { followMoves } from "./folderBrowse";
+import { followMoves, isInsideFolder } from "./folderBrowse";
 import { isStaleMessage, isStaleRepairMessage, NOTES_ALSO_CHANGED } from "./staleMessages";
 import { cleanupFailures, cleanupSuccesses, composeCleanupNotice, tagsLeftText } from "./cleanupNotice";
 import type { CleanupMessage } from "./cleanupNotice";
@@ -27,7 +27,7 @@ import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, ProgramChoice, RenameApplyResult, RenameDiscardReason,
-  ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
+  LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -123,6 +123,16 @@ export type NewFolderOutcome =
   | { status: "refused"; error: AppError }
   | StaleRefreshed
   | { status: "stale" | "unavailable" };
+
+/** `cancelled` and `refused`: nothing was changed. */
+export type LibraryMoveRun =
+  | { status: "done"; result: LibraryMoveResult }
+  | { status: "cancelled" }
+  | { status: "refused"; error: AppError }
+  | StaleRefreshed
+  | { status: "stale" | "unavailable" };
+
+export type MoveFoldersResult = LibraryFoldersOutcome | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
 
 export type FindDuplicatesResult = DuplicatesOutcome | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
 
@@ -325,6 +335,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const [importApplying, setImportApplying] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   /** The duplicate search native is working on, so it can be stopped. */
+  /** The running work with another library: reading its folders, a move to it, or the undo of one. */
+  const activeLibraryMove = useRef<{ libraryId: string; runId: string; cancelled: boolean } | null>(null);
   const activeSearch = useRef<{ libraryId: string; searchId: string; cancelled: boolean } | null>(null);
   /** The backup preview native is working on, so it can be stopped. */
   const activeImport = useRef<{ libraryId: string; scanId: string; cancelled: boolean } | null>(null);
@@ -1510,6 +1522,97 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const moveAssets = useCallback((assets: Asset[], folderId: string, onMoved: (moves: { from: string; to: string }[]) => void) => (
     runMove(assets, (libraryId) => client.moveAssets(libraryId, assets.map((asset) => asset.id), folderId), onMoved)
   ), [client, runMove]);
+  /** Runs `request` under an ID that `stopLibraryMove` can stop. */
+  const stoppable = useCallback(async <P extends { runId: string } | { scanId: string }, T>(libraryId: string, live: () => boolean, onProgress: (progress: P) => void, request: (runId: string, onProgress: (progress: P) => void) => Promise<T>): Promise<T> => {
+    const run = { libraryId, runId: crypto.randomUUID(), cancelled: false };
+    activeLibraryMove.current = run;
+    let askedAgain = false;
+    try {
+      return await request(run.runId, (update) => {
+        if (!live() || ("runId" in update ? update.runId : update.scanId) !== run.runId) return;
+        if (!run.cancelled) { onProgress(update); return; }
+        // A stop sent before native knew the run has to be sent again.
+        if (askedAgain) return;
+        askedAgain = true;
+        void client.cancelScan(libraryId, run.runId).catch(() => {});
+      });
+    } finally {
+      activeLibraryMove.current = null;
+    }
+  }, [client]);
+  /** Stops reading another library, or a move while it still copies. The call's own answer settles whether it did. */
+  const stopLibraryMove = useCallback((): void => {
+    const run = activeLibraryMove.current;
+    if (!run || run.cancelled) return;
+    run.cancelled = true;
+    void client.cancelScan(run.libraryId, run.runId).catch(() => {});
+  }, [client]);
+  /** Reads the folders of another library for the Move dialog. Changes nothing. */
+  const listMoveFolders = useCallback(async (targetId: string, onProgress: (visited: number) => void): Promise<MoveFoldersResult> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    try {
+      const outcome = await stoppable<ScanProgress, LibraryFoldersOutcome>(libraryId, live, ({ visited }) => onProgress(visited), (runId, report) => client.listMoveFolders(libraryId, targetId, runId, report));
+      return live() ? outcome : { status: "stale" };
+    } catch (failure) {
+      return live() ? { status: "failed", error: toAppError(failure) } : { status: "stale" };
+    } finally {
+      endOperation();
+    }
+  }, [client, stoppable]);
+  /** Runs a move between two libraries, or its undo, and refreshes once inside the operation if anything changed. */
+  const runLibraryMove = useCallback(async (onProgress: (progress: LibraryMoveProgress) => void, request: (libraryId: string, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<LibraryMoveOutcome>, recover: ((libraryId: string, error: AppError) => Promise<boolean>) | null): Promise<LibraryMoveRun> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setMoving(true);
+    setError(null);
+    try {
+      const outcome = await stoppable<LibraryMoveProgress, LibraryMoveOutcome>(libraryId, live, onProgress, (runId, report) => request(libraryId, runId, report));
+      if (!live()) return { status: "stale" };
+      if (outcome.status === "cancelled") return outcome;
+      const { result } = outcome;
+      if (result.moved.length > 0 || result.inBoth.length > 0 || result.oldEntriesLeft || result.error) {
+        appliedToken.current = null;
+        dismissCleanupNotice();
+        setValidation(null);
+        setExportResult(null);
+        const fresh = await refreshInOperation(libraryId);
+        if (!live()) return { status: "stale" };
+        // After an undo these are paths of the other library's rows, which are not on screen.
+        if (!fresh && recover) setAssets((rows) => rows.filter((row) => !result.moved.some(({ from }) => row.relativePath === from || isInsideFolder(row.relativePath, from))));
+      }
+      return { status: "done", result };
+    } catch (failure) {
+      if (!live()) return { status: "stale" };
+      const native = toAppError(failure);
+      // Native refuses before it changes anything, but an answer that never came leaves that open.
+      appliedToken.current = null;
+      if (recover && await recover(libraryId, native)) return { status: "stale-refreshed" };
+      scheduler.current?.nudge();
+      return { status: "refused", error: native };
+    } finally {
+      endOperation();
+      if (mounted.current) setMoving(false);
+    }
+  }, [client, stoppable, dismissCleanupNotice, refreshInOperation]);
+  /** Moves the items to a folder that `listMoveFolders` gave. */
+  const moveToLibrary = useCallback(async (targets: readonly Asset[], listingId: string, folderId: string, onProgress: (progress: LibraryMoveProgress) => void): Promise<LibraryMoveRun> => {
+    if (targets.length === 0 || targets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked")) return { status: "unavailable" };
+    return runLibraryMove(
+      onProgress,
+      (libraryId, runId, report) => client.moveToLibrary(libraryId, targets.map((asset) => asset.id), listingId, folderId, runId, report),
+      async (libraryId, native) => await recoverStale(libraryId, native.message, () => ({ message: targets.length > 1 ? CHANGED_SOME : CHANGED_ONE, path: native.path, details: native.message })) !== null,
+    );
+  }, [client, runLibraryMove, recoverStale]);
+  const undoLibraryMove = useCallback((undoId: string, onProgress: (progress: LibraryMoveProgress) => void): Promise<LibraryMoveRun> => (
+    runLibraryMove(onProgress, (libraryId, runId, report) => client.undoLibraryMove(libraryId, undoId, runId, report), null)
+  ), [client, runLibraryMove]);
   /** Makes a folder in `parent` and refreshes once inside the operation, so the new row is there when this resolves. */
   const createFolder = useCallback(async (parent: Asset, name: string): Promise<NewFolderOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
@@ -1646,6 +1749,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (running?.kind === "preview" && !running.cancelled) void client.cancelScan(running.libraryId, running.scanId).catch(() => {});
     const importing = activeImport.current;
     if (importing && !importing.cancelled) void client.cancelScan(importing.libraryId, importing.scanId).catch(() => {});
+    const movingAway = activeLibraryMove.current;
+    if (movingAway && !movingAway.cancelled) void client.cancelScan(movingAway.libraryId, movingAway.runId).catch(() => {});
     const searching = activeSearch.current;
     if (searching && !searching.cancelled) void client.cancelScan(searching.libraryId, searching.searchId).catch(() => {});
   }, [client]);
@@ -1960,7 +2065,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

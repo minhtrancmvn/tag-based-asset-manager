@@ -176,6 +176,49 @@ export interface AssetMoveResult {
   error: AppError | null;
 }
 
+/** A folder of another library. */
+export type MoveFolder = Pick<Asset, "id" | "name" | "relativePath">;
+
+/** The folders of another library, read for the Move dialog. Pinned by fixtures/library-move.json on both sides, like the types below. */
+export type LibraryFoldersOutcome =
+  /** `otherDrive`: the items will be copied, and the originals go to the Trash. */
+  | { status: "listed"; listingId: string; folders: MoveFolder[]; otherDrive: boolean }
+  | { status: "cancelled" };
+
+export interface LibraryMoveProgress {
+  runId: string;
+  doneBytes: number;
+  /** Every byte is copied and then compared, so this is twice the size of the items. */
+  totalBytes: number;
+  /** Everything is copied, and the move can't be stopped any more. */
+  finishing: boolean;
+}
+
+/** `from` and `to` are paths in the library the item left and in the one it went to. */
+export interface WentItem {
+  assetId: string;
+  from: string;
+  to: string;
+}
+
+export interface LibraryMoveResult {
+  /** Only in the other library, with their tags. */
+  moved: WentItem[];
+  /** Row IDs of items that are where they were. */
+  notMoved: string[];
+  /** The original did not go to the Trash, and the copy could not be taken back. */
+  inBoth: WentItem[];
+  /** Paths in the other library where tags without their item are left. */
+  tagsLeftThere: string[];
+  /** The old library still holds the tags of moved items. */
+  oldEntriesLeft: boolean;
+  error: AppError | null;
+  /** For undoing it; null when it can't be taken back in one step. */
+  undoId: string | null;
+}
+
+export type LibraryMoveOutcome = { status: "done"; result: LibraryMoveResult } | { status: "cancelled" };
+
 export interface PreviewResult {
   kind: "text" | "image" | "unsupported";
   content: string | null;

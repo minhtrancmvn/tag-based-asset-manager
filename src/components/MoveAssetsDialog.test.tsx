@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MoveAssetsDialog } from "./MoveAssetsDialog";
-import type { Asset, AssetMoveResult } from "../types";
-import type { AssetMoveOutcome, NewFolderOutcome } from "../useLibrary";
+import type { Asset, AssetMoveResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress } from "../types";
+import type { AssetMoveOutcome, LibraryMoveRun, MoveFoldersResult, NewFolderOutcome } from "../useLibrary";
 
 afterEach(cleanup);
 const golden = JSON.parse(readFileSync(resolve("fixtures/asset-move-result.json"), "utf8")) as AssetMoveResult;
@@ -13,7 +13,7 @@ const row = (relativePath: string, kind: Asset["kind"]): Asset => ({ id: `path:$
 const folders = [".", "G", "F", "F/In", "F/In/Deep", "F10", "F2"].map((path) => row(path, "folder"));
 
 function setup(assets: Asset[], over: Partial<Parameters<typeof MoveAssetsDialog>[0]> = {}) {
-  const props = { assets, folders, libraryName: "Workshop", subtitles: { several: false, along: [], stay: [] }, busy: false, contentOf: () => [], onCreateFolder: vi.fn(), onClose: vi.fn(), onMove: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "done", result: { ...golden, notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null } })), ...over };
+  const props = { assets, folders, library: { id: "one", name: "Workshop" }, libraries: [{ id: "one", name: "Workshop" }], subtitles: { several: false, along: [], stay: [] }, busy: false, contentOf: () => [], onCreateFolder: vi.fn(), onListFolders: vi.fn(), onMoveToLibrary: vi.fn(), onStop: vi.fn(), onClose: vi.fn(), onMove: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "done", result: { ...golden, notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null } })), ...over };
   const view = render(<MoveAssetsDialog {...props} />);
   return { ...props, again: (change: Partial<typeof props>) => view.rerender(<MoveAssetsDialog {...props} {...change} />) };
 }
@@ -286,5 +286,134 @@ describe("MoveAssetsDialog", () => {
       expect(button("Making…").disabled).toBe(true);
       expect(nameField().disabled).toBe(true);
     });
+  });
+});
+
+describe("MoveAssetsDialog with another library", () => {
+  const pinned = JSON.parse(readFileSync(resolve("fixtures/library-move.json"), "utf8")) as { listed: Extract<LibraryFoldersOutcome, { status: "listed" }>; progress: LibraryMoveProgress; done: Extract<LibraryMoveOutcome, { status: "done" }> };
+  const clean = { ...pinned.done.result, notMoved: [], inBoth: [], tagsLeftThere: [], oldEntriesLeft: false, error: null, undoId: "u" };
+  const two = [{ id: "one", name: "Workshop" }, { id: "two", name: "Prints" }];
+  const listed: MoveFoldersResult = { ...pinned.listed, otherDrive: false, folders: [{ id: "path:.", name: "prints", relativePath: "." }, { id: "path:Dragons", name: "Dragons", relativePath: "Dragons" }] };
+  const field = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Library" });
+  const choose = (id: string) => act(async () => { fireEvent.change(field(), { target: { value: id } }); });
+
+  it("asks for the library only if there is another one and nothing was dropped on a folder", () => {
+    setup([row("a.stl", "file")]);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    cleanup();
+    setup([row("a.stl", "file")], { libraries: two, folder: row("G", "folder") });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    cleanup();
+    setup([row("a.stl", "file")], { libraries: two });
+    expect(field().value).toBe("one");
+  });
+
+  it("shows the reading, then every folder of the other library, and moves there", async () => {
+    let settle!: (value: MoveFoldersResult) => void;
+    let report!: (visited: number) => void;
+    const onListFolders = vi.fn((_: string, seen: (visited: number) => void) => { report = seen; return new Promise<MoveFoldersResult>((done) => { settle = done; }); });
+    const onMoveToLibrary = vi.fn(async (): Promise<LibraryMoveRun> => ({ status: "done", result: clean }));
+    const assets = [row("Dragons/a.stl", "file"), row("F/b.stl", "file")];
+    const { onMove, onClose, onStop } = setup(assets, { libraries: two, onListFolders, onMoveToLibrary });
+    await choose("two");
+    act(() => report(256));
+    expect(screen.getByRole("status").textContent).toBe("Reading the folders of Prints… 256 items so far.");
+    expect(button("Move 2 items").disabled).toBe(true);
+    await act(async () => settle(listed));
+    expect(offered()).toEqual(["Prints (library folder)", "Dragons"]);
+    expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Dragons" }));
+    // Same path as in the open library, but another folder: nothing stays, and Undo works from several folders.
+    expect(screen.queryByText(/stays there|Undo won't/)).toBeNull();
+    await press("Move 2 items");
+    expect(onMoveToLibrary).toHaveBeenCalledWith(assets, "Prints", "9a3c", expect.objectContaining({ id: "path:Dragons" }), [], expect.any(Function));
+    expect(onMove).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onStop).not.toHaveBeenCalled();
+  });
+
+  it("stops the reading for another choice and starts the next only after it ended", async () => {
+    const settle: ((value: MoveFoldersResult) => void)[] = [];
+    const onListFolders = vi.fn(() => new Promise<MoveFoldersResult>((done) => { settle.push(done); }));
+    const { onStop } = setup([row("a.stl", "file")], { libraries: [...two, { id: "three", name: "Archive" }], onListFolders });
+    await choose("two");
+    await choose("three");
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(onListFolders).toHaveBeenCalledTimes(1);
+    await act(async () => settle[0]!({ status: "cancelled" }));
+    expect(onListFolders).toHaveBeenLastCalledWith("three", expect.any(Function));
+    await choose("one");
+    expect(onStop).toHaveBeenCalledTimes(2);
+    await act(async () => settle[1]!({ status: "cancelled" }));
+    expect(offered()).toEqual(["F", "F/In", "F/In/Deep", "F2", "F10", "G"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("stops the reading when it is closed", async () => {
+    const { onStop } = setup([row("a.stl", "file")], { libraries: two, onListFolders: vi.fn(() => new Promise<MoveFoldersResult>(() => {})) });
+    await choose("two");
+    cleanup();
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when the library can't be used, and tries again", async () => {
+    const onListFolders = vi.fn(async (): Promise<MoveFoldersResult> => listed).mockResolvedValueOnce({ status: "failed", error: { message: "Library folder is unavailable", path: null, details: "No such file" } });
+    setup([row("a.stl", "file")], { libraries: two, onListFolders });
+    await choose("two");
+    expect(screen.getByRole("alert").textContent).toContain("Prints can't be used now. Library folder is unavailable: No such file.");
+    expect(button("Move 1 item").disabled).toBe(true);
+    await press("Try again");
+    expect(offered()).toHaveLength(2);
+  });
+
+  it("says beforehand that items are copied to another drive, shows how far it is, and can stop", async () => {
+    let settle!: (value: LibraryMoveRun) => void;
+    let report!: (progress: LibraryMoveProgress) => void;
+    const onMoveToLibrary = vi.fn((...args: unknown[]) => { report = args[5] as typeof report; return new Promise<LibraryMoveRun>((done) => { settle = done; }); });
+    const { onStop, onClose, again } = setup([row("a.stl", "file")], { libraries: two, onListFolders: vi.fn(async () => pinned.listed), onMoveToLibrary });
+    await choose("two");
+    expect(screen.getByText(/is on another drive\. The items are copied and checked there/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Prints (library folder)" }));
+    await press("Move 1 item");
+    again({ libraries: two, busy: true, onStop, onClose, onMoveToLibrary });
+    act(() => report({ runId: "r", doneBytes: 2048, totalBytes: 4096, finishing: false }));
+    expect(screen.getByRole<HTMLProgressElement>("progressbar", { name: "Move progress" }).value).toBe(2048);
+    expect(screen.getByText("1.0 KB of 2.0 KB")).toBeTruthy();
+    expect(document.activeElement).toBe(button("Stop"));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    await press("Stop");
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toBe("Stopping…");
+    act(() => report({ runId: "r", doneBytes: 4096, totalBytes: 4096, finishing: true }));
+    expect(screen.getByRole("status").textContent).toBe("Finishing…");
+    await act(async () => settle({ status: "cancelled" }));
+    again({ libraries: two, busy: false, onStop, onClose, onMoveToLibrary });
+    expect(screen.getByRole("alert").textContent).toBe("Stopped. Nothing was moved.");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("lists what a move that didn't finish did", async () => {
+    const names = ["a", "b", "c"].map((name) => row(`F/${name}.stl`, "file"));
+    const { onClose } = setup(names, { libraries: two, onListFolders: vi.fn(async () => listed), onMoveToLibrary: vi.fn(async () => pinned.done) });
+    await choose("two");
+    fireEvent.click(screen.getByRole("radio", { name: "Dragons" }));
+    await press("Move 3 items");
+    expect(screen.getByRole("status").textContent).toBe("1 of 3 items moved with tags and notes.");
+    expect(screen.getByRole("region", { name: "Items not moved" }).textContent).toBe("F/b.stl");
+    expect(screen.getByRole("region", { name: "Items in both libraries" }).textContent).toBe("F/c.stl");
+    expect(screen.getByRole("region", { name: "Tags without their item" }).textContent).toBe("G/b.stl");
+    expect(screen.getByRole("alert").textContent).toContain("disk full");
+    expect(onClose).not.toHaveBeenCalled();
+    await press("Close");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a refusal and stays open", async () => {
+    setup([row("a.stl", "file")], { libraries: two, onListFolders: vi.fn(async () => listed), onMoveToLibrary: vi.fn(async (): Promise<LibraryMoveRun> => ({ status: "refused", error: { message: "The name is taken", path: "Dragons/a.stl", details: null } })) });
+    await choose("two");
+    fireEvent.click(screen.getByRole("radio", { name: "Dragons" }));
+    await press("Move 1 item");
+    expect(screen.getByRole("alert").textContent).toBe("The name is taken: Dragons/a.stl");
   });
 });

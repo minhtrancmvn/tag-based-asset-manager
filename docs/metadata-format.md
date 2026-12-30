@@ -139,6 +139,20 @@ A confirmed **Delete** is not an automatic write. After an item reaches Trash, i
 
 This cleanup was tested in the app on one Mac (local APFS, exFAT, OneDrive and iCloud Drive). The app on Windows, changes made on another computer, Dropbox and CloudMounter are untested.
 
+## Moving to another library
+
+A confirmed move to another library (`move_to_library`) carries the entry with its UUID, tags, notes and unknown fields from the sidecar of the old folder to that of the new one. Sidecars inside a moved folder travel in it unchanged, and a folder's entry in its parent goes to the new parent.
+
+1. Before anything changes, every item is checked as for any other move. In addition, the two libraries must not be inside one another, and no UUID that goes along may be in use in the other library.
+2. If the other library is on another drive, the items are first copied into a hidden folder `.asset-tags.tmp-move-<uuid>` in the destination and compared byte by byte. Scans ignore that folder. A stop or an error up to here deletes it and changes nothing else; a folder left by a crash is deleted at a later start.
+3. The destination's sidecar is written first, then the items are put in their places without ever replacing anything, then the source's sidecar is written. On another drive the original goes to the Trash after its copy is in place. It is never deleted for good. `updatedAt` of both sidecars is set to the time of the move.
+
+This order differs from a move inside one library, where one UUID in two places would block both entries. Between libraries it means that the tags are never without a place: a run that stops halfway can leave an entry without its item in one of the two libraries (shown as Missing there), or on another drive an item with its tags in both, but never an item without its tags. An entry left in the destination is used when the same item is moved there again. An entry left in the source follows the rules for automatic cleanup.
+
+**Undoing** such a move (`undo_library_move`) is the same move in the other direction, with the same checks, back into the folders the items came from.
+
+This was tested in the app on one Mac, between two libraries on APFS and to and from an exFAT disk image. The app on Windows, network drives, OneDrive and iCloud Drive are untested.
+
 ## Fixture library
 
 [`fixtures/sample-library/`](../fixtures/sample-library/) contains valid version-1 manifests, inert `.3mf` and `.stl` placeholders, Unicode text path, and intentional `Missing Fox.stl` reference with no matching file. Placeholder model files are not printable models. [`src/fixtures.test.ts`](../src/fixtures.test.ts) checks UUID uniqueness, folder `.` tags, fixture filtering and Unicode path existence. Fixture tests alone do not prove native validation/writes. Milestone 3 Rust domain tests must exercise copied disposable libraries, real manifest edits/reloads and atomic-write failure paths; original fixture content must remain unchanged.

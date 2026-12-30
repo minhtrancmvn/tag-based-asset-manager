@@ -96,6 +96,10 @@ const actions = {
   deleteAssets: vi.fn<(_: Asset[], onDeleted?: import("./useLibrary").AssetsDeleted, staying?: import("./useLibrary").StayingCopies) => Promise<boolean | "nothing-moved" | import("./useLibrary").StaleRefreshed>>(),
   renameAssets: vi.fn<ReturnType<typeof useLibrary>["renameAssets"]>(),
   moveAssets: vi.fn<(_: Asset[], __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
+  listMoveFolders: vi.fn<ReturnType<typeof useLibrary>["listMoveFolders"]>(),
+  moveToLibrary: vi.fn<ReturnType<typeof useLibrary>["moveToLibrary"]>(),
+  undoLibraryMove: vi.fn<ReturnType<typeof useLibrary>["undoLibraryMove"]>(),
+  stopLibraryMove: vi.fn<() => void>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
@@ -214,6 +218,10 @@ function setLibraryResult(overrides: Partial<{
     deleting: false,
     renameAssets: actions.renameAssets,
     moveAssets: actions.moveAssets,
+    listMoveFolders: actions.listMoveFolders,
+    moveToLibrary: actions.moveToLibrary,
+    undoLibraryMove: actions.undoLibraryMove,
+    stopLibraryMove: actions.stopLibraryMove,
     createFolder: actions.createFolder,
     moving: false,
     recoveryBusy: false,
@@ -6752,6 +6760,70 @@ describe("rename and move", () => {
       expect(rowNamed("a.stl").getAttribute("aria-selected")).toBe("true");
       expect(document.activeElement).toBe(rowNamed("a.stl"));
       expect(path()).toContain("Models");
+    });
+
+    describe("of a move to another library", () => {
+      const done = (over: Partial<import("./types").LibraryMoveResult>) => ({ status: "done" as const, result: { moved: [], notMoved: [], inBoth: [], tagsLeftThere: [], oldEntriesLeft: false, error: null, undoId: "undo-1", ...over } });
+      /** Moves Models/a.stl to the folder Dragons of the second library. */
+      async function sendAway() {
+        setLibraryResult({ assets: tree });
+        const view = render(<App />);
+        fireEvent.doubleClick(rowNamed("Models"));
+        actions.listMoveFolders.mockResolvedValue({ status: "listed", listingId: "list-1", otherDrive: false, folders: [{ id: "path:.", name: "x", relativePath: "." }, { id: "path:Dragons", name: "Dragons", relativePath: "Dragons" }] });
+        actions.moveToLibrary.mockImplementation(async () => {
+          setLibraryResult({ assets: tree.filter((item) => item.relativePath !== "Models/a.stl") });
+          view.rerender(<App />);
+          return done({ moved: [{ assetId: "path:Models/a.stl", from: "Models/a.stl", to: "Dragons/a.stl" }] });
+        });
+        fireEvent.click(menu("a.stl").getByRole("menuitem", { name: "Move to…" }));
+        await act(async () => { fireEvent.change(screen.getByRole("combobox", { name: "Library" }), { target: { value: secondLibrary.id } }); });
+        fireEvent.click(screen.getByRole("radio", { name: "Dragons" }));
+        await submit("Move 1 item");
+        return view;
+      }
+
+      it("names the library, moves the focus on and brings the item back", async () => {
+        const view = await sendAway();
+        expect(actions.listMoveFolders).toHaveBeenCalledWith(secondLibrary.id, expect.any(Function));
+        expect(actions.moveToLibrary.mock.calls[0]!.slice(1, 3)).toEqual(["list-1", "path:Dragons"]);
+        expect(screen.getByText(`Moved a.stl to ${secondLibrary.name} / Dragons`)).toBeTruthy();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(rowNamed("a.stl")).toBeUndefined();
+        expect(document.activeElement?.getAttribute("data-asset-id")).toMatch(/^path:Models\//);
+        let settle!: () => void;
+        let report!: (progress: import("./types").LibraryMoveProgress) => void;
+        actions.undoLibraryMove.mockImplementation((_id, onProgress) => { report = onProgress; return new Promise((resolve) => { settle = () => { setLibraryResult({ assets: tree }); view.rerender(<App />); resolve(done({ undoId: null, moved: [{ assetId: "path:Dragons/a.stl", from: "Dragons/a.stl", to: "Models/a.stl" }] })); }; }); });
+        await submit("Undo");
+        expect(actions.undoLibraryMove).toHaveBeenCalledWith("undo-1", expect.any(Function));
+        act(() => report({ runId: "r", doneBytes: 1, totalBytes: 4, finishing: false }));
+        expect(screen.getByRole<HTMLProgressElement>("progressbar", { name: "Undo progress" }).value).toBe(25);
+        await submit("Stop");
+        expect(actions.stopLibraryMove).toHaveBeenCalledTimes(1);
+        await act(async () => settle());
+        expect(screen.getByText(`Moved a.stl back from ${secondLibrary.name}`)).toBeTruthy();
+        expect(undoButton()).toBeNull();
+        expect(rowNamed("a.stl").getAttribute("aria-selected")).toBe("true");
+      });
+
+      it("keeps the offer after a stop and after a refusal, and shows what is left after a failure", async () => {
+        await sendAway();
+        actions.undoLibraryMove.mockResolvedValueOnce({ status: "cancelled" });
+        await submit("Undo");
+        expect(undoButton()).not.toBeNull();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        actions.undoLibraryMove.mockResolvedValueOnce({ status: "refused", error: { message: "The name is taken", path: null, details: null } });
+        await submit("Undo");
+        expect(screen.getByRole("dialog", { name: "Can't undo" }).textContent).toContain("The name is taken. Nothing was changed.");
+        await submit("Close");
+        actions.undoLibraryMove.mockResolvedValueOnce(done({ notMoved: ["path:Dragons/a.stl"], error: { message: "Disk full", path: null, details: null } }));
+        await submit("Undo");
+        const dialog = screen.getByRole("dialog", { name: "Undo didn't finish" });
+        expect(dialog.textContent).toContain("0 of 1 item moved back.");
+        expect(dialog.textContent).toContain("Not moved, still in the other library");
+        expect(dialog.textContent).toContain("Models/a.stl");
+        await submit("Close");
+        expect(undoButton()).not.toBeNull();
+      });
     });
 
     it("takes a rename back with Cmd+Z or Ctrl+Z", async () => {

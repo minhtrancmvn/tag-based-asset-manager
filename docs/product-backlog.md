@@ -271,7 +271,7 @@ The owner approved the design on 2026-12-24 with HEIC on macOS only and AVI left
 
 **Status:** Shipped in v0.24.0 (PR #45, 2026-12-25). Tested in the app on macOS and Windows 11; OneDrive and exFAT were not run on Windows. See the [design](design/rename-move.md), the [plan](design/rename-move-plan.md) and the [manual test plan](manual-test-plan.md#rename-and-move-acceptance).
 
-The owner approved the design and plan on 2026-12-24. Renaming several items at once by a rule was added on 2026-12-26 ([design](design/batch-rename.md)). Not included: changing an extension, and moving to another library or drive.
+The owner approved the design and plan on 2026-12-24. Renaming several items at once by a rule was added on 2026-12-26 ([design](design/batch-rename.md)). Moving to another library, also on another drive, followed on 2026-12-30 ([design](design/move-library.md)). Not included: changing an extension.
 
 Making a folder in the app and dragging items onto a folder were left out at first and were built afterwards on `feature/new-folder-drag`. See the [design](design/new-folder-and-drag.md). Making one inside the Move dialog followed on `feature/move-new-folder` ([design](design/move-new-folder.md)).
 
@@ -316,5 +316,11 @@ The owner approved the design on 2026-12-29. Not included: changing the default 
 **Status:** Implemented on 2026-12-29 on `feature/notes-without-tag`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/notes-without-tag.md) and NOTES-02 in the [manual test plan](manual-test-plan.md).
 
 The owner approved the design on 2026-12-29. Not included: an entry for notes in the right-click menu of a single item, notes in the list or on the cards beyond what the search shows, and removing entries that hold neither tags nor notes.
+
+## MOVE-LIBRARY — Moving items to another library
+
+**Status:** Implemented on 2026-12-30 on `feature/move-library`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/move-library.md) and MOVE-LIBRARY-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-30. Not included: making a new folder in the other library, dragging items to another library, and moving saved searches or pinned categories along.
 
 ## Broader deferred capabilities

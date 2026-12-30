@@ -1462,3 +1462,13 @@ Design: `docs/design/notes-without-tag.md`. Built on `feature/notes-without-tag`
 - Typed notes stay when the item gets its first tag, and are dropped when another item takes its place.
 
 Checks: Rust 1,091 + 2 and frontend 2,343 tests, clippy, format and type check pass. NOTES-02 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Moving items to another library (2026-12-30)
+
+Design: `docs/design/move-library.md`. Built on `feature/move-library`.
+
+- **Move to…** has a **Library** field when the app has more than one library. The other library's folders are read when it is chosen.
+- On the same drive the items are renamed. On another drive they are copied, compared byte by byte, and the originals go to the Trash. Copying shows progress and can be stopped.
+- The tags are written in the destination first, so no step leaves an item without its tags. Undo works for both cases.
+
+Checks: Rust 1,111 + 2 and frontend 2,368 tests, clippy, format and type check pass. The native test against a real second drive passes on APFS, exFAT and FAT disk images. The Windows code was type-checked on the Mac; its tests run only in the Windows checks. MOVE-LIBRARY-01 passes in the real app on one Mac for what was run. The app was not tried on Windows.

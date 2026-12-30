@@ -415,6 +415,10 @@ pub struct BackendState {
     sidecar_writes: Arc<Mutex<()>>,
     /// The latest Delete, for its undo. Its own lock; never held together with `inner`.
     last_delete: Arc<Mutex<Option<undo_delete::LastDelete>>>,
+    /// Moves to another library. Its own lock; never held together with `inner`.
+    library_moves: Arc<Mutex<library_move::LibraryMoves>>,
+    /// Working folders of copies under way, so that a crash leaves none behind.
+    move_work: library_move_copy::WorkNotes,
     /// What was last seen of each tagged item. Its own lock; never taken with `inner` held.
     sightings: crate::sightings::SightingsStore,
 }
@@ -647,6 +651,8 @@ impl BackendState {
             sightings,
             sidecar_writes: Arc::new(Mutex::new(())),
             last_delete: Arc::default(),
+            library_moves: Arc::default(),
+            move_work: library_move_copy::WorkNotes::new(app_data),
             inner: Arc::new(Mutex::new(Inner {
                 settings_path,
                 libraries,
@@ -2808,6 +2814,13 @@ impl BackendState {
         }
     }
 
+    /// Deletes the working folders of moves that a crash or a restart cut off. They hold only copies. Call it once, at
+    /// the start.
+    pub(crate) fn sweep_move_work(&self) {
+        let work = self.move_work.clone();
+        std::thread::spawn(move || work.sweep());
+    }
+
     /// Every library's ID, or none while the settings can't be read.
     fn known_libraries(&self) -> Option<Vec<String>> {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3204,6 +3217,17 @@ pub use open_with::{
     __tauri_command_name_choose_program, __tauri_command_name_list_programs,
     __tauri_command_name_open_with, choose_program, list_programs, open_with, ListedPrograms,
 };
+
+#[path = "library_move.rs"]
+mod library_move;
+pub use library_move::{
+    __cmd__list_move_folders, __cmd__move_to_library, __cmd__undo_library_move,
+    __tauri_command_name_list_move_folders, __tauri_command_name_move_to_library,
+    __tauri_command_name_undo_library_move, list_move_folders, move_to_library, undo_library_move,
+};
+
+#[path = "library_move_copy.rs"]
+mod library_move_copy;
 
 #[path = "undo_delete.rs"]
 mod undo_delete;

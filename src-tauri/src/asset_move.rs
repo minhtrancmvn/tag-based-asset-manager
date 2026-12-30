@@ -21,6 +21,7 @@ use crate::sightings::{uuid_key, Record, WriteGuard};
 use crate::subtitles::renamed_with_video;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::Entry as Slot;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -31,7 +32,7 @@ use unicode_normalization::UnicodeNormalization;
 /// The longest name most file systems store.
 const MAX_NAME_BYTES: usize = 255;
 
-const CHANGED: &str = "Asset changed since scan; rescan before renaming or moving";
+pub(super) const CHANGED: &str = "Asset changed since scan; rescan before renaming or moving";
 const ABSENT: &str = "Asset was absent during scan; rescan before renaming or moving";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -316,19 +317,19 @@ pub struct MoveResult {
 
 /// One item, where it goes and the entry that goes with it.
 #[derive(Clone)]
-struct Planned {
-    asset: Asset,
-    from: PathBuf,
+pub(super) struct Planned {
+    pub(super) asset: Asset,
+    pub(super) from: PathBuf,
     /// Relative to the root.
-    folder: String,
-    to_folder: String,
-    to_name: String,
+    pub(super) folder: String,
+    pub(super) to_folder: String,
+    pub(super) to_name: String,
     /// The entry in the sidecar of the folder it is in. A folder's own `.` entry travels inside it.
-    entry: Option<Entry>,
+    pub(super) entry: Option<Entry>,
 }
 
 impl Planned {
-    fn to_relative(&self) -> String {
+    pub(super) fn to_relative(&self) -> String {
         item_path(&self.to_folder, &self.to_name)
     }
 }
@@ -340,10 +341,18 @@ pub(crate) struct MoveTools<'t> {
 }
 
 /// What the caller wants: a row, the folder it goes to and its name there.
-struct Request {
-    asset: Asset,
-    to_folder: String,
-    to_name: String,
+#[derive(Clone)]
+pub(super) struct Request {
+    pub(super) asset: Asset,
+    pub(super) to_folder: String,
+    pub(super) to_name: String,
+}
+
+/// The root of a library and its drive.
+#[derive(Clone, Copy)]
+pub(super) struct Place<'a> {
+    pub(super) root: &'a Path,
+    pub(super) volume: &'a RootVolume,
 }
 
 /// One item of `rename_assets`.
@@ -466,7 +475,7 @@ pub(crate) fn move_assets_with(
     })
 }
 
-fn find(assets: &HashMap<String, Asset>, id: &str) -> CommandResult<Asset> {
+pub(super) fn find(assets: &HashMap<String, Asset>, id: &str) -> CommandResult<Asset> {
     let asset = assets.get(id).ok_or_else(|| AppError::from(ABSENT))?;
     if asset.status == "missing" {
         return Err(refusal(asset, "is missing"));
@@ -474,7 +483,7 @@ fn find(assets: &HashMap<String, Asset>, id: &str) -> CommandResult<Asset> {
     Ok(asset.clone())
 }
 
-fn refusal(asset: &Asset, why: &str) -> AppError {
+pub(super) fn refusal(asset: &Asset, why: &str) -> AppError {
     AppError {
         path: Some(asset.relative_path.clone()),
         ..AppError::from(format!("“{}” {why}", asset.name))
@@ -482,7 +491,7 @@ fn refusal(asset: &Asset, why: &str) -> AppError {
 }
 
 /// Reads the scanned rows under a short backend lock. The caller holds the sidecar write lock.
-fn look<T>(
+pub(super) fn look<T>(
     state: &BackendState,
     library_id: &str,
     read: impl FnOnce(&HashMap<String, Asset>) -> CommandResult<T>,
@@ -557,7 +566,11 @@ fn run(
     let _sidecar_writes = state.sidecar_write_guard();
     let (root, requests) = look(state, library_id, requests)?;
     let volume = RootVolume::read(&root);
-    let planned = check(&root, &volume, requests)?;
+    let place = Place {
+        root: &root,
+        volume: &volume,
+    };
+    let planned = check(place, None, requests)?;
 
     let mut job = Job {
         state,
@@ -598,8 +611,16 @@ fn run(
     Ok(result)
 }
 
-/// Everything that can be known before anything changes. Items come back grouped by the folder they are in.
-fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandResult<Vec<Planned>> {
+/// Everything that can be known before anything changes. Items come back grouped by the folder they are in. `other` is
+/// the library they go to, if that is another one; it can be on another drive.
+pub(super) fn check(
+    here: Place,
+    other: Option<Place>,
+    requests: Vec<Request>,
+) -> CommandResult<Vec<Planned>> {
+    let Place { root, .. } = here;
+    let there = other.unwrap_or(here);
+    let stays = other.is_none();
     let mut seen = HashSet::new();
     let mut targets = HashSet::new();
     // Every folder above a selected item.
@@ -608,7 +629,8 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
         .flat_map(|request| Path::new(&request.asset.relative_path).ancestors().skip(1))
         .filter_map(|folder| folder.to_str().map(str::to_string))
         .collect();
-    let mut sidecars: HashMap<String, (Sidecar, ByFold)> = HashMap::new();
+    // By root and folder: both libraries can have a folder of the same name.
+    let mut sidecars: HashMap<(&Path, String), (Sidecar, ByFold)> = HashMap::new();
     let mut names: HashMap<String, ByFold> = HashMap::new();
     let mut planned = Vec::with_capacity(requests.len());
     for Request {
@@ -631,7 +653,7 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
                 "Select either a folder or its contents, not both",
             ));
         }
-        if Path::new(&to_folder).starts_with(&relative) {
+        if stays && Path::new(&to_folder).starts_with(&relative) {
             return Err(refusal(&asset, "can't be moved into itself"));
         }
         if asset.metadata_state == "blocked" {
@@ -651,26 +673,27 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
         }
         let from = checked_item(root, &asset)?;
         let folder = parent(&relative).to_string();
-        let to_dir = checked_folder(root, &to_folder)
+        let to_dir = checked_folder(there.root, &to_folder)
             .map_err(|error| AppError::from(format!("The folder can't be used: {error}")))?;
         let device = |path: &Path| {
             fs::symlink_metadata(path)
                 .ok()
                 .map(|item| device_and_id(&item).0)
         };
-        if device(&from) != device(&to_dir) {
+        if stays && device(&from) != device(&to_dir) {
             return Err(RenameError::OtherVolume.into_app_error(&from));
         }
         if !names.contains_key(&to_folder) {
-            let fresh = fresh_folder(root, &to_folder, volume)
+            let fresh = fresh_folder(there.root, &to_folder, there.volume)
                 .map_err(|error| AppError::at_path(error, &to_dir))?;
             names.insert(to_folder.clone(), by_fold(fresh.names));
         }
-        let is_own = |name: &str| to_folder == folder && name == asset.name;
+        let same_folder = stays && to_folder == folder;
+        let is_own = |name: &str| same_folder && name == asset.name;
         let on_disk = to_dir.join(&to_name);
         // A drive can treat two spellings as one name in more ways than case.
         let is_other_item = fs::symlink_metadata(&on_disk).is_ok_and(|item| {
-            let itself = to_folder == folder
+            let itself = same_folder
                 && (fold(&to_name) == fold(&asset.name)
                     || fs::symlink_metadata(&from).is_ok_and(|from| same_item(&from, &item)));
             !itself
@@ -681,22 +704,31 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
                 ..RenameError::AlreadyExists.into_app_error(&on_disk)
             });
         }
-        for sidecar in [&folder, &to_folder] {
-            if !sidecars.contains_key(sidecar) {
-                let read = read_sidecar(root, sidecar).map_err(|error| AppError {
+        for (root, folder) in [(root, &folder), (there.root, &to_folder)] {
+            if let Slot::Vacant(slot) = sidecars.entry((root, folder.clone())) {
+                let read = read_sidecar(root, folder).map_err(|error| AppError {
                     details: Some(error),
                     ..AppError::from(
                         "The folder's metadata can't be read, so tags can't move safely",
                     )
                 })?;
                 let keys = by_fold(read.manifest.items.keys().cloned());
-                sidecars.insert(sidecar.clone(), (read, keys));
+                slot.insert((read, keys));
             }
         }
-        if has_other(&sidecars[&to_folder].1, &to_name, is_own) {
+        let source = &sidecars[&(root, folder.clone())].0.manifest;
+        let entry = source.items.get(&asset.name).cloned();
+        let (target, keys) = &sidecars[&(there.root, to_folder.clone())];
+        // A move to another library that was stopped halfway has written this very entry already.
+        let is_from_before = |key: &str| {
+            !stays
+                && key == to_name
+                && entry.is_some()
+                && target.manifest.items.get(key) == entry.as_ref()
+        };
+        if has_other(keys, &to_name, |key| is_own(key) || is_from_before(key)) {
             return Err(refusal_of_entry(&to_name));
         }
-        let entry = sidecars[&folder].0.manifest.items.get(&asset.name).cloned();
         if !holds_shown_tags(root, &asset, entry.as_ref()) {
             return Err(AppError::at_path(CHANGED, &from));
         }
@@ -710,7 +742,7 @@ fn check(root: &Path, volume: &RootVolume, requests: Vec<Request>) -> CommandRes
         });
     }
     // Stable, so items keep their order inside a folder.
-    planned.sort_by(|one, two| one.folder.cmp(&two.folder));
+    planned.sort_by(|one, two| (&one.folder, &one.to_folder).cmp(&(&two.folder, &two.to_folder)));
     Ok(planned)
 }
 
@@ -753,7 +785,7 @@ pub(super) fn refusal_of_entry(name: &str) -> AppError {
 }
 
 /// The item is still where and what the scan saw.
-fn checked_item(root: &Path, asset: &Asset) -> CommandResult<PathBuf> {
+pub(super) fn checked_item(root: &Path, asset: &Asset) -> CommandResult<PathBuf> {
     let relative = Path::new(&asset.relative_path);
     if !relative
         .components()
@@ -779,7 +811,7 @@ fn checked_item(root: &Path, asset: &Asset) -> CommandResult<PathBuf> {
 }
 
 /// Kind, and for a file size and time. A folder's own time changes with every file in it.
-fn is_as_scanned(asset: &Asset, metadata: &fs::Metadata) -> bool {
+pub(super) fn is_as_scanned(asset: &Asset, metadata: &fs::Metadata) -> bool {
     if metadata.is_dir() {
         return asset.kind == "folder";
     }
@@ -787,6 +819,16 @@ fn is_as_scanned(asset: &Asset, metadata: &fs::Metadata) -> bool {
         && asset.kind == "file"
         && asset.size_bytes == Some(metadata.len())
         && asset.modified_at == metadata.modified().ok().and_then(super::system_time_string)
+}
+
+/// The first error is the one that explains what the user sees; a later one is added to it.
+pub(super) fn add_error(slot: &mut Option<AppError>, error: AppError) {
+    let Some(first) = slot else {
+        *slot = Some(error);
+        return;
+    };
+    let parts = [first.details.take(), Some(error.message), error.details];
+    first.details = Some(parts.into_iter().flatten().collect::<Vec<_>>().join(". "));
 }
 
 struct Job<'a> {
@@ -911,14 +953,8 @@ impl Job<'_> {
         self.result.moved.extend(moved.iter().map(moved_item));
     }
 
-    /// The first error is the one that explains what the user sees; a later one is added to it.
     fn add_error(&mut self, error: AppError) {
-        let Some(first) = &mut self.result.error else {
-            self.result.error = Some(error);
-            return;
-        };
-        let parts = [first.details.take(), Some(error.message), error.details];
-        first.details = Some(parts.into_iter().flatten().collect::<Vec<_>>().join(". "));
+        add_error(&mut self.result.error, error);
     }
 
     /// A sync program may have changed the old sidecar since it was read, so its new content gets one more try.

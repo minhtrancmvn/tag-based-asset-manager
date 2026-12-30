@@ -1,0 +1,22 @@
+{
+  "listed": {
+    "status": "listed",
+    "listingId": "9a3c",
+    "folders": [{ "id": "path:.", "name": "prints", "relativePath": "." }],
+    "otherDrive": true
+  },
+  "progress": { "runId": "run", "doneBytes": 5, "totalBytes": 20, "finishing": false },
+  "done": {
+    "status": "done",
+    "result": {
+      "moved": [{ "assetId": "path:F/a.stl", "from": "F/a.stl", "to": "G/a.stl" }],
+      "notMoved": ["path:F/b.stl"],
+      "inBoth": [{ "assetId": "path:F/c.stl", "from": "F/c.stl", "to": "G/c.stl" }],
+      "tagsLeftThere": ["G/b.stl"],
+      "oldEntriesLeft": true,
+      "error": { "message": "The folder's tags could not be saved", "path": "F/.asset-tags.json", "details": "disk full" },
+      "undoId": null
+    }
+  },
+  "cancelled": { "status": "cancelled" }
+}
