@@ -1,0 +1,72 @@
+//! Drags files and folders of a library out of the window into other programs (docs/design/drag-out.md).
+//! The page sends row IDs only. The system copies or opens the files; nothing here moves or writes one.
+
+use super::milestone5::{existing_asset_path, scanned_row};
+use super::*;
+
+#[cfg(target_os = "macos")]
+#[path = "drag_out_macos.rs"]
+mod system;
+#[cfg(not(target_os = "macos"))]
+mod system {
+    use super::*;
+
+    pub(super) fn drag(_: &tauri::WebviewWindow, _: Vec<PathBuf>) -> Result<bool, String> {
+        Err("Not available on this system".into())
+    }
+}
+
+/// Every chosen item as it is on disk now, or the first problem: a drag never leaves one out silently.
+pub(super) fn paths_to_drag(
+    state: &BackendState,
+    library_id: &str,
+    asset_ids: &[String],
+) -> CommandResult<Vec<PathBuf>> {
+    if asset_ids.is_empty() {
+        return Err("No items to drag".into());
+    }
+    let (root, rows) = {
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| AppError::from("Library state unavailable"))?;
+        let root = approved_edit_root(&inner, library_id)?;
+        let mut seen = HashSet::new();
+        let rows = asset_ids
+            .iter()
+            .filter(|id| seen.insert(id.as_str()))
+            .map(|id| scanned_row(&inner, &root, library_id, id).cloned())
+            .collect::<CommandResult<Vec<_>>>()?;
+        (root, rows)
+    };
+    rows.iter()
+        .map(|row| {
+            let path = existing_asset_path(&root, row)?;
+            if path.to_str().is_none() {
+                return Err(AppError::at_path("Asset path is not Unicode", &path));
+            }
+            Ok(path)
+        })
+        .collect()
+}
+
+/// Hands the drag under way to the system and returns when it has ended: whether another program took the items.
+#[tauri::command]
+pub async fn drag_out(
+    window: tauri::WebviewWindow,
+    library_id: String,
+    asset_ids: Vec<String>,
+    state: State<'_, BackendState>,
+) -> CommandResult<bool> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_to_drag(&state, &library_id, &asset_ids)?;
+        system::drag(&window, paths).map_err(|error| AppError {
+            message: "The items could not be dragged out of the window".into(),
+            path: None,
+            details: Some(error),
+        })
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Drag task failed: {error}")))?
+}

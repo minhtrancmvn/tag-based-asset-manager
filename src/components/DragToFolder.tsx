@@ -17,14 +17,16 @@ interface DragToFolderProps {
   enabled: boolean;
   assetsById: ReadonlyMap<string, Asset>;
   libraryName: string;
-  /** Called once a drag begins on this row: what goes along, and why it can't be moved, if so. */
-  onStart: (asset: Asset) => { targets: Asset[]; problem: string | null };
+  /** Called once a drag begins on this row: what goes along, why it can't be moved, if so, and whether it can be dragged out of the window. */
+  onStart: (asset: Asset) => { targets: Asset[]; problem: string | null; canLeave: boolean };
   /** True from the start of a drag to its end. */
   onDragging: (dragging: boolean) => void;
   onDrop: (targets: Asset[], folder: Asset) => void;
+  /** The pointer left the window with the button down: the system takes over from here. */
+  onLeave: (targets: Asset[]) => void;
 }
 
-interface Label { what: string; folder: string | null; problem: string | null }
+interface Label { what: string; folder: string | null; problem: string | null; canLeave: boolean }
 
 interface Press {
   /** `ended`: cancelled, but the button is still down and its click must not count. */
@@ -34,8 +36,11 @@ interface Press {
   y: number;
   targets: Asset[];
   problem: string | null;
+  canLeave: boolean;
   over: { element: Element; folder: Asset } | null;
 }
+
+const outside = ({ clientX: x, clientY: y }: PointerEvent) => x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight;
 
 /**
  * Drags rows or cards onto a folder: another row, or anything with `data-drop-folder` (a row path, `.` for the library
@@ -80,6 +85,7 @@ export function DragToFolder(props: DragToFolderProps) {
         what: current.targets.length === 1 ? current.targets[0]!.name : `${current.targets.length} items`,
         folder: !folder ? null : folder.relativePath === "." ? live.current.libraryName : folder.name,
         problem: current.problem,
+        canLeave: current.canLeave,
       });
     };
     const aim = (current: Press, fallback: EventTarget | null) => {
@@ -120,8 +126,8 @@ export function DragToFolder(props: DragToFolderProps) {
     };
     cancelRef.current = stop;
     const begin = (current: Press, target: EventTarget | null) => {
-      const { targets, problem } = live.current.onStart(current.asset);
-      Object.assign(current, { phase: "dragging", targets, problem });
+      const { targets, problem, canLeave } = live.current.onStart(current.asset);
+      Object.assign(current, { phase: "dragging", targets, problem, canLeave });
       document.body.classList.add("dragging-items");
       if (problem !== null) document.body.classList.add("dragging-refused");
       window.getSelection()?.removeAllRanges();
@@ -139,7 +145,7 @@ export function DragToFolder(props: DragToFolderProps) {
       const row = target?.closest<HTMLElement>("[data-asset-id]");
       if (!row || !live.current.scrollRef.current?.contains(row) || target?.closest("button, input, select, textarea, [role=separator]")) return;
       const asset = live.current.assetsById.get(row.dataset.assetId ?? "");
-      if (asset) press = { phase: "pressed", asset, x: event.clientX, y: event.clientY, targets: [], problem: null, over: null };
+      if (asset) press = { phase: "pressed", asset, x: event.clientX, y: event.clientY, targets: [], problem: null, canLeave: false, over: null };
     };
     const onMove = (event: PointerEvent) => {
       if (!press || press.phase === "ended") return;
@@ -148,6 +154,12 @@ export function DragToFolder(props: DragToFolderProps) {
       point.current = { x: event.clientX, y: event.clientY };
       if (press.phase === "pressed") {
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) >= START_DISTANCE) begin(press, event.target);
+        return;
+      }
+      if (press.canLeave && outside(event)) {
+        const { targets } = press;
+        stop();
+        live.current.onLeave(targets);
         return;
       }
       place();
@@ -207,6 +219,6 @@ export function DragToFolder(props: DragToFolderProps) {
   return createPortal(
     <div ref={labelRef} className={`drag-label${label.problem ? " drag-label-refused" : ""}`} aria-hidden="true">
       <FolderInput size={16} strokeWidth={1.7} />
-      <span className="drag-label-text"><strong>{label.what}</strong><span>{label.problem ?? (label.folder ? <>Move to <b>{label.folder}</b></> : "Drop on a folder")}</span></span>
+      <span className="drag-label-text"><strong>{label.what}</strong><span>{label.problem ?? (label.folder ? <>Move to <b>{label.folder}</b></> : label.canLeave ? "Drop on a folder, or outside to copy" : "Drop on a folder")}</span></span>
     </div>, document.body);
 }

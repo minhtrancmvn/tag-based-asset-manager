@@ -78,9 +78,9 @@ windows-core = "0.62"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 # Trash: the version `trash` uses, which doesn't say where an item landed (`trash_place.rs`).
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSError", "NSFileManager", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSError", "NSFileManager", "NSGeometry", "NSString", "NSURL"] }
 # Open with: lists and starts programs (`open_with_macos.rs`). Versions already in the lock file through Tauri.
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSRunningApplication", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace"] }
 objc2 = "0.6"
 block2 = "0.6"
 

@@ -1,6 +1,6 @@
 # Drag files out of the app
 
-Status: proposed on 2026-12-30, waiting for the owner's approval. It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out.
+Status: approved by the owner on 2026-12-30. The trial passed on macOS; the Windows trial is open. It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out.
 
 ## Problem
 
@@ -75,6 +75,8 @@ These decide whether the design holds, so they are built as a small trial before
 3. Both: after the drop the page knows that the button is up, and the next click works.
 
 If one fails, the design is changed and shown to the owner again.
+
+**Result on macOS (2026-12-30, one Mac, real pointer, throwaway library):** 1 and 3 hold. One file dropped on a folder in Finder was copied byte for byte, and two STL files dropped together on Blender were offered for import. Escape and a drop back on the app did nothing, a drag onto a folder in the app still opened the Move dialog, and the library's files and tag files stayed as they were. At first the web view believed after a drop that the button was still down: the next press marked text and started no drag. The app now tells it that the button is up when the system's drag ends, and the next drag works after a drop, after Escape and after a drop back on the app. Not tried: a slicer (Bambu Studio was not set up on that Mac), an email, and dragging a card.
 
 ## Tests
 

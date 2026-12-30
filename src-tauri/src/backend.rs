@@ -3210,6 +3210,9 @@ pub use duplicates::{
     __cmd__find_duplicates, __tauri_command_name_find_duplicates, find_duplicates,
 };
 
+#[path = "drag_out.rs"]
+mod drag_out;
+pub use drag_out::{__cmd__drag_out, __tauri_command_name_drag_out, drag_out};
 #[path = "open_with.rs"]
 mod open_with;
 pub use open_with::{

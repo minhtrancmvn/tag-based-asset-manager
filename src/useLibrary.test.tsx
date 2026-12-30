@@ -41,7 +41,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     saveSearch: vi.fn().mockResolvedValue(registered), deleteSearch: vi.fn().mockResolvedValue(registered),
     setCategoryPinned: vi.fn().mockResolvedValue(registered), renamePinnedCategory: vi.fn().mockResolvedValue(registered),
     performAction: vi.fn().mockResolvedValue(undefined),
-    listPrograms: vi.fn().mockResolvedValue([]), openWith: vi.fn().mockResolvedValue(undefined), chooseProgram: vi.fn().mockResolvedValue(false),
+    dragOut: vi.fn(async () => true), listPrograms: vi.fn().mockResolvedValue([]), openWith: vi.fn().mockResolvedValue(undefined), chooseProgram: vi.fn().mockResolvedValue(false),
     validateMetadata: vi.fn().mockResolvedValue({ libraryId: "root1", assetsChecked: 1, issues: [], validatedAt: "2026-10-06T00:00:00Z" }),
     exportMetadata: vi.fn().mockResolvedValue(null),
     getReconnectTargets: vi.fn().mockResolvedValue([]),

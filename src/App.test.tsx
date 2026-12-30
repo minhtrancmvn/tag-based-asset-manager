@@ -82,7 +82,7 @@ const actions = {
   dismissError: vi.fn<() => void>(),
   performAction: vi.fn<(_: Asset, __: import("./types").AssetAction) => Promise<boolean>>(),
   listPrograms: vi.fn<ReturnType<typeof useLibrary>["listPrograms"]>(),
-  openWith: vi.fn<ReturnType<typeof useLibrary>["openWith"]>(),
+  dragOut: vi.fn(async () => true), openWith: vi.fn<ReturnType<typeof useLibrary>["openWith"]>(),
   chooseProgram: vi.fn<ReturnType<typeof useLibrary>["chooseProgram"]>(),
   validateMetadata: vi.fn<() => Promise<boolean>>(),
   exportMetadata: vi.fn<() => Promise<boolean>>(),
@@ -187,7 +187,7 @@ function setLibraryResult(overrides: Partial<{
     savingSearch: false,
     saveSearch: actions.saveSearch,
     deleteSearch: actions.deleteSearch,
-    performAction: actions.performAction, listPrograms: actions.listPrograms, openWith: actions.openWith, chooseProgram: actions.chooseProgram,
+    performAction: actions.performAction, listPrograms: actions.listPrograms, dragOut: actions.dragOut, openWith: actions.openWith, chooseProgram: actions.chooseProgram,
     actionBusy: false,
     validateMetadata: actions.validateMetadata,
     validation: null,
@@ -7702,7 +7702,7 @@ describe("rename and move", () => {
       expect(label()).toBe("2 itemsMove to Workshop");
       const crumbs = within(screen.getByRole("navigation", { name: "Folder path" }));
       pointer("pointerMove", crumbs.getByRole("button", { name: "Models" }), 60, 60);
-      expect(label()).toBe("2 itemsDrop on a folder");
+      expect(label()).toBe("2 itemsDrop on a folder, or outside to copy");
       const library = crumbs.getByRole("button", { name: "Library" });
       pointer("pointerMove", library, 60, 60);
       drop(library);
