@@ -9,6 +9,7 @@ import { useThumbnail } from "../useThumbnail";
 import { useWatchPlace } from "../useWatchPlace";
 import { filmOf, percentWatched } from "../watchPlace";
 import { AssetIcon } from "./AssetIcon";
+import { FileThumbnail } from "./FileThumbnail";
 import { NotesLine } from "./NotesLine";
 
 /** Tags shown on a card before the rest collapse into "+N". The details panel lists them all. */
@@ -67,18 +68,6 @@ function ThumbnailPicture({ asset, thumbnails, className }: { asset: Asset; thum
   const state = useThumbnail(thumbnails, asset);
   if (state.status !== "ready") return null;
   return <img className={className} src={state.url} alt="" draggable={false} />;
-}
-
-function FileThumbnail({ asset, thumbnails }: { asset: Asset; thumbnails: ThumbnailApi }) {
-  const state = useThumbnail(thumbnails, asset);
-  return (
-    <>
-      <span className={`card-icon${state.status === "ready" ? " card-icon-hidden" : ""}${state.status === "loading" ? " card-icon-loading" : ""}`}>
-        <AssetIcon asset={asset} size={40} />
-      </span>
-      {state.status === "ready" && <img className="card-picture" src={state.url} alt="" draggable={false} />}
-    </>
-  );
 }
 
 function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage: Asset[]; thumbnails: ThumbnailApi }) {

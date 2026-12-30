@@ -1472,3 +1472,12 @@ Design: `docs/design/move-library.md`. Built on `feature/move-library`.
 - The tags are written in the destination first, so no step leaves an item without its tags. Undo works for both cases.
 
 Checks: Rust 1,111 + 2 and frontend 2,368 tests, clippy, format and type check pass. The native test against a real second drive passes on APFS, exFAT and FAT disk images. The Windows code was type-checked on the Mac; its tests run only in the Windows checks. MOVE-LIBRARY-01 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Pictures in Find duplicates (2026-12-30)
+
+Design: `docs/design/duplicate-pictures.md`. Built on `feature/duplicate-pictures`.
+
+- Each group in **Find duplicates** has one picture, because its copies are identical. **Find copies…** has the same picture above its list. Files without one show their type icon.
+- The pictures come from the cards: kept ones first, with the same limits, and only for the groups on the page. No native change.
+
+Checks: Rust 1,111 + 2 tests pass (13 ignored), frontend 2,372 tests pass, clippy, format check and type check clean. DUPLICATES-06 passes in the real app on one Mac for what was run. The app was not tried on Windows.

@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { DuplicatesDialog } from "./DuplicatesDialog";
+import type { ThumbnailApi } from "../thumbnailApi";
+import { thumbnailKind } from "../thumbnails";
 import type { Asset, DuplicateProgress, Duplicates } from "../types";
 import type { FindDuplicatesResult } from "../useLibrary";
 
@@ -17,10 +19,22 @@ const [dragon, wyrm, gear, boxGear] = rows as [Asset, Asset, Asset, Asset];
 const nothing: Duplicates = { groups: [], groupsLeftOut: 0, onlineOnly: 0, changed: 0, unreadable: 0 };
 const found: Duplicates = { ...nothing, groups: [{ sizeBytes: 1024, assetIds: [dragon.id, wyrm.id] }, { sizeBytes: 1024, assetIds: [gear.id, boxGear.id] }] };
 
+/** Pictures that are ready, by row ID; `asked` holds what is wanted now. */
+function pictures(ready: Record<string, string> = {}) {
+  const asked: string[] = [];
+  const idle = { status: "idle" } as const;
+  const states = new Map(Object.entries(ready).map(([id, url]) => [id, { status: "ready", url } as const]));
+  const api: ThumbnailApi = {
+    keyFor: (asset) => (thumbnailKind(asset) ? asset.id : null), get: (key) => states.get(key) ?? idle, subscribe: () => () => {}, live: () => true,
+    request: vi.fn((asset: Asset) => { asked.push(asset.id); return () => { asked.splice(asked.indexOf(asset.id), 1); }; }),
+  };
+  return { api, asked };
+}
+
 type Props = ComponentProps<typeof DuplicatesDialog>;
 function open(over: Partial<Props> = {}) {
   const props: Props = {
-    assetsById: new Map(rows.map((asset) => [asset.id, asset])), folder: null, onNetwork: false, covered: false,
+    assetsById: new Map(rows.map((asset) => [asset.id, asset])), folder: null, onNetwork: false, covered: false, thumbnails: pictures().api,
     onSearch: vi.fn<Props["onSearch"]>().mockResolvedValue({ status: "found", result: found }), onStop: vi.fn(), onShow: vi.fn(), onDelete: vi.fn(), onClose: vi.fn(), ...over,
   };
   return { props, ...render(<DuplicatesDialog {...props} />) };
@@ -142,6 +156,61 @@ describe("DuplicatesDialog", () => {
     await press("Start");
     await press("Show Box/gear.stl in its folder");
     expect(props.onShow).toHaveBeenCalledExactlyOnceWith(boxGear);
+  });
+});
+
+describe("pictures", () => {
+  const shown = () => [...document.querySelectorAll<HTMLElement>(".duplicate-picture")];
+
+  it("asks for one per group once the result is there, whatever is chosen, and lets go when it closes", async () => {
+    const { api, asked } = pictures({ [dragon.id]: "data:image/png;base64,AA" });
+    const { unmount } = open({ thumbnails: api });
+    expect(api.request).not.toHaveBeenCalled();
+    await press("Start");
+    expect(asked).toEqual([dragon.id, gear.id]);
+    expect(shown().map((picture) => picture.querySelector("img")?.getAttribute("src") ?? null)).toEqual(["data:image/png;base64,AA", null]);
+    expect(shown()[1]!.querySelector(".icon-model")).not.toBeNull();
+    fireEvent.click(box(dragon));
+    await press("Choose all but one in every group");
+    expect(api.request).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(asked).toEqual([]);
+  });
+
+  it("takes the first copy that can have one, and shows the icon when none can", async () => {
+    const mixed = [copy("a.bin", { extension: "bin" }), copy("a.stl"), copy("one.zip", { extension: "zip" }), copy("two.zip", { extension: "zip" })];
+    const { api, asked } = pictures();
+    open({
+      thumbnails: api, assetsById: new Map(mixed.map((asset) => [asset.id, asset])),
+      onSearch: vi.fn<Props["onSearch"]>().mockResolvedValue({ status: "found", result: { ...nothing, groups: [0, 2].map((at) => ({ sizeBytes: 1024, assetIds: [mixed[at]!.id, mixed[at + 1]!.id] })) } }),
+    });
+    await press("Start");
+    expect(asked).toEqual(["path:a.stl"]);
+    expect(shown()[1]!.querySelector(".icon-archive")).not.toBeNull();
+  });
+
+  it("asks only for the groups on the page", async () => {
+    const many = Array.from({ length: 60 }, (_, index) => copy(`many/${index}.stl`));
+    const { api, asked } = pictures();
+    open({
+      thumbnails: api, assetsById: new Map(many.map((asset) => [asset.id, asset])),
+      onSearch: vi.fn<Props["onSearch"]>().mockResolvedValue({ status: "found", result: { ...nothing, groups: Array.from({ length: 30 }, (_, index) => ({ sizeBytes: 1024, assetIds: [many[2 * index]!.id, many[2 * index + 1]!.id] })) } }),
+    });
+    await press("Start");
+    expect(asked).toHaveLength(25);
+    await press("Show 5 more groups");
+    expect(asked).toHaveLength(30);
+  });
+
+  it("shows one for the copies of one file, and none without copies", async () => {
+    const { api, asked } = pictures();
+    const search = vi.fn<Props["onSearch"]>().mockResolvedValue({ status: "found", result: { ...nothing, groups: [{ sizeBytes: 1024, assetIds: [wyrm.id, dragon.id, gear.id] }] } });
+    await act(async () => { open({ thumbnails: api, chosenFile: wyrm, onSearch: search }); });
+    expect(asked).toEqual([wyrm.id]);
+    expect(shown()).toHaveLength(1);
+    cleanup();
+    await act(async () => { open({ thumbnails: api, chosenFile: wyrm, onSearch: vi.fn<Props["onSearch"]>().mockResolvedValue({ status: "found", result: nothing }) }); });
+    expect(shown()).toHaveLength(0);
   });
 });
 
