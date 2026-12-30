@@ -1472,3 +1472,13 @@ Design: `docs/design/move-library.md`. Built on `feature/move-library`.
 - The tags are written in the destination first, so no step leaves an item without its tags. Undo works for both cases.
 
 Checks: Rust 1,111 + 2 and frontend 2,368 tests, clippy, format and type check pass. The native test against a real second drive passes on APFS, exFAT and FAT disk images. The Windows code was type-checked on the Mac; its tests run only in the Windows checks. MOVE-LIBRARY-01 passes in the real app on one Mac for what was run. The app was not tried on Windows.
+
+## Dragging files out of the app (2026-12-30)
+
+Design: `docs/design/drag-out.md`. Built on `feature/drag-out`.
+
+- A drag of rows or cards becomes a drag of the system once the pointer leaves the window. Other programs get the files as if they came from Finder or File Explorer.
+- Only copying is allowed, so nothing changes in the library. The page sends row IDs only, and one missing or changed item stops the whole drag.
+- The trial on macOS found that the web view missed the release of the button after a drop, so the next press marked text. The app now passes it on.
+
+Checks: Rust 1,115 + 2 and frontend 2,375 tests, clippy, format and type check pass; one page test ran into its time limit while the Mac was very busy and passed when run again. The Windows code was type-checked on the Mac; it has not run on Windows. DRAG-OUT-01 passes in the real app on one Mac for what was run.

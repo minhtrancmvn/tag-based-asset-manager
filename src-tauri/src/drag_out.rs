@@ -7,7 +7,10 @@ use super::*;
 #[cfg(target_os = "macos")]
 #[path = "drag_out_macos.rs"]
 mod system;
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+#[path = "drag_out_windows.rs"]
+mod system;
+#[cfg(not(any(target_os = "macos", windows)))]
 mod system {
     use super::*;
 
@@ -17,7 +20,7 @@ mod system {
 }
 
 /// Every chosen item as it is on disk now, or the first problem: a drag never leaves one out silently.
-pub(super) fn paths_to_drag(
+fn paths_to_drag(
     state: &BackendState,
     library_id: &str,
     asset_ids: &[String],
@@ -50,6 +53,21 @@ pub(super) fn paths_to_drag(
         .collect()
 }
 
+/// The backend lock is free again before the drag, which lasts as long as the user holds the button.
+fn drag_out_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_ids: &[String],
+    drag: impl FnOnce(Vec<PathBuf>) -> Result<bool, String>,
+) -> CommandResult<bool> {
+    let paths = paths_to_drag(state, library_id, asset_ids)?;
+    drag(paths).map_err(|error| AppError {
+        message: "The items could not be dragged out of the window".into(),
+        path: None,
+        details: Some(error),
+    })
+}
+
 /// Hands the drag under way to the system and returns when it has ended: whether another program took the items.
 #[tauri::command]
 pub async fn drag_out(
@@ -60,13 +78,15 @@ pub async fn drag_out(
 ) -> CommandResult<bool> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_to_drag(&state, &library_id, &asset_ids)?;
-        system::drag(&window, paths).map_err(|error| AppError {
-            message: "The items could not be dragged out of the window".into(),
-            path: None,
-            details: Some(error),
+        drag_out_domain(&state, &library_id, &asset_ids, |paths| {
+            system::drag(&window, paths)
         })
     })
     .await
     .map_err(|error| AppError::from(format!("Drag task failed: {error}")))?
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+#[path = "drag_out_tests.rs"]
+mod drag_out_tests;

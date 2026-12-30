@@ -1,6 +1,6 @@
 # Drag files out of the app
 
-Status: approved by the owner on 2026-12-30. The trial passed on macOS; the Windows trial is open. It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out.
+Status: approved by the owner on 2026-12-30. Built on `feature/drag-out`. The trial passed on macOS; the Windows part is written and compiles, and its trial is open. It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out.
 
 ## Problem
 
@@ -51,8 +51,8 @@ A model in the list can't be dropped into a slicer, a Finder or File Explorer wi
 ### Page
 
 - `DragToFolder.tsx` already follows the pointer. The page keeps getting pointer events outside the window while the button is down. When the position is outside, it calls `drag_out(library_id, asset_ids)` once with the targets and removes its own label and highlight.
-- `beginDrag` in `App.tsx` returns a second reason besides the one against moving: why the items can't be dragged out. Only a missing entry gives one, and then leaving the window does what it does today.
-- The `dragging` flag stays on until the command returns, so refresh and cleanup wait as they do for a drag inside the app. After it, changes made by the drop, for example a copy into the same library, are found by the usual background refresh.
+- `beginDrag` in `App.tsx` also says whether the items can leave the window. Only a missing entry prevents it, and then leaving the window does what it does today.
+- The hook runs the command as an operation, like Open. Until it returns, nothing else can change the items, and refresh and cleanup wait. After it, changes made by the drop, for example a copy into the same library, are found by the usual background refresh.
 - A successful drop shows nothing. An error is shown like one from Open.
 
 ### Native
@@ -60,7 +60,7 @@ A model in the list can't be dropped into a slicer, a Finder or File Explorer wi
 - `drag_out(library_id, asset_ids)` in a new file `src-tauri/src/drag_out.rs`. It takes row IDs only.
 - Every row is resolved with the checks of Open: approved library, row of the last scan, inside the library, not a link, same kind as scanned. If one fails, nothing is dragged and the item is named. The checks run off the main thread, and the backend lock is released before the drag starts.
 - The drag itself starts on the main thread. If the button is up by then, for example because a network drive answered slowly, nothing happens.
-- **macOS:** `beginDraggingSessionWithItems` on the window's view, one file address per item, with the file's icon. macOS adds the number of items. The source allows only `Copy`, inside and outside the app. The command returns when the system says the drag has ended.
+- **macOS:** `beginDraggingSessionWithItems` on the window's view, one file address per item, with the file's icon. macOS adds the number of items. The source allows only `Copy`, inside and outside the app. The command returns when the system says the drag has ended. The web view is then told that the button is up, because the system keeps that event to itself.
 - **Windows:** a shell data object for the files and `SHDoDragDrop`, which brings the picture, the cursor and the handling of Escape. Only `DROPEFFECT_COPY` is allowed. Paths are given without the `\\?\` prefix. The call returns when the drag has ended.
 - The result says only whether something was dropped. The system doesn't say where, and the app doesn't need it.
 
@@ -80,8 +80,8 @@ If one fails, the design is changed and shown to the owner again.
 
 ## Tests
 
-- Rust: row IDs to paths, with missing, linked, changed and unknown rows and a library that is no longer approved; nothing is dragged when one of several fails; the prefix is dropped on Windows. The system call is passed in, so tests start no real drag.
-- Page: leaving the window calls the command once with the selection; a drag that stays inside never does; a missing entry; the label texts; the flag is cleared after success, cancel and error; a drag onto a folder still opens the Move dialog.
+- Rust: row IDs to paths, with missing, linked, changed and unknown rows and a library that is no longer approved; nothing is dragged when one of several fails; the prefix is dropped on Windows (already tested with Open with, whose data object is used). The system call is passed in, so tests start no real drag.
+- Page: leaving the window calls the command once with the selection; a drag that stays inside never does; a missing entry; the label texts; other actions wait until the drag has ended, and work again after success, cancel and error; a drag onto a folder still opens the Move dialog.
 - In the real app: one file and several from different folders into a Finder window, a folder, a slicer, an email, Escape, dropping back on the app, and a card. On Windows the same with File Explorer. The library's tag files are compared before and after.
 
 A real drop needs the real mouse pointer. On the Mac the owner does these drags by hand, about ten, or lets the test move the pointer for a few minutes.

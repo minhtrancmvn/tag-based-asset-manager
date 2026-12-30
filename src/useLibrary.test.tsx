@@ -782,6 +782,28 @@ describe("native library lifecycle", () => {
     expect(result.current.error).toEqual(failure);
     expect(vi.mocked(api.trackUsage).mock.calls).toHaveLength(usage);
   });
+  it("lets nothing change the items while they are dragged out, and shows an error", async () => {
+    const pending = deferred<boolean>();
+    const failure = { message: "Asset is unavailable", path: "/lib/a.stl", details: null };
+    const api = client({ dragOut: vi.fn().mockReturnValueOnce(pending.promise).mockRejectedValueOnce(failure) });
+    const { result } = renderHook(() => useLibrary(api));
+    await waitFor(() => expect(result.current.assets).toHaveLength(1));
+    const usage = vi.mocked(api.trackUsage).mock.calls.length;
+    const targets = result.current.assets;
+    let dragging!: Promise<boolean>;
+    act(() => { dragging = result.current.dragOut(targets); });
+    expect(api.dragOut).toHaveBeenCalledWith("root1", ["path:a.stl"]);
+    expect(result.current.actionBusy).toBe(true);
+    await act(async () => { expect(await result.current.performAction(targets[0], "open")).toBe(false); });
+    expect(api.performAction).not.toHaveBeenCalled();
+    // Dropped on nothing is no error.
+    await act(async () => { pending.resolve(false); expect(await dragging).toBe(true); });
+    expect(result.current.actionBusy).toBe(false);
+    expect(result.current.error).toBeNull();
+    await act(async () => { expect(await result.current.dragOut(targets)).toBe(false); });
+    expect(result.current.error).toEqual(failure);
+    expect(vi.mocked(api.trackUsage).mock.calls).toHaveLength(usage);
+  });
   it("holds other mutations while native operation is pending", async () => {
     const pending = deferred<void>();
     const api = client({ performAction: vi.fn(() => pending.promise) });

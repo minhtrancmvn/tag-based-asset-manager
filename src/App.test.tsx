@@ -82,7 +82,7 @@ const actions = {
   dismissError: vi.fn<() => void>(),
   performAction: vi.fn<(_: Asset, __: import("./types").AssetAction) => Promise<boolean>>(),
   listPrograms: vi.fn<ReturnType<typeof useLibrary>["listPrograms"]>(),
-  dragOut: vi.fn(async () => true), openWith: vi.fn<ReturnType<typeof useLibrary>["openWith"]>(),
+  dragOut: vi.fn<ReturnType<typeof useLibrary>["dragOut"]>(async () => true), openWith: vi.fn<ReturnType<typeof useLibrary>["openWith"]>(),
   chooseProgram: vi.fn<ReturnType<typeof useLibrary>["chooseProgram"]>(),
   validateMetadata: vi.fn<() => Promise<boolean>>(),
   exportMetadata: vi.fn<() => Promise<boolean>>(),
@@ -7731,9 +7731,51 @@ describe("rename and move", () => {
       setLibraryResult({ assets: [...tree, row("bad.stl", { metadataState: "blocked" })] });
       render(<App />);
       drag(rowNamed("bad.stl"), rowNamed("Models"));
-      expect(label()).toBe("bad.stlFix the metadata problem first");
+      expect(label()).toBe("bad.stlFix the metadata problem first. Drop outside to copy");
       drop(rowNamed("Models"));
       expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it.each([["left", -1, 60], ["top", 60, -1], ["right", window.innerWidth, 60], ["bottom", 60, window.innerHeight]])("hands the selection to the system once the pointer leaves on the %s", (_side, x, y) => {
+      actions.dragOut.mockClear();
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.click(rowNamed("Gear.stl"));
+      fireEvent.click(rowNamed("Models"), { metaKey: true });
+      drag(rowNamed("Gear.stl"), rowNamed("Other"));
+      expect(over()).toBe(1);
+      expect(actions.dragOut).not.toHaveBeenCalled();
+      pointer("pointerMove", document.body, x, y);
+      pointer("pointerMove", document.body, x, y);
+      expect(actions.dragOut).toHaveBeenCalledTimes(1);
+      expect(actions.dragOut.mock.calls[0]![0].map((target) => target.id).sort()).toEqual(["path:Gear.stl", "path:Models"]);
+      expect(label()).toBeNull();
+      expect(over()).toBe(0);
+      expect(document.body.className).not.toContain("dragging");
+      // Back in the window, the drag belongs to the system: a folder doesn't take it any more.
+      pointer("pointerMove", rowNamed("Other"), 60, 60);
+      expect(over()).toBe(0);
+      drop(rowNamed("Other"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      drag(rowNamed("Gear.stl"), rowNamed("Other"));
+      expect(over()).toBe(1);
+    });
+
+    it("drags out what can't be moved, but nothing when an entry is missing", () => {
+      actions.dragOut.mockClear();
+      setLibraryResult({ assets: [...tree, row("bad.stl", { metadataState: "blocked" }), row("gone.stl", { status: "missing" })] });
+      render(<App />);
+      drag(rowNamed("bad.stl"), document.body);
+      pointer("pointerMove", document.body, -5, 60);
+      expect(actions.dragOut).toHaveBeenCalledTimes(1);
+      drop(document.body);
+      fireEvent.click(rowNamed("Gear.stl"));
+      fireEvent.click(rowNamed("gone.stl"), { metaKey: true });
+      drag(rowNamed("Gear.stl"), document.body);
+      expect(label()).toBe("2 itemsMissing items and the library folder can't be renamed or moved");
+      pointer("pointerMove", document.body, -5, 60);
+      expect(actions.dragOut).toHaveBeenCalledTimes(1);
+      expect(label()).not.toBeNull();
     });
 
     it.each<[string, () => void]>([

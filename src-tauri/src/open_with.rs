@@ -11,6 +11,8 @@ mod system;
 #[cfg(windows)]
 #[path = "open_with_windows.rs"]
 mod system;
+#[cfg(windows)]
+pub(super) use system::data_object;
 #[cfg(not(any(target_os = "macos", windows)))]
 mod system {
     use super::*;

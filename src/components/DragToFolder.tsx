@@ -44,7 +44,7 @@ const outside = ({ clientX: x, clientY: y }: PointerEvent) => x < 0 || y < 0 || 
 
 /**
  * Drags rows or cards onto a folder: another row, or anything with `data-drop-folder` (a row path, `.` for the library
- * folder). Pointer events, because Tauri keeps HTML drag and drop from the page on Windows. It has its own state, so a
+ * folder). Outside the window it becomes a drag of the system, for other programs. Pointer events, because Tauri keeps HTML drag and drop from the page on Windows. It has its own state, so a
  * moving pointer never redraws the catalog.
  */
 export function DragToFolder(props: DragToFolderProps) {
@@ -219,6 +219,6 @@ export function DragToFolder(props: DragToFolderProps) {
   return createPortal(
     <div ref={labelRef} className={`drag-label${label.problem ? " drag-label-refused" : ""}`} aria-hidden="true">
       <FolderInput size={16} strokeWidth={1.7} />
-      <span className="drag-label-text"><strong>{label.what}</strong><span>{label.problem ?? (label.folder ? <>Move to <b>{label.folder}</b></> : label.canLeave ? "Drop on a folder, or outside to copy" : "Drop on a folder")}</span></span>
+      <span className="drag-label-text"><strong>{label.what}</strong><span>{label.problem ? `${label.problem}${label.canLeave ? ". Drop outside to copy" : ""}` : (label.folder ? <>Move to <b>{label.folder}</b></> : label.canLeave ? "Drop on a folder, or outside to copy" : "Drop on a folder")}</span></span>
     </div>, document.body);
 }
