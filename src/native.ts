@@ -1,5 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
+  LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress,
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, DuplicateProgress, DuplicatesOutcome, ExportResult, LibraryState, ProgramChoice,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
   AssetMoveResult, NotesChange, SearchFilters, TagChange, TrashResult, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
@@ -35,6 +36,12 @@ export interface LibraryClient {
   renameAssets: (libraryId: string, renames: { assetId: string; newName: string; subtitleIds: string[] }[]) => Promise<AssetMoveResult>;
   /** `folderId` is the row ID of a scanned folder; the library folder has one too. */
   moveAssets: (libraryId: string, assetIds: string[], folderId: string) => Promise<AssetMoveResult>;
+  /** Scans another library for its folders. `cancelScan` with the run ID stops it, like the two below. */
+  listMoveFolders: (libraryId: string, targetId: string, runId: string, onProgress: (progress: ScanProgress) => void) => Promise<LibraryFoldersOutcome>;
+  /** `folderId` is one that `listMoveFolders` gave with this listing ID. A rejection or a stop changed nothing. */
+  moveToLibrary: (libraryId: string, assetIds: string[], listingId: string, folderId: string, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<LibraryMoveOutcome>;
+  /** Takes back the latest move to another library, named by its `undoId`. */
+  undoLibraryMove: (libraryId: string, undoId: string, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<LibraryMoveOutcome>;
   /** Makes an empty folder in a scanned folder and resolves to its row ID. */
   createFolder: (libraryId: string, parentId: string, name: string) => Promise<string>;
   previewAsset: (libraryId: string, assetId: string) => Promise<PreviewResult>;
@@ -113,6 +120,12 @@ async function prepareVideoWith(command: string, args: { libraryId: string; asse
   return { ...rest, url: convertFileSrc(token, "tam-media") };
 }
 
+function channelFor<T>(onMessage: (message: T) => void): Channel<T> {
+  const channel = new Channel<T>();
+  channel.onmessage = onMessage;
+  return channel;
+}
+
 /** One file as a scan saw it. */
 export interface DrawnFile {
   assetId: string;
@@ -169,6 +182,9 @@ export const nativeClient: LibraryClient = {
   undoDelete: (libraryId, undoId) => invoke<UndoDeleteResult>("undo_delete", { libraryId, undoId }),
   renameAssets: (libraryId, renames) => invoke<AssetMoveResult>("rename_assets", { libraryId, renames }),
   moveAssets: (libraryId, assetIds, folderId) => invoke<AssetMoveResult>("move_assets", { libraryId, assetIds, folderId }),
+  listMoveFolders: (libraryId, targetId, runId, onProgress) => invoke<LibraryFoldersOutcome>("list_move_folders", { libraryId, targetId, runId, onProgress: channelFor(onProgress) }),
+  moveToLibrary: (libraryId, assetIds, listingId, folderId, runId, onProgress) => invoke<LibraryMoveOutcome>("move_to_library", { libraryId, assetIds, listingId, folderId, runId, onProgress: channelFor(onProgress) }),
+  undoLibraryMove: (libraryId, undoId, runId, onProgress) => invoke<LibraryMoveOutcome>("undo_library_move", { libraryId, undoId, runId, onProgress: channelFor(onProgress) }),
   createFolder: (libraryId, parentId, name) => invoke<string>("create_folder", { libraryId, parentId, name }),
   previewAsset: (libraryId, assetId) => invoke<PreviewResult>("preview_asset", { libraryId, assetId }),
   previewModel: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model", { libraryId, assetId }),

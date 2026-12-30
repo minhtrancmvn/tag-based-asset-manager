@@ -2,9 +2,11 @@ import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 import type { DeletedItem } from "../deleteUndo";
 import { importUndoneText, type ImportUndo } from "../importUndo";
+import type { LibraryMoveUndo } from "../libraryMove";
 import { plural } from "../plural";
 import type { LeftOut } from "../renameUndo";
-import type { AppError, Asset, AssetMoveResult, BulkTagResult, UndoDeleteResult, UndoImportResult } from "../types";
+import type { AppError, Asset, AssetMoveResult, BulkTagResult, LibraryMoveResult, UndoDeleteResult, UndoImportResult } from "../types";
+import { LibraryMoveOutcome } from "./LibraryMoveOutcome";
 import { MoveOutcome } from "./MoveOutcome";
 import { PagedList } from "./PagedList";
 import { useDialogKeys } from "./useDialogKeys";
@@ -13,6 +15,7 @@ import { useDialogKeys } from "./useDialogKeys";
 export type UndoFailure =
   | { problem: string }
   | { kind: "rename" | "move"; targets: Asset[]; result: AssetMoveResult }
+  | { kind: "library-move"; items: LibraryMoveUndo["items"]; result: LibraryMoveResult }
   | { kind: "tags"; targets: Asset[]; result: BulkTagResult }
   | { kind: "notes"; targets: Asset[]; result: BulkTagResult }
   | { kind: "tag-rename"; targets: Asset[]; tags: BulkTagResult | null; leftOut: LeftOut[]; keptSearches: string[]; error: AppError | null }
@@ -105,6 +108,7 @@ export function UndoMoveDialog({ failure, onClose }: { failure: UndoFailure; onC
         <div className="workflow-dialog-heading"><div><h2 id={titleId}>{"problem" in failure ? "Can't undo" : failure.kind === "import" && !failure.result.error ? (importUndoneText(failure.result) !== null ? "Undone, with exceptions" : "Can't undo") : failure.kind === "tag-rename" && !failure.error ? "Undone, with exceptions" : "Undo didn't finish"}</h2></div><button className="icon-button" type="button" aria-label="Close undo" onClick={onClose}><X size={17} /></button></div>
         {"problem" in failure
           ? <div className="dialog-error" role="alert">{failure.problem} Nothing was changed.</div>
+          : failure.kind === "library-move" ? <LibraryMoveOutcome targets={failure.items} result={failure.result} back />
           : failure.kind === "delete" ? <DeleteOutcome {...failure} />
           : failure.kind === "import" ? <ImportOutcome {...failure} />
           : failure.kind === "tag-rename" ? <TagRenameOutcome {...failure} />

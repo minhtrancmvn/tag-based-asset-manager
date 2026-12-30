@@ -29,6 +29,7 @@ import { DeleteAssetsDialog } from "./components/DeleteAssetsDialog";
 import { DuplicatesDialog } from "./components/DuplicatesDialog";
 import { NotesLine } from "./components/NotesLine";
 import { OPEN_WITH_LIST, OpenWithMenu } from "./components/OpenWithMenu";
+import { isLibraryMoveComplete, libraryMoveNotice, movePercent, remainingLibraryUndo, type LibraryMoveUndo } from "./libraryMove";
 import { MoveAssetsDialog } from "./components/MoveAssetsDialog";
 import { NewFolderDialog } from "./components/NewFolderDialog";
 import { ForgetPlaceItem } from "./components/ForgetPlaceItem";
@@ -222,7 +223,7 @@ function App() {
     chooseLibrary, activateLibrary, removeLibrary, rescan, dismissError, isDesktop, editTags, editingAssetId, editNotes, restoreNotes, editingNotesAssetId,
     bulkEditTags, changeTags, changeNotes, bulkEditing, savedSearches, pinnedCategories, setCategoryPinned, savingSearch, saveSearch, deleteSearch,
     performAction, listPrograms, openWith, chooseProgram, actionBusy, validateMetadata, validation, exportMetadata, exportResult,
-    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
+    getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy, findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, createFolder, moving, thumbnails, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles,
     theme, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage,
     previewTagRename, cancelTagRenamePreview, applyTagRename, undoTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
@@ -333,6 +334,8 @@ function App() {
   /** The latest rename, move, tag edit, tag rename or Delete, named below the list with its Undo button; session-only. */
   const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
   const [undoFailure, setUndoFailure] = useState<UndoFailure | null>(null);
+  /** How far a running undo of a move to another library is. */
+  const [movingBack, setMovingBack] = useState<{ percent: number; finishing: boolean; stopping: boolean } | null>(null);
   /** The row to show and focus once a Rename, Move or New folder dialog is gone; an ID that isn't listed means the list itself. */
   const [revealId, setRevealId] = useState<string | null>(null);
   /** Row shown in the preview window (Space); session-only, closed when the row leaves the catalog. */
@@ -1419,6 +1422,14 @@ function App() {
     setAnchorId((id) => id === null ? null : followId(id));
   }
 
+  /** The row that takes the focus once `leaving` have left the list; empty for the list itself. */
+  function rowAfter(leaving: readonly Asset[]): string {
+    const gone = new Set(leaving.map((asset) => asset.id));
+    const last = filtered.reduce((found, asset, index) => gone.has(asset.id) ? index : found, -1);
+    const next = filtered.slice(last + 1).find((asset) => !gone.has(asset.id)) ?? filtered.slice(0, Math.max(0, last)).reverse().find((asset) => !gone.has(asset.id));
+    return next?.id ?? "";
+  }
+
   /** Says what a rename or move did. One that changed nothing leaves the notice of the one before it. */
   function noteMove(kind: "rename" | "move", targets: Asset[], subtitles: Asset[], result: AssetMoveResult): void {
     if (library && result.moved.length + result.leftElsewhere.length > 0) setUndoNotice(noticeOf(kind, targets, subtitles, result, library.name));
@@ -1480,7 +1491,7 @@ function App() {
   async function undoLatest(): Promise<void> {
     const undo = undoNotice?.undo;
     if (!undo || !isDesktop || undoBlock() !== null) return;
-    await (undo.kind === "tags" ? undoTags(undo) : undo.kind === "notes" ? undoNotes(undo) : undo.kind === "tag-rename" ? undoRename(undo) : undo.kind === "delete" ? bringBack(undo) : undo.kind === "import" ? undoImport(undo) : undoMove(undo));
+    await (undo.kind === "tags" ? undoTags(undo) : undo.kind === "notes" ? undoNotes(undo) : undo.kind === "tag-rename" ? undoRename(undo) : undo.kind === "delete" ? bringBack(undo) : undo.kind === "import" ? undoImport(undo) : undo.kind === "library-move" ? undoMoveAway(undo) : undoMove(undo));
   }
 
   async function bringBack(undo: DeleteUndo): Promise<void> {
@@ -1584,6 +1595,24 @@ function App() {
     // Nothing is half renamed any more, so there is nothing left to finish.
     const key = renameNoticeKey(undo.mapping);
     if (!rest) setRenameNotices((current) => current.filter((unfinished) => unfinished.key !== key));
+  }
+
+  async function undoMoveAway(undo: LibraryMoveUndo): Promise<void> {
+    dismissError();
+    setPreviewTargetId(null);
+    setMovingBack({ percent: 0, finishing: false, stopping: false });
+    const outcome = await undoLibraryMove(undo.undoId, (progress) => setMovingBack((current) => current && { ...current, percent: movePercent(progress), finishing: progress.finishing }));
+    setMovingBack(null);
+    if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
+    if (outcome.status !== "done") return;
+    const { result } = outcome;
+    const rest = remainingLibraryUndo(undo, result);
+    if (isLibraryMoveComplete(result)) setUndoNotice({ text: undo.doneText, undo: null });
+    else {
+      setUndoNotice((notice) => rest && notice ? { ...notice, undo: rest } : null);
+      setUndoFailure({ kind: "library-move", items: undo.items, result });
+    }
+    if (result.moved.length > 0) selectReturned(result.moved.filter(({ to }) => isListed(to, currentFolder)).map(({ to }) => `path:${to}`));
   }
 
   async function undoMove(undo: MoveUndo): Promise<void> {
@@ -1959,7 +1988,7 @@ function App() {
             {scanning && <div className="scan-progress" role="status"><span className="progress-spinner" /><span>Scanning library…</span>{earlierRows && assets.length > 0 && <span className="scan-earlier-rows">{earlierRows.kind === "saved" ? `Showing the catalog saved ${earlierRows.scannedAt ? formatDate(earlierRows.scannedAt) : "earlier"}; changes appear when the scan finishes` : "Showing the earlier results until the scan finishes"}</span>}<strong>{progress.toLocaleString()} entries visited</strong><button type="button" className="scan-cancel-button" onClick={() => void cancelScan()} aria-label="Stop scanning" title="Stop scanning"><X size={14} /> Stop</button></div>}
             <div className="table-scroll" tabIndex={-1} ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}>{layout === "cards" ? <CardGrid restoreFocus={cardFocus} assets={filtered} libraryId={library?.id ?? null} showFolders={showsBelow} searchWords={searchWords} selectedIds={selectedIds} folderTree={folderTree} thumbnails={thumbnails} scrollRef={tableScrollRef} scrollTop={scrollTop} viewportHeight={tableHeight} onSelect={(event, asset) => { setContextTarget(null); selectRow(event, asset.id); }} onOpen={openAsset} onContextMenu={openContextMenu} onChoose={chooseCard} onEditTags={busy || !isDesktop ? null : openTags} /> : <table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
                 <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => { if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return; if (asset.status === "missing") return; if (asset.kind === "folder") navigateFolder(asset.relativePath); else if (!busy) void runAction(asset, "open"); }} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span>{notesLine(asset)}{showsBelow && !visibleColumns.path && <span className="name-folder">{parentFolder(asset.relativePath) || "Library folder"}</span>}</div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => editTags(asset, [tag], [], noteTags)} onRemove={(tag) => editTags(asset, [], [tag], noteTags)} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td><td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>}{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another name, tag, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
-            <footer className="table-footer"><span>Showing <strong>{filtered.length}</strong> of {(showsBelow ? searchable : directChildren).length} items in this folder{showsBelow ? " and below" : ""}</span><span className="move-notice" aria-live="polite" title={undoNotice?.text}>{undoNotice?.text}</span>{undoNotice ? <span className="move-notice-actions">{undoNotice.undo && <button className="quiet-button" type="button" onClick={() => void undoLatest()} disabled={undoBlock() !== null} title={undoBlock() ?? "Undo (⌘Z or Ctrl+Z)"}><Undo2 size={14} aria-hidden="true" /> Undo</button>}<button className="icon-button" type="button" aria-label="Close this message" onClick={() => setUndoNotice(null)}><X size={14} /></button></span> : <span className="select-hint"><span className="keyboard-hint">⌘ / Ctrl</span> or <span className="keyboard-hint">Shift</span> to select multiple</span>}</footer>
+            <footer className="table-footer"><span>Showing <strong>{filtered.length}</strong> of {(showsBelow ? searchable : directChildren).length} items in this folder{showsBelow ? " and below" : ""}</span><span className="move-notice" aria-live="polite" title={undoNotice?.text}>{movingBack ? movingBack.finishing ? "Finishing…" : movingBack.stopping ? "Stopping…" : "Moving back…" : undoNotice?.text}</span>{movingBack ? <span className="move-notice-actions"><progress aria-label="Undo progress" max={100} value={movingBack.percent} /><button className="quiet-button" type="button" onClick={() => { setMovingBack((current) => current && { ...current, stopping: true }); stopLibraryMove(); }} disabled={movingBack.stopping || movingBack.finishing}>Stop</button></span> : undoNotice ? <span className="move-notice-actions">{undoNotice.undo && <button className="quiet-button" type="button" onClick={() => void undoLatest()} disabled={undoBlock() !== null} title={undoBlock() ?? "Undo (⌘Z or Ctrl+Z)"}><Undo2 size={14} aria-hidden="true" /> Undo</button>}<button className="icon-button" type="button" aria-label="Close this message" onClick={() => setUndoNotice(null)}><X size={14} /></button></span> : <span className="select-hint"><span className="keyboard-hint">⌘ / Ctrl</span> or <span className="keyboard-hint">Shift</span> to select multiple</span>}</footer>
           </section>
         </div>
       </main>
@@ -2009,15 +2038,27 @@ function App() {
         if (outcome.status === "done" && outcome.result.moved[0]) setRevealId(outcome.result.moved[0].newId);
         return outcome;
       }} />}
-      {relocation?.kind === "move" && library && <MoveAssetsDialog assets={relocation.targets} folder={relocation.folder} folders={assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing")} libraryName={library.name} subtitles={relocation.subtitles} busy={moving} contentOf={(folder) => folderTree.get(folder.relativePath === "." ? "" : folder.relativePath) ?? []} onClose={() => setRelocation(null)} onCreateFolder={createFolder} onMove={async (targets, folder, subtitles) => {
+      {relocation?.kind === "move" && library && <MoveAssetsDialog assets={relocation.targets} folder={relocation.folder} folders={assets.filter((asset) => asset.kind === "folder" && asset.status !== "missing")} library={library} libraries={state.libraries} subtitles={relocation.subtitles} busy={moving} contentOf={(folder) => folderTree.get(folder.relativePath === "." ? "" : folder.relativePath) ?? []} onClose={() => setRelocation(null)} onCreateFolder={createFolder} onMove={async (targets, folder, subtitles) => {
         const all = [...targets, ...subtitles];
-        // The rows leave the list, so the focus goes to the next one that stays.
-        const gone = new Set(all.map((asset) => asset.id));
-        const last = filtered.reduce((found, asset, index) => gone.has(asset.id) ? index : found, -1);
-        const next = filtered.slice(last + 1).find((asset) => !gone.has(asset.id)) ?? filtered.slice(0, Math.max(0, last)).reverse().find((asset) => !gone.has(asset.id));
+        const next = rowAfter(all);
         const outcome = await moveAssets(all, folder.id, followRelocation);
         if (outcome.status === "done") noteMove("move", targets, subtitles, outcome.result);
-        if (outcome.status === "done" && outcome.result.moved.length > 0) setRevealId(next?.id ?? "");
+        if (outcome.status === "done" && outcome.result.moved.length > 0) setRevealId(next);
+        return outcome;
+      }} onListFolders={listMoveFolders} onStop={stopLibraryMove} onMoveToLibrary={async (targets, name, listingId, folder, subtitles, onProgress) => {
+        const all = [...targets, ...subtitles];
+        const next = rowAfter(all);
+        const outcome = await moveToLibrary(all, listingId, folder.id, onProgress);
+        if (outcome.status !== "done") return outcome;
+        const { result } = outcome;
+        // One that moved nothing leaves the notice of the action before it.
+        setUndoNotice((notice) => libraryMoveNotice(subtitles, result, name) ?? notice);
+        if (result.moved.length > 0) {
+          const gone = new Set(result.moved.map((item) => item.assetId));
+          setSelectedIds((ids) => ids.filter((id) => !gone.has(id)));
+          setAnchorId((id) => id !== null && gone.has(id) ? null : id);
+          setRevealId(next);
+        }
         return outcome;
       }} />}
       {duplicatesOpen && library && <DuplicatesDialog

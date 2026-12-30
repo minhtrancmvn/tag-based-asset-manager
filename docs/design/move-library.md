@@ -1,6 +1,6 @@
 # Move items to another library
 
-Status: proposed on 2026-12-30, waiting for the owner's approval. It extends [rename-move.md](rename-move.md), which left this out.
+Status: approved by the owner on 2026-12-30 and built on `feature/move-library`. It extends [rename-move.md](rename-move.md), which left this out.
 
 ## Problem
 
@@ -49,7 +49,7 @@ Subtitles of a video can go along, with the same checkbox as today.
 
 ### Reading the other library
 
-A scan of the other library runs when it is chosen. It only reads, and it doesn't make that library the open one or save anything. The native part keeps the result in memory until the dialog is closed. The page gets the folders with their row IDs. The move accepts only those IDs, so the page still never sends a path.
+A scan of the other library runs when it is chosen. It only reads, and it doesn't make that library the open one or save anything. The native part keeps the result in memory until a library is read for the next move. The page gets the folders with their row IDs. The move accepts only those IDs, so the page still never sends a path.
 
 A full scan, rather than only a list of folders, is needed for the UUID check below.
 
@@ -64,8 +64,8 @@ All checks of a usual move apply: the items are as in the scan, the names are fr
 
 ### On another drive: copying
 
-1. The app makes one hidden working folder in the destination folder, with a name that scans ignore, and notes its place in the app's own data.
-2. It copies the items into it, with their dates and extended attributes, and compares each copy with its original byte by byte.
+1. The app makes one hidden working folder in the destination folder (the first one, when an undo brings items back to several folders), with a name that scans ignore, and notes its place in the app's own data.
+2. It copies the items into it, with their dates and extended attributes, and compares each copy with its original byte by byte. Owner, access rights beyond the usual ones and Finder's lock are not copied, and neither is Finder's `.DS_Store`.
 3. If the user stops or anything fails here, the working folder is deleted. Nothing in either library has changed.
 4. If the app is closed or crashes here, the next start deletes the noted working folder. It holds only copies. If the drive isn't connected then, the note stays for a later start.
 
@@ -116,13 +116,15 @@ On this Mac on 2026-12-30, with small throwaway disk images in APFS and exFAT:
 | Does the rename the app uses notice another drive? | Yes. It answers "Cross-device link" and changes nothing |
 | What does the copy call of the standard library keep? | Contents, modification time and extended attributes on both. The creation date is kept on APFS and not on exFAT |
 
-Windows is not checked yet. Neither is moving into or out of OneDrive and iCloud Drive folders, which the system may treat as another drive. Both need a test before the documents may say that they work.
+The finished app passed the same cases on this Mac, see MOVE-LIBRARY-01 in the [manual test plan](../manual-test-plan.md).
+
+The app on Windows is not checked yet; there, two drives are told apart by their volume serial numbers. Neither is moving into or out of OneDrive and iCloud Drive folders, which the system may treat as another drive. Both need a test before the documents may say that they work.
 
 ## Components
 
 - `src-tauri/src/library_move.rs`, new: the commands `list_move_folders`, `move_to_library`, `undo_library_move`, and the copying with progress. The checks are shared with `asset_move.rs`. Renaming, the Trash and the writer of tag files are parameters, so tests can make each step fail.
 - Local records: the old library forgets the moved entries, as after Remove missing entry, so it doesn't bring them back later. The other library gets fresh records.
-- `src/components/MoveAssetsDialog.tsx`: the field, the progress and the text about the other drive. `src/useLibrary.ts`: the operations. `src/moveUndo.ts`: the new kind of undo.
+- `src/components/MoveAssetsDialog.tsx`: the field, the progress and the text about the other drive. `src/useLibrary.ts`: the operations. `src/libraryMove.ts`: the texts and the new kind of undo.
 - `docs/metadata-format.md`, the README, the manual test plan and the backlog.
 
 No change to the format of tag files, the content security policy or the frontend's permissions. No usage events.

@@ -15,6 +15,8 @@ use std::time::Duration;
 mod asset_move_tests;
 #[path = "duplicates_tests.rs"]
 mod duplicates_tests;
+#[path = "library_move_tests.rs"]
+mod library_move_tests;
 #[path = "undo_delete_tests.rs"]
 mod undo_delete_tests;
 

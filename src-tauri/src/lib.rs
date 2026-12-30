@@ -79,6 +79,7 @@ pub fn run() {
             let mut backend = backend::BackendState::load(data_dir.join("settings.json"))?;
             backend.sweep_sightings();
             backend.sweep_watch_places();
+            backend.sweep_move_work();
             // Without a cache folder the pictures stay beside the settings.
             backend.keep_thumbnails_in(&app.path().app_cache_dir().unwrap_or(data_dir.clone()));
             let usage = usage::UsageState::for_app(backend.usage_stop_flag());
@@ -124,6 +125,9 @@ pub fn run() {
             backend::rename_assets,
             backend::move_assets,
             backend::create_folder,
+            backend::list_move_folders,
+            backend::move_to_library,
+            backend::undo_library_move,
             backend::preview_asset,
             backend::preview_model,
             backend::preview_model_thumbnail,

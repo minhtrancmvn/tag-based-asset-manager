@@ -113,6 +113,25 @@ impl RootVolume {
     }
 }
 
+/// Whether an item in one folder can be renamed into the other. When the system doesn't say, they count as two drives:
+/// copying works for both.
+pub(crate) fn on_same_drive(one: &Path, two: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        let device = |path: &Path| {
+            std::fs::symlink_metadata(path)
+                .ok()
+                .and_then(|item| device_and_id(&item).0)
+        };
+        device(one).is_some() && device(one) == device(two)
+    }
+    #[cfg(not(unix))]
+    {
+        let drive = volume_identity(one);
+        drive.is_some() && drive == volume_identity(two)
+    }
+}
+
 /// Only file systems known to keep IDs through a rename, a move and a restart. Names are the ones the system
 /// reports: `apfs` on macOS, `NTFS` on Windows.
 fn file_system_is_trusted(fs_name: &str, local: bool) -> bool {

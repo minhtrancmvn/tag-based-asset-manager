@@ -3,6 +3,7 @@ import { parentFolder } from "./folderBrowse";
 import type { RenameRequest } from "./batchRename";
 import type { DeleteUndo } from "./deleteUndo";
 import type { ImportUndo } from "./importUndo";
+import type { LibraryMoveUndo } from "./libraryMove";
 import type { NotesUndo } from "./notesUndo";
 import type { RenameUndo } from "./renameUndo";
 import type { TagUndo } from "./tagUndo";
@@ -23,10 +24,10 @@ export type MoveUndo =
   /** `oldStem` is the item's old name without a file's extension. */
   | { kind: "rename"; items: (Item & { oldStem: string })[]; doneText: string };
 
-/** The line below the list about the latest rename, move, tag edit, tag rename, notes edit, Delete or backup import. Without `undo` it only says what happened. */
+/** The line below the list about the latest rename, move, move to another library, tag edit, tag rename, notes edit, Delete or backup import. Without `undo` it only says what happened. */
 export interface UndoNotice {
   text: string;
-  undo: MoveUndo | TagUndo | RenameUndo | NotesUndo | DeleteUndo | ImportUndo | null;
+  undo: MoveUndo | LibraryMoveUndo | TagUndo | RenameUndo | NotesUndo | DeleteUndo | ImportUndo | null;
 }
 
 export type UndoPlan =

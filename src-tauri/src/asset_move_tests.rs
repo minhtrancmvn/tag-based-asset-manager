@@ -154,7 +154,7 @@ fn move_disk_a_failed_rename_leaves_no_placeholder() {
 
 impl Library {
     /// Every file with its content, sidecars included, and every folder.
-    fn everything(&self) -> BTreeMap<String, Vec<u8>> {
+    pub(super) fn everything(&self) -> BTreeMap<String, Vec<u8>> {
         fn walk(dir: &Path, root: &Path, found: &mut BTreeMap<String, Vec<u8>>) {
             for item in fs::read_dir(dir).unwrap() {
                 let path = item.unwrap().path();
@@ -174,7 +174,7 @@ impl Library {
     }
 
     /// Scans, so that the commands know the rows.
-    fn snapshot(&self) {
+    pub(super) fn snapshot(&self) {
         let scan = scan_tree(&self.root, "library", "move", |_| {}).unwrap();
         record_edit_snapshot(&mut self.state.inner.lock().unwrap(), &self.root, &scan);
     }

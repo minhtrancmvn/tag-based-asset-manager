@@ -9,6 +9,7 @@ import { useLibrary } from "./useLibrary";
 import { encodeModelMesh } from "./modelMesh";
 import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
+import type { LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult } from "./types";
 import type { AppTheme, BackupImportPreview, BackupImportResult, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
 import type { TagUndo } from "./tagUndo";
 import type { Asset, BulkTagResult, DuplicateProgress, DuplicatesOutcome, ReconcileResult, ReconcileTally, TrashResult, WatchSignal } from "./types";
@@ -50,6 +51,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: null }),
     undoDelete: vi.fn().mockResolvedValue({ restored: [], notRestored: [], withoutTags: [], error: null }),
     renameAssets: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")), createFolder: vi.fn().mockRejectedValue(new Error("no new folder in this test")),
+    listMoveFolders: vi.fn().mockResolvedValue({ status: "cancelled" }), moveToLibrary: vi.fn().mockResolvedValue({ status: "cancelled" }), undoLibraryMove: vi.fn().mockResolvedValue({ status: "cancelled" }),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
@@ -3710,6 +3712,107 @@ describe("reconcile: Delete that leaves a tags entry", () => {
     await act(async () => { await result.current.deleteAssets([baseRow, rowB]); });
     const shown = kind === "stale" ? "Some items changed outside the app. The list is updated; try again." : failure;
     expect(result.current.error?.message).toBe(`1 of 2 items moved to Trash / Recycle Bin. ${shown} ${one}`);
+  });
+});
+
+describe("move to another library", () => {
+  const golden = JSON.parse(readFileSync(resolve("fixtures/library-move.json"), "utf8")) as { listed: LibraryFoldersOutcome; progress: LibraryMoveProgress; done: Extract<LibraryMoveOutcome, { status: "done" }>; cancelled: LibraryMoveOutcome };
+  const nothing: LibraryMoveResult = { moved: [], notMoved: [], inBoth: [], tagsLeftThere: [], oldEntriesLeft: false, error: null, undoId: null };
+  const went = { assetId: "path:a.stl", from: "a.stl", to: "G/a.stl" };
+  const unchanged = () => vi.fn<LibraryClient["refresh"]>(async () => ({ status: "unchanged", committed: false, result: null }));
+
+  it("reads the folders and reports only its own progress", async () => {
+    const run = { id: "", report: (_: ScanProgress) => {}, settle: (_: LibraryFoldersOutcome) => {} };
+    const api = client({ listMoveFolders: vi.fn((_library, _target, id, report) => new Promise<LibraryFoldersOutcome>((settle) => Object.assign(run, { id, report, settle }))) });
+    const { result } = await loadedHook(api);
+    const seen = vi.fn();
+    let answer!: Promise<unknown>;
+    act(() => { answer = result.current.listMoveFolders("root2", seen); });
+    expect(api.listMoveFolders).toHaveBeenCalledWith("root1", "root2", run.id, expect.any(Function));
+    act(() => { run.report({ libraryId: "root2", scanId: "other", visited: 1 }); run.report({ libraryId: "root2", scanId: run.id, visited: 128 }); });
+    expect(seen.mock.calls).toEqual([[128]]);
+    await act(async () => { expect(await result.current.listMoveFolders("root2", seen)).toEqual({ status: "unavailable" }); });
+    await act(async () => { run.settle(golden.listed); expect(await answer).toEqual(golden.listed); });
+  });
+
+  it("hands a library that can't be read to the dialog, not to the page", async () => {
+    const { result } = await loadedHook(client({ listMoveFolders: vi.fn().mockRejectedValue({ message: "Gone", path: null, details: null }) }));
+    await act(async () => { expect(await result.current.listMoveFolders("root2", vi.fn())).toMatchObject({ status: "failed", error: { message: "Gone" } }); });
+    expect(result.current.error).toBeNull();
+  });
+
+  it("stops a move once, and asks again when native did not know it yet", async () => {
+    const run = { id: "", report: (_: LibraryMoveProgress) => {}, settle: (_: LibraryMoveOutcome) => {} };
+    const api = client({ moveToLibrary: vi.fn((_library, _ids, _listing, _folder, id, report) => new Promise<LibraryMoveOutcome>((settle) => Object.assign(run, { id, report, settle }))) });
+    const { result } = await loadedHook(api);
+    const seen = vi.fn();
+    let answer!: Promise<unknown>;
+    act(() => { answer = result.current.moveToLibrary(result.current.assets, "9a3c", "path:.", seen); });
+    expect(api.moveToLibrary).toHaveBeenCalledWith("root1", ["path:a.stl"], "9a3c", "path:.", run.id, expect.any(Function));
+    expect(result.current.moving).toBe(true);
+    act(() => { run.report({ ...golden.progress, runId: run.id }); });
+    expect(seen).toHaveBeenCalledTimes(1);
+    act(() => { result.current.stopLibraryMove(); result.current.stopLibraryMove(); });
+    act(() => { run.report({ ...golden.progress, runId: run.id }); run.report({ ...golden.progress, runId: run.id }); });
+    expect(vi.mocked(api.cancelScan).mock.calls).toEqual([["root1", run.id], ["root1", run.id]]);
+    expect(seen).toHaveBeenCalledTimes(1);
+    const refreshes = vi.mocked(api.refresh).mock.calls.length;
+    await act(async () => { run.settle(golden.cancelled); expect(await answer).toEqual({ status: "cancelled" }); });
+    expect(vi.mocked(api.refresh).mock.calls.length).toBe(refreshes);
+    expect(result.current.moving).toBe(false);
+    expect(result.current.assets).toHaveLength(1);
+  });
+
+  it("tells about a move that finished although it was to stop", async () => {
+    const run = { settle: (_: LibraryMoveOutcome) => {} };
+    const { result } = await loadedHook(client({ moveToLibrary: vi.fn(() => new Promise<LibraryMoveOutcome>((settle) => Object.assign(run, { settle }))) }));
+    let answer!: Promise<unknown>;
+    act(() => { answer = result.current.moveToLibrary(result.current.assets, "9a3c", "path:.", vi.fn()); });
+    act(() => { result.current.stopLibraryMove(); });
+    await act(async () => { run.settle({ status: "done", result: { ...nothing, moved: [went] } }); expect(await answer).toMatchObject({ status: "done" }); });
+  });
+
+  it("reads the list again, and without new rows takes the moved ones off the screen", async () => {
+    const refresh = unchanged();
+    const { result } = await setupRefresh({ refresh, moveToLibrary: vi.fn(async (): Promise<LibraryMoveOutcome> => ({ status: "done", result: { ...nothing, moved: [went] } })) });
+    refresh.mockClear();
+    await act(async () => { await result.current.moveToLibrary(result.current.assets, "9a3c", "path:.", vi.fn()); });
+    expect(refresh.mock.calls[0]![2]).toBeNull();
+    expect(result.current.assets).toEqual([]);
+  });
+
+  it("reads nothing again when nothing was changed", async () => {
+    const refresh = unchanged();
+    const { result } = await setupRefresh({ refresh, moveToLibrary: vi.fn(async (): Promise<LibraryMoveOutcome> => ({ status: "done", result: { ...nothing, notMoved: ["path:a.stl"] } })) });
+    refresh.mockClear();
+    await act(async () => { await result.current.moveToLibrary(result.current.assets, "9a3c", "path:.", vi.fn()); });
+    expect(refresh).not.toHaveBeenCalled();
+    expect(result.current.assets).toHaveLength(1);
+  });
+
+  it("gives a refusal to the caller and keeps the rows", async () => {
+    const { result } = await loadedHook(client({ moveToLibrary: vi.fn().mockRejectedValue({ message: "Name taken", path: "G/a.stl", details: null }) }));
+    await act(async () => { expect(await result.current.moveToLibrary(result.current.assets, "9a3c", "path:.", vi.fn())).toEqual({ status: "refused", error: { message: "Name taken", path: "G/a.stl", details: null } }); });
+    expect(result.current.assets).toHaveLength(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("undoes by ID and keeps the rows when the list can't be read again", async () => {
+    const api = { refresh: unchanged(), undoLibraryMove: vi.fn(async (): Promise<LibraryMoveOutcome> => ({ status: "done", result: { ...nothing, moved: [{ assetId: "path:a.stl", from: "a.stl", to: "a.stl" }] } })) };
+    const { result } = await setupRefresh(api);
+    api.refresh.mockClear();
+    await act(async () => { expect(await result.current.undoLibraryMove("undo-1", vi.fn())).toMatchObject({ status: "done" }); });
+    expect(api.undoLibraryMove).toHaveBeenCalledWith("root1", "undo-1", expect.any(String), expect.any(Function));
+    expect(api.refresh.mock.calls[0]![2]).toBeNull();
+    expect(result.current.assets).toHaveLength(1);
+  });
+
+  it("stops when the page goes away", async () => {
+    const api = client({ moveToLibrary: vi.fn(() => new Promise<LibraryMoveOutcome>(() => {})) });
+    const { result, unmount } = await loadedHook(api);
+    act(() => { void result.current.moveToLibrary(result.current.assets, "9a3c", "path:.", vi.fn()); });
+    unmount();
+    expect(api.cancelScan).toHaveBeenCalledWith("root1", vi.mocked(api.moveToLibrary).mock.calls[0]![4]);
   });
 });
 

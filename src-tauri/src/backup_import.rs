@@ -825,14 +825,28 @@ fn lock(state: &BackendState) -> CommandResult<MutexGuard<'_, Inner>> {
 }
 
 /// Makes the preview stoppable by `cancel_scan`. Dropping it takes the backend lock.
-struct Registration<'a> {
+pub(super) struct Registration<'a> {
     state: &'a BackendState,
     key: (String, String),
     flag: Arc<AtomicBool>,
 }
 
-impl Registration<'_> {
-    fn is_cancelled(&self) -> bool {
+impl<'a> Registration<'a> {
+    /// `run_id` is the page's name for this run.
+    pub(super) fn new(
+        state: &'a BackendState,
+        library_id: &str,
+        run_id: &str,
+    ) -> CommandResult<Self> {
+        let flag = Arc::new(AtomicBool::new(false));
+        let key = (library_id.to_string(), run_id.to_string());
+        lock(state)?
+            .scan_cancellations
+            .insert(key.clone(), flag.clone());
+        Ok(Self { state, key, flag })
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
         self.flag.load(Ordering::Relaxed)
     }
 }
