@@ -24,14 +24,17 @@ mod system {
 /// The page doesn't offer it then either: `systemDrags` in `src/systemDrag.ts`. Turn on both together.
 pub(crate) const SYSTEM_DRAGS: bool = !cfg!(windows);
 
-/// Every chosen item as it is on disk now, or the first problem: a drag never leaves one out silently.
-fn paths_to_drag(
+#[cfg(windows)]
+pub(super) use system::Ole;
+
+/// Every chosen item as it is on disk now, or the first problem: a drag or a copy never leaves one out silently.
+pub(super) fn outgoing_paths(
     state: &BackendState,
     library_id: &str,
     asset_ids: &[String],
 ) -> CommandResult<Vec<PathBuf>> {
     if asset_ids.is_empty() {
-        return Err("No items to drag".into());
+        return Err("No items chosen".into());
     }
     let (root, rows) = {
         let inner = state
@@ -49,7 +52,10 @@ fn paths_to_drag(
     };
     rows.iter()
         .map(|row| {
-            let path = existing_asset_path(&root, row)?;
+            let path = existing_asset_path(&root, row).map_err(|error| AppError {
+                path: error.path.or_else(|| Some(row.relative_path.clone())),
+                ..error
+            })?;
             if path.to_str().is_none() {
                 return Err(AppError::at_path("Asset path is not Unicode", &path));
             }
@@ -65,7 +71,7 @@ fn drag_out_domain(
     asset_ids: &[String],
     drag: impl FnOnce(Vec<PathBuf>) -> Result<bool, String>,
 ) -> CommandResult<bool> {
-    let paths = paths_to_drag(state, library_id, asset_ids)?;
+    let paths = outgoing_paths(state, library_id, asset_ids)?;
     drag(paths).map_err(|error| AppError {
         message: "The items could not be dragged out of the window".into(),
         path: None,
@@ -99,4 +105,4 @@ pub async fn drag_out(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 #[path = "drag_out_tests.rs"]
-mod drag_out_tests;
+pub(super) mod drag_out_tests;

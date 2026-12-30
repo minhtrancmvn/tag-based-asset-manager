@@ -1514,3 +1514,13 @@ Design: `docs/design/add-files.md`. Built on `feature/add-files`.
 - Up to four sets of chosen or dropped items wait at once, so a drag across the window no longer takes away what an open dialog is about to add.
 
 Checks: Rust 1,137 + 2 tests pass (13 ignored), frontend 2,421 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. ADD-FILES-01 passes in the real app on one Mac for what was run. Nothing was tried on Windows.
+
+## Copying files with Cmd/Ctrl+C (2026-12-31)
+
+Design: `docs/design/copy-files.md`. Built on `feature/copy-files`.
+
+- Cmd/Ctrl+C, or **Copy** in the row menu, puts the selected files and folders on the system's clipboard, to paste them in Finder, File Explorer or another program. Text in fields and marked text are copied as before.
+- Always a copy, never a cut. One missing or changed item stops the whole copy, and the clipboard then stays as it was.
+- It is on for Windows too. A test in the Windows checks puts files on the real clipboard and reads them back.
+
+Checks: Rust 1,141 + 2 tests pass (13 ignored), frontend 2,430 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. COPY-FILES-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.

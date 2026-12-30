@@ -12,9 +12,9 @@ use windows::Win32::UI::Shell::SHDoDragDrop;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 
 /// Balances a successful `OleInitialize` on this thread.
-struct Ole;
+pub(in crate::backend) struct Ole;
 impl Ole {
-    fn start() -> Result<Self, String> {
+    pub(in crate::backend) fn start() -> Result<Self, String> {
         // SAFETY: balanced in `drop`.
         unsafe { OleInitialize(None) }.map_err(|error| error.to_string())?;
         Ok(Self)

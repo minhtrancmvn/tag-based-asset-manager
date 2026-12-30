@@ -341,4 +341,10 @@ The owner approved the design on 2026-12-30. Not included: moving the originals,
 
 The owner approved the design on 2026-12-30. Not included: choosing another folder in the dialog, an entry in the row menu, a keyboard shortcut, and files and folders in one window on macOS.
 
+## COPY-FILES — Copying files with Cmd/Ctrl+C
+
+**Status:** Implemented on 2026-12-31 on `feature/copy-files`. The app on Windows is untested. See the [design](design/copy-files.md) and COPY-FILES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-31. Not included: cut, pasting files into the app, and copying from the preview window or the details panel.
+
 ## Broader deferred capabilities

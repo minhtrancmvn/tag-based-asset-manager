@@ -3215,6 +3215,10 @@ mod drag_out;
 pub(crate) use drag_out::SYSTEM_DRAGS;
 pub use drag_out::{__cmd__drag_out, __tauri_command_name_drag_out, drag_out};
 
+#[path = "copy_files.rs"]
+mod copy_files;
+pub use copy_files::{__cmd__copy_files, __tauri_command_name_copy_files, copy_files};
+
 #[path = "open_with.rs"]
 mod open_with;
 pub use open_with::{
