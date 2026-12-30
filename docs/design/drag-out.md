@@ -1,6 +1,6 @@
 # Drag files out of the app
 
-Status: approved by the owner on 2026-12-30. Built on `feature/drag-out`. The trial passed on macOS; the Windows part is written and compiles, and its trial is open. It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out.
+Status: approved by the owner on 2026-12-30. Built on `feature/drag-out`. The trial passed on macOS; the Windows part is written and compiles, but it is switched off until its trial (owner's decision, 2026-12-30). It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out.
 
 ## Problem
 
@@ -12,7 +12,7 @@ A model in the list can't be dropped into a slicer, a Finder or File Explorer wi
 2. The library stays as it is: no file moves, and no tag file is written.
 3. Dragging onto a folder inside the app works as before.
 4. The page still never sends a path.
-5. It works on macOS and Windows.
+5. It works on macOS and Windows. For now it is off on Windows, where a drag stays inside the window as before.
 
 ## What the user sees
 
@@ -88,7 +88,7 @@ A real drop needs the real mouse pointer. On the Mac the owner does these drags 
 
 ## Risks
 
-- Windows is the bigger unknown, and its app test is open for the last features as well. The Windows part can't be called finished before it has been tried on a Windows PC.
+- Windows is the bigger unknown, and its app test is open for the last features as well. The Windows part can't be called finished before it has been tried on a Windows PC, so it is off: `SYSTEM_DRAGS` in `drag_out.rs` refuses the command, and `systemDrags` in `src/systemDrag.ts` keeps the page from offering it. For the trial, turn on both.
 - Some programs accept only a drag that allows a move or a link. They would refuse the files. None is known yet; the slicers at hand are part of the test.
 - Files that are only in the cloud are downloaded by the program that receives them, as with Open.
 

@@ -7761,6 +7761,22 @@ describe("rename and move", () => {
       expect(over()).toBe(1);
     });
 
+    it("keeps a drag inside the window on Windows", () => {
+      const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0");
+      try {
+        actions.dragOut.mockClear();
+        setLibraryResult({ assets: tree });
+        render(<App />);
+        drag(rowNamed("Gear.stl"), document.body);
+        expect(label()).toBe("Gear.stlDrop on a folder");
+        pointer("pointerMove", document.body, -5, 60);
+        expect(actions.dragOut).not.toHaveBeenCalled();
+        pointer("pointerMove", rowNamed("Other"), 60, 60);
+        drop(rowNamed("Other"));
+        expect(screen.getByRole("dialog")).toBeTruthy();
+      } finally { agent.mockRestore(); }
+    });
+
     it("drags out what can't be moved, but nothing when an entry is missing", () => {
       actions.dragOut.mockClear();
       setLibraryResult({ assets: [...tree, row("bad.stl", { metadataState: "blocked" }), row("gone.stl", { status: "missing" })] });

@@ -19,6 +19,10 @@ mod system {
     }
 }
 
+/// Whether files can be dragged between the app and other programs. Off on Windows until a real drag worked there.
+/// The page doesn't offer it then either: `systemDrags` in `src/systemDrag.ts`. Turn on both together.
+pub(super) const SYSTEM_DRAGS: bool = !cfg!(windows);
+
 /// Every chosen item as it is on disk now, or the first problem: a drag never leaves one out silently.
 fn paths_to_drag(
     state: &BackendState,
@@ -76,6 +80,9 @@ pub async fn drag_out(
     asset_ids: Vec<String>,
     state: State<'_, BackendState>,
 ) -> CommandResult<bool> {
+    if !SYSTEM_DRAGS {
+        return Err("Files can't be dragged out of the app on Windows yet".into());
+    }
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         drag_out_domain(&state, &library_id, &asset_ids, |paths| {

@@ -38,7 +38,7 @@ Validate metadata scans fresh state and reports malformed manifests, missing ref
 
 **New folder**, above the list, makes an empty folder inside the one on screen. You can also drag a row or card, or a whole selection, onto a folder in the list, onto a part of the folder path or onto the Up button. Dropping opens the Move dialog with that folder chosen, and nothing moves until you confirm. Escape cancels a drag.
 
-**Dragging out of the app:** keep dragging until the pointer leaves the window, and the items can be dropped in another program, for example a slicer, a Finder or File Explorer window, or an email. The files are always copied or opened there, never moved, so nothing changes in the library. A copied file has no tags. Once the pointer has left the window, the drag can't end on a folder in the app any more. It doesn't work in macOS full screen, where the pointer can't leave the window, and nothing goes along if one of the items is missing. Files can't be dragged from other programs into the app or to another library.
+**Dragging out of the app (macOS only for now):** keep dragging until the pointer leaves the window, and the items can be dropped in another program, for example a slicer, a Finder window, or an email. The files are always copied or opened there, never moved, so nothing changes in the library. A copied file has no tags. Once the pointer has left the window, the drag can't end on a folder in the app any more. It doesn't work in macOS full screen, where the pointer can't leave the window, and nothing goes along if one of the items is missing. Files can't be dragged from other programs into the app or to another library.
 
 ### Renamed, moved and deleted files outside the app
 

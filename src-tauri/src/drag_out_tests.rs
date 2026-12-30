@@ -138,3 +138,10 @@ fn drag_out_says_why_the_system_refused() {
     );
     assert_eq!(error.details.as_deref(), Some("no window"));
 }
+
+#[test]
+fn drag_out_is_off_on_windows_only_and_the_page_knows() {
+    assert_eq!(SYSTEM_DRAGS, std::env::consts::OS != "windows");
+    assert!(include_str!("../../src/systemDrag.ts")
+        .contains(r"!/\bWindows\b/.test(navigator.userAgent)"));
+}

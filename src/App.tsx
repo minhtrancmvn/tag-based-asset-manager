@@ -15,6 +15,7 @@ import type { RefreshBlockFlags } from "./backgroundRefresh";
 import type { AppError, Asset, AssetMoveResult, KindFilter, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
 import { TagEditor } from "./components/TagEditor";
 import { findsOnlyPaths, migratePathText } from "./savedSearches";
+import { systemDrags } from "./systemDrag";
 import { folderBreadcrumbs, folderIndex, followMoves, holdsAnother, isInsideFolder, itemsBelow, parentFolder, parentFolders } from "./folderBrowse";
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog";
@@ -1391,7 +1392,7 @@ function App() {
       setSelectedIds([asset.id]);
       setAnchorId(asset.id);
     }
-    return { targets, problem: relocationBlock(targets), canLeave: targets.every((row) => row.relativePath !== "." && row.status !== "missing") };
+    return { targets, problem: relocationBlock(targets), canLeave: systemDrags() && targets.every((row) => row.relativePath !== "." && row.status !== "missing") };
   }
 
   function beginNewFolder(): void {
