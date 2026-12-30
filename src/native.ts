@@ -1,6 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
-  LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress,
+  DropSignal, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress,
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, DuplicateProgress, DuplicatesOutcome, ExportResult, LibraryState, ProgramChoice,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
   AssetMoveResult, NotesChange, SearchFilters, TagChange, TrashResult, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
@@ -214,3 +214,8 @@ export const nativeClient: LibraryClient = {
   setUsageConsent: (consent) => invoke<UsageConsentResult>("set_usage_consent", { consent }),
   trackUsage: (event) => invoke<void>("track_usage", { event }),
 };
+
+/** Hears about files dragged from other programs for as long as the page lives. */
+export function watchDrops(onSignal: (signal: DropSignal) => void): void {
+  if (isTauri()) void invoke<void>("watch_drops", { onSignal: channelFor(onSignal) });
+}

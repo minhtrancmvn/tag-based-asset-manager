@@ -3,6 +3,7 @@ mod app_updates;
 mod backend;
 mod catalog_cache;
 mod document_preview;
+mod drop_in;
 mod file_id;
 mod layout_prefs;
 mod legacy_office;
@@ -61,6 +62,13 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_updates::UpdateState::default())
         .manage(watch::WatchState::default())
+        .manage(drop_in::DropState::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(event) = event {
+                let scale = window.scale_factor().unwrap_or(1.0);
+                window.state::<drop_in::DropState>().on_event(event, scale);
+            }
+        })
         .manage(media_stream::MediaRegistry::default())
         // Plays a video the webview was given a token for, in byte ranges; see `media_stream`.
         .register_asynchronous_uri_scheme_protocol(
@@ -118,6 +126,7 @@ pub fn run() {
             reconcile_apply::reconcile_missing,
             watch::watch_library,
             watch::unwatch_library,
+            drop_in::watch_drops,
             web_link::open_web_link,
             backend::find_duplicates,
             backend::delete_assets,

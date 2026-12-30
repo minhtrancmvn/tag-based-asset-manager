@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { addExcludedTag, addRequiredTag, canEditTags, formatDate, formatSize, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
+import { watchDrops } from "./native";
 import { NOTES_ALSO_CHANGED } from "./staleMessages";
 import type { AssetMoveOutcome, BackupImportApplyResult, NewFolderOutcome, StaleRefreshed } from "./useLibrary";
 import { isRefreshBlocked } from "./backgroundRefresh";
@@ -34,6 +35,7 @@ import { MoveAssetsDialog } from "./components/MoveAssetsDialog";
 import { NewFolderDialog } from "./components/NewFolderDialog";
 import { ForgetPlaceItem } from "./components/ForgetPlaceItem";
 import { DragToFolder } from "./components/DragToFolder";
+import { DropFromOutside } from "./components/DropFromOutside";
 import { BatchRenameDialog } from "./components/BatchRenameDialog";
 import { RenameAssetDialog } from "./components/RenameAssetDialog";
 import { UndoMoveDialog, type UndoFailure } from "./components/UndoMoveDialog";
@@ -2029,6 +2031,7 @@ function App() {
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
       {previewTarget && library && <PreviewDialog key={`${library.id}:${previewTarget.id}`} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={() => setPreviewTargetId(null)} />}
       {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} />}
+      {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} enabled={!busy && !otherDialogOpen && usageDialog === null && previewTargetId === null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} />}
       {newFolderIn && library && <NewFolderDialog parentName={newFolderIn.relativePath === "." ? library.name : newFolderIn.relativePath} siblings={(folderTree.get(newFolderIn.relativePath === "." ? "" : newFolderIn.relativePath) ?? [])} busy={moving} onClose={() => setNewFolderIn(null)} onCreate={(name) => makeFolder(newFolderIn, name)} />}
       {undoFailure && <UndoMoveDialog failure={undoFailure} onClose={() => setUndoFailure(null)} />}
       {relocation?.kind === "rename" && relocation.targets.length > 1 && <BatchRenameDialog targets={relocation.targets} siblings={folderTree.get(parentFolder(relocation.targets[0]!.relativePath)) ?? []} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onRename={renameSelected} />}

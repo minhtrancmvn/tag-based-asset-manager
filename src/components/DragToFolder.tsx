@@ -34,7 +34,19 @@ interface Press {
   y: number;
   targets: Asset[];
   problem: string | null;
-  over: { element: Element; folder: Asset } | null;
+  over: FolderUnder | null;
+}
+
+export interface FolderUnder { element: Element; folder: Asset }
+
+/** The folder a drop on `target` would go to: a row or card in the list, or anything with `data-drop-folder`. */
+export function folderUnder(target: Element | null, scroll: HTMLElement | null, assetsById: ReadonlyMap<string, Asset>): FolderUnder | null {
+  const named = target?.closest<HTMLElement>("[data-drop-folder]");
+  const row = named ? null : target?.closest<HTMLElement>("[data-asset-id]");
+  const element = named ?? (row && scroll?.contains(row) ? row : null);
+  const id = named ? `path:${named.dataset.dropFolder}` : row?.dataset.assetId;
+  const folder = element && id !== undefined ? assetsById.get(id) : undefined;
+  return element && folder && folder.kind === "folder" && folder.status !== "missing" ? { element, folder } : null;
 }
 
 /**
@@ -66,14 +78,6 @@ export function DragToFolder(props: DragToFolderProps) {
     let press: Press | null = null;
     let timer: number | null = null;
 
-    const folderAt = (target: Element | null): Press["over"] => {
-      const named = target?.closest<HTMLElement>("[data-drop-folder]");
-      const row = named ? null : target?.closest<HTMLElement>("[data-asset-id]");
-      const element = named ?? (row && live.current.scrollRef.current?.contains(row) ? row : null);
-      const id = named ? `path:${named.dataset.dropFolder}` : row?.dataset.assetId;
-      const folder = element && id !== undefined ? live.current.assetsById.get(id) : undefined;
-      return element && folder && folder.kind === "folder" && folder.status !== "missing" ? { element, folder } : null;
-    };
     const show = (current: Press) => {
       const folder = current.over?.folder;
       setLabel({
@@ -85,7 +89,7 @@ export function DragToFolder(props: DragToFolderProps) {
     const aim = (current: Press, fallback: EventTarget | null) => {
       const { x, y } = point.current;
       const under = document.elementFromPoint?.(x, y) ?? (fallback instanceof Element ? fallback : null);
-      const found = current.problem === null ? folderAt(under) : null;
+      const found = current.problem === null ? folderUnder(under, live.current.scrollRef.current, live.current.assetsById) : null;
       const over = found && canMoveInto(current.targets, found.folder.relativePath) ? found : null;
       if (over?.element === current.over?.element && over?.folder === current.over?.folder) return;
       current.over?.element.removeAttribute("data-drop-over");

@@ -503,3 +503,9 @@ export interface UndoImportResult {
   keptSearches: string[];
   libraryState: LibraryState | null;
 }
+
+/** Files dragged from another program over the window, or dropped on it. Never a path. */
+export type DropSignal =
+  | { phase: "over"; x: number; y: number; count: number }
+  | { phase: "dropped"; x: number; y: number; count: number; dropId: string }
+  | { phase: "left" };

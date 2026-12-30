@@ -1,0 +1,62 @@
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { FilePlus2 } from "lucide-react";
+import type { Asset, DropSignal } from "../types";
+import { folderUnder, type FolderUnder } from "./DragToFolder";
+
+interface DropFromOutsideProps {
+  scrollRef: RefObject<HTMLElement | null>;
+  enabled: boolean;
+  assetsById: ReadonlyMap<string, Asset>;
+  /** The folder on screen, where a drop on no folder in particular goes. */
+  openFolder: Asset | undefined;
+  libraryName: string;
+  listen: (onSignal: (signal: DropSignal) => void) => void;
+}
+
+/** Shows where files dragged from another program would go. TRIAL: a drop is only named, nothing is copied. */
+export function DropFromOutside(props: DropFromOutsideProps) {
+  const live = useRef(props);
+  live.current = props;
+  const [label, setLabel] = useState<{ what: string; where: string; x: number; y: number } | null>(null);
+  const labelRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const element = labelRef.current;
+    if (!element || !label) return;
+    const left = Math.max(4, Math.min(label.x + 14, window.innerWidth - element.offsetWidth - 8));
+    const top = Math.max(4, Math.min(label.y + 16, window.innerHeight - element.offsetHeight - 8));
+    element.style.transform = `translate(${left}px, ${top}px)`;
+  }, [label]);
+
+  useEffect(() => {
+    let over: FolderUnder | null = null;
+    const mark = (next: FolderUnder | null) => {
+      if (over?.element !== next?.element) {
+        over?.element.removeAttribute("data-drop-over");
+        next?.element.setAttribute("data-drop-over", "");
+      }
+      over = next;
+    };
+    live.current.listen((signal) => {
+      const { enabled, assetsById, scrollRef, openFolder, libraryName } = live.current;
+      if (signal.phase === "left" || !enabled) { mark(null); setLabel(null); return; }
+      const under = document.elementFromPoint(signal.x, signal.y);
+      mark(folderUnder(under, scrollRef.current, assetsById));
+      const folder = over?.folder ?? (under && scrollRef.current?.contains(under) ? openFolder : undefined);
+      const what = signal.count === 1 ? "1 item" : `${signal.count} items`;
+      const name = !folder ? null : folder.relativePath === "." ? libraryName : folder.name;
+      const dropped = signal.phase === "dropped";
+      if (dropped) mark(null);
+      setLabel({ what, where: name === null ? "Drop on a folder" : `${dropped ? "TRIAL: dropped on" : "Add to"} ${name}`, x: signal.x, y: signal.y });
+    });
+    return () => mark(null);
+  }, []);
+
+  if (!label) return null;
+  return createPortal(
+    <div ref={labelRef} className="drag-label" data-testid="outside-drop" role="status">
+      <FilePlus2 size={16} strokeWidth={1.7} />
+      <span className="drag-label-text"><strong>{label.what}</strong><span>{label.where}</span></span>
+    </div>, document.body);
+}

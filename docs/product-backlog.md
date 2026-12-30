@@ -325,6 +325,6 @@ The owner approved the design on 2026-12-30. Not included: making a new folder i
 
 ## DRAG-IN — Dragging files into the app
 
-**Status:** Design proposed on 2026-12-30, waiting for the owner's approval. See the [design](design/drag-in.md).
+**Status:** Design approved on 2026-12-30, trial under way. See the [design](design/drag-in.md).
 
 ## Broader deferred capabilities

@@ -1,6 +1,6 @@
 # Drag files into the app
 
-Status: proposed on 2026-12-30, waiting for the owner's approval. Nothing is built. It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out. Dragging files out of the app is a separate change (pull request 88).
+Status: approved by the owner on 2026-12-30. The trial comes first; see "To try first". It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out. Dragging files out of the app is a separate change (pull request 88).
 
 ## Problem
 
