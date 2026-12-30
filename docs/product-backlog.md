@@ -323,4 +323,8 @@ The owner approved the design on 2026-12-29. Not included: an entry for notes in
 
 The owner approved the design on 2026-12-30. Not included: making a new folder in the other library, dragging items to another library, and moving saved searches or pinned categories along.
 
+## DRAG-IN — Dragging files into the app
+
+**Status:** Design proposed on 2026-12-30, waiting for the owner's approval. See the [design](design/drag-in.md).
+
 ## Broader deferred capabilities
