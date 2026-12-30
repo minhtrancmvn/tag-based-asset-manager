@@ -852,10 +852,13 @@ button.tag-chip:hover { filter: brightness(.96); }
 .duplicates-progress small { color: var(--muted); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .duplicates-summary { color: var(--muted); font-size: var(--fs-body); line-height: 1.5; }
 .duplicates-summary strong { color: var(--ink); font-weight: 600; }
-.duplicates-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.duplicates-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.duplicates-choices .duplicate-picture { margin-right: 6px; }
 .duplicates-dialog .rename-list-scroll { max-height: min(400px, 42vh); }
 .duplicates-dialog .rename-list-scroll li { padding: 12px 14px; }
-.duplicate-group { display: grid; gap: 10px; }
+.duplicate-group { display: flex; align-items: flex-start; gap: 14px; }
+.duplicate-group-body { display: grid; flex: 1 1 auto; min-width: 0; gap: 10px; }
+.duplicate-picture { position: relative; display: grid; flex: 0 0 auto; width: 96px; height: 72px; place-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--panel); }
 .duplicate-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--fs-body); }
 .duplicate-group-heading strong { font-weight: 600; }
 .duplicate-copy { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

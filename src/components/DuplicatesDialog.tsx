@@ -4,8 +4,11 @@ import { formatDate, formatSize } from "../catalog";
 import { copiesOf, copyToKeep, leftOutTexts, lostText, noCopiesText, stayingCopies, tagAddition, wastedBytes, type Copies, type TagAddition } from "../duplicates";
 import { parentFolder } from "../folderBrowse";
 import { plural } from "../plural";
+import type { ThumbnailApi } from "../thumbnailApi";
+import { thumbnailKind } from "../thumbnails";
 import type { Asset, DuplicateProgress, Duplicates } from "../types";
 import type { FindDuplicatesResult } from "../useLibrary";
+import { FileThumbnail } from "./FileThumbnail";
 import { PagedList } from "./PagedList";
 import { useDialogKeys } from "./useDialogKeys";
 
@@ -19,6 +22,7 @@ interface DuplicatesDialogProps {
   onNetwork: boolean;
   /** Another dialog lies on top. */
   covered: boolean;
+  thumbnails: ThumbnailApi;
   onSearch: (folderId: string, onProgress: (progress: DuplicateProgress) => void, assetId?: string) => Promise<FindDuplicatesResult>;
   onStop: () => void;
   onShow: (asset: Asset) => void;
@@ -35,7 +39,7 @@ type Stage =
 const LIBRARY_FOLDER = "path:.";
 const NO_GROUPS: Duplicates["groups"] = [];
 
-export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetwork, covered, onSearch, onStop, onShow, onDelete, onClose }: DuplicatesDialogProps) {
+export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetwork, covered, thumbnails, onSearch, onStop, onShow, onDelete, onClose }: DuplicatesDialogProps) {
   const titleId = useId();
   const scopeName = useId();
   // One file is compared quickly; only where reading may take long or download files is it asked for first.
@@ -133,9 +137,12 @@ export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetw
     return (
       <li key={assets[0]!.id}>
         <div className="duplicate-group" role="group" aria-label={`Group ${index + 1}: ${assets[0]!.name}`}>
-          <div className="duplicate-group-heading"><strong>{plural(assets.length, "copy", "copies")} of {formatSize(sizeBytes)}</strong><button className="quiet-button" type="button" onClick={() => chooseAllButOne([group])}>Choose all but one</button></div>
-          {assets.map((asset) => renderCopy(asset, assets))}
-          {renderLoss(assets)}
+          <CopiesPicture assets={assets} thumbnails={thumbnails} />
+          <div className="duplicate-group-body">
+            <div className="duplicate-group-heading"><strong>{plural(assets.length, "copy", "copies")} of {formatSize(sizeBytes)}</strong><button className="quiet-button" type="button" onClick={() => chooseAllButOne([group])}>Choose all but one</button></div>
+            {assets.map((asset) => renderCopy(asset, assets))}
+            {renderLoss(assets)}
+          </div>
         </div>
       </li>
     );
@@ -172,7 +179,7 @@ export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetw
             {copies.length === 0 ? <strong>{chosenFile ? noCopiesText(chosenFile.name, stage.result) : "No duplicates found."}</strong> : <><strong>{chosenFile ? `${plural(files - 1, "copy", "copies")} found.` : `${plural(copies.length, "group")}, ${plural(files, "file")}.`}</strong> Up to {formatSize(wastedBytes(copies))} could be freed once the Trash / Recycle Bin is emptied.</>}
           </p>
           {copies.length > 0 && <>
-            <div className="duplicates-choices">{chosenFile
+            <div className="duplicates-choices">{chosenFile && <CopiesPicture assets={copies[0]!.assets} thumbnails={thumbnails} />}{chosenFile
               ? <button className="secondary-button" type="button" onClick={() => setChosen(new Set(copies[0]!.assets.filter((asset) => asset.id !== chosenFile.id).map((asset) => asset.id)))}>Choose all others</button>
               : <button className="secondary-button" type="button" onClick={() => chooseAllButOne(copies)}>Choose all but one in every group</button>}<button className="quiet-button" type="button" disabled={targets.length === 0} onClick={() => setChosen(new Set())}>Clear choice</button></div>
             {chosenFile
@@ -188,6 +195,12 @@ export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetw
       </section>
     </div>
   );
+}
+
+/** One picture for all copies, because their contents are the same. The first that can have one, since that goes by extension. */
+function CopiesPicture({ assets, thumbnails }: { assets: readonly Asset[]; thumbnails: ThumbnailApi }) {
+  const asset = assets.find((copy) => thumbnailKind(copy) !== null) ?? assets[0]!;
+  return <div className="duplicate-picture" aria-hidden="true"><FileThumbnail asset={asset} thumbnails={thumbnails} iconSize={28} /></div>;
 }
 
 function SearchProgress({ progress, stopping }: { progress: DuplicateProgress | null; stopping: boolean }) {

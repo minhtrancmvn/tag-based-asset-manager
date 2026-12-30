@@ -2062,7 +2062,7 @@ function App() {
         return outcome;
       }} />}
       {duplicatesOpen && library && <DuplicatesDialog
-        key={library.id} assetsById={assetsById} chosenFile={duplicatesOpen.chosenFile} folder={foldersByPath.get(currentFolder) ?? null} onNetwork={liveReason === "volume-non-local"} covered={deleteTargets !== null}
+        key={library.id} assetsById={assetsById} chosenFile={duplicatesOpen.chosenFile} folder={foldersByPath.get(currentFolder) ?? null} onNetwork={liveReason === "volume-non-local"} covered={deleteTargets !== null} thumbnails={thumbnails}
         onSearch={findDuplicates} onStop={cancelFindDuplicates} onShow={(asset) => { setDuplicatesOpen(null); showInFolder(asset); }}
         onDelete={(targets, keep, additions) => { addedBefore.current = null; setDeleteTargets({ assets: targets, subtitles: subtitlesOf(targets, assets, subtitleStays), staying: { keep, additions } }); }} onClose={() => setDuplicatesOpen(null)}
       />}

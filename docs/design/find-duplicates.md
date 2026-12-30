@@ -92,5 +92,5 @@ One file pair is read at a time. That is slower than possible on an SSD but keep
 - Copies in different libraries.
 - Folders that are copies as a whole. Their files are listed one by one.
 - "Find copies of this file" in the right-click menu. Built afterwards, see the [design](find-copies.md).
-- Pictures of the files in the dialog.
+- Pictures of the files in the dialog. Built afterwards, see the [design](duplicate-pictures.md).
 - Replacing a copy by a link.
