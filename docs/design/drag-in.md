@@ -1,6 +1,6 @@
 # Drag files into the app
 
-Status: approved by the owner on 2026-12-30 and built on `feature/drag-in`. The trial passed on macOS; the one on Windows is open. See "To try first". It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out. Dragging files out of the app is a separate change (pull request 88).
+Status: approved by the owner on 2026-12-30 and built on `feature/drag-in`. The trial passed on macOS; the one on Windows is open, so the feature is off there (owner's decision, 2026-12-30). See "To try first". It extends [new-folder-and-drag.md](new-folder-and-drag.md), which left this out. For dragging files out of the app see [drag-out.md](drag-out.md).
 
 ## Problem
 
@@ -13,7 +13,7 @@ A new model lands in the Downloads folder. To get it into the library, the user 
 3. The added items can be tagged right away.
 4. A failure or a crash leaves no half-copied file under a real name.
 5. The page never gets or sends a path.
-6. It works on macOS and Windows.
+6. It works on macOS and Windows. For now it is off on Windows: a drag over the window shows nothing and a drop does nothing, as before.
 
 ## What the user sees
 
@@ -104,7 +104,7 @@ A real drop needs the real mouse pointer. The owner does these drags by hand, or
 
 ## Risks
 
-- Windows is the unknown again. This feature, like dragging out, is not finished before it has been tried on a Windows PC.
+- Windows is the unknown again. This feature, like dragging out, is not finished before it has been tried on a Windows PC, so `SYSTEM_DRAGS` in `drag_out.rs` switches both off there.
 - Both change `DragToFolder.tsx`. It is easier to build this one after dragging out is merged. If it is built first, the second one needs some work to fit.
 
 ## Left out

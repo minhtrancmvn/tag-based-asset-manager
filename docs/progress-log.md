@@ -1482,12 +1482,25 @@ Design: `docs/design/duplicate-pictures.md`. Built on `feature/duplicate-picture
 
 Checks: Rust 1,111 + 2 tests pass (13 ignored), frontend 2,372 tests pass, clippy, format check and type check clean. DUPLICATES-06 passes in the real app on one Mac for what was run. The app was not tried on Windows.
 
+## Dragging files out of the app (2026-12-30)
+
+Design: `docs/design/drag-out.md`. Built on `feature/drag-out`.
+
+- A drag of rows or cards becomes a drag of the system once the pointer leaves the window. Other programs get the files as if they came from Finder.
+- Only copying is allowed, so nothing changes in the library. The page sends row IDs only, and one missing or changed item stops the whole drag.
+- The trial on macOS found that the web view missed the release of the button after a drop, so the next press marked text. The app now passes it on.
+- Dragging out is off on Windows until a real drag was tried there: `SYSTEM_DRAGS` in `drag_out.rs` and `systemDrags` in `src/systemDrag.ts`. Dragging onto a folder in the app stays as it was on both systems.
+
+Checks: Rust 1,115 + 2 and frontend 2,375 tests, clippy, format and type check pass; one page test ran into its time limit while the Mac was very busy and passed when run again. The Windows code was type-checked on the Mac; it has not run on Windows. DRAG-OUT-01 passes in the real app on one Mac for what was run.
+
 ## Dragging files into the app (2026-12-30)
 
 Design: `docs/design/drag-in.md`. Built on `feature/drag-in`.
 
-- Files and folders dragged from Finder or File Explorer can be dropped on a folder, a card, the folder path or anywhere in the list. **Add to library** shows what will be added, new names and what can't be, and copies only after a confirmation.
+- Files and folders dragged from Finder can be dropped on a folder, a card, the folder path or anywhere in the list. **Add to library** shows what will be added, new names and what can't be, and copies only after a confirmation.
 - The copies are made in a hidden folder, compared byte by byte, and put in place without replacing anything. A long copy shows progress and can be stopped. The originals are only read.
 - The new items are selected afterwards. Undo puts them in the Trash, unless one was changed since.
+- It is off on Windows until it was tried there. Files dragged out of the app and dropped back on it are ignored.
+- A drop brings the app's window to the front. Before, the first click in the dialog did nothing, which the test together with dragging out found.
 
-Checks: Rust 1,127 + 2 tests pass (13 ignored), frontend 2,407 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. DRAG-IN-01 passes in the real app on one Mac for what was run. Nothing was tried on Windows.
+Checks, with dragging out merged in: Rust 1,134 + 2 tests pass (13 ignored), frontend 2,415 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. DRAG-IN-01 passes in the real app on one Mac for what was run. Nothing was tried on Windows.

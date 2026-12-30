@@ -1,6 +1,7 @@
 //! Files dragged from another program onto the window. The paths stay here; the page gets a position, a number of items
 //! and, after a drop, a random ID. Rules: `docs/design/drag-in.md`.
 
+use crate::backend::SYSTEM_DRAGS;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -36,6 +37,8 @@ pub enum DropSignal {
 #[derive(Default)]
 struct Drops {
     listener: Option<Channel<DropSignal>>,
+    /// The app's own drag is under way: its files come from the library, so dropping them back means nothing.
+    own_drag: bool,
     /// Items of the drag over the window. None for a drag without files.
     count: usize,
     /// The latest drop only.
@@ -44,6 +47,15 @@ struct Drops {
 
 #[derive(Default)]
 pub struct DropState(Mutex<Drops>);
+
+/// While this lives, drags over the window are the app's own.
+pub(crate) struct OwnDrag<'a>(&'a DropState);
+
+impl Drop for OwnDrag<'_> {
+    fn drop(&mut self) {
+        self.0.lock().own_drag = false;
+    }
+}
 
 impl DropState {
     fn lock(&self) -> MutexGuard<'_, Drops> {
@@ -64,6 +76,11 @@ impl DropState {
         }
     }
 
+    pub(crate) fn ignore_own_drag(&self) -> OwnDrag<'_> {
+        self.lock().own_drag = true;
+        OwnDrag(self)
+    }
+
     #[cfg(test)]
     pub(crate) fn with_drop(drop_id: &str, paths: Vec<PathBuf>) -> Self {
         Self(Mutex::new(Drops {
@@ -72,17 +89,24 @@ impl DropState {
         }))
     }
 
-    /// `scale` is the window's scale factor, `view_height` the height of its contents in the page's units.
-    pub(crate) fn on_event(&self, event: &DragDropEvent, scale: f64, view_height: f64) {
+    /// `scale` is the window's scale factor, `view_height` the height of its contents in the page's units. True when
+    /// the page got a drop.
+    pub(crate) fn on_event(&self, event: &DragDropEvent, scale: f64, view_height: f64) -> bool {
+        // Off on Windows until a drop from File Explorer was seen to leave the original in place.
+        if !SYSTEM_DRAGS {
+            return false;
+        }
         let mut drops = self.lock();
         let Some(signal) = drops.signal(event, scale, view_height) else {
-            return;
+            return false;
         };
+        let dropped = matches!(signal, DropSignal::Dropped { .. });
         let listener = drops.listener.clone();
         drop(drops);
         if let Some(listener) = listener {
             let _ = listener.send(signal);
         }
+        dropped
     }
 }
 
@@ -93,6 +117,9 @@ impl Drops {
         scale: f64,
         view_height: f64,
     ) -> Option<DropSignal> {
+        if self.own_drag {
+            return None;
+        }
         // On macOS the position comes in points, although its type says pixels.
         let scale = if cfg!(target_os = "macos") {
             1.0
@@ -187,6 +214,45 @@ mod tests {
         assert_ne!(drops.latest.clone().unwrap().0, first.0);
         drops.signal(&enter, 1.0, 700.0);
         assert!(drops.latest.is_none());
+    }
+
+    #[test]
+    fn the_apps_own_files_are_ignored_until_their_drag_ends() {
+        let state = DropState::default();
+        let paths = vec![PathBuf::from("/library/a.stl")];
+        let position = at(20.0, 40.0);
+        let events = [
+            DragDropEvent::Enter {
+                paths: paths.clone(),
+                position,
+            },
+            DragDropEvent::Over { position },
+            DragDropEvent::Drop { paths, position },
+        ];
+        {
+            let _own_drag = state.ignore_own_drag();
+            for event in &events {
+                assert_eq!(state.lock().signal(event, 1.0, 700.0), None);
+            }
+            assert!(state.lock().latest.is_none());
+        }
+        for event in &events {
+            assert!(state.lock().signal(event, 1.0, 700.0).is_some());
+        }
+    }
+
+    #[test]
+    fn a_drop_is_taken_only_where_dragging_is_on() {
+        let state = DropState::default();
+        let event = DragDropEvent::Drop {
+            paths: vec![PathBuf::from("/outside/a.stl")],
+            position: at(20.0, 40.0),
+        };
+        let taken = state.on_event(&event, 1.0, 700.0);
+        assert_eq!(taken, !cfg!(windows));
+        assert_eq!(state.lock().latest.is_some(), !cfg!(windows));
+        let _own_drag = state.ignore_own_drag();
+        assert!(!state.on_event(&event, 1.0, 700.0));
     }
 
     #[test]

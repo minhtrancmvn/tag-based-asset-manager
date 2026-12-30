@@ -29,7 +29,7 @@ HTML drag and drop doesn't reach the page on Windows while Tauri's own file drop
 ## Left out
 
 - Opening a folder by hovering over it during a drag.
-- Dragging to other programs, other libraries or the sidebar. Dragging files in from other programs was added later, see [drag-in.md](drag-in.md).
+- Dragging to other libraries or the sidebar. Dragging to other programs and files from other programs was added later, see [drag-out.md](drag-out.md) and [drag-in.md](drag-in.md).
 - Moving at once without the dialog, and undo.
 - New folder inside the Move dialog. Added later, see [move-new-folder.md](move-new-folder.md).
 - A usage event for either action.

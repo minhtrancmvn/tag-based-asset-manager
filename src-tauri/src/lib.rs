@@ -69,9 +69,13 @@ pub fn run() {
                 let height = window
                     .inner_size()
                     .map_or(0.0, |size| f64::from(size.height) / scale);
-                window
+                let dropped = window
                     .state::<drop_in::DropState>()
                     .on_event(event, scale, height);
+                // The other program stays in front after a drop, and the first click in the dialog would only change that.
+                if dropped {
+                    let _ = window.set_focus();
+                }
             }
         })
         .manage(media_stream::MediaRegistry::default())
@@ -166,6 +170,7 @@ pub fn run() {
             backend::asset_action,
             backend::list_programs,
             backend::open_with,
+            backend::drag_out,
             backend::choose_program,
             backend::validate_metadata,
             backend::reconnect_targets,
