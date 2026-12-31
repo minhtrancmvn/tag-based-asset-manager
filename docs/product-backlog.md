@@ -347,4 +347,8 @@ The owner approved the design on 2026-12-30. Not included: choosing another fold
 
 The owner approved the design on 2026-12-31. Not included: cut, pasting files into the app, and copying from the preview window or the details panel.
 
+## PASTE-FILES — Pasting files with Cmd/Ctrl+V
+
+**Status:** Proposed on 2026-12-31, not built. See the [design](design/paste-files.md).
+
 ## Broader deferred capabilities
