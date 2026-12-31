@@ -347,4 +347,10 @@ The owner approved the design on 2026-12-30. Not included: choosing another fold
 
 The owner approved the design on 2026-12-31. Not included: cut, pasting files into the app, and copying from the preview window or the details panel.
 
+## PASTE-FILES — Pasting files with Cmd/Ctrl+V
+
+**Status:** Implemented on 2026-12-31 on `feature/paste-files`. The app on Windows is untested. See the [design](design/paste-files.md) and PASTE-FILES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2026-12-31. Not included: moving instead of copying, pasting pictures or text as new files, duplicating items inside a library, and pasting into a folder from its row menu.
+
 ## Broader deferred capabilities

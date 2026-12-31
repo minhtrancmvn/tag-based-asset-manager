@@ -173,6 +173,7 @@ pub fn run() {
             backend::open_with,
             backend::drag_out,
             backend::copy_files,
+            backend::paste_files,
             backend::choose_program,
             backend::validate_metadata,
             backend::reconnect_targets,

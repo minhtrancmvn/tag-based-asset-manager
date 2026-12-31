@@ -1524,3 +1524,14 @@ Design: `docs/design/copy-files.md`. Built on `feature/copy-files`.
 - It is on for Windows too. A test in the Windows checks puts files on the real clipboard and reads them back.
 
 Checks: Rust 1,141 + 2 tests pass (13 ignored), frontend 2,430 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. COPY-FILES-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## Pasting files with Cmd/Ctrl+V (2026-12-31)
+
+Design: `docs/design/paste-files.md`. Built on `feature/paste-files`.
+
+- Cmd/Ctrl+V, or **Paste** in the **Add…** menu, takes files and folders copied in Finder, File Explorer or another program and opens the **Add to library** dialog for the open folder. Text fields get text as before.
+- Always a copy, also of cut files. Files already in a library of the app are refused with the hint to use **Move to…**.
+- It is on for Windows too. A test in the Windows checks reads files back from the real clipboard.
+- Fixed on the way: closing the **Add to library** dialog gives the focus back to where it was.
+
+Checks: Rust 1,146 + 2 tests pass (13 ignored), frontend 2,437 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. PASTE-FILES-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.

@@ -104,6 +104,7 @@ const actions = {
   undoLibraryMove: vi.fn<ReturnType<typeof useLibrary>["undoLibraryMove"]>(),
   stopLibraryMove: vi.fn<() => void>(),
   chooseFiles: vi.fn<ReturnType<typeof useLibrary>["chooseFiles"]>(async () => null),
+  pasteFiles: vi.fn<ReturnType<typeof useLibrary>["pasteFiles"]>(async () => "none"),
   previewDrop: vi.fn<ReturnType<typeof useLibrary>["previewDrop"]>(),
   addDropped: vi.fn<ReturnType<typeof useLibrary>["addDropped"]>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
@@ -229,6 +230,7 @@ function setLibraryResult(overrides: Partial<{
     undoLibraryMove: actions.undoLibraryMove,
     stopLibraryMove: actions.stopLibraryMove,
     chooseFiles: actions.chooseFiles,
+    pasteFiles: actions.pasteFiles,
     previewDrop: actions.previewDrop,
     addDropped: actions.addDropped,
     createFolder: actions.createFolder,
@@ -7687,7 +7689,7 @@ describe("rename and move", () => {
       await settle();
       expect(copied()).toEqual([["Gear.stl", "Models"]]);
       expect(line()).toMatch(/^Copied 2 items\. Paste them in (Finder|File Explorer)\.$/);
-      fireEvent.click(screen.getByRole("button", { name: "Close the copy message" }));
+      fireEvent.click(screen.getByRole("button", { name: "Close the clipboard message" }));
       expect(line()).toBe("");
       press(document.body, { metaKey: false, ctrlKey: true });
       await settle();
@@ -8078,8 +8080,11 @@ describe("rename and move", () => {
         fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
         expect(document.activeElement).toBe(entry("Folders…"));
         fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+        expect(document.activeElement).toBe(entry("Paste"));
+        fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+        expect(document.activeElement).toBe(entry("Files…"));
         fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
-        expect(document.activeElement).toBe(entry("Folders…"));
+        expect(document.activeElement).toBe(entry("Paste"));
         fireEvent.keyDown(document.activeElement!, { key: "Escape" });
         expect(screen.queryByRole("menu")).toBeNull();
         expect(document.activeElement).toBe(addButton());
@@ -8111,6 +8116,84 @@ describe("rename and move", () => {
         expect(screen.queryByRole("menu")).toBeNull();
         expect(addButton().disabled).toBe(true);
         expect(actions.chooseFiles).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("pasting", () => {
+      const press = (target: Element = document.body, init = {}) => fireEvent.keyDown(target, { key: "v", metaKey: true, ...init });
+      const line = () => document.querySelector(".copy-notice")!.textContent;
+      const settle = () => act(async () => {});
+      const search = () => screen.getByRole("textbox", { name: "Search names and notes" });
+      beforeEach(() => { actions.pasteFiles.mockReset().mockResolvedValue("none"); setLibraryResult({ assets: tree }); });
+
+      it.each(["List", "Cards"])("adds the files to the open folder, not to the selected one, also during a search: %s", async (layout) => {
+        const view = render(<App />);
+        fireEvent.click(screen.getByRole("button", { name: layout }));
+        fireEvent.change(search(), { target: { value: "models" } });
+        const row = document.querySelector<HTMLElement>("[data-asset-id='path:Models']")!;
+        fireEvent.click(row);
+        row.focus();
+        willAdd(view, "new.stl");
+        actions.pasteFiles.mockResolvedValue({ dropId: "p1" });
+        // False: the web view doesn't paste as well.
+        expect(press(row)).toBe(false);
+        await settle();
+        expect(actions.previewDrop).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1");
+        await submit("Cancel");
+        expect(forgetDrop).toHaveBeenCalledWith("p1");
+        expect(actions.addDropped).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(row);
+        press(document.body, { metaKey: false, ctrlKey: true });
+        await settle();
+        await submit("Add 1 item");
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1", expect.any(Function));
+        expect(screen.getByText(`Added new.stl to ${library.name}`)).toBeTruthy();
+      });
+
+      it("says when there are no files, and nothing after an error", async () => {
+        render(<App />);
+        press();
+        await settle();
+        expect(line()).toMatch(/^No files to paste\. Copy some in (Finder|File Explorer) first\.$/);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        actions.pasteFiles.mockResolvedValue("failed");
+        press();
+        await settle();
+        expect(line()).toBe("");
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+
+      it("pastes from the menu and gives the focus back to the button", async () => {
+        render(<App />);
+        const button = screen.getByRole("button", { name: "Add…" });
+        fireEvent.click(button);
+        const entry = screen.getByRole("menuitem", { name: "Paste" });
+        // Keys meant for the open menu paste nothing.
+        press(entry);
+        expect(actions.pasteFiles).not.toHaveBeenCalled();
+        await act(async () => { fireEvent.click(entry); });
+        expect(actions.pasteFiles).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(line()).toMatch(/^No files to paste/);
+        expect(document.activeElement).toBe(button);
+      });
+
+      it("leaves text fields alone, and does nothing with Shift, Alt, a held key, a dialog, a menu or another action", async () => {
+        const view = render(<App />);
+        expect(press(search())).toBe(true);
+        press(document.body, { shiftKey: true });
+        press(document.body, { altKey: true });
+        expect(press(document.body, { repeat: true })).toBe(false);
+        fireEvent.contextMenu(rowNamed("Gear.stl"));
+        press();
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+        fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+        press();
+        await submit("Cancel");
+        setLibraryResult({ assets: tree, actionBusy: true });
+        view.rerender(<App />);
+        press();
+        expect(actions.pasteFiles).not.toHaveBeenCalled();
       });
     });
 

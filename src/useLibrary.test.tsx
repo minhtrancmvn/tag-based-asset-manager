@@ -52,7 +52,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     undoDelete: vi.fn().mockResolvedValue({ restored: [], notRestored: [], withoutTags: [], error: null }),
     renameAssets: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")), createFolder: vi.fn().mockRejectedValue(new Error("no new folder in this test")),
     listMoveFolders: vi.fn().mockResolvedValue({ status: "cancelled" }), moveToLibrary: vi.fn().mockResolvedValue({ status: "cancelled" }), undoLibraryMove: vi.fn().mockResolvedValue({ status: "cancelled" }),
-    chooseFiles: vi.fn().mockResolvedValue(null), previewDrop: vi.fn().mockResolvedValue({ status: "cancelled" }), addDropped: vi.fn().mockResolvedValue({ status: "cancelled" }),
+    chooseFiles: vi.fn().mockResolvedValue(null), pasteFiles: vi.fn().mockResolvedValue(null), previewDrop: vi.fn().mockResolvedValue({ status: "cancelled" }), addDropped: vi.fn().mockResolvedValue({ status: "cancelled" }),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
@@ -4420,6 +4420,27 @@ describe("choosing files to add", () => {
     expect(result.current.error).toBeNull();
     await act(async () => { expect(await result.current.chooseFiles("files")).toBeNull(); });
     expect(result.current.error).toMatchObject({ message: "No window" });
+  });
+});
+
+describe("pasting files", () => {
+  it("tells files, none and an error apart, one at a time", async () => {
+    let settle = (_id: string | null) => {};
+    const api = client({ pasteFiles: vi.fn()
+      .mockImplementationOnce(() => new Promise<string | null>((done) => { settle = done; }))
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce({ message: "The clipboard could not be read", path: null, details: "in use" }) });
+    const { result } = await loadedHook(api);
+    let answer: ReturnType<typeof result.current.pasteFiles> = Promise.resolve("none");
+    act(() => { answer = result.current.pasteFiles(); });
+    expect(api.pasteFiles).toHaveBeenCalledWith("root1");
+    await act(async () => { expect(await result.current.pasteFiles()).toBe("failed"); });
+    expect(api.pasteFiles).toHaveBeenCalledTimes(1);
+    await act(async () => { settle("p1"); expect(await answer).toEqual({ dropId: "p1" }); });
+    await act(async () => { expect(await result.current.pasteFiles()).toBe("none"); });
+    expect(result.current.error).toBeNull();
+    await act(async () => { expect(await result.current.pasteFiles()).toBe("failed"); });
+    expect(result.current.error).toMatchObject({ message: "The clipboard could not be read" });
   });
 });
 

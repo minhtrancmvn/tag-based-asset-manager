@@ -539,6 +539,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 
 .column-menu-wrap, .add-menu-wrap { position: relative; }
 .add-menu { position: absolute; top: 34px; right: 0; left: auto; width: 160px; }
+.menu-keys { margin-left: auto; color: var(--muted); font-size: var(--fs-small); }
 .column-menu { position: absolute; z-index: 10; top: 36px; right: 0; display: grid; width: 200px; padding: 12px; gap: 8px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--raised); box-shadow: var(--float-shadow); }
 .column-menu strong { font-size: var(--fs-body); font-weight: 600; }
 .column-menu p { margin: 0 0 2px; color: var(--muted); font-size: var(--fs-small); }

@@ -78,5 +78,12 @@ mod tests {
             .map(|path| fs::canonicalize(path).unwrap())
             .collect();
         assert_eq!(found, wanted);
+        // Pasting reads them too. In this test, because two of them would fight over the one clipboard.
+        let pasted: Vec<PathBuf> = super::super::super::paste_files::system::read()
+            .unwrap()
+            .iter()
+            .map(|path| fs::canonicalize(path).unwrap())
+            .collect();
+        assert_eq!(pasted, wanted);
     }
 }
