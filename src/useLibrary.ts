@@ -1666,6 +1666,14 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (!current && chosen !== null) forgetDrop(chosen);
     return current ? chosen : null;
   }, [client, runNativeOperation]);
+  /** "none" when there are no files on the clipboard. After an error, or when nothing could start, "failed". */
+  const pasteFiles = useCallback(async (): Promise<{ dropId: string } | "none" | "failed"> => {
+    let pasted: string | null = null;
+    const current = await runNativeOperation(async (libraryId) => { pasted = await client.pasteFiles(libraryId); }, () => true);
+    if (!current && pasted !== null) forgetDrop(pasted);
+    if (!current) return "failed";
+    return pasted === null ? "none" : { dropId: pasted };
+  }, [client, runNativeOperation]);
   const previewDrop = useCallback(async (folder: Asset, dropId: string): Promise<PreviewDropOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
@@ -2135,7 +2143,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

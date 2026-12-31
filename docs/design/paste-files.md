@@ -1,6 +1,6 @@
 # Paste files with Cmd/Ctrl+V
 
-Status: proposed on 2026-12-31, not built. It builds on [add-files.md](add-files.md) and [drag-in.md](drag-in.md), and is the counterpart of [copy-files.md](copy-files.md), which left this out.
+Status: approved by the owner on 2026-12-31. Built on `feature/paste-files`, after the trial below. It builds on [add-files.md](add-files.md) and [drag-in.md](drag-in.md), and is the counterpart of [copy-files.md](copy-files.md), which left this out.
 
 ## Problem
 
@@ -58,7 +58,8 @@ The target is always the open folder, also when a folder in the list is selected
 
 - `paste_files(library_id)`, new, in `src-tauri/src/paste_files.rs`. It checks that the library is approved, reads the clipboard on the main thread, stores the paths in `DropState`, and returns the ID, or nothing if there are no files. The inner function is the one of `choose_files`, which already takes the source of the paths as a parameter; tests pass their own.
 - **macOS:** `NSPasteboard` is asked for file addresses only, never for text or pictures. Finder may give addresses by file number instead of by name; they are turned into ordinary paths.
-- **Windows:** the shell reads the item list from the clipboard's data object (`OleGetClipboard`, `SHCreateShellItemArrayFromDataObject`), as the test for copying already does. Items without a place on a drive, such as files inside an open ZIP or attachments in some mail programs, are not files for this purpose. If only some are, the dialog would hide that, so the call then fails and says that some of the items must be saved to a folder first. A clipboard held by another program is tried again within half a second, as when copying.
+  If some of the items have no address, for example attachments of a mail program, or macOS keeps the addresses back, the call fails with a message, because leaving them out silently would look as if everything had come along.
+- **Windows:** the list of paths on the clipboard (`CF_HDROP`), which File Explorer and other programs write. Files inside an open ZIP and attachments in some mail programs have no path and don't count as files. A clipboard held by another program is tried again within half a second, as when copying. The first plan was to use the shell's item list, but one file deleted since copying would then have failed the whole paste; now the dialog lists it.
 - An error while reading is different from "no files" and is shown like one from Open.
 - It writes nothing, so it needs no sidecar lock and no `note_mutation`. The copying that follows has its own rules already.
 
@@ -81,10 +82,12 @@ Two things on macOS can't be settled by reading and are tried before the rest is
 
 The trial also confirms that the page gets the key press, as it does for Cmd+C.
 
+**Result (2026-12-31, one Mac with macOS 27.2.1):** no question appeared for the clipboard, neither with Cmd+V nor with the menu entry, also with Apple's setting `EnablePasteboardPrivacyDeveloperPreview` switched on for the test app. Whether that setting still does anything in this macOS version was not checked, and the keys were sent by a test program. A file from Downloads was read without a question too. The page gets the key press, so nothing had to change.
+
 ## Tests
 
-- Rust: files and folders, no files, a failed read, a library that is no longer approved, an ID that is given back. On macOS a test uses a clipboard of its own, never the user's: file addresses, addresses by file number, text only, and a picture only. On Windows a test puts files on the real clipboard with the app's own copy and reads them back; it runs only in the Windows checks on GitHub.
-- Page: each row of the table above, in the list and the cards; the menu entry with mouse and keyboard; the open folder as target with another folder selected and during a search; a held key; the message, also beside an undo offer; the error; a library switch meanwhile; the focus after Cancel.
+- Rust: files and folders, no files, a failed read, a library that is no longer approved, an ID that is given back. On macOS a test uses a clipboard of its own, never the user's: file addresses, addresses by file number, text only, and a picture only. On Windows the test for copying also reads the files back with the code for pasting, so that two tests don't fight over the one clipboard; it runs only in the Windows checks on GitHub.
+- Page: each row of the table above, in the list and the cards; the menu entry with mouse and keyboard; the open folder as target with another folder selected and during a search; a held key; the message, also beside an undo offer; the error; a library switch meanwhile; the focus after Cancel. The last one found that the dialog never gave the focus back by itself, because it took it before the shared code (`useDialogKeys`) had noted where it was. That is fixed there.
 - In the real app on the Mac: one file, several files and a folder with tags from Finder; a taken name; a file copied in the app itself; text on the clipboard; text into the search box and notes; a file from Downloads; Undo. The keyboard is enough, but the test replaces what is on the owner's clipboard, so it needs the owner's word first.
 - On Windows: the same with File Explorer, plus cut files, once a PC is at hand.
 

@@ -36,6 +36,19 @@ fn copy_files_domain(
     })
 }
 
+/// For calls to the clipboard: Windows wants a thread that stays and handles messages. Never call it on the main thread.
+pub(super) fn on_main_thread<T: Send + 'static>(
+    app: &tauri::AppHandle,
+    call: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (done, wait) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = done.send(call());
+    })
+    .map_err(|error| error.to_string())?;
+    wait.recv().map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn copy_files(
     app: tauri::AppHandle,
@@ -46,13 +59,7 @@ pub async fn copy_files(
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         copy_files_domain(&state, &library_id, &asset_ids, |paths| {
-            let (done, wait) = mpsc::channel();
-            // Windows wants a thread that stays and handles messages for its clipboard.
-            app.run_on_main_thread(move || {
-                let _ = done.send(system::put(&paths));
-            })
-            .map_err(|error| error.to_string())?;
-            wait.recv().map_err(|error| error.to_string())?
+            on_main_thread(&app, move || system::put(&paths))
         })
     })
     .await

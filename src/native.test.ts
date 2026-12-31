@@ -219,6 +219,11 @@ describe("native DTO bridge", () => {
     await nativeClient.copyFiles("root1", ["path:a.stl", "path:Folder"]);
     expect(mocks.invoke.mock.calls).toEqual([["copy_files", { libraryId: "root1", assetIds: ["path:a.stl", "path:Folder"] }]]);
   });
+  it("pastes without naming a path", async () => {
+    mocks.invoke.mockResolvedValueOnce("p1");
+    expect(await nativeClient.pasteFiles("root1")).toBe("p1");
+    expect(mocks.invoke.mock.calls).toEqual([["paste_files", { libraryId: "root1" }]]);
+  });
   it("runs reconcile with only the library and run IDs", async () => {
     const tally = { count: 0, first: null };
     const reply: ReconcileResult = { status: "done", moved: { count: 1, first: { path: "a.stl", to: "b.stl" } }, removed: tally, restored: tally, failedWrites: tally, failedCopies: tally };
