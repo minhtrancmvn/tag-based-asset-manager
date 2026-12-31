@@ -353,4 +353,8 @@ The owner approved the design on 2026-12-31. Not included: cut, pasting files in
 
 The owner approved the design on 2026-12-31. Not included: moving instead of copying, pasting pictures or text as new files, duplicating items inside a library, and pasting into a folder from its row menu.
 
+## UNPACK-ZIP — Unpacking ZIP files when adding them
+
+**Status:** Proposed on 2026-12-31, not built. See the [design](design/unpack-zip.md).
+
 ## Broader deferred capabilities
