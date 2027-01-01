@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowLeft, ArrowRight, Keyboard,
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
   Columns3,
   FolderInput, FolderOpen, FolderPlus, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
@@ -17,6 +18,11 @@ import type { AppError, Asset, AssetMoveResult, ChosenKind, KindFilter, LibraryM
 import { TagEditor } from "./components/TagEditor";
 import { findsOnlyPaths, migratePathText } from "./savedSearches";
 import { systemDrags } from "./systemDrag";
+import { rangeIds, typedMatch, TYPING_PAUSE_MS } from "./listKeys";
+import { followHistory, NO_HISTORY, stepHistory, visitFolder } from "./folderHistory";
+import { folderSizeText, totalSize } from "./totalSize";
+import { keepFoldersOf, lastFolder, rememberFolder } from "./lastFolders";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { folderBreadcrumbs, folderIndex, followMoves, holdsAnother, isInsideFolder, itemsBelow, parentFolder, parentFolders } from "./folderBrowse";
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog";
@@ -215,7 +221,8 @@ const REFRESH_TEXT_DISABLED = "Live updates are off in this version; checking ev
 const REFRESH_TEXT_TAG_DRAFT = "Live updates paused until the typed tag is added or cleared";
 const REFRESH_TEXT_NOTES_DRAFT = "Live updates paused until the notes edit is saved or cancelled";
 
-const fileManager = navigator.platform.toLowerCase().includes("mac") ? "Finder" : "File Explorer";
+const isMac = navigator.platform.toLowerCase().includes("mac");
+const fileManager = isMac ? "Finder" : "File Explorer";
 
 /** Text the user marked. Shift-click on rows marks their text too, so what lies only inside the list doesn't count. */
 function textIsMarked(list: Element | null): boolean {
@@ -289,6 +296,9 @@ function App() {
   const [declinedPathMigration, setDeclinedPathMigration] = useState<ReadonlySet<string>>(() => new Set());
   /** Filters of the folder levels above the current one, kept when a subfolder opens and restored on the way back up. */
   const folderFilters = useRef(new Map<string, SearchFilters>());
+  const [folderHistory, setFolderHistory] = useState(NO_HISTORY);
+  /** A folder was opened in this library already, so the one it was left in comes too late. */
+  const folderChosen = useRef(false);
   const pendingRowFocus = useRef<string | null>(null);
   /** The card to focus after the focused one went away; the grid focuses it once drawn. */
   const [cardFocus, setCardFocus] = useState<{ id: string; take?: boolean } | null>(null);
@@ -363,6 +373,11 @@ function App() {
   const [revealId, setRevealId] = useState<string | null>(null);
   /** Row shown in the preview window (Space); session-only, closed when the row leaves the catalog. */
   const [previewTargetId, setPreviewTargetId] = useState<string | null>(null);
+  /** The preview window went on to another file, which takes the focus once the window is closed. */
+  const previewStepped = useRef(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  /** Letters typed in the list to jump to a name, and when the last one came. */
+  const typedName = useRef({ text: "", at: 0 });
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const usage = state.usage;
@@ -427,7 +442,7 @@ function App() {
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
   const otherDialogOpen = tagPopover !== null || notesTargetIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
-  const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null;
+  const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null && !shortcutsOpen;
 
   // Background refresh waits while anything on screen could lose typed work or a target. The hook adds its own
   // operation and scan locks; `tagInputDraft` is read from the DOM at each call.
@@ -486,6 +501,10 @@ function App() {
     setMatchMode("all");
     setKindFilter("all");
     setCurrentFolder("");
+    setFolderHistory(NO_HISTORY);
+    folderFilters.current.clear();
+    folderChosen.current = false;
+    setShortcutsOpen(false);
     setCollapsedGroups(new Set());
     setSelectedIds([]);
     setAnchorId(null);
@@ -514,6 +533,16 @@ function App() {
     setTagPopover(null);
     ++reconnectRequest.current;
   }, [library?.id]);
+
+  // Opens the library in the folder it was left in. One that is gone by now gives way to the nearest folder above it.
+  useEffect(() => {
+    if (!library) return undefined;
+    let current = true;
+    void lastFolder(library.id).then((folder) => { if (current && folder !== "" && !folderChosen.current) setCurrentFolder(folder); });
+    return () => { current = false; };
+  }, [library?.id]);
+  const libraryIds = state.libraries.map((item) => item.id).join("\n");
+  useEffect(() => { if (isDesktop && !loading && libraryIds !== "") keepFoldersOf(libraryIds.split("\n")); }, [isDesktop, loading, libraryIds]);
 
   useEffect(() => { setClipboardText(null); }, [library?.id, currentFolder, undoNotice]);
 
@@ -718,6 +747,7 @@ function App() {
   // A new selection may report its preview again.
   useEffect(() => { previewReported.current = null; }, [previewKey]);
   const selectedAssets = useMemo(() => selectedIds.map((id) => assetsById.get(id)).filter((asset): asset is Asset => asset !== undefined), [selectedIds, assetsById]);
+  const selectedSize = useMemo(() => totalSize(selectedAssets, assets), [selectedAssets, assets]);
   const notesDraftBytes = useMemo(() => notesDraft ? new TextEncoder().encode(notesDraft.value).length : 0, [notesDraft?.value]);
   const windowSize = Math.ceil(tableHeight / rowHeight) + overscanRows * 2;
   const windowStart = Math.min(Math.max(0, filtered.length - windowSize), Math.max(0, Math.floor(scrollTop / rowHeight) - overscanRows));
@@ -973,12 +1003,18 @@ function App() {
       if (event.key === " " && previewKind(asset) !== null) setPreviewTargetId(asset.id);
       return;
     }
+    // Together with these, the arrows belong to `handleShortcut`: folder up, back, forward and open.
+    if (event.metaKey || event.altKey || event.ctrlKey && event.key.startsWith("Arrow")) return;
+    const scroll = tableScrollRef.current;
+    const page = Math.max(1, Math.floor(((scroll?.clientHeight || tableHeight) - headerHeight) / rowHeight) - 1);
     const nextIndex = event.key === "ArrowDown" ? Math.min(index + 1, filtered.length - 1)
       : event.key === "ArrowUp" ? Math.max(index - 1, 0)
-        : event.key === "Home" ? 0 : event.key === "End" ? filtered.length - 1 : null;
+        : event.key === "PageDown" ? Math.min(index + page, filtered.length - 1)
+          : event.key === "PageUp" ? Math.max(index - page, 0)
+            : event.key === "Home" ? 0 : event.key === "End" ? filtered.length - 1 : null;
     if (nextIndex === null) return;
     event.preventDefault();
-    const scroll = tableScrollRef.current;
+    if (event.shiftKey) extendSelection(asset, filtered[nextIndex]);
     if (!scroll) return;
     const top = nextIndex * rowHeight;
     const bottom = top + rowHeight;
@@ -1023,7 +1059,14 @@ function App() {
     } else {
       applyFilters(folderFilters.current.get(path) ?? CLEARED_FILTERS);
     }
+    setFolderHistory((history) => visitFolder(history, { folder: currentFolder, filters: currentFilters }));
+    enterFolder(path);
+  }
+
+  function enterFolder(path: string) {
     setCurrentFolder(path);
+    folderChosen.current = true;
+    if (library) rememberFolder(library.id, path);
     setSelectedIds([]);
     setAnchorId(null);
     setBulkTargets(null);
@@ -1046,18 +1089,49 @@ function App() {
     setRevealId(asset.id);
   }
 
-  function navigateUp() {
-    if (currentFolder) navigateFolder(parentFolder(currentFolder));
+  /** After leaving a folder for one above it, the folder that was left is selected and has the focus, as in a file manager. */
+  function showLeftFolder(left: string, now: string): void {
+    const next = left.slice(now === "" ? 0 : now.length + 1).split("/")[0]!;
+    const child = isInsideFolder(left, now) ? foldersByPath.get(now === "" ? next : `${now}/${next}`) : undefined;
+    if (child) { setSelectedIds([child.id]); setAnchorId(child.id); }
+    setRevealId(child?.id ?? "");
+  }
+
+  /** `reveal` is off for a button pressed with the keyboard: it keeps the focus, to be pressed again. */
+  function navigateUp(reveal: boolean) {
+    if (!currentFolder || browseBlocked) return;
+    const parent = parentFolder(currentFolder);
+    navigateFolder(parent);
+    if (reveal) showLeftFolder(currentFolder, parent);
+  }
+
+  const currentVisit = { folder: currentFolder, filters: currentFilters };
+  const folderExists = (folder: string) => folder === "" || foldersByPath.has(folder);
+  const canStep = (direction: "back" | "forward") => !browseBlocked && stepHistory(folderHistory, direction, currentVisit, folderExists) !== null;
+
+  function navigateHistory(direction: "back" | "forward", reveal: boolean): void {
+    const step = browseBlocked ? null : stepHistory(folderHistory, direction, currentVisit, folderExists);
+    if (!step) return;
+    trackUsage({ name: "folder_navigate" });
+    const { folder, filters } = step.visit;
+    if (isInsideFolder(folder, currentFolder)) folderFilters.current.set(currentFolder, currentFilters);
+    setFolderHistory(step.history);
+    applyFilters(filters);
+    enterFolder(folder);
+    if (reveal) showLeftFolder(currentFolder, folder);
+  }
+
+  /** Shift with a key that moves the focus: everything from the anchor to the new row. */
+  function extendSelection(from: Asset, to: Asset): void {
+    const anchor = anchorId !== null && selectedIdSet.has(from.id) && filtered.some((asset) => asset.id === anchorId) ? anchorId : from.id;
+    setAnchorId(anchor);
+    setSelectedIds(rangeIds(filtered, anchor, to.id));
   }
 
   function selectRow(event: MouseEvent<HTMLElement>, id: string) {
     if (event.shiftKey && anchorId) {
-      const start = filtered.findIndex((asset) => asset.id === anchorId);
-      const end = filtered.findIndex((asset) => asset.id === id);
-      if (start >= 0 && end >= 0) {
-        setSelectedIds(filtered.slice(Math.min(start, end), Math.max(start, end) + 1).map((asset) => asset.id));
-        return;
-      }
+      const range = rangeIds(filtered, anchorId, id);
+      if (range.length > 0) { setSelectedIds(range); return; }
     }
     if (event.metaKey || event.ctrlKey) setSelectedIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
     else setSelectedIds([id]);
@@ -1066,9 +1140,13 @@ function App() {
 
   function openAsset(event: MouseEvent<HTMLElement>, asset: Asset) {
     if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return;
+    openRow(asset);
+  }
+
+  function openRow(asset: Asset): void {
     if (asset.status === "missing") return;
     if (asset.kind === "folder") navigateFolder(asset.relativePath);
-    else if (!busy) void runAction(asset, "open");
+    else if (!busy && isDesktop) void runAction(asset, "open");
   }
 
   function chooseCard(asset: Asset, openPreview: boolean) {
@@ -1341,6 +1419,26 @@ function App() {
     openDelete(eligible);
   }
 
+  /** The files the preview window goes through: those of the list it can show. */
+  const previewRows = useMemo(() => previewTargetId === null ? [] : filtered.filter((asset) => previewKind(asset) !== null), [filtered, previewTargetId !== null]);
+  const previewIndex = previewRows.findIndex((asset) => asset.id === previewTargetId);
+  const previewPlace = previewIndex < 0 ? undefined : { index: previewIndex, total: previewRows.length };
+
+  function stepPreview(by: -1 | 1): void {
+    const next = previewIndex < 0 ? undefined : previewRows[previewIndex + by];
+    if (!next) return;
+    previewStepped.current = true;
+    setPreviewTargetId(next.id);
+    setSelectedIds([next.id]);
+    setAnchorId(next.id);
+  }
+
+  function closePreview(): void {
+    setPreviewTargetId(null);
+    if (previewStepped.current && previewTarget) setRevealId(previewTarget.id);
+    previewStepped.current = false;
+  }
+
   function openDelete(targets: Asset[]): void {
     setDeleteTargets({ assets: targets, subtitles: subtitlesOf(targets, assets, subtitleStays) });
   }
@@ -1517,7 +1615,10 @@ function App() {
   /** The rows on screen just got new paths: the current folder, its filters and the selection go along. */
   function followRelocation(moves: { from: string; to: string }[]): void {
     const followId = (id: string) => { const row = assetsById.get(id); return row ? `path:${followMoves(row.relativePath, moves)}` : id; };
-    setCurrentFolder(followMoves(currentFolder, moves));
+    const folder = followMoves(currentFolder, moves);
+    setCurrentFolder(folder);
+    if (library && folder !== currentFolder) rememberFolder(library.id, folder);
+    setFolderHistory((history) => followHistory(history, (path) => followMoves(path, moves)));
     folderFilters.current = new Map([...folderFilters.current].map(([path, filters]) => [followMoves(path, moves), filters]));
     setSelectedIds((ids) => ids.map(followId));
     setAnchorId((id) => id === null ? null : followId(id));
@@ -1881,6 +1982,57 @@ function App() {
     }
   }
 
+  /** Keys for the list and its folders. True when the key meant something here. */
+  function handleListShortcut(event: globalThis.KeyboardEvent, target: Element | null, nothingFocused: boolean, command: boolean): boolean {
+    const plainAlt = event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey;
+    if (command && event.key === "ArrowUp" || plainAlt && event.key === "ArrowUp") { navigateUp(true); return true; }
+    if (command && event.key === "[" || plainAlt && event.key === "ArrowLeft") { navigateHistory("back", true); return true; }
+    if (command && event.key === "]" || plainAlt && event.key === "ArrowRight") { navigateHistory("forward", true); return true; }
+    if (command && event.key.toLowerCase() === "a") {
+      setSelectedIds(filtered.map((asset) => asset.id));
+      setAnchorId(filtered[0]?.id ?? null);
+      return true;
+    }
+    if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) { setShortcutsOpen(true); return true; }
+
+    // The rest belongs to the list: a row or card, the list itself, or nothing has the focus.
+    const focused = target?.matches("[data-asset-id]") ? assetsById.get((target as HTMLElement).dataset.assetId ?? "") ?? null : null;
+    if (!focused && !nothingFocused && target !== tableScrollRef.current && target !== tableRef.current) return false;
+    const row = focused ?? (selectedIds.length > 0 ? selected : null);
+    if (event.key === "Delete" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey || command && event.metaKey && event.key === "Backspace") {
+      if (row && isDesktop && !event.repeat) requestDelete(row, true);
+      return row !== null;
+    }
+    if (command && (event.key.toLowerCase() === "o" || event.key === "ArrowDown")) {
+      if (row && !event.repeat && (focused || selectedIds.length === 1)) {
+        openRow(row);
+        // The rows of the new folder aren't known yet; from the list the arrow keys go to its first one.
+        if (row.kind === "folder" && !browseBlocked && row.status !== "missing") setRevealId("");
+      }
+      return true;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) return false;
+    if (event.key === "Escape") {
+      if (selectedIds.length === 0) return false;
+      setSelectedIds([]);
+      setAnchorId(null);
+      return true;
+    }
+    if (!focused && filtered.length > 0 && ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End"].includes(event.key)) {
+      const chosen = event.key.startsWith("Arrow") && row && filtered.includes(row) ? row : null;
+      setRevealId((chosen ?? (event.key === "End" || event.key === "ArrowUp" ? filtered[filtered.length - 1]! : filtered[0]!)).id);
+      return true;
+    }
+    if (event.key.length !== 1 || event.key === " ") return false;
+    const typed = typedName.current;
+    const now = Date.now();
+    typed.text = now - typed.at > TYPING_PAUSE_MS ? event.key : typed.text + event.key;
+    typed.at = now;
+    const found = typedMatch(filtered, row ? filtered.indexOf(row) : -1, typed.text);
+    if (found) setRevealId(found.id);
+    return true;
+  }
+
   const handleShortcut = useRef<(event: globalThis.KeyboardEvent) => void>(() => {});
   handleShortcut.current = (event) => {
     if (event.defaultPrevented || event.isComposing) return;
@@ -1898,6 +2050,16 @@ function App() {
       searchInputRef.current?.select();
       return;
     }
+    const command = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+    if (event.key === "F5" || (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "r") {
+      // Always: the web view would load the page again, and what is typed would be lost.
+      event.preventDefault();
+      if (!event.repeat && library && !busy && !modal && !contextTarget && !tagMenu) void rescan();
+      return;
+    }
+    const inField = target?.closest("input:not([type='checkbox']), textarea, select") != null;
+    const inMenu = contextTarget !== null || tagMenu !== null || columnMenuOpen || target?.closest("[role='menu'], [aria-expanded='true']") != null;
+    if (!modal && !installingUpdate && !inField && !inMenu && library && handleListShortcut(event, target, nothingFocused, command)) { event.preventDefault(); return; }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z") {
       // A text field keeps its own undo, and without the notice nobody can see what this would do.
       if (!undoNotice?.undo || modal || contextTarget || tagMenu || installingUpdate || target?.closest("input, textarea, select")) return;
@@ -1948,7 +2110,7 @@ function App() {
     if (previewTarget) {
       if (!nothingFocused) return;
       event.preventDefault();
-      if (!event.repeat) setPreviewTargetId(null);
+      if (!event.repeat) closePreview();
       return;
     }
     // Space belongs to whatever control has the focus; rows and cards have their own handler.
@@ -1957,6 +2119,19 @@ function App() {
     event.preventDefault();
     if (!event.repeat) setPreviewTargetId(selected.id);
   };
+  // The side buttons of a mouse, as in a browser.
+  const handleSideButton = useRef<(event: globalThis.MouseEvent) => void>(() => {});
+  handleSideButton.current = (event) => {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    if (installingUpdate || contextTarget || tagMenu || document.querySelector("[role='dialog'][aria-modal='true']")) return;
+    navigateHistory(event.button === 3 ? "back" : "forward", true);
+  };
+  useEffect(() => {
+    const listener = (event: globalThis.MouseEvent) => handleSideButton.current(event);
+    window.addEventListener("mouseup", listener);
+    return () => window.removeEventListener("mouseup", listener);
+  }, []);
   useEffect(() => {
     const listener = (event: globalThis.KeyboardEvent) => handleShortcut.current(event);
     window.addEventListener("keydown", listener);
@@ -2071,7 +2246,7 @@ function App() {
       <main className="workspace">
         <header className="topbar">
           {!sidebarOpen && <span className="collapsed-library-context" title={library?.rootPath}>{library?.name ?? "No library selected"}</span>}
-          <div className="topbar-right"><ThemeSettings theme={theme} saving={savingTheme} disabled={!isDesktop || busy} onThemeChange={setTheme} /><AppUpdates enabled={isDesktop} blockedReason={updateBlockedReason} getBlockedReason={getUpdateBlockedReason} onInstallingChange={setInstallingUpdate} onOpenChange={setUpdateDialogOpen} onBeforeInstall={cancelBackgroundRefresh} />{usage?.available && <button type="button" className="quiet-button" aria-haspopup="dialog" onClick={() => { if (usageDialog === null) openUsageDialog("review"); }}>{`Usage data: ${!usage.saved ? "Off (not saved)" : usage.consent === "granted" ? "On" : "Off"}`}</button>}<div className="sr-only" aria-live="polite" aria-atomic="true">{usageStatus}</div><span className="topbar-version" aria-label={`Application version: ${appVersion}`}>{appVersion}</span><span className="topbar-info">{usage?.available && usage.consent === "granted" ? "Local files · sharing usage data" : <><span className="offline-dot" /> Local files · explicit actions only</>}</span></div>
+          <div className="topbar-right"><ThemeSettings theme={theme} saving={savingTheme} disabled={!isDesktop || busy} onThemeChange={setTheme} /><AppUpdates enabled={isDesktop} blockedReason={updateBlockedReason} getBlockedReason={getUpdateBlockedReason} onInstallingChange={setInstallingUpdate} onOpenChange={setUpdateDialogOpen} onBeforeInstall={cancelBackgroundRefresh} />{usage?.available && <button type="button" className="quiet-button" aria-haspopup="dialog" onClick={() => { if (usageDialog === null) openUsageDialog("review"); }}>{`Usage data: ${!usage.saved ? "Off (not saved)" : usage.consent === "granted" ? "On" : "Off"}`}</button>}<div className="sr-only" aria-live="polite" aria-atomic="true">{usageStatus}</div><button type="button" className="quiet-button icon-button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" aria-haspopup="dialog" onClick={() => setShortcutsOpen(true)}><Keyboard size={16} aria-hidden="true" /></button><span className="topbar-version" aria-label={`Application version: ${appVersion}`}>{appVersion}</span><span className="topbar-info">{usage?.available && usage.consent === "granted" ? "Local files · sharing usage data" : <><span className="offline-dot" /> Local files · explicit actions only</>}</span></div>
         </header>
 
         <div className="page-content">
@@ -2080,7 +2255,7 @@ function App() {
               <div><strong>{(showsBelow ? filtered : directChildren).length} <span>{(showsBelow ? filtered : directChildren).length === 1 ? "item" : "items"} {showsBelow ? "found in this folder and below" : "in this folder"}</span></strong></div>
               <div><small>Last scan</small><strong>{library.lastScanAt ? formatDate(library.lastScanAt) : "Not yet scanned"}</strong></div>
               <span className={statusCut ? "refresh-status refresh-status-cut" : "refresh-status"} role="status" title={statusCut ? refreshStatusText : undefined}>{refreshStatusText}</span>
-              <button className="quiet-button rescan-button" type="button" disabled={busy} onClick={() => void rescan()} title="Rescan this approved library"><RotateCw size={14} aria-hidden="true" /> Rescan</button>
+              <button className="quiet-button rescan-button" type="button" disabled={busy} onClick={() => void rescan()} title={`Rescan this approved library (${isMac ? "⌘R" : "F5"})`}><RotateCw size={14} aria-hidden="true" /> Rescan</button>
             </div> : null}</div>
             {!state.libraries.length && <button type="button" className="primary-button" disabled={!isDesktop || busy} onClick={() => void chooseLibrary()} title={isDesktop ? "Choose a library folder" : "Open the desktop app to select a library"}><Plus size={17} /> Choose library folder</button>}
           </div>
@@ -2094,7 +2269,7 @@ function App() {
 
           <section className="catalog-panel" aria-label="Assets catalog">
             <div className="catalog-toolbar">
-              <div className="toolbar-title">{library && <button type="button" className="folder-up icon-button" data-drop-folder={currentFolder ? parentFolder(currentFolder) || "." : undefined} onClick={navigateUp} disabled={!currentFolder || browseBlocked} aria-label="Go up one folder" title="Go up one folder"><ArrowUp size={16} /></button>}{library && <nav className="folder-breadcrumbs" aria-label="Folder path"><button type="button" data-drop-folder="." onClick={() => navigateFolder("")} aria-current={!currentFolder ? "location" : undefined}>Library</button>{breadcrumbs.map((crumb) => <span key={crumb.path} className="breadcrumb-segment"><span aria-hidden="true">/</span><button type="button" data-drop-folder={crumb.path} onClick={() => navigateFolder(crumb.path)} aria-current={crumb.path === currentFolder ? "location" : undefined}>{crumb.name}</button></span>)}</nav>}</div>
+              <div className="toolbar-title">{library && <><button type="button" className="folder-step icon-button" onClick={(event) => navigateHistory("back", event.detail > 0)} disabled={!canStep("back")} aria-label="Back" title={`Back (${isMac ? "⌘[" : "Alt+←"})`}><ArrowLeft size={16} /></button><button type="button" className="folder-step icon-button" onClick={(event) => navigateHistory("forward", event.detail > 0)} disabled={!canStep("forward")} aria-label="Forward" title={`Forward (${isMac ? "⌘]" : "Alt+→"})`}><ArrowRight size={16} /></button></>}{library && <button type="button" className="folder-up icon-button" data-drop-folder={currentFolder ? parentFolder(currentFolder) || "." : undefined} onClick={(event) => navigateUp(event.detail > 0)} disabled={!currentFolder || browseBlocked} aria-label="Go up one folder" title={`Go up one folder (${isMac ? "⌘↑" : "Alt+↑"})`}><ArrowUp size={16} /></button>}{library && <nav className="folder-breadcrumbs" aria-label="Folder path"><button type="button" data-drop-folder="." onClick={() => navigateFolder("")} aria-current={!currentFolder ? "location" : undefined}>Library</button>{breadcrumbs.map((crumb) => <span key={crumb.path} className="breadcrumb-segment"><span aria-hidden="true">/</span><button type="button" data-drop-folder={crumb.path} onClick={() => navigateFolder(crumb.path)} aria-current={crumb.path === currentFolder ? "location" : undefined}>{crumb.name}</button></span>)}</nav>}</div>
               <div className="toolbar-actions">{library && isDesktop && <button className="quiet-button new-folder-button" type="button" onClick={beginNewFolder} disabled={busy || !foldersByPath.has(currentFolder || ".")}><FolderPlus size={16} aria-hidden="true" /> New folder</button>}{library && isDesktop && <AddMenu buttonRef={addButtonRef} disabled={busy || !foldersByPath.has(currentFolder || ".")} onChoose={(kind) => void chooseToAdd(kind)} onPaste={() => void pasteToAdd(true)} />}{library && <div className="view-toggle" role="group" aria-label="Catalog layout"><button type="button" className="view-toggle-button" aria-pressed={layout === "list"} onClick={() => setLayout("list")} aria-label="List" title="Show as a list"><List size={15} aria-hidden="true" /></button><button type="button" className="view-toggle-button" aria-pressed={layout === "cards"} onClick={() => setLayout("cards")} aria-label="Cards" title="Show as cards with thumbnails"><LayoutGrid size={15} aria-hidden="true" /></button></div>}{library && layout === "cards" && <div className="card-sort"><SelectMenu className="filter-menu" label="Sort by" listLabel="Sort order" options={SORT_OPTIONS} value={sortKey} onChange={(value) => { setSortKey(value as SortKey); trackUsage({ name: "sort_change" }); }} disabled={busy} /><button type="button" className="quiet-button icon-button" onClick={() => { setSortDirection((current) => current === "asc" ? "desc" : "asc"); trackUsage({ name: "sort_change" }); }} aria-label={sortDirection === "asc" ? "Sorted ascending, switch to descending" : "Sorted descending, switch to ascending"} title={sortDirection === "asc" ? "Ascending" : "Descending"}>{sortDirection === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}</button></div>}{layout === "list" && <div className="column-menu-wrap"><button className="quiet-button icon-button" type="button" onClick={() => setColumnMenuOpen(!columnMenuOpen)} aria-expanded={columnMenuOpen} aria-label="Choose visible columns" title="Choose visible columns"><Columns3 size={16} aria-hidden="true" /></button>{columnMenuOpen && <div className="column-menu"><strong>Visible columns</strong><p>Name and Tags stay visible.</p>{(["path", "modified", "size", "status"] as const).map((key) => <label key={key}><input type="checkbox" checked={visibleColumns[key]} onChange={() => setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))} /> {key[0].toUpperCase() + key.slice(1)}</label>)}</div>}</div>}</div>
             </div>
             <div className="filter-bar"><label className="search-field"><Search size={18} aria-hidden="true" /><span className="sr-only">Search names and notes</span><input ref={searchInputRef} title="Search names and notes (⌘F or Ctrl+F)" value={nameText} onChange={(event) => changeSearchText(event.target.value)} onKeyDown={(event) => { if (event.key !== "Escape" || event.nativeEvent.isComposing) return; event.preventDefault(); if (nameText) changeSearchText(""); else event.currentTarget.blur(); }} placeholder="Search names and notes" disabled={!library} />{nameText && <button className="clear-search" type="button" onClick={() => changeSearchText("")} aria-label="Clear search"><X size={15} /></button>}</label>{queryTags.required.size >= 2 && <div className="filter-selector"><span>Match</span><SelectMenu className="filter-menu" label="Required tag match" listLabel="Required tag matching" options={[{ value: "all", label: "All tags" }, { value: "any", label: "Any tag" }]} value={matchMode} onChange={(value) => { setMatchMode(value as TagMatchMode); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>}<div className="filter-selector"><span>In</span><SelectMenu className="filter-menu" label="Search in" listLabel="Where search and filters look" options={[{ value: "below", label: "Subfolders too" }, { value: "folder", label: "This folder only" }]} value={searchBelow ? "below" : "folder"} onChange={(value) => setSearchBelow(value === "below")} disabled={!library} /></div><div className="filter-selector"><span>Kind</span><SelectMenu className="filter-menu" label="Asset kind" listLabel="Asset kinds" options={[{ value: "all", label: "Files & folders" }, { value: "file", label: "Files" }, { value: "folder", label: "Folders" }]} value={kindFilter} onChange={(value) => { setKindFilter(value as KindFilter); trackUsage({ name: "filter_change" }); }} disabled={!library} /></div>{(query || matchMode !== "all" || kindFilter !== "all") && <button className="quiet-button clear-filters-button" type="button" onClick={clearFilters}>Clear filters</button>}</div>
@@ -2106,7 +2281,7 @@ function App() {
                 <button type="button" className="quiet-button" data-tag-key={`rename-notice:${notice.key}`} disabled={busy} aria-label={`Review outcome and retry: ${from} to ${to}`} onClick={(event) => resumeRename(notice, event.currentTarget)}>Review outcome and retry</button>
               </div>;
             })}</section>}
-            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length} onClick={() => beginBulkNotes(selectedAssets)}><NotebookPen size={15} /> Add notes…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || renameBlock(selectedAssets) !== null} title={renameBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("rename", selectedAssets)}><Pencil size={15} /> Rename…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked") || nestedBlock(selectedAssets) !== null} title={nestedBlock(selectedAssets) ?? undefined} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) openDelete(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
+            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected{selectedSize.files > 0 && <> · {formatSize(selectedSize.bytes)}</>}</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length} onClick={() => beginBulkNotes(selectedAssets)}><NotebookPen size={15} /> Add notes…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || renameBlock(selectedAssets) !== null} title={renameBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("rename", selectedAssets)}><Pencil size={15} /> Rename…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked") || nestedBlock(selectedAssets) !== null} title={nestedBlock(selectedAssets) ?? undefined} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) openDelete(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
             {tagMenu && createPortal(<div ref={tagMenuRef} className="asset-context-menu tag-rename-menu" role="menu" aria-label={`Actions for ${tagMenu.exactSource !== null ? `tag ${tagMenu.exactSource}` : `prefix group ${tagMenu.prefixSource}:`}`} style={{ left: tagMenu.x, top: tagMenu.y }} onKeyDown={handleTagMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}>
               <div className="context-menu-title" title={tagMenu.exactSource ?? `${tagMenu.prefixSource}:`}>{tagMenu.exactSource !== null ? `Tag ${tagMenu.exactSource}` : `Prefix group ${tagMenu.prefixSource}:`}</div>
               {tagMenuFilter !== null && (queryTags.excluded.has(tagMenuFilter)
@@ -2121,14 +2296,14 @@ function App() {
             {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><OpenWithMenu assets={menuTargets} disabled={busy || !isDesktop} onList={listPrograms} onOpen={(targets, program) => { setContextTarget(null); void openWith(targets, program); }} onChoose={(targets) => { setContextTarget(null); void chooseProgram(targets); }} /><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {fileManager}</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void copyItems(menuTargets)}><Copy size={14} /> Copy{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""}</button>{filtering && <button role="menuitem" type="button" disabled={browseBlocked} onClick={() => showInFolder(contextTarget.asset)}><FolderOpen size={14} /> Show in its folder</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" disabled={busy || !isDesktop || !menuTargets.every(canEditTags)} onClick={() => beginTagEdit(menuTargets)}><Tag size={14} /> Edit tags{menuTargets.length > 1 ? ` of ${menuTargets.length} items` : ""}…</button>{menuTargets.length > 1 && <button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginBulkNotes(menuTargets)}><NotebookPen size={14} /> Add notes to {menuTargets.length} items…</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop || renameBlock(menuTargets) !== null} title={renameBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("rename", menuTargets)}><Pencil size={14} /> Rename…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("move", menuTargets)}><FolderInput size={14} /> Move{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} to…</button>{menuTargets.every(isZip) && <button role="menuitem" type="button" disabled={busy || !isDesktop || unpackBlock(menuTargets) !== null} title={unpackBlock(menuTargets) ?? undefined} onClick={() => void beginUnpack(menuTargets)}><PackageOpen size={14} /> Unpack{menuTargets.length > 1 ? ` ${menuTargets.length} ZIP files` : ""}…</button>}{contextTarget.asset.kind === "file" && menuTargets.length === 1 && <button role="menuitem" type="button" disabled={busy || !isDesktop || copiesBlock(contextTarget.asset) !== null} title={copiesBlock(contextTarget.asset) ?? undefined} onClick={() => { const chosenFile = contextTarget.asset; setContextTarget(null); dismissError(); setDuplicatesOpen({ chosenFile }); }}><Files size={14} /> Find copies…</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginRestore(menuTargets)}><Upload size={14} /> Restore{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} from backup…</button><ForgetPlaceItem libraryId={library?.id ?? null} assets={menuTargets} onResize={fitContextMenu} onDone={() => setContextTarget(null)} /><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop || nestedBlock(menuTargets) !== null} title={nestedBlock(menuTargets) ?? undefined}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
             {exportResult && <div className="operation-notice" role="status"><strong>JSON backup exported</strong><code title={exportResult.path}>{exportResult.path}</code><span>{exportResult.assetCount} metadata item{exportResult.assetCount === 1 ? "" : "s"} included.</span></div>}
             {scanning && <div className="scan-progress" role="status"><span className="progress-spinner" /><span>Scanning library…</span>{earlierRows && assets.length > 0 && <span className="scan-earlier-rows">{earlierRows.kind === "saved" ? `Showing the catalog saved ${earlierRows.scannedAt ? formatDate(earlierRows.scannedAt) : "earlier"}; changes appear when the scan finishes` : "Showing the earlier results until the scan finishes"}</span>}<strong>{progress.toLocaleString()} entries visited</strong><button type="button" className="scan-cancel-button" onClick={() => void cancelScan()} aria-label="Stop scanning" title="Stop scanning"><X size={14} /> Stop</button></div>}
-            <div className="table-scroll" tabIndex={-1} ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}>{layout === "cards" ? <CardGrid restoreFocus={cardFocus} assets={filtered} libraryId={library?.id ?? null} showFolders={showsBelow} searchWords={searchWords} selectedIds={selectedIds} folderTree={folderTree} thumbnails={thumbnails} scrollRef={tableScrollRef} scrollTop={scrollTop} viewportHeight={tableHeight} onSelect={(event, asset) => { setContextTarget(null); selectRow(event, asset.id); }} onOpen={openAsset} onContextMenu={openContextMenu} onChoose={chooseCard} onEditTags={busy || !isDesktop ? null : openTags} /> : <table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
-                <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => { if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return; if (asset.status === "missing") return; if (asset.kind === "folder") navigateFolder(asset.relativePath); else if (!busy) void runAction(asset, "open"); }} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span>{notesLine(asset)}{showsBelow && !visibleColumns.path && <span className="name-folder">{parentFolder(asset.relativePath) || "Library folder"}</span>}</div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => editTags(asset, [tag], [], noteTags)} onRemove={(tag) => editTags(asset, [], [tag], noteTags)} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td><td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>}{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another name, tag, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
+            <div className="table-scroll" tabIndex={-1} ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}>{layout === "cards" ? <CardGrid restoreFocus={cardFocus} assets={filtered} libraryId={library?.id ?? null} showFolders={showsBelow} searchWords={searchWords} selectedIds={selectedIds} folderTree={folderTree} thumbnails={thumbnails} scrollRef={tableScrollRef} scrollTop={scrollTop} viewportHeight={tableHeight} onSelect={(event, asset) => { setContextTarget(null); selectRow(event, asset.id); }} onOpen={openAsset} onContextMenu={openContextMenu} onChoose={chooseCard} onExtend={extendSelection} onEditTags={busy || !isDesktop ? null : openTags} /> : <table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
+                <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => openAsset(event, asset)} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span>{notesLine(asset)}{showsBelow && !visibleColumns.path && <span className="name-folder">{parentFolder(asset.relativePath) || "Library folder"}</span>}</div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => editTags(asset, [tag], [], noteTags)} onRemove={(tag) => editTags(asset, [], [tag], noteTags)} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td><td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>}{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another name, tag, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
             <footer className="table-footer"><span>Showing <strong>{filtered.length}</strong> of {(showsBelow ? searchable : directChildren).length} items in this folder{showsBelow ? " and below" : ""}</span><span className="copy-notice" aria-live="polite" title={clipboardText ?? undefined}>{clipboardText}</span>{clipboardText && <span className="move-notice-actions"><button className="icon-button" type="button" aria-label="Close the clipboard message" onClick={() => setClipboardText(null)}><X size={14} /></button></span>}<span className="move-notice" aria-live="polite" title={undoNotice?.text}>{movingBack ? movingBack.finishing ? "Finishing…" : movingBack.stopping ? "Stopping…" : "Moving back…" : undoNotice?.text}</span>{movingBack ? <span className="move-notice-actions"><progress aria-label="Undo progress" max={100} value={movingBack.percent} /><button className="quiet-button" type="button" onClick={() => { setMovingBack((current) => current && { ...current, stopping: true }); stopLibraryMove(); }} disabled={movingBack.stopping || movingBack.finishing}>Stop</button></span> : undoNotice ? <span className="move-notice-actions">{undoNotice.undo && <button className="quiet-button" type="button" onClick={() => void undoLatest()} disabled={undoBlock() !== null} title={undoBlock() ?? "Undo (⌘Z or Ctrl+Z)"}><Undo2 size={14} aria-hidden="true" /> Undo</button>}<button className="icon-button" type="button" aria-label="Close this message" onClick={() => setUndoNotice(null)}><X size={14} /></button></span> : !clipboardText && <span className="select-hint"><span className="keyboard-hint">⌘ / Ctrl</span> or <span className="keyboard-hint">Shift</span> to select multiple</span>}</footer>
           </section>
         </div>
       </main>
 
-      {inspectorOpen && <aside className="inspector" aria-label="Asset details"><div className="inspector-top"><span>Details</span><button type="button" className="icon-button" onClick={() => { setInspectorOpen(false); trackUsage({ name: "details_panel_close" }); }} title="Hide details" aria-label="Hide details"><PanelRightClose size={17} /></button></div>{selected ? <div className="inspector-body" data-inspected-id={selected.id}><div className="inspector-icon"><AssetIcon asset={selected} size={26} /></div><div className="inspector-label">{selected.kind === "folder" ? "Folder" : `${selected.extension?.toUpperCase() ?? "Unknown"} file`}</div><h2 title={selected.name}>{selected.name}</h2><p className="inspector-description">{selected.relativePath}</p>{library && <AssetPreview key={`${library.id}:${selected.id}`} asset={selected} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onShown={showPreviewUsed} onOpen={previewKind(selected) !== null ? () => setPreviewTargetId(selected.id) : undefined} />}{selectedIds.length > 1 && <div className="selection-note">{selectedIds.length} rows selected · showing most recent</div>}<div className="detail-divider" /><div className="detail-heading"><span>Tags <span className="tag-count">{selected.tags.length}</span></span>{selectedIds.length <= 1 && canEditTags(selected) && <button type="button" className="notes-edit-button" disabled={!isDesktop || busy} onClick={(event) => openTags(selected, event.currentTarget)}>Edit tags</button>}</div><div className="inspector-tags">{selected.tags.length ? selected.tags.map((tag) => <button className="tag-chip" key={tag} type="button" onClick={() => addFilter(tag)} title={`Filter by ${tag}`}>{tag}</button>) : <span className="empty-inspector-tags">{selected.metadataState === "blocked" ? "Tags unavailable while metadata has an issue." : "No tags yet."}</span>}</div>{selected.metadataState === "blocked" && <p className="metadata-warning" role="status"><CircleAlert size={13} /> Metadata needs attention. Tag editing is disabled until issue is resolved.</p>}{selected.metadataId && <p className="metadata-id">Metadata ID · {selected.metadataId}</p>}{<div className="notes-section"><div className="detail-heading notes-heading"><span>Notes</span>{!notesEditorOpen && canEditTags(selected) && selectedIds.length <= 1 && <button type="button" className="notes-edit-button" disabled={!isDesktop || busy} onClick={() => beginNotesEdit(selected)}>{selected.notes ? "Edit notes" : "Add notes"}</button>}</div>{notesEditorOpen && notesDraft ? <div className="notes-editor"><label className="sr-only" htmlFor="asset-notes-editor">Notes</label><textarea id="asset-notes-editor" aria-label="Notes" maxLength={64 * 1024} value={notesDraft.value} disabled={Boolean(editingNotesAssetId)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancelNotesEdit(); } }} onChange={(event) => { setNotesDraft({ ...notesDraft, value: event.target.value }); }} />{notesChangedMeanwhile && <p className="notes-changed" role="status">{NOTES_ALSO_CHANGED}</p>}<div className="notes-editor-meta"><span>{notesDraftBytes.toLocaleString()} / 65,536 UTF-8 bytes</span>{notesDraftBytes > 64 * 1024 && <span role="alert">Notes exceed the 64 KiB UTF-8 limit.</span>}</div><div className="notes-editor-actions"><button type="button" className="quiet-button" aria-label="Cancel notes" disabled={Boolean(editingNotesAssetId)} onClick={cancelNotesEdit}>Cancel</button><button type="button" className="primary-button" aria-label="Save notes" disabled={Boolean(editingNotesAssetId) || notesDraftBytes > 64 * 1024} onClick={() => void saveNotesEdit(selected)}>{editingNotesAssetId === selected.id ? "Saving…" : "Save"}</button></div></div> : selected.notes ? <p className="notes-text">{selected.notes}</p> : <p className="notes-empty">{selected.status === "missing" ? "Notes unavailable while asset is missing." : selected.metadataState === "blocked" ? "Notes unavailable while metadata has an issue." : "No notes yet."}</p>}</div>}<div className="detail-divider" /><div className="detail-heading">File details</div><dl className="detail-list"><div><dt>Location</dt><dd title={selected.relativePath}>{selected.relativePath}</dd></div><div><dt>Modified</dt><dd>{formatDate(selected.modifiedAt)}</dd></div><div><dt>Size</dt><dd>{selected.kind === "folder" ? "—" : formatSize(selected.sizeBytes)}</dd></div><div><dt>Scan state</dt><dd><Status asset={selected} /></dd></div></dl><div className="inspector-actions"><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Missing asset cannot be opened" : "Open with system default application"} onClick={() => void runAction(selected, "open")}><ExternalLink size={14} /> Open</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Missing asset cannot be revealed" : "Reveal in file manager"} onClick={() => void runAction(selected, "reveal")}><FolderSearch size={14} /> Reveal</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Full path unavailable for missing asset" : "Copy full path"} onClick={() => void runAction(selected, "copyFullPath")}><Copy size={14} /> Full path</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "File actions unavailable for missing asset" : "Copy path relative to library"} onClick={() => void copyRelativePath(selected)}><Copy size={14} /> Relative path</button>{selected.status === "missing" && <button type="button" className="inspector-wide" disabled={busy || selected.metadataState !== "valid" || !selected.metadataId || !selected.metadataRevision} title="Move this entry's tags and notes to a renamed file in the same folder" onClick={() => void beginReconnect(selected)}><Wrench size={14} /> Reconnect metadata</button>}{selected.status === "missing" && <button type="button" className="inspector-danger" disabled={busy || selected.metadataState !== "valid" || !selected.metadataId || !selected.metadataRevision} title="Remove this entry's tags and notes from the folder's metadata" onClick={() => beginRemoveMissing(selected)}><Trash2 size={14} /> Remove missing entry</button>}{selected.relativePath !== "." && selected.status !== "missing" && <button type="button" className="inspector-danger" disabled={busy || !isDesktop || selected.metadataState === "blocked"} title="Move this item to Trash / Recycle Bin" onClick={() => requestDelete(selected, false)}><Trash2 size={14} /> Delete this item</button>}</div>{selected.status === "missing" && <p className="metadata-warning">This entry points to a missing file. Reconnect it to a renamed file, or remove the entry if the file was deleted on purpose. The app may move or remove this entry by itself once it knows what happened to the file. On some drives that takes 7 days.</p>}</div> : <div className="inspector-empty"><div className="empty-outline"><Tag size={24} /></div><strong>Nothing selected</strong><p>Select a row to see its tags, notes and file details.</p></div>}</aside>}
+      {inspectorOpen && <aside className="inspector" aria-label="Asset details"><div className="inspector-top"><span>Details</span><button type="button" className="icon-button" onClick={() => { setInspectorOpen(false); trackUsage({ name: "details_panel_close" }); }} title="Hide details" aria-label="Hide details"><PanelRightClose size={17} /></button></div>{selected ? <div className="inspector-body" data-inspected-id={selected.id}><div className="inspector-icon"><AssetIcon asset={selected} size={26} /></div><div className="inspector-label">{selected.kind === "folder" ? "Folder" : `${selected.extension?.toUpperCase() ?? "Unknown"} file`}</div><h2 title={selected.name}>{selected.name}</h2><p className="inspector-description">{selected.relativePath}</p>{library && <AssetPreview key={`${library.id}:${selected.id}`} asset={selected} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onShown={showPreviewUsed} onOpen={previewKind(selected) !== null ? () => setPreviewTargetId(selected.id) : undefined} />}{selectedIds.length > 1 && <div className="selection-note">{selectedIds.length} rows selected · showing most recent</div>}<div className="detail-divider" /><div className="detail-heading"><span>Tags <span className="tag-count">{selected.tags.length}</span></span>{selectedIds.length <= 1 && canEditTags(selected) && <button type="button" className="notes-edit-button" disabled={!isDesktop || busy} onClick={(event) => openTags(selected, event.currentTarget)}>Edit tags</button>}</div><div className="inspector-tags">{selected.tags.length ? selected.tags.map((tag) => <button className="tag-chip" key={tag} type="button" onClick={() => addFilter(tag)} title={`Filter by ${tag}`}>{tag}</button>) : <span className="empty-inspector-tags">{selected.metadataState === "blocked" ? "Tags unavailable while metadata has an issue." : "No tags yet."}</span>}</div>{selected.metadataState === "blocked" && <p className="metadata-warning" role="status"><CircleAlert size={13} /> Metadata needs attention. Tag editing is disabled until issue is resolved.</p>}{selected.metadataId && <p className="metadata-id">Metadata ID · {selected.metadataId}</p>}{<div className="notes-section"><div className="detail-heading notes-heading"><span>Notes</span>{!notesEditorOpen && canEditTags(selected) && selectedIds.length <= 1 && <button type="button" className="notes-edit-button" disabled={!isDesktop || busy} onClick={() => beginNotesEdit(selected)}>{selected.notes ? "Edit notes" : "Add notes"}</button>}</div>{notesEditorOpen && notesDraft ? <div className="notes-editor"><label className="sr-only" htmlFor="asset-notes-editor">Notes</label><textarea id="asset-notes-editor" aria-label="Notes" maxLength={64 * 1024} value={notesDraft.value} disabled={Boolean(editingNotesAssetId)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancelNotesEdit(); } }} onChange={(event) => { setNotesDraft({ ...notesDraft, value: event.target.value }); }} />{notesChangedMeanwhile && <p className="notes-changed" role="status">{NOTES_ALSO_CHANGED}</p>}<div className="notes-editor-meta"><span>{notesDraftBytes.toLocaleString()} / 65,536 UTF-8 bytes</span>{notesDraftBytes > 64 * 1024 && <span role="alert">Notes exceed the 64 KiB UTF-8 limit.</span>}</div><div className="notes-editor-actions"><button type="button" className="quiet-button" aria-label="Cancel notes" disabled={Boolean(editingNotesAssetId)} onClick={cancelNotesEdit}>Cancel</button><button type="button" className="primary-button" aria-label="Save notes" disabled={Boolean(editingNotesAssetId) || notesDraftBytes > 64 * 1024} onClick={() => void saveNotesEdit(selected)}>{editingNotesAssetId === selected.id ? "Saving…" : "Save"}</button></div></div> : selected.notes ? <p className="notes-text">{selected.notes}</p> : <p className="notes-empty">{selected.status === "missing" ? "Notes unavailable while asset is missing." : selected.metadataState === "blocked" ? "Notes unavailable while metadata has an issue." : "No notes yet."}</p>}</div>}<div className="detail-divider" /><div className="detail-heading">File details</div><dl className="detail-list"><div><dt>Location</dt><dd title={selected.relativePath}>{selected.relativePath}</dd></div><div><dt>Modified</dt><dd>{formatDate(selected.modifiedAt)}</dd></div><div><dt>Size</dt><dd>{selected.kind === "folder" ? selected.status === "missing" ? "—" : folderSizeText(selectedSize) : formatSize(selected.sizeBytes)}</dd></div><div><dt>Scan state</dt><dd><Status asset={selected} /></dd></div></dl><div className="inspector-actions"><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Missing asset cannot be opened" : "Open with system default application"} onClick={() => void runAction(selected, "open")}><ExternalLink size={14} /> Open</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Missing asset cannot be revealed" : "Reveal in file manager"} onClick={() => void runAction(selected, "reveal")}><FolderSearch size={14} /> Reveal</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "Full path unavailable for missing asset" : "Copy full path"} onClick={() => void runAction(selected, "copyFullPath")}><Copy size={14} /> Full path</button><button type="button" disabled={busy || selected.status === "missing" || !isDesktop} title={selected.status === "missing" ? "File actions unavailable for missing asset" : "Copy path relative to library"} onClick={() => void copyRelativePath(selected)}><Copy size={14} /> Relative path</button>{selected.status === "missing" && <button type="button" className="inspector-wide" disabled={busy || selected.metadataState !== "valid" || !selected.metadataId || !selected.metadataRevision} title="Move this entry's tags and notes to a renamed file in the same folder" onClick={() => void beginReconnect(selected)}><Wrench size={14} /> Reconnect metadata</button>}{selected.status === "missing" && <button type="button" className="inspector-danger" disabled={busy || selected.metadataState !== "valid" || !selected.metadataId || !selected.metadataRevision} title="Remove this entry's tags and notes from the folder's metadata" onClick={() => beginRemoveMissing(selected)}><Trash2 size={14} /> Remove missing entry</button>}{selected.relativePath !== "." && selected.status !== "missing" && <button type="button" className="inspector-danger" disabled={busy || !isDesktop || selected.metadataState === "blocked"} title="Move this item to Trash / Recycle Bin" onClick={() => requestDelete(selected, false)}><Trash2 size={14} /> Delete this item</button>}</div>{selected.status === "missing" && <p className="metadata-warning">This entry points to a missing file. Reconnect it to a renamed file, or remove the entry if the file was deleted on purpose. The app may move or remove this entry by itself once it knows what happened to the file. On some drives that takes 7 days.</p>}</div> : <div className="inspector-empty"><div className="empty-outline"><Tag size={24} /></div><strong>Nothing selected</strong><p>Select a row to see its tags, notes and file details.</p></div>}</aside>}
       {!inspectorOpen && <button className="show-inspector" type="button" onClick={() => setInspectorOpen(true)} title="Show details" aria-label="Show details"><PanelRightOpen size={18} /></button>}
       {tagPopover && tagTarget && <TagPopover key={tagTarget.id} asset={tagTarget} place={tagPopover.place} availableTags={availableTags} disabled={!isDesktop || !canEditTags(tagTarget) || (busy && editingAssetId === null)} saving={editingAssetId !== null} onAdd={(tag) => editTags(tagTarget, [tag], [], noteTags)} onRemove={(tag) => editTags(tagTarget, [], [tag], noteTags)} onClose={() => setTagPopover(null)} />}
       {notesTargetIds && notesTargets.length > 0 && <BulkNotesDialog assets={notesTargets} busy={bulkEditing} onCancel={() => setNotesTargetIds(null)} onConfirm={addNotes} />}
@@ -2162,9 +2337,10 @@ function App() {
         />
       )}
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
-      {previewTarget && library && <PreviewDialog key={`${library.id}:${previewTarget.id}`} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={() => setPreviewTargetId(null)} />}
-      {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onLeave={(targets) => void dragOut(targets)} />}
-      {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} blocked={busy ? "Wait until the current action is done" : otherDialogOpen || usageDialog !== null || previewTargetId !== null ? "Close the open window first" : null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} onRefused={forgetDrop} onDrop={(dropId, folder) => { setContextTarget(null); dismissError(); setDropped({ dropId, folder }); }} />}
+      {previewTarget && library && <PreviewDialog key={library.id} place={previewPlace} onStep={stepPreview} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={closePreview} />}
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null && !shortcutsOpen} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onLeave={(targets) => void dragOut(targets)} />}
+      {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} blocked={busy ? "Wait until the current action is done" : otherDialogOpen || usageDialog !== null || previewTargetId !== null || shortcutsOpen ? "Close the open window first" : null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} onRefused={forgetDrop} onDrop={(dropId, folder) => { setContextTarget(null); dismissError(); setDropped({ dropId, folder }); }} />}
       {dropped && library && <AddDroppedDialog key={dropped.dropId} folderName={dropped.folder.relativePath === "." ? library.name : dropped.folder.relativePath} onPreview={() => previewDrop(dropped.folder, dropped.dropId)} unpacking={dropped.zips && { copies: dropped.zips.some(hasTagsOrNotes) }} availableTags={availableTags} onAdd={(unpack, onProgress, copy, tags) => addToFolder(dropped, unpack, onProgress, copy, tags)} onStop={stopLibraryMove} onClose={() => { forgetDrop(dropped.dropId); setDropped(null); }} />}
       {newFolderIn && library && <NewFolderDialog parentName={newFolderIn.relativePath === "." ? library.name : newFolderIn.relativePath} siblings={(folderTree.get(newFolderIn.relativePath === "." ? "" : newFolderIn.relativePath) ?? [])} busy={moving} onClose={() => setNewFolderIn(null)} onCreate={(name) => makeFolder(newFolderIn, name)} />}
       {undoFailure && <UndoMoveDialog failure={undoFailure} onClose={() => setUndoFailure(null)} />}

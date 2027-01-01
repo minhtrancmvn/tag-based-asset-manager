@@ -100,6 +100,11 @@ describe("nextCardIndex", () => {
     expect(nextCardIndex(4, "Home", 3, 10)).toBe(0);
     expect(nextCardIndex(4, "End", 3, 10)).toBe(9);
     expect(nextCardIndex(4, "a", 3, 10)).toBeNull();
+    expect(nextCardIndex(1, "PageDown", 3, 30, 4)).toBe(13);
+    expect(nextCardIndex(13, "PageUp", 3, 30, 4)).toBe(1);
+    expect(nextCardIndex(5, "PageUp", 3, 30, 4)).toBe(2);
+    expect(nextCardIndex(5, "PageDown", 3, 10, 4)).toBe(9);
+    expect(nextCardIndex(9, "PageDown", 3, 10, 4)).toBe(9);
     expect(nextCardIndex(0, "ArrowDown", 3, 0)).toBeNull();
   });
 });

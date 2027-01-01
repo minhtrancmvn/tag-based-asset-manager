@@ -5,6 +5,7 @@ mod catalog_cache;
 mod document_preview;
 mod drop_in;
 mod file_id;
+mod last_folders;
 mod layout_prefs;
 mod legacy_office;
 mod manifest;
@@ -31,6 +32,7 @@ mod usage;
 mod watch;
 mod watch_places;
 mod web_link;
+mod window_place;
 
 use tauri::Manager;
 
@@ -64,6 +66,9 @@ pub fn run() {
         .manage(watch::WatchState::default())
         .manage(drop_in::DropState::default())
         .on_window_event(|window, event| {
+            if let Some(place) = window.try_state::<window_place::WindowPlace>() {
+                place.on_event(window, event);
+            }
             if let tauri::WindowEvent::DragDrop(event) = event {
                 let scale = window.scale_factor().unwrap_or(1.0);
                 let height = window
@@ -105,11 +110,17 @@ pub fn run() {
             app.manage(backend::ImportState::default());
             app.manage(layout_prefs::LayoutStore::new(&data_dir));
             app.manage(player_prefs::PlayerStore::new(&data_dir));
+            app.manage(last_folders::FolderStore::new(&data_dir));
             app.manage(program_prefs::ProgramStore::new(&data_dir));
             app.manage(backend::ListedPrograms::default());
             // A stored opt-in resumes sending and records `app_open`.
             usage.restore(consent, client_id);
             app.manage(usage);
+            let place = window_place::WindowPlace::new(&data_dir);
+            if let Some(window) = app.get_webview_window("main") {
+                place.restore(&window.as_ref().window());
+            }
+            app.manage(place);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -121,6 +132,8 @@ pub fn run() {
             layout_prefs::save_layout,
             player_prefs::load_player_prefs,
             player_prefs::save_player_prefs,
+            last_folders::load_last_folders,
+            last_folders::save_last_folders,
             backend::choose_library,
             backend::activate_library,
             backend::remove_library,
@@ -190,6 +203,11 @@ pub fn run() {
             usage::track_usage,
             usage::set_usage_consent,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the asset manager");
+        .build(tauri::generate_context!())
+        .expect("error while running the asset manager")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<window_place::WindowPlace>().save();
+            }
+        });
 }

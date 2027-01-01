@@ -1125,3 +1125,19 @@ h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
   .card-icon-loading { animation: none; opacity: .6; }
   .asset-card { transition: none; }
 }
+
+.preview-steps { display: flex; align-items: center; flex: 0 0 auto; gap: 2px; margin-left: auto; color: var(--muted); font-size: var(--fs-small); }
+.preview-steps > span { margin-right: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.workflow-dialog-heading .preview-steps .icon-button { margin: -4px 0 0; }
+
+.shortcuts-dialog { width: min(100%, 820px); }
+.shortcuts-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px 32px; }
+.shortcuts-groups h3 { margin: 0 0 6px; font-size: var(--fs-body); font-weight: 600; }
+.shortcuts-groups dl { margin: 0; }
+.shortcuts-groups dl > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 5px 0; font-size: var(--fs-body); }
+.shortcuts-groups dt { color: var(--muted); }
+.shortcuts-groups dd { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px; margin: 0; }
+.shortcut-keys { display: inline-flex; gap: 3px; }
+.shortcut-keys kbd { min-width: 20px; padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: var(--radius-chip); background: var(--panel); color: var(--ink); font-family: var(--font); font-size: var(--fs-small); text-align: center; white-space: nowrap; }
+/* The disabled ink is close to that of a resting icon, and at the ends of a way the difference matters. */
+.toolbar-title .icon-button:disabled, .preview-steps .icon-button:disabled { opacity: 0.4; }

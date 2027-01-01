@@ -377,4 +377,10 @@ The owner approved the design on 2027-01-01. Not included: different tags per it
 
 The owner approved the design on 2027-01-01. Not included: several levels at once, removing the folder again on Cancel or Undo, and making folders in another library outside the Move dialog.
 
+## QUALITY-OF-LIFE — Keys, folders and the preview window
+
+**Status:** Implemented on 2027-01-01 on `feature/quality-of-life`. The app on Windows is untested. See the [design](design/quality-of-life.md) and QOL-01 to QOL-05 in the [manual test plan](manual-test-plan.md).
+
+The owner asked for improvements of everyday use and left the choice open; the design was not approved beforehand. Not included: tabs, a second window, favorite folders, remembering the scroll position or the selection, and changing the shortcuts.
+
 ## Broader deferred capabilities
