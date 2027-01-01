@@ -1,8 +1,9 @@
 use super::*;
 use crate::backend::asset_move::{rename_new, RenameError};
 use crate::backend::library_move::{
-    list_move_folders_domain, move_to_library_domain, undo_library_move_domain, FoldersOutcome,
-    LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, MoveFolder, Tools, WentItem, DISK,
+    create_move_folder_domain, list_move_folders_domain, move_to_library_domain,
+    undo_library_move_domain, FoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress,
+    LibraryMoveResult, MoveFolder, Tools, WentItem, DISK,
 };
 use crate::backend::library_move_copy::WORK_PREFIX;
 use std::collections::BTreeMap;
@@ -371,6 +372,109 @@ fn library_move_lists_the_folders_of_a_library_that_is_not_open() {
     let inner = pair.here.state.inner.lock().unwrap();
     assert!(!inner.scan_snapshots.contains_key("other"));
     assert!(inner.scan_cancellations.is_empty());
+}
+
+#[test]
+fn library_move_goes_to_a_folder_made_for_it_without_another_scan() {
+    on_both_drives(|pair, tools| {
+        let state = &pair.here.state;
+        pair.here.snapshot();
+        let listing = pair.listing_id();
+        let before = pair.everything();
+        let make = |parent: &str, name: &str| {
+            create_move_folder_domain(state, "library", &listing, parent, name).unwrap()
+        };
+        assert_eq!(make("path:.", "Rồng").id, "path:Rồng");
+        assert_eq!(make("path:G", "In").relative_path, "G/In");
+        // Inside one that was made just now.
+        let deep = make("path:G/In", "Deep");
+        assert_eq!(
+            (deep.id.as_str(), deep.name.as_str()),
+            ("path:G/In/Deep", "Deep")
+        );
+        let mut after = pair.everything();
+        for path in ["Rồng", "G/In", "G/In/Deep"] {
+            assert_eq!(after.1.remove(path), Some(Vec::new()));
+        }
+        assert_eq!(after, before);
+
+        let ids = ["path:F/a.stl".to_string()];
+        let to = (listing.as_str(), deep.id.as_str());
+        let moved = move_to_library_domain(state, "library", &ids, to, "run", tools, &mut |_| {});
+        let result = done(moved);
+        assert_eq!(all_went(&result), [("F/a.stl", "G/In/Deep/a.stl")]);
+        assert_eq!(pair.there.entries("G/In/Deep"), keys(&[("a.stl", 1)]));
+        let back = done(pair.undo_with(&result.undo_id.unwrap(), tools));
+        assert_eq!(all_went(&back), [("G/In/Deep/a.stl", "F/a.stl")]);
+        assert!(pair.there.root.join("G/In/Deep").is_dir());
+    });
+}
+
+#[test]
+fn library_move_refusals_make_no_folder() {
+    let pair = pair();
+    let state = &pair.here.state;
+    pair.there.file("G/Đèn/x.stl");
+    pair.there.file("Gone/x.stl");
+    pair.there.file("Broken/x.stl");
+    pair.there.sidecar("G", &[("g.stl", 7), ("Lost.stl", 8)]);
+    fs::write(pair.there.sidecar_path("Broken"), b"{").unwrap();
+    let old = pair.listing_id();
+    let listing = pair.listing_id();
+    fs::remove_dir_all(pair.there.root.join("Gone")).unwrap();
+    let before = pair.everything();
+    let refuses = |listing: &str, parent: &str, name: &str, why: &str| {
+        let error = create_move_folder_domain(state, "library", listing, parent, name).unwrap_err();
+        assert!(error.message.contains(why), "{error:?}");
+        assert_eq!(pair.everything(), before, "nothing changes: {why}");
+    };
+    refuses(&listing, "path:G", "../x", "can't contain");
+    refuses(&listing, "path:G", "", "Enter a name");
+    refuses(&listing, "path:.", "g", "already used");
+    refuses(&listing, "path:G", "G.STL", "already used");
+    refuses(
+        &listing,
+        "path:G",
+        &"đèn".nfd().collect::<String>(),
+        "already used",
+    );
+    refuses(&listing, "path:G", "lost.stl", "tags of a missing item");
+    refuses(&listing, "path:Broken", "x", "metadata can't be read");
+    refuses(&listing, "path:Gone", "x", "Asset changed since scan");
+    for parent in ["path:G/g.stl", "path:..", "path:nowhere"] {
+        refuses(&listing, parent, "x", "Choose the other library again");
+    }
+    refuses(&old, "path:G", "x", "Choose the other library again");
+
+    // The other library is somewhere else by now, and then it is gone from the app.
+    let moved = pair.trash.to_str().unwrap().to_string();
+    state
+        .mutate(|all| {
+            all.libraries[1].root_path = moved;
+            Ok(())
+        })
+        .unwrap();
+    refuses(&listing, "path:G", "x", "Choose the other library again");
+    state
+        .mutate(|all| {
+            all.libraries.truncate(1);
+            Ok(())
+        })
+        .unwrap();
+    refuses(&listing, "path:G", "x", "");
+    assert_eq!(fs::read_dir(&pair.trash).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn library_move_makes_no_folder_behind_a_link() {
+    let pair = pair();
+    let listing = pair.listing_id();
+    fs::remove_dir_all(pair.there.root.join("G")).unwrap();
+    std::os::unix::fs::symlink(&pair.trash, pair.there.root.join("G")).unwrap();
+    let state = &pair.here.state;
+    assert!(create_move_folder_domain(state, "library", &listing, "path:G", "x").is_err());
+    assert_eq!(fs::read_dir(&pair.trash).unwrap().count(), 0);
 }
 
 #[test]
@@ -783,7 +887,13 @@ fn library_move_shapes_are_pinned() {
         finishing: false,
     };
     let value = |value: serde_json::Result<serde_json::Value>| value.unwrap();
+    let made = MoveFolder {
+        id: "path:G/In".into(),
+        name: "In".into(),
+        relative_path: "G/In".into(),
+    };
     assert_eq!(value(serde_json::to_value(listed)), fixture["listed"]);
+    assert_eq!(value(serde_json::to_value(made)), fixture["made"]);
     assert_eq!(value(serde_json::to_value(done)), fixture["done"]);
     assert_eq!(value(serde_json::to_value(progress)), fixture["progress"]);
     for cancelled in [

@@ -149,6 +149,7 @@ pub fn run() {
             backend::move_assets,
             backend::create_folder,
             backend::list_move_folders,
+            backend::create_move_folder,
             backend::move_to_library,
             backend::undo_library_move,
             backend::preview_asset,

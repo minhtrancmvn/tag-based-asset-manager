@@ -5,6 +5,7 @@
     "folders": [{ "id": "path:.", "name": "prints", "relativePath": "." }],
     "otherDrive": true
   },
+  "made": { "id": "path:G/In", "name": "In", "relativePath": "G/In" },
   "progress": { "runId": "run", "doneBytes": 5, "totalBytes": 20, "finishing": false },
   "done": {
     "status": "done",

@@ -517,9 +517,7 @@ pub(crate) fn create_folder_in(
     parent_id: &str,
     name: &str,
 ) -> CommandResult<String> {
-    check_name(name).map_err(|problem| AppError::from(problem.message()))?;
-    // Held so that no other action puts an item or an entry under this name meanwhile.
-    let _sidecar_writes = state.sidecar_write_guard();
+    let sidecar_writes = state.sidecar_write_guard();
     let (root, folder) = look(state, library_id, |assets| {
         let folder = find(assets, parent_id)?;
         if folder.kind != "folder" {
@@ -527,18 +525,31 @@ pub(crate) fn create_folder_in(
         }
         Ok(folder.relative_path)
     })?;
-    let on_disk = root.join(&folder);
+    make_folder(state, &sidecar_writes, &root, &folder, name)
+}
+
+/// Makes `name` in `folder` of the approved library at `root`, also one that isn't open, and returns its row ID. The
+/// sidecar write lock is held so that no other action puts an item or an entry under this name meanwhile.
+pub(super) fn make_folder(
+    state: &BackendState,
+    _sidecar_writes: &std::sync::MutexGuard<'_, ()>,
+    root: &Path,
+    folder: &str,
+    name: &str,
+) -> CommandResult<String> {
+    check_name(name).map_err(|problem| AppError::from(problem.message()))?;
+    let on_disk = root.join(folder);
     if root.is_dir() && !on_disk.is_dir() {
         return Err(AppError::at_path(CHANGED, &on_disk));
     }
-    let fresh = fresh_folder(&root, &folder, &RootVolume::read(&root))
+    let fresh = fresh_folder(root, folder, &RootVolume::read(root))
         .map_err(|error| AppError::from(format!("The folder can't be used: {error}")))?;
     let path = fresh.path.join(name);
     let is_taken = |other: &String| fold(other) == fold(name);
     if fresh.names.iter().any(is_taken) {
         return Err(RenameError::AlreadyExists.into_app_error(&path));
     }
-    let sidecar = read_sidecar(&root, &folder).map_err(|error| AppError {
+    let sidecar = read_sidecar(root, folder).map_err(|error| AppError {
         details: Some(error),
         ..AppError::from("The folder's metadata can't be read, so the name can't be checked")
     })?;
@@ -554,7 +565,7 @@ pub(crate) fn create_folder_in(
     })?;
     // A refresh that listed the parent before this must not be applied after it.
     state.note_sidecar_written();
-    Ok(format!("path:{}", item_path(&folder, name)))
+    Ok(format!("path:{}", item_path(folder, name)))
 }
 
 fn run(

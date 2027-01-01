@@ -113,10 +113,12 @@ describe("native DTO bridge", () => {
     await nativeClient.renameAssets("root1", [{ assetId: "path:F/film.mp4", newName: "b", subtitleIds: ["path:F/film.srt"] }]);
     await nativeClient.moveAssets("root1", ["path:F/a.stl"], "path:.");
     await nativeClient.createFolder("root1", "path:F", "In");
+    await nativeClient.createMoveFolder("root1", "list-1", "path:G", "In");
     expect(mocks.invoke.mock.calls).toEqual([
       ["rename_assets", { libraryId: "root1", renames: [{ assetId: "path:F/film.mp4", newName: "b", subtitleIds: ["path:F/film.srt"] }] }],
       ["move_assets", { libraryId: "root1", assetIds: ["path:F/a.stl"], folderId: "path:." }],
       ["create_folder", { libraryId: "root1", parentId: "path:F", name: "In" }],
+      ["create_move_folder", { libraryId: "root1", listingId: "list-1", parentId: "path:G", name: "In" }],
     ]);
   });
   it("subtitles inside a video: sends IDs and a track number, or none to stop", async () => {

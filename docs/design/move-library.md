@@ -36,7 +36,7 @@ Subtitles of a video can go along, with the same checkbox as today.
 | The old drive has no Trash (some network drives) | Refuse, and take the copies back | Deleting for good would be the only other way |
 | The name is taken in the destination | Refuse and name the item, before anything changes | As in every other move |
 | Files that are only in the cloud | Refuse and ask the user to download them first | Moving them could start a long download that the app can't show or stop |
-| New folder in the other library | Not in this version | The folder can be made after opening that library |
+| New folder in the other library | Not in this version | The folder can be made after opening that library. Added later, see [new-folder-other-library.md](new-folder-other-library.md) |
 | Dragging to another library | Not in this version | Drops only open the dialog anyway |
 
 ## Approaches

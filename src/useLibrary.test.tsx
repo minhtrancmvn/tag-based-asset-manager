@@ -9,7 +9,7 @@ import { useLibrary } from "./useLibrary";
 import { encodeModelMesh } from "./modelMesh";
 import type { RefreshClock, StaleRefreshed } from "./useLibrary";
 import type { LibraryClient } from "./native";
-import type { LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult } from "./types";
+import type { LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, MoveFolder } from "./types";
 import type { AppTheme, BackupImportPreview, BackupImportResult, LibraryState, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, ScanProgress, ScanResult, WatchArm } from "./types";
 import type { TagUndo } from "./tagUndo";
 import type { Asset, BulkTagResult, DuplicateProgress, DuplicatesOutcome, ReconcileResult, ReconcileTally, TrashResult, WatchSignal } from "./types";
@@ -51,7 +51,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     deleteAssets: vi.fn().mockResolvedValue({ completedIds: ["path:a.stl"], error: null }),
     undoDelete: vi.fn().mockResolvedValue({ restored: [], notRestored: [], withoutTags: [], error: null }),
     renameAssets: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")), createFolder: vi.fn().mockRejectedValue(new Error("no new folder in this test")),
-    listMoveFolders: vi.fn().mockResolvedValue({ status: "cancelled" }), moveToLibrary: vi.fn().mockResolvedValue({ status: "cancelled" }), undoLibraryMove: vi.fn().mockResolvedValue({ status: "cancelled" }),
+    listMoveFolders: vi.fn().mockResolvedValue({ status: "cancelled" }), createMoveFolder: vi.fn().mockResolvedValue({ id: "path:New", name: "New", relativePath: "New" }), moveToLibrary: vi.fn().mockResolvedValue({ status: "cancelled" }), undoLibraryMove: vi.fn().mockResolvedValue({ status: "cancelled" }),
     chooseFiles: vi.fn().mockResolvedValue(null), pasteFiles: vi.fn().mockResolvedValue(null), waitForUnpacking: vi.fn().mockResolvedValue("z1"), previewDrop: vi.fn().mockResolvedValue({ status: "cancelled" }), addDropped: vi.fn().mockResolvedValue({ status: "cancelled" }),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
@@ -3756,7 +3756,7 @@ describe("reconcile: Delete that leaves a tags entry", () => {
 });
 
 describe("move to another library", () => {
-  const golden = JSON.parse(readFileSync(resolve("fixtures/library-move.json"), "utf8")) as { listed: LibraryFoldersOutcome; progress: LibraryMoveProgress; done: Extract<LibraryMoveOutcome, { status: "done" }>; cancelled: LibraryMoveOutcome };
+  const golden = JSON.parse(readFileSync(resolve("fixtures/library-move.json"), "utf8")) as { listed: LibraryFoldersOutcome; made: MoveFolder; progress: LibraryMoveProgress; done: Extract<LibraryMoveOutcome, { status: "done" }>; cancelled: LibraryMoveOutcome };
   const nothing: LibraryMoveResult = { moved: [], notMoved: [], inBoth: [], tagsLeftThere: [], oldEntriesLeft: false, error: null, undoId: null };
   const went = { assetId: "path:a.stl", from: "a.stl", to: "G/a.stl" };
   const unchanged = () => vi.fn<LibraryClient["refresh"]>(async () => ({ status: "unchanged", committed: false, result: null }));
@@ -3778,6 +3778,35 @@ describe("move to another library", () => {
   it("hands a library that can't be read to the dialog, not to the page", async () => {
     const { result } = await loadedHook(client({ listMoveFolders: vi.fn().mockRejectedValue({ message: "Gone", path: null, details: null }) }));
     await act(async () => { expect(await result.current.listMoveFolders("root2", vi.fn())).toMatchObject({ status: "failed", error: { message: "Gone" } }); });
+    expect(result.current.error).toBeNull();
+  });
+
+  it("makes a folder in the listed library and leaves the open one alone", async () => {
+    let settle!: (folder: MoveFolder) => void;
+    const api = client({ createMoveFolder: vi.fn(() => new Promise<MoveFolder>((done) => { settle = done; })), refresh: unchanged() });
+    const { result } = await loadedHook(api);
+    vi.mocked(api.refresh).mockClear();
+    const rows = result.current.assets;
+    let answer!: Promise<unknown>;
+    act(() => { answer = result.current.createMoveFolder("list-1", "path:G", "In"); });
+    expect(api.createMoveFolder).toHaveBeenCalledWith("root1", "list-1", "path:G", "In");
+    expect(result.current.moving).toBe(true);
+    await act(async () => { expect(await result.current.createMoveFolder("list-1", "path:G", "In")).toEqual({ status: "unavailable" }); });
+    await act(async () => { settle(golden.made); expect(await answer).toEqual({ status: "done", folder: golden.made }); });
+    expect(result.current.moving).toBe(false);
+    expect(result.current.assets).toBe(rows);
+    expect(api.refresh).not.toHaveBeenCalled();
+  });
+
+  it("tells a folder that is gone from any other refusal of a new folder", async () => {
+    const error = (message: string) => ({ message, path: null, details: null });
+    const createMoveFolder = vi.fn().mockRejectedValueOnce(error("Asset changed since scan; rescan before renaming or moving")).mockRejectedValueOnce(error("Taken"));
+    const api = client({ createMoveFolder, refresh: unchanged() });
+    const { result } = await loadedHook(api);
+    vi.mocked(api.refresh).mockClear();
+    await act(async () => { expect(await result.current.createMoveFolder("l", "path:G", "In")).toEqual({ status: "gone" }); });
+    await act(async () => { expect(await result.current.createMoveFolder("l", "path:G", "In")).toEqual({ status: "refused", error: error("Taken") }); });
+    expect(api.refresh).not.toHaveBeenCalled();
     expect(result.current.error).toBeNull();
   });
 

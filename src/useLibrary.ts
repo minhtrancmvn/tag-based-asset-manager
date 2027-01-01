@@ -28,7 +28,7 @@ import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, ProgramChoice, RenameApplyResult, RenameDiscardReason,
-  AddedItem, ChosenKind, DropOutcome, DropPreview, DropResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
+  AddedItem, ChosenKind, DropOutcome, DropPreview, DropResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, MoveFolder, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -123,6 +123,13 @@ export type NewFolderOutcome =
   | { status: "done"; folderId: string }
   | { status: "refused"; error: AppError }
   | StaleRefreshed
+  | { status: "stale" | "unavailable" };
+
+/** `gone`: the folder to make it in is no longer there. */
+export type NewMoveFolderOutcome =
+  | { status: "done"; folder: MoveFolder }
+  | { status: "refused"; error: AppError }
+  | { status: "gone" }
   | { status: "stale" | "unavailable" };
 
 /** `cancelled` and `refused`: nothing was changed. */
@@ -1580,6 +1587,26 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       endOperation();
     }
   }, [client, stoppable]);
+  /** Makes a folder in the library that `listMoveFolders` read. Nothing in the open library changes, so nothing is read again. */
+  const createMoveFolder = useCallback(async (listingId: string, parentId: string, name: string): Promise<NewMoveFolderOutcome> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setMoving(true);
+    try {
+      const folder = await client.createMoveFolder(libraryId, listingId, parentId, name);
+      return live() ? { status: "done", folder } : { status: "stale" };
+    } catch (failure) {
+      if (!live()) return { status: "stale" };
+      const error = toAppError(failure);
+      return isStaleMessage(error.message) ? { status: "gone" } : { status: "refused", error };
+    } finally {
+      endOperation();
+      if (mounted.current) setMoving(false);
+    }
+  }, [client]);
   /** Runs a move between two libraries, or its undo, and refreshes once inside the operation if anything changed. */
   const runLibraryMove = useCallback(async (onProgress: (progress: LibraryMoveProgress) => void, request: (libraryId: string, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<LibraryMoveOutcome>, recover: ((libraryId: string, error: AppError) => Promise<boolean>) | null): Promise<LibraryMoveRun> => {
     const libraryId = stateRef.current.activeLibraryId;
@@ -1618,7 +1645,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       if (mounted.current) setMoving(false);
     }
   }, [client, stoppable, dismissCleanupNotice, refreshInOperation]);
-  /** Moves the items to a folder that `listMoveFolders` gave. */
+  /** Moves the items to a folder that `listMoveFolders` or `createMoveFolder` gave. */
   const moveToLibrary = useCallback(async (targets: readonly Asset[], listingId: string, folderId: string, onProgress: (progress: LibraryMoveProgress) => void): Promise<LibraryMoveRun> => {
     if (targets.length === 0 || targets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked")) return { status: "unavailable" };
     return runLibraryMove(
@@ -2192,7 +2219,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,
