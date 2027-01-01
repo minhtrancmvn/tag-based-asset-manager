@@ -52,7 +52,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     undoDelete: vi.fn().mockResolvedValue({ restored: [], notRestored: [], withoutTags: [], error: null }),
     renameAssets: vi.fn().mockRejectedValue(new Error("no rename in this test")), moveAssets: vi.fn().mockRejectedValue(new Error("no move in this test")), createFolder: vi.fn().mockRejectedValue(new Error("no new folder in this test")),
     listMoveFolders: vi.fn().mockResolvedValue({ status: "cancelled" }), moveToLibrary: vi.fn().mockResolvedValue({ status: "cancelled" }), undoLibraryMove: vi.fn().mockResolvedValue({ status: "cancelled" }),
-    chooseFiles: vi.fn().mockResolvedValue(null), pasteFiles: vi.fn().mockResolvedValue(null), previewDrop: vi.fn().mockResolvedValue({ status: "cancelled" }), addDropped: vi.fn().mockResolvedValue({ status: "cancelled" }),
+    chooseFiles: vi.fn().mockResolvedValue(null), pasteFiles: vi.fn().mockResolvedValue(null), waitForUnpacking: vi.fn().mockResolvedValue("z1"), previewDrop: vi.fn().mockResolvedValue({ status: "cancelled" }), addDropped: vi.fn().mockResolvedValue({ status: "cancelled" }),
     previewAsset: vi.fn().mockResolvedValue({ kind: "text", content: "preview", mimeType: "text/plain", truncated: false, message: null }),
     previewModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
@@ -4469,6 +4469,56 @@ describe("adding dropped files", () => {
     expect(refresh.mock.calls[0]![2]).toBeNull();
     expect(result.current.assets.map((asset) => asset.id)).toContain(added.id);
     expect(result.current.moving).toBe(false);
+  });
+
+  describe("from a ZIP of the library", () => {
+    const zip = { ...scanResult.assets[0], id: "path:F/dragon.zip", relativePath: "F/dragon.zip", name: "dragon.zip", tags: ["a", "b"], notes: "from a friend" } as Asset;
+    const row = { ...added, tags: ["b"], notes: "own", status: "ready", metadataState: "valid", metadataRevision: "r1" } as Asset;
+    const result = { added: [{ id: added.id, name: added.name, source: zip.id }], notAdded: [] };
+    const start = (over: Partial<LibraryClient> = {}) => setupRefresh({
+      refresh: vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({ status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, assets: [...scanResult.assets, row] } })),
+      addDropped: vi.fn().mockResolvedValue({ status: "done", result }),
+      changeTags: vi.fn().mockResolvedValue({ assets: [{ ...row, tags: ["a", "b"], metadataRevision: "r2" }], error: null }),
+      changeNotes: vi.fn().mockResolvedValue({ assets: [{ ...row, tags: ["a", "b"], notes: "own\nfrom a friend", metadataRevision: "r3" }], error: null }),
+      ...over,
+    });
+
+    it("adds its tags and puts its notes below the item's own", async () => {
+      const { result: hook, api } = await start();
+      let outcome: unknown;
+      await act(async () => { outcome = await hook.current.addDropped(folder, "d1", true, vi.fn(), [zip]); });
+      expect(api.changeTags).toHaveBeenCalledWith("root1", [{ assetId: row.id, expectedRevision: "r1", addTags: ["a"], removeTags: [] }]);
+      // With the revision that saving the tags gave it.
+      expect(api.changeNotes).toHaveBeenCalledWith("root1", [{ assetId: row.id, expectedRevision: "r2", notes: "own\nfrom a friend" }]);
+      expect(outcome).not.toHaveProperty("notCopied");
+      expect(hook.current.assets.find((asset) => asset.id === row.id)).toMatchObject({ tags: ["a", "b"], notes: "own\nfrom a friend" });
+      expect(hook.current.moving).toBe(false);
+    });
+
+    it("leaves both out when they are not wanted", async () => {
+      const { result: hook, api } = await start();
+      await act(async () => { await hook.current.addDropped(folder, "d1", true, vi.fn()); });
+      expect(api.changeTags).not.toHaveBeenCalled();
+      expect(api.changeNotes).not.toHaveBeenCalled();
+    });
+
+    it("keeps the item and says so when they can't be saved", async () => {
+      const { result: hook, api } = await start({ changeTags: vi.fn().mockRejectedValue({ message: "Disk full", path: null, details: null }) });
+      await act(async () => { expect(await hook.current.addDropped(folder, "d1", true, vi.fn(), [zip])).toMatchObject({ status: "done", result, notCopied: "The tags and notes could not be copied: Disk full" }); });
+      expect(api.changeNotes).not.toHaveBeenCalled();
+      expect(hook.current.error).toBeNull();
+    });
+
+    it("reads the list again when the ZIP changed outside the app, and shows other errors", async () => {
+      const { result: hook, api } = await start({ waitForUnpacking: vi.fn().mockResolvedValueOnce("z1").mockRejectedValueOnce({ message: "Asset changed since scan; rescan before renaming or moving", path: null, details: null }).mockRejectedValueOnce({ message: "Broken", path: null, details: null }) });
+      await act(async () => { expect(await hook.current.waitForUnpacking([zip])).toBe("z1"); });
+      expect(api.waitForUnpacking).toHaveBeenCalledWith("root1", [zip.id]);
+      vi.mocked(api.refresh).mockClear();
+      await act(async () => { expect(await hook.current.waitForUnpacking([zip])).toBeNull(); });
+      expect(api.refresh).toHaveBeenCalledTimes(1);
+      await act(async () => { expect(await hook.current.waitForUnpacking([zip])).toBeNull(); });
+      expect(hook.current.error).toMatchObject({ message: "Broken" });
+    });
   });
 
   it("reads nothing again when nothing was added", async () => {

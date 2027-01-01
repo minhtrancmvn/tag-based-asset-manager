@@ -10,9 +10,12 @@ import { useDialogKeys } from "./useDialogKeys";
 
 interface AddDroppedDialogProps {
   folderName: string;
+  /** The items are ZIP files of the library, to be unpacked beside themselves. `copies`: one of them has tags or notes. */
+  unpacking?: { copies: boolean };
   /** Looks at the items. Changes nothing. */
   onPreview: () => Promise<PreviewDropOutcome>;
-  onAdd: (unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void) => Promise<AddDroppedOutcome>;
+  /** `copy`: the unpacked items get the tags and notes of their ZIP files. */
+  onAdd: (unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, copy: boolean) => Promise<AddDroppedOutcome>;
   /** Stops the preview or the copying. The call's own answer settles whether it did. */
   onStop: () => void;
   onClose: () => void;
@@ -22,7 +25,7 @@ type Step =
   | { kind: "reading" }
   | { kind: "ready" }
   | { kind: "adding"; progress: LibraryMoveProgress | null }
-  | { kind: "partly"; result: DropResult }
+  | { kind: "partly"; result: DropResult; notCopied?: string }
   | { kind: "failed" };
 
 const CANT_NOW = "The items can't be added right now. Close this and choose them again.";
@@ -35,14 +38,17 @@ const details = (item: DroppedItem) => [
 ].filter(Boolean).join(" · ");
 const errorText = (error: AppError) => [error.message, error.details].filter(Boolean).join(": ");
 
-/** Asks before dropped or chosen files are copied into the library, and shows how that goes. */
-export function AddDroppedDialog({ folderName, onPreview, onAdd, onStop, onClose }: AddDroppedDialogProps) {
+/** Asks before dropped or chosen files are copied into the library, or ZIP files of the library are unpacked, and shows how that goes. */
+export function AddDroppedDialog({ folderName, unpacking, onPreview, onAdd, onStop, onClose }: AddDroppedDialogProps) {
   const titleId = useId();
   const [step, setStep] = useState<Step>({ kind: "reading" });
   const [found, setFound] = useState<{ items: DroppedItem[]; unpacked: DroppedItem[] | null }>({ items: [], unpacked: null });
   const [unpack, setUnpack] = useState(true);
+  const [copy, setCopy] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
+  const done = unpacking ? "unpacked" : "added";
+  const title = unpacking ? "Unpack ZIP files" : "Add to library";
   const running = step.kind === "reading" || step.kind === "adding";
   const finishing = step.kind === "adding" && step.progress?.finishing === true;
   const { dialogRef, onKeyDown } = useDialogKeys(false, stopOrClose);
@@ -80,13 +86,13 @@ export function AddDroppedDialog({ folderName, onPreview, onAdd, onStop, onClose
     setError(null);
     stopped.current = false;
     setStep({ kind: "adding", progress: null });
-    const outcome = await onAdd(unpack, (progress) => setStep((current) => current.kind === "adding" ? { ...current, progress } : current));
+    const outcome = await onAdd(unpack, (progress) => setStep((current) => current.kind === "adding" ? { ...current, progress } : current), copy);
     setStopping(false);
     if (outcome.status === "done") {
-      if (outcome.result.notAdded.length === 0) onClose();
-      else setStep({ kind: "partly", result: outcome.result });
+      if (outcome.result.notAdded.length === 0 && !outcome.notCopied) onClose();
+      else setStep({ kind: "partly", result: outcome.result, notCopied: outcome.notCopied });
     } else if (outcome.status === "refused" || outcome.status === "unavailable") {
-      setError(outcome.status === "refused" ? `${errorText(outcome.error).replace(/[^.!?]$/, "$&.")} Nothing was added.` : CANT_NOW);
+      setError(outcome.status === "refused" ? `${errorText(outcome.error).replace(/[^.!?]$/, "$&.")} Nothing was ${done}.` : CANT_NOW);
       setStep({ kind: "ready" });
     } else onClose();
   }
@@ -98,25 +104,27 @@ export function AddDroppedDialog({ folderName, onPreview, onAdd, onStop, onClose
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !running) onClose(); }}>
       <section ref={dialogRef} className="workflow-dialog add-dropped" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={onKeyDown}>
-        <div className="workflow-dialog-heading"><div><h2 id={titleId}>Add to library</h2><p className="dialog-subtitle">To {folderName}</p></div><button className="icon-button" type="button" aria-label="Close add to library" onClick={onClose} disabled={running}><X size={17} /></button></div>
+        <div className="workflow-dialog-heading"><div><h2 id={titleId}>{title}</h2><p className="dialog-subtitle">{unpacking ? "In" : "To"} {folderName}</p></div><button className="icon-button" type="button" aria-label={`Close ${title[0]!.toLowerCase()}${title.slice(1)}`} onClick={onClose} disabled={running}><X size={17} /></button></div>
         {step.kind === "reading" && <p className="bulk-target-summary" role="status">{stopping ? "Stopping…" : "Looking at the items…"}</p>}
         {step.kind === "adding" && <MoveProgress label="Copy progress" progress={step.progress} stopping={stopping} />}
         {step.kind === "ready" && found.unpacked?.some((item) => item.from !== null) && <label className="duplicate-adds"><input type="checkbox" checked={unpack} onChange={(event) => setUnpack(event.target.checked)} /> <span>Unpack ZIP files</span></label>}
+        {good.length > 0 && unpacking?.copies && <label className="duplicate-adds"><input type="checkbox" checked={copy} onChange={(event) => setCopy(event.target.checked)} /> <span>Copy tags and notes from the ZIP {good.length === 1 ? "file" : "files"}</span></label>}
         {good.length > 0 && <>
-          <PagedList label="Items to add" noun="items" items={good} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{details(item)}</em></li>} />
-          <p className="dialog-hint">{good.length === 1 ? "It is copied. The original stays where it is." : "They are copied. The originals stay where they are."}</p>
+          <PagedList label={unpacking ? "Items to unpack" : "Items to add"} noun="items" items={good} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{details(item)}</em></li>} />
+          <p className="dialog-hint">{unpacking ? good.length === 1 ? "The ZIP file stays where it is." : "The ZIP files stay where they are." : good.length === 1 ? "It is copied. The original stays where it is." : "They are copied. The originals stay where they are."}</p>
         </>}
-        {bad.length > 0 && <div className="move-outcome-group"><strong>Can't be added</strong><PagedList label="Items that can't be added" noun="items" items={bad} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{item.problem}</em></li>} /></div>}
+        {bad.length > 0 && <div className="move-outcome-group"><strong>Can't be {done}</strong><PagedList label={`Items that can't be ${done}`} noun="items" items={bad} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{item.problem}</em></li>} /></div>}
         {step.kind === "partly" && <>
-          <p className="bulk-target-summary" role="status">{step.result.added.length} of {plural(step.result.added.length + step.result.notAdded.length, "item")} added.</p>
-          <div className="move-outcome-group"><strong>Not added</strong><PagedList label="Items not added" noun="items" items={step.result.notAdded} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{item.reason}</em></li>} /></div>
+          <p className="bulk-target-summary" role="status">{step.result.added.length} of {plural(step.result.added.length + step.result.notAdded.length, "item")} {done}.</p>
+          {step.notCopied && <p className="bulk-warning" role="alert">{step.notCopied}</p>}
+          {step.result.notAdded.length > 0 && <div className="move-outcome-group"><strong>Not {done}</strong><PagedList label={`Items not ${done}`} noun="items" items={step.result.notAdded} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{item.reason}</em></li>} /></div>}
         </>}
         {error && <div className="dialog-error" role="alert">{error}</div>}
         <div className="dialog-actions">
           {running && <button ref={mainRef} className="secondary-button" type="button" onClick={stopOrClose} disabled={stopping || finishing}>{step.kind === "reading" ? "Cancel" : "Stop"}</button>}
           {step.kind === "ready" && good.length > 0 && <>
             <button className="secondary-button" type="button" onClick={onClose}>Cancel</button>
-            <button ref={mainRef} className="primary-button" type="button" onClick={() => void add()}>Add {plural(good.length, "item")}</button>
+            <button ref={mainRef} className="primary-button" type="button" onClick={() => void add()}>{unpacking ? `Unpack ${plural(good.length, "ZIP file")}` : `Add ${plural(good.length, "item")}`}</button>
           </>}
           {(step.kind === "partly" || step.kind === "failed" || (step.kind === "ready" && good.length === 0)) && <button ref={mainRef} className="primary-button" type="button" onClick={onClose}>Close</button>}
         </div>

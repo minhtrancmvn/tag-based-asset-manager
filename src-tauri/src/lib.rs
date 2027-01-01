@@ -136,6 +136,7 @@ pub fn run() {
             watch::watch_library,
             watch::unwatch_library,
             backend::choose_files,
+            backend::wait_for_unpacking,
             drop_in::watch_drops,
             drop_in::forget_drop,
             backend::preview_drop,

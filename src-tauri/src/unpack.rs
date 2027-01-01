@@ -102,8 +102,19 @@ impl Plan {
             .sum()
     }
 
-    /// Unpacks to the free path `to`, and reads every file again to compare its checksum.
-    pub(super) fn write(&self, to: &Path, meter: &mut Meter) -> Result<(), Ended> {
+    /// Unpacks to the free path `to`, and reads every file again to compare its checksum. `hint` follows the reason why it
+    /// can't be unpacked.
+    pub(super) fn write(&self, to: &Path, meter: &mut Meter, hint: &str) -> Result<(), Ended> {
+        self.unpack(to, meter).map_err(|ended| match ended {
+            Ended::Failed(error) if error.details.is_none() => {
+                let message = error.message + hint;
+                AppError { message, ..error }.into()
+            }
+            other => other,
+        })
+    }
+
+    fn unpack(&self, to: &Path, meter: &mut Meter) -> Result<(), Ended> {
         // The same open file is used for the plan and the contents, so nothing can come in between.
         let (mut archive, plan) =
             open(&self.zip, meter.is_stopped).map_err(|refused| match refused {
@@ -197,10 +208,7 @@ impl Plan {
     }
 
     fn bad(&self, reason: &str) -> Ended {
-        let message = format!(
-            "{}, because {reason}. Turn off Unpack ZIP files to add it as it is",
-            self.shown()
-        );
+        let message = format!("{}, because {reason}", self.shown());
         AppError::at_path(message, &self.zip).into()
     }
 

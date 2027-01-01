@@ -46,7 +46,14 @@ struct Drops {
     count: usize,
     /// Items the page was told about and isn't done with, by ID: dropped, or chosen in the system's window. The newest
     /// last.
-    waiting: Vec<(String, Vec<PathBuf>)>,
+    waiting: Vec<(String, Waiting)>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Waiting {
+    pub(crate) paths: Vec<PathBuf>,
+    /// Row IDs of the same items when they are ZIP files of the library to unpack. Empty for items from outside.
+    pub(crate) rows: Vec<String>,
 }
 
 #[derive(Default)]
@@ -66,11 +73,16 @@ impl DropState {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Paths of the items with this ID, until the page is done with them.
-    pub(crate) fn paths(&self, drop_id: &str) -> Option<Vec<PathBuf>> {
+    /// The items with this ID, until the page is done with them.
+    pub(crate) fn items(&self, drop_id: &str) -> Option<Waiting> {
         let drops = self.lock();
-        let (_, paths) = drops.waiting.iter().find(|(id, _)| id == drop_id)?;
-        Some(paths.clone())
+        let (_, items) = drops.waiting.iter().find(|(id, _)| id == drop_id)?;
+        Some(items.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn paths(&self, drop_id: &str) -> Option<Vec<PathBuf>> {
+        self.items(drop_id).map(|items| items.paths)
     }
 
     pub(crate) fn forget(&self, drop_id: &str) {
@@ -79,7 +91,12 @@ impl DropState {
 
     /// Keeps chosen items like dropped ones, and returns their ID.
     pub(crate) fn keep(&self, paths: Vec<PathBuf>) -> String {
-        self.lock().keep(paths)
+        self.keep_rows(paths, Vec::new())
+    }
+
+    /// Keeps ZIP files of the library, with their row IDs.
+    pub(crate) fn keep_rows(&self, paths: Vec<PathBuf>, rows: Vec<String>) -> String {
+        self.lock().keep(Waiting { paths, rows })
     }
 
     pub(crate) fn ignore_own_drag(&self) -> OwnDrag<'_> {
@@ -90,7 +107,13 @@ impl DropState {
     #[cfg(test)]
     pub(crate) fn with_drop(drop_id: &str, paths: Vec<PathBuf>) -> Self {
         Self(Mutex::new(Drops {
-            waiting: vec![(drop_id.to_string(), paths)],
+            waiting: vec![(
+                drop_id.to_string(),
+                Waiting {
+                    paths,
+                    rows: Vec::new(),
+                },
+            )],
             ..Drops::default()
         }))
     }
@@ -117,9 +140,9 @@ impl DropState {
 }
 
 impl Drops {
-    fn keep(&mut self, paths: Vec<PathBuf>) -> String {
+    fn keep(&mut self, items: Waiting) -> String {
         let id = uuid::Uuid::new_v4().to_string();
-        self.waiting.push((id.clone(), paths));
+        self.waiting.push((id.clone(), items));
         if self.waiting.len() > MOST_WAITING {
             self.waiting.remove(0);
         }
@@ -162,7 +185,10 @@ impl Drops {
                 if paths.is_empty() {
                     return None;
                 }
-                let drop_id = self.keep(paths.clone());
+                let drop_id = self.keep(Waiting {
+                    paths: paths.clone(),
+                    rows: Vec::new(),
+                });
                 Some(DropSignal::Dropped {
                     x: position.x / scale,
                     y: position.y / scale,

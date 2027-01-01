@@ -22,12 +22,13 @@ import { remainingRenameItems, sameFilters } from "./renameUndo";
 import type { LeftOut, RenameChange, RenameUndo } from "./renameUndo";
 import { planAddedUndo } from "./deleteUndo";
 import type { NotesChangeRequest } from "./notesUndo";
+import { planNotesCopy, planTagCopy } from "./unpackItems";
 import { remainingTagUndo, type TagChangeRequest, type TagUndo } from "./tagUndo";
 import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
 import type {
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, ProgramChoice, RenameApplyResult, RenameDiscardReason,
-  ChosenKind, DropOutcome, DropPreview, DropResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
+  AddedItem, ChosenKind, DropOutcome, DropPreview, DropResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
 } from "./types";
 
@@ -136,9 +137,9 @@ export type MoveFoldersResult = LibraryFoldersOutcome | { status: "failed"; erro
 
 export type PreviewDropOutcome = DropPreview | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
 
-/** `assets` are the rows after it, or null when the list could not be read again. */
+/** `assets` are the rows after it, or null when the list could not be read again. `notCopied` says why an unpacked item lacks tags or notes of its ZIP. */
 export type AddDroppedOutcome =
-  | { status: "done"; result: DropResult; assets: Asset[] | null }
+  | { status: "done"; result: DropResult; assets: Asset[] | null; notCopied?: string }
   | { status: "cancelled" }
   | { status: "refused"; error: AppError }
   | StaleRefreshed
@@ -146,6 +147,7 @@ export type AddDroppedOutcome =
 
 export type FindDuplicatesResult = DuplicatesOutcome | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
 
+const withRows = (rows: readonly Asset[], saved: readonly Asset[]): Asset[] => { const byId = new Map(saved.map((row) => [row.id, row])); return rows.map((row) => byId.get(row.id) ?? row); };
 const tagChanges = (changes: readonly TagChangeRequest[]): TagChange[] => changes.map(({ asset, addTags, removeTags }) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision!, addTags, removeTags }));
 
 const CHANGED_ONE = "This item changed outside the app. The list is updated; try again.";
@@ -1674,6 +1676,28 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (!current) return "failed";
     return pasted === null ? "none" : { dropId: pasted };
   }, [client, runNativeOperation]);
+  /** Null after an error, which is shown or answered with a fresh list. */
+  const waitForUnpacking = useCallback(async (zips: readonly Asset[]): Promise<string | null> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || zips.length === 0) return null;
+    beginOperation();
+    const generation = scanGeneration.current;
+    const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
+    setError(null);
+    try {
+      const waiting = await client.waitForUnpacking(libraryId, zips.map((zip) => zip.id));
+      if (live()) return waiting;
+      forgetDrop(waiting);
+      return null;
+    } catch (failure) {
+      if (!live()) return null;
+      const native = toAppError(failure);
+      if (!await recoverStale(libraryId, native.message, () => ({ message: zips.length > 1 ? CHANGED_SOME : CHANGED_ONE, path: native.path, details: native.message }))) setError(native);
+      return null;
+    } finally {
+      endOperation();
+    }
+  }, [client, recoverStale]);
   const previewDrop = useCallback(async (folder: Asset, dropId: string): Promise<PreviewDropOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
@@ -1689,8 +1713,30 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       endOperation();
     }
   }, [client, stoppable]);
-  /** Copies dropped items into `folder` and refreshes once inside the operation, so the new rows are there when this resolves. */
-  const addDropped = useCallback(async (folder: Asset, dropId: string, unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void): Promise<AddDroppedOutcome> => {
+  /** Hands the tags and notes of `zips` on to what was unpacked from them. Returns the rows after it, and what did not work. */
+  const copyToUnpacked = useCallback(async (libraryId: string, added: readonly AddedItem[], zips: readonly Asset[], rows: Asset[], live: () => boolean): Promise<{ assets: Asset[]; notCopied?: string }> => {
+    const problem = (outcome: TagChangeOutcome) => outcome.status === "done" ? outcome.result.error && (outcome.result.error.details ?? outcome.result.error.message) : outcome.status === "refused" ? outcome.error.message : CHANGED_ONE;
+    const tags = planTagCopy(added, zips, rows);
+    let now = rows;
+    if (tags.changes.length > 0) {
+      const outcome = await commitTagEdit(libraryId, tags.changes.map(({ asset }) => asset), () => client.changeTags(libraryId, tagChanges(tags.changes)), (saved) => { now = withRows(now, saved); }, false, live);
+      const reason = problem(outcome);
+      if (reason) return { assets: now, notCopied: `The tags and notes could not be copied: ${reason}` };
+    }
+    // Saving the tags gave the rows new revisions.
+    const notes = planNotesCopy(added, zips, now);
+    if (notes.changes.length > 0) {
+      const outcome = await commitTagEdit(libraryId, notes.changes.map(({ asset }) => asset), () => client.changeNotes(libraryId, notes.changes.map(({ asset, notes: text }) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision!, notes: text }))), (saved) => { now = withRows(now, saved); }, false, live);
+      const reason = problem(outcome);
+      if (reason) return { assets: now, notCopied: `The notes could not be copied: ${reason}` };
+    }
+    return { assets: now, ...(notes.left.length > 0 && { notCopied: `The tags and notes could not be copied completely to ${notes.left.join(", ")}.` }) };
+  }, [client, commitTagEdit]);
+  /**
+   * Copies dropped items into `folder` and refreshes once inside the operation, so the new rows are there when this resolves. What is unpacked from `zips` of the
+   * library gets their tags and notes; `notCopied` says when it didn't.
+   */
+  const addDropped = useCallback(async (folder: Asset, dropId: string, unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, zips: readonly Asset[] = []): Promise<AddDroppedOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1709,7 +1755,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       setValidation(null);
       setExportResult(null);
       const fresh = await refreshInOperation(libraryId);
-      return live() ? { status: "done", result, assets: fresh?.assets ?? null } : { status: "stale" };
+      const copied = !live() || zips.length === 0 ? null : fresh ? await copyToUnpacked(libraryId, result.added, zips, fresh.assets, live) : { assets: null, notCopied: "The tags and notes were not copied, because the list could not be read again." };
+      return live() ? { status: "done", result, assets: fresh?.assets ?? null, ...copied } : { status: "stale" };
     } catch (failure) {
       if (!live()) return { status: "stale" };
       const native = toAppError(failure);
@@ -1721,7 +1768,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       endOperation();
       if (mounted.current) setMoving(false);
     }
-  }, [client, stoppable, dismissCleanupNotice, refreshInOperation, recoverStale]);
+  }, [client, stoppable, dismissCleanupNotice, refreshInOperation, recoverStale, copyToUnpacked]);
   const previewAsset = useCallback(async (asset: Asset): Promise<PreviewResult | null> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current || operation.current) return null;
@@ -2143,7 +2190,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

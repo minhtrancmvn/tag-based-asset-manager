@@ -359,4 +359,10 @@ The owner approved the design on 2026-12-31. Not included: moving instead of cop
 
 The owner approved the design on 2027-01-01. Not included: passwords, RAR and 7z, ZIPs inside ZIPs, choosing single files, and unpacking a ZIP that already is in the library.
 
+## UNPACK-IN-LIBRARY — Unpacking a ZIP file that is already in the library
+
+**Status:** Implemented on 2027-01-01 on `feature/unpack-in-library`. The app on Windows is untested. See the [design](design/unpack-in-library.md) and UNPACK-IN-LIBRARY-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2027-01-01. Not included: deleting the ZIP in the same step, another destination, ZIPs of several folders, and looking into a ZIP without unpacking it.
+
 ## Broader deferred capabilities

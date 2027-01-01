@@ -48,6 +48,8 @@ Validate metadata scans fresh state and reports malformed manifests, missing ref
 
 **Unpacking ZIP files:** when you add a ZIP file, by any of these ways, **Unpack ZIP files** is ticked and the dialog shows what it becomes: the folder or file in it, or a folder named like the ZIP. Untick it to add the ZIP file itself. Nothing is replaced, and the original stays where it is. A ZIP that is protected with a password, damaged or unsafe to unpack is added as a file, and the dialog says why. RAR and 7z files are added as they are.
 
+For a ZIP file that is already in the library, right-click it, or several in one folder, and choose **Unpack…**. The result goes beside the ZIP file, which stays, and gets its tags and notes unless you turn that off.
+
 **Dragging into the app (macOS only for now):** drag files or folders from Finder onto the app to add them to the library. They go to the folder under the pointer, or to the open one when you drop them elsewhere in the list. A dialog shows what will be added, and nothing is copied until you confirm. The originals always stay where they are, and nothing in the library is replaced: if a name is taken, the new item gets a number, such as `dragon 2.stl`. A long copy shows its progress and can be stopped, and then nothing is added. Afterwards the new items are selected, ready for tags. Files that are already in a library, are only in the cloud, or are links are refused with a reason. Tag files inside a dropped folder come along.
 
 ### Renamed, moved and deleted files outside the app

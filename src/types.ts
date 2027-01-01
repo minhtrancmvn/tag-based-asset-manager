@@ -242,6 +242,8 @@ export interface AddedItem {
   /** Its row ID in the library. */
   id: string;
   name: string;
+  /** The row ID of the ZIP file in the library it was unpacked from. */
+  source: string | null;
 }
 
 export interface DropResult {

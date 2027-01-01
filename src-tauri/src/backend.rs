@@ -3247,9 +3247,10 @@ mod unpack;
 #[path = "drop_add.rs"]
 mod drop_add;
 pub use drop_add::{
-    __cmd__add_dropped, __cmd__choose_files, __cmd__preview_drop, __tauri_command_name_add_dropped,
-    __tauri_command_name_choose_files, __tauri_command_name_preview_drop, add_dropped,
-    choose_files, preview_drop,
+    __cmd__add_dropped, __cmd__choose_files, __cmd__preview_drop, __cmd__wait_for_unpacking,
+    __tauri_command_name_add_dropped, __tauri_command_name_choose_files,
+    __tauri_command_name_preview_drop, __tauri_command_name_wait_for_unpacking, add_dropped,
+    choose_files, preview_drop, wait_for_unpacking,
 };
 
 #[path = "undo_delete.rs"]
