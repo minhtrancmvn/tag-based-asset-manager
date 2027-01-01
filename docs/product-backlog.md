@@ -359,4 +359,8 @@ The owner approved the design on 2026-12-31. Not included: moving instead of cop
 
 The owner approved the design on 2027-01-01. Not included: passwords, RAR and 7z, ZIPs inside ZIPs, choosing single files, and unpacking a ZIP that already is in the library.
 
+## UNPACK-IN-LIBRARY — Unpacking a ZIP file that is already in the library
+
+**Status:** Proposed on 2027-01-01, not built. See the [design](design/unpack-in-library.md).
+
 ## Broader deferred capabilities
