@@ -1,6 +1,6 @@
 # Tags while adding items
 
-Status: waiting for approval (2027-01-01). It builds on [drag-in.md](drag-in.md), [add-files.md](add-files.md), [paste-files.md](paste-files.md) and [unpack-in-library.md](unpack-in-library.md), which share one dialog.
+Status: approved and built on 2027-01-01. It builds on [drag-in.md](drag-in.md), [add-files.md](add-files.md), [paste-files.md](paste-files.md) and [unpack-in-library.md](unpack-in-library.md), which share one dialog.
 
 ## Problem
 
@@ -54,7 +54,7 @@ Only the page changes. There is no new native command, and the format of tag fil
 - `AddDroppedDialog.tsx` gets the library's tags and shows `TagInput.tsx` with the chosen tags below it, as in the dialog for several items. It is there only while at least one item can be added. `onAdd` hands the tags on.
 - A tag is trimmed and written in lowercase, like everywhere else. A duplicate is ignored.
 - `useLibrary.addDropped` stays one operation: add, read the list again, then one `change_tags` call for the new rows. For an unpacked item, that call holds the tags of its ZIP and the entered ones together, so no tag file is written twice for tags. Notes of the ZIP follow as today.
-- `planTagCopy` in `unpackItems.ts` becomes the one place that works out the tags of each new item: entered ones plus those of its ZIP, without those it already has. Items that can't get any are returned by name.
+- `planNewTags` in `unpackItems.ts` (before: `planTagCopy`) is the one place that works out the tags of each new item: entered ones plus those of its ZIP, without those it already has. Items that can't get any are returned by name.
 - Undo needs no change. It compares only the files, and a Delete takes the tags of the deleted items along.
 - The tags are part of adding, so they get no Undo of their own, and the latest tag edit is not remembered from here.
 - The open dialog blocks background refresh, cleanup and updates, as it does today.

@@ -365,4 +365,10 @@ The owner approved the design on 2027-01-01. Not included: passwords, RAR and 7z
 
 The owner approved the design on 2027-01-01. Not included: deleting the ZIP in the same step, another destination, ZIPs of several folders, and looking into a ZIP without unpacking it.
 
+## ADD-WITH-TAGS — Tags while adding items
+
+**Status:** Implemented on 2027-01-01 on `feature/add-with-tags`. The app on Windows is untested. See the [design](design/add-with-tags.md) and ADD-WITH-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2027-01-01. Not included: different tags per item, notes, suggestions from the name, and remembered tags.
+
 ## Broader deferred capabilities
