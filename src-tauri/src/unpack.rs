@@ -26,16 +26,16 @@ const MAX_CONTENTS_BYTES: u64 = 64 * 1024 * 1024;
 /// All tag files of one ZIP together. They are read into memory.
 const MAX_TAG_BYTES: u64 = 64 * 1024 * 1024;
 /// A path inside a ZIP. macOS takes at most 1,024 bytes for a whole path.
-const MAX_PATH_BYTES: usize = 1_000;
+pub(super) const MAX_PATH_BYTES: usize = 1_000;
 /// Far above any drive, and small enough to count twice.
 const MAX_BYTES: u64 = 1 << 60;
 
-const DAMAGED: &str = "it is damaged, or only one part of a ZIP file";
+pub(super) const DAMAGED: &str = "it is damaged, or only one part of a ZIP file";
 const SAME_NAMES: &str = "two items in it have the same name";
-const TOO_MANY: &str = "it holds more than 10,000 files and folders";
+pub(super) const TOO_MANY: &str = "it holds more than 10,000 files and folders";
 const CHANGED: &str = "it changed in the meantime";
 
-type Archive = ZipArchive<Capped<BufReader<fs::File>>>;
+pub(super) type Archive = ZipArchive<Capped<BufReader<fs::File>>>;
 /// Size and time of the ZIP.
 type Stamp = (u64, Option<SystemTime>);
 
@@ -241,11 +241,8 @@ fn stamp(zip: &Path) -> io::Result<Stamp> {
     fs::symlink_metadata(zip).map(|found| (found.len(), found.modified().ok()))
 }
 
-fn open(zip: &Path, is_stopped: &dyn Fn() -> bool) -> Result<(Archive, Plan), Refused> {
-    let unreadable = |error: io::Error| Refused::Reason(format!("it can't be read: {error}"));
-    let file = fs::File::open(zip).map_err(unreadable)?;
-    let found = file.metadata().map_err(unreadable)?;
-    let stamp = (found.len(), found.modified().ok());
+/// The opened ZIP, how many entries it says it has, and what may still be read of it.
+pub(super) fn open_archive(file: fs::File) -> Result<(Archive, u64, Rc<Cell<u64>>), Refused> {
     let mut reader = BufReader::new(file);
     // Before the reader makes room for that many.
     let count = zip_entry_count(&mut reader).map_err(|_| DAMAGED)?;
@@ -257,7 +254,16 @@ fn open(zip: &Path, is_stopped: &dyn Fn() -> bool) -> Result<(Archive, Plan), Re
         inner: reader,
         left: left.clone(),
     };
-    let mut archive = ZipArchive::new(capped).map_err(|_| DAMAGED)?;
+    let archive = ZipArchive::new(capped).map_err(|_| DAMAGED)?;
+    Ok((archive, count, left))
+}
+
+fn open(zip: &Path, is_stopped: &dyn Fn() -> bool) -> Result<(Archive, Plan), Refused> {
+    let unreadable = |error: io::Error| Refused::Reason(format!("it can't be read: {error}"));
+    let file = fs::File::open(zip).map_err(unreadable)?;
+    let found = file.metadata().map_err(unreadable)?;
+    let stamp = (found.len(), found.modified().ok());
+    let (mut archive, count, left) = open_archive(file)?;
     // The reader keeps only the last of several entries with one name.
     match archive.len() as u64 {
         len if len < count => return Err(SAME_NAMES.into()),
@@ -340,20 +346,22 @@ fn contents(archive: &Archive, is_stopped: &dyn Fn() -> bool) -> Result<Contents
     Ok(found)
 }
 
+/// A file or folder that only a system needs.
+pub(super) fn is_helper(name: &str) -> bool {
+    name == "__MACOSX"
+        || name.starts_with("._")
+        || [".ds_store", "thumbs.db", "desktop.ini"].contains(&name.to_lowercase().as_str())
+}
+
 /// The path in its plain form, or none for a helper file that only a system needs.
 fn safe_path(path: &str) -> Result<Option<String>, Refused> {
     let names: Vec<_> = path.split('/').filter(|name| *name != ".").collect();
-    let is_helper = |name: &&str| {
-        *name == "__MACOSX"
-            || name.starts_with("._")
-            || [".ds_store", "thumbs.db", "desktop.ini"].contains(&name.to_lowercase().as_str())
-    };
     for name in &names {
         if name.is_empty() || *name == ".." {
             return Err("a path in it leads outside".into());
         }
     }
-    if names.is_empty() || names.iter().any(is_helper) {
+    if names.is_empty() || names.iter().any(|name| is_helper(name)) {
         return Ok(None);
     }
     for name in &names {
@@ -475,7 +483,7 @@ fn time(packed: zip::DateTime) -> Option<SystemTime> {
 }
 
 /// Ends reading once `left` is used up, so that a table of contents can't fill the memory.
-struct Capped<R> {
+pub(super) struct Capped<R> {
     inner: R,
     left: Rc<Cell<u64>>,
 }

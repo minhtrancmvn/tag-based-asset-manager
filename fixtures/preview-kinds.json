@@ -1,4 +1,5 @@
 {
+  "archive": ["zip"],
   "document": ["doc", "docx", "ppt", "pptx", "xls", "xlsx"],
   "image": ["avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"],
   "model": ["3mf", "obj", "step", "stl", "stp"],

@@ -1592,3 +1592,14 @@ Design: `docs/design/quality-of-life.md`. Built on `feature/quality-of-life`. Th
 - Each library opens in the folder it was left in, and the window keeps its size and place (`folders.json` and `window.json` in the app's data folder).
 
 Checks: Rust 1,175 + 2 tests pass (13 ignored), frontend 2,507 tests pass, clippy, format check and type check clean. QOL-01 to QOL-05 pass in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## Looking inside ZIP files, favorite folders and copied folders (2027-01-02)
+
+Designs: `docs/design/look-in-zip.md`, `favorite-folders.md`, `trash-zip-after-unpacking.md` and `copied-folders.md`. Built on `feature/zip-and-folders`. The owner gave time for the backlog and left the choice open.
+
+- The details panel and the preview window list what is in a ZIP file, without unpacking it.
+- Favorite folders in the sidebar (`favorites.json` in the app's data folder).
+- **Unpack…** can move the ZIP file to the Trash afterwards, with Undo.
+- **Find duplicates** names folders that are copies as a whole.
+
+Checks: Rust 1,182 + 2 tests pass (13 ignored), frontend 2,529 tests pass, clippy, format check and type check clean. ZIP-FOLDERS-01 to ZIP-FOLDERS-04 pass in the real app on one Mac for what was run. Nothing was tried in the app on Windows.

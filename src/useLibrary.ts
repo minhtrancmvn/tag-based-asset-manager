@@ -13,6 +13,7 @@ import { createThumbnailApi } from "./thumbnailApi";
 import { ThumbnailStore } from "./thumbnails";
 import type { ModelMesh } from "./modelMesh";
 import type { DocumentPreview } from "./documentPreview";
+import type { ZipContents } from "./zipContents";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { VideoSource } from "./videoSource";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
@@ -386,6 +387,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const pdfRequest = useRef<{ key: string; promise: Promise<ArrayBuffer | null> } | null>(null);
   const documentCache = useRef<{ key: string; value: DocumentPreview } | null>(null);
   const documentRequest = useRef<{ key: string; promise: Promise<DocumentPreview | null> } | null>(null);
+  const zipCache = useRef<{ key: string; value: ZipContents } | null>(null);
+  const zipRequest = useRef<{ key: string; promise: Promise<ZipContents | null> } | null>(null);
   const videoCache = useRef<{ key: string; value: VideoSource } | null>(null);
   const videoRequest = useRef<{ key: string; promise: Promise<VideoSource | null> } | null>(null);
   const activeRename = useRef<ActiveRename | null>(null);
@@ -1868,6 +1871,9 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const previewDocument = useCallback((asset: Asset): Promise<DocumentPreview | null> => (
     sharedPreview(documentCache, documentRequest, asset, (libraryId) => client.previewDocument(libraryId, asset.id))
   ), [client, sharedPreview]);
+  const previewZip = useCallback((asset: Asset): Promise<ZipContents | null> => (
+    sharedPreview(zipCache, zipRequest, asset, (libraryId) => client.previewZip(libraryId, asset.id))
+  ), [client, sharedPreview]);
   const previewVideo = useCallback((asset: Asset, readAll = false): Promise<VideoSource | null> => {
     // The answer to "read all of it" takes the place of the question, for the details panel and the window alike.
     if (readAll && videoCache.current?.value.kind === "needsFullRead") {
@@ -2219,7 +2225,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewZip, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

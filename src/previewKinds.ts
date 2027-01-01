@@ -12,6 +12,8 @@ export const PREVIEW_EXTENSIONS = {
   pdf: ["pdf"],
   /** Word, Excel and PowerPoint, read as text, with the pictures in docx and pptx files. */
   document: ["doc", "docx", "ppt", "pptx", "xls", "xlsx"],
+  /** Only its list of files and folders; nothing is unpacked. */
+  archive: ["zip"],
   /** Only mp4, m4v, mov, mkv and webm play; the others get a message saying so. */
   video: ["3gp", "avi", "flv", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "webm", "wmv"],
 } as const satisfies Record<string, readonly string[]>;
@@ -22,7 +24,7 @@ export type PreviewKind = keyof typeof PREVIEW_EXTENSIONS;
 export function previewKind(asset: Pick<Asset, "kind" | "status" | "extension" | "name">): PreviewKind | null {
   if (asset.kind !== "file" || asset.status === "missing") return null;
   const extension = (asset.extension ?? asset.name.split(".").pop() ?? "").toLowerCase();
-  for (const kind of ["model", "pdf", "document", "video", "image", "text"] as const) {
+  for (const kind of ["model", "pdf", "document", "video", "archive", "image", "text"] as const) {
     if ((PREVIEW_EXTENSIONS[kind] as readonly string[]).includes(extension)) return kind;
   }
   return null;

@@ -1,0 +1,9 @@
+{
+  "entries": [
+    { "path": "Dragon", "isFolder": true, "sizeBytes": 0 },
+    { "path": "Dragon/Dragon v2.stl", "isFolder": false, "sizeBytes": 5 },
+    { "path": "Dragon/parts/Flügel.3mf", "isFolder": false, "sizeBytes": 2 },
+    { "path": "read me.txt", "isFolder": false, "sizeBytes": 5 }
+  ],
+  "protected": false
+}

@@ -82,4 +82,5 @@ No change to the content security policy, the frontend's permissions, the settin
 
 ## Left out
 
-- Deleting the ZIP in the same step, another destination, ZIPs of several folders, single files from a ZIP, looking into a ZIP without unpacking it, passwords, RAR and 7z.
+- Deleting the ZIP in the same step. Built afterwards, see the [design](trash-zip-after-unpacking.md).
+- Another destination, ZIPs of several folders, single files from a ZIP, looking into a ZIP without unpacking it (built afterwards, see the [design](look-in-zip.md)), passwords, RAR and 7z.
