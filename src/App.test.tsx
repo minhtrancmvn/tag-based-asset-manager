@@ -105,6 +105,7 @@ const actions = {
   stopLibraryMove: vi.fn<() => void>(),
   chooseFiles: vi.fn<ReturnType<typeof useLibrary>["chooseFiles"]>(async () => null),
   pasteFiles: vi.fn<ReturnType<typeof useLibrary>["pasteFiles"]>(async () => "none"),
+  waitForUnpacking: vi.fn<ReturnType<typeof useLibrary>["waitForUnpacking"]>(),
   previewDrop: vi.fn<ReturnType<typeof useLibrary>["previewDrop"]>(),
   addDropped: vi.fn<ReturnType<typeof useLibrary>["addDropped"]>(),
   createFolder: vi.fn<(_: Asset, __: string) => Promise<import("./useLibrary").NewFolderOutcome>>(),
@@ -231,6 +232,7 @@ function setLibraryResult(overrides: Partial<{
     stopLibraryMove: actions.stopLibraryMove,
     chooseFiles: actions.chooseFiles,
     pasteFiles: actions.pasteFiles,
+    waitForUnpacking: actions.waitForUnpacking,
     previewDrop: actions.previewDrop,
     addDropped: actions.addDropped,
     createFolder: actions.createFolder,
@@ -7957,7 +7959,7 @@ describe("rename and move", () => {
         const assets = [...tree, ...paths.map(now)];
         setLibraryResult({ assets });
         view.rerender(<App />);
-        return { status: "done", assets, result: { added: paths.map((path) => ({ id: `path:${path}`, name: path.split("/").pop()! })), notAdded: [] } };
+        return { status: "done", assets, result: { added: paths.map((path) => ({ id: `path:${path}`, name: path.split("/").pop()!, source: null })), notAdded: [] } };
       });
     }
 
@@ -8116,6 +8118,85 @@ describe("rename and move", () => {
         expect(screen.queryByRole("menu")).toBeNull();
         expect(addButton().disabled).toBe(true);
         expect(actions.chooseFiles).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("unpacking a ZIP of the library", () => {
+      const zip = (path: string, over: Partial<Asset> = {}) => row(path, { extension: "zip", tags: [], status: "untagged", ...over });
+      const one = zip("Models/one.zip", { tags: ["x"], status: "ready" });
+      const two = zip("Models/two.zip");
+      const entry = () => screen.queryByRole<HTMLButtonElement>("menuitem", { name: /^Unpack/ });
+      const settle = () => act(async () => {});
+      const inModels = () => fireEvent.doubleClick(rowNamed("Models"));
+      const unpacks = (view: { rerender: (ui: React.ReactElement) => void }, zips: Asset[]) => {
+        actions.waitForUnpacking.mockReset().mockResolvedValue("z1");
+        actions.previewDrop.mockResolvedValue({ status: "ready", items: zips.map((item) => ({ name: item.name.replace(".zip", ""), kind: "folder", newName: null, files: 1, sizeBytes: 5, problem: null, from: item.name, note: null })), unpacked: null });
+        actions.addDropped.mockReset().mockImplementation(async () => {
+          const made = zips.map((item) => ({ id: item.id.replace(".zip", ""), name: item.name.replace(".zip", ""), source: item.id }));
+          const assets = [...tree, one, two, ...made.map((item) => row(item.id.slice(5), { kind: "folder", tags: [], status: "untagged" }))];
+          setLibraryResult({ assets });
+          view.rerender(<App />);
+          return { status: "done", assets, result: { added: made, notAdded: [] } };
+        });
+      };
+
+      it.each(["List", "Cards"])("unpacks it beside itself and hands on its tags: %s", async (layout) => {
+        setLibraryResult({ assets: [...tree, one, two] });
+        const view = render(<App />);
+        fireEvent.click(screen.getByRole("button", { name: layout }));
+        // Found from above: the result still goes to the folder of the ZIP.
+        fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "one.zip" } });
+        unpacks(view, [one]);
+        fireEvent.contextMenu(document.querySelector(`[data-asset-id='${one.id}']`)!);
+        fireEvent.click(entry()!);
+        await settle();
+        expect(actions.waitForUnpacking).toHaveBeenCalledWith([one]);
+        expect(actions.previewDrop).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1");
+        expect(screen.getByRole("dialog", { name: "Unpack ZIP files" })).toBeTruthy();
+        await submit("Unpack 1 ZIP file");
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one]);
+        expect(screen.getByText("Unpacked one.zip")).toBeTruthy();
+        expect(undoButton()).toBeTruthy();
+        expect(document.querySelector("[data-asset-id='path:Models/one']")!.getAttribute("aria-selected")).toBe("true");
+      });
+
+      it("unpacks several, without their tags when that is turned off", async () => {
+        setLibraryResult({ assets: [...tree, one, two] });
+        const view = render(<App />);
+        inModels();
+        unpacks(view, [one, two]);
+        fireEvent.click(rowNamed("one.zip"));
+        fireEvent.click(rowNamed("two.zip"), { metaKey: true });
+        fireEvent.contextMenu(rowNamed("two.zip"));
+        expect(entry()!.textContent).toContain("Unpack 2 ZIP files…");
+        fireEvent.click(entry()!);
+        await settle();
+        fireEvent.click(screen.getByRole("checkbox", { name: "Copy tags and notes from the ZIP files" }));
+        await submit("Unpack 2 ZIP files");
+        expect(actions.addDropped.mock.calls[0]).toHaveLength(4);
+        expect(screen.getByText("Unpacked 2 ZIP files")).toBeTruthy();
+      });
+
+      it("is not there for other files, and off for a ZIP with a metadata problem", async () => {
+        setLibraryResult({ assets: [...tree, zip("bad.zip", { metadataState: "blocked" })] });
+        render(<App />);
+        fireEvent.contextMenu(rowNamed("Gear.stl"));
+        expect(entry()).toBeNull();
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+        fireEvent.contextMenu(rowNamed("bad.zip"));
+        expect(entry()!.disabled).toBe(true);
+        expect(entry()!.title).toBe("Fix the metadata problem first");
+      });
+
+      it("opens nothing when the ZIP can't be used", async () => {
+        setLibraryResult({ assets: [...tree, one] });
+        render(<App />);
+        inModels();
+        actions.waitForUnpacking.mockReset().mockResolvedValue(null);
+        fireEvent.contextMenu(rowNamed("one.zip"));
+        fireEvent.click(entry()!);
+        await settle();
+        expect(screen.queryByRole("dialog")).toBeNull();
       });
     });
 

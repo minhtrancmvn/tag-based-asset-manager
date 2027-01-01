@@ -1,7 +1,8 @@
 use super::drop_add_tests::{everything, names, setup, Setup};
 use super::*;
 use crate::backend::drop_add::{
-    add_dropped_domain, AddedItem, DropOutcome, DroppedItem, Tools, DISK,
+    add_dropped_domain, preview_drop_domain, wait_for_unpacking_domain, AddedItem, DropOutcome,
+    DropPreview, DroppedItem, Tools, DISK,
 };
 use crate::drop_in::DropState;
 use flate2::Crc;
@@ -471,7 +472,8 @@ fn taken_names_are_numbered_in_each_list() {
         result.added[1],
         AddedItem {
             id: "path:F/dragon 3".into(),
-            name: "dragon 3".into()
+            name: "dragon 3".into(),
+            source: None
         }
     );
     let plain = setup.add_choosing("path:F", &paths, false, &DISK).unwrap();
@@ -576,4 +578,127 @@ fn files_from_the_internet_stay_marked() {
     setup.add_choosing("path:F", &[zip], true, &DISK).unwrap();
     let added = setup.library.root.join("F/Set/run.cmd");
     assert_eq!(fs::read_to_string(stream(&added)).unwrap(), mark);
+}
+
+impl Setup {
+    /// Lets ZIP files of the library wait, as the row menu does.
+    fn wait(&self, drops: &DropState, ids: &[&str]) -> CommandResult<String> {
+        let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
+        wait_for_unpacking_domain(&self.library.state, drops, "library", &ids)
+    }
+
+    fn library_zip(&self, path: &str, entries: &[Entry]) {
+        fs::write(self.library.root.join(path), zip_bytes(entries)).unwrap();
+    }
+}
+
+#[test]
+fn a_zip_of_the_library_is_unpacked_beside_itself() {
+    let setup = setup();
+    setup.library_zip("F/one.zip", &[entry("Dragon/body.stl", "body")]);
+    setup.library_zip("F/two.zip", &[entry("a.stl", "other")]);
+    let mut locked = entry("x.stl", "x");
+    locked.flags = 1;
+    setup.library_zip("F/locked.zip", &[locked]);
+    setup.library.snapshot();
+    let before = everything(&setup.library.root);
+    let state = &setup.library.state;
+    let drops = DropState::default();
+    let ids = ["path:F/one.zip", "path:F/locked.zip", "path:F/two.zip"];
+    let id = setup.wait(&drops, &ids).unwrap();
+    let names = ("library", "path:F", id.as_str());
+
+    let DropPreview::Ready { items, unpacked } =
+        preview_drop_domain(state, &drops, names, "run", &DISK).unwrap()
+    else {
+        panic!("cancelled");
+    };
+    assert_eq!(unpacked, None);
+    assert_eq!(items[0].name, "Dragon");
+    assert_eq!(items[0].from.as_deref(), Some("one.zip"));
+    let problem = Some("It is protected with a password".to_string());
+    assert_eq!((&items[1].problem, &items[1].note), (&problem, &None));
+    assert_eq!(items[2].new_name.as_deref(), Some("a 2.stl"));
+
+    // Never as ZIP files, and only in their own folder.
+    let add =
+        |names, unpack| add_dropped_domain(state, &drops, names, unpack, "run", &DISK, &mut |_| {});
+    assert!(add(names, false).is_err());
+    let DropOutcome::Done { result } = add(("library", "path:.", id.as_str()), true).unwrap()
+    else {
+        panic!("cancelled");
+    };
+    assert_eq!(result.added, []);
+    assert!(result.not_added[0]
+        .reason
+        .contains("no longer in this folder"));
+    assert_eq!(everything(&setup.library.root), before);
+
+    let DropOutcome::Done { result } = add(names, true).unwrap() else {
+        panic!("cancelled");
+    };
+    let added: Vec<_> = result
+        .added
+        .iter()
+        .map(|item| (item.id.as_str(), item.source.as_deref()))
+        .collect();
+    assert_eq!(
+        added,
+        [
+            ("path:F/Dragon", Some("path:F/one.zip")),
+            ("path:F/a 2.stl", Some("path:F/two.zip")),
+        ]
+    );
+    assert_eq!(result.not_added[0].name, "locked.zip");
+    let after = everything(&setup.library.root);
+    assert_eq!(after.len(), before.len() + 3);
+    for (name, content) in before {
+        assert_eq!(after[&name], content, "{name}");
+    }
+}
+
+#[test]
+fn only_unchanged_zip_files_of_one_folder_can_wait() {
+    let setup = setup();
+    let zip = [entry("x.stl", "x")];
+    setup.library_zip("F/one.zip", &zip);
+    setup.library_zip("top.zip", &zip);
+    fs::create_dir(setup.library.root.join("F/folder.zip")).unwrap();
+    setup.library.snapshot();
+    let drops = DropState::default();
+    let refused = |ids: &[&str]| setup.wait(&drops, ids).unwrap_err().message;
+    assert!(refused(&[]).contains("at least one"));
+    assert!(refused(&["path:F/a.stl"]).contains("not a ZIP file"));
+    assert!(refused(&["path:F/folder.zip"]).contains("not a ZIP file"));
+    assert!(refused(&["path:F/one.zip", "path:top.zip"]).contains("one folder"));
+    assert!(refused(&["path:F/../../x.zip"]).contains("rescan"));
+    assert!(setup.wait(&drops, &["path:top.zip"]).is_ok());
+    setup.library_zip("F/one.zip", &[entry("longer.stl", "longer")]);
+    assert!(refused(&["path:F/one.zip"]).contains("rescan"));
+    // Added from outside, a ZIP of the library is refused as before.
+    let path = setup.library.root.join("top.zip");
+    let (items, _) = setup.preview_both("path:F", &[path]).unwrap();
+    assert!(items[0]
+        .problem
+        .as_ref()
+        .unwrap()
+        .contains("already in a library"));
+}
+
+#[test]
+fn a_zip_of_the_library_that_breaks_gets_no_hint_about_adding() {
+    let setup = setup();
+    let mut wrong = entry("a.stl", "aaaa");
+    wrong.checksum ^= 1;
+    setup.library_zip("F/one.zip", &[wrong]);
+    setup.library.snapshot();
+    let drops = DropState::default();
+    let id = setup.wait(&drops, &["path:F/one.zip"]).unwrap();
+    let names = ("library", "path:F", id.as_str());
+    let state = &setup.library.state;
+    let error = add_dropped_domain(state, &drops, names, true, "run", &DISK, &mut |_| {});
+    assert!(error
+        .unwrap_err()
+        .message
+        .ends_with("only one part of a ZIP file"));
 }

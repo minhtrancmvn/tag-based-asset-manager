@@ -12,8 +12,8 @@ afterEach(cleanup);
 const golden = JSON.parse(readFileSync(resolve("fixtures/drop.json"), "utf8")) as { ready: Extract<DropPreview, { status: "ready" }>; zips: Extract<DropPreview, { status: "ready" }>; done: Extract<DropOutcome, { status: "done" }>; cancelled: { status: "cancelled" } };
 const all: AddDroppedOutcome = { status: "done", assets: null, result: { added: golden.done.result.added, notAdded: [] } };
 
-async function open(preview: PreviewDropOutcome | Promise<PreviewDropOutcome> = golden.ready, add: AddDroppedOutcome | Promise<AddDroppedOutcome> = all) {
-  const props = { folderName: "F", onPreview: vi.fn(async () => preview), onAdd: vi.fn((_unpack: boolean, _: (progress: LibraryMoveProgress) => void) => Promise.resolve(add)), onStop: vi.fn(), onClose: vi.fn() };
+async function open(preview: PreviewDropOutcome | Promise<PreviewDropOutcome> = golden.ready, add: AddDroppedOutcome | Promise<AddDroppedOutcome> = all, unpacking?: { copies: boolean }) {
+  const props = { folderName: "F", unpacking, onPreview: vi.fn(async () => preview), onAdd: vi.fn((_unpack: boolean, _: (progress: LibraryMoveProgress) => void, _copy: boolean) => Promise.resolve(add)), onStop: vi.fn(), onClose: vi.fn() };
   await act(async () => { render(<StrictMode><AddDroppedDialog {...props} /></StrictMode>); });
   return props;
 }
@@ -46,16 +46,16 @@ describe("adding dropped files", () => {
     expect(list()).toBe("Dragon.zip 20 Blocked.zip 20 B");
     expect(onPreview).toHaveBeenCalledTimes(1);
     await click("Add 2 items");
-    expect(onAdd).toHaveBeenCalledWith(false, expect.any(Function));
+    expect(onAdd).toHaveBeenCalledWith(false, expect.any(Function), true);
   });
 
   it("keeps the choice after a refusal", async () => {
     const { onAdd } = await open(golden.zips, { status: "refused", error: { message: "“Dragon.zip” could not be unpacked, because it is damaged. Turn off Unpack ZIP files to add it as it is", path: null, details: null } });
     await click("Add 2 items");
-    expect(onAdd).toHaveBeenLastCalledWith(true, expect.any(Function));
+    expect(onAdd).toHaveBeenLastCalledWith(true, expect.any(Function), true);
     fireEvent.click(screen.getByRole("checkbox", { name: "Unpack ZIP files" }));
     await click("Add 2 items");
-    expect(onAdd).toHaveBeenLastCalledWith(false, expect.any(Function));
+    expect(onAdd).toHaveBeenLastCalledWith(false, expect.any(Function), true);
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Unpack ZIP files" }).checked).toBe(false);
   });
 
@@ -139,5 +139,36 @@ describe("adding dropped files", () => {
     await open({ status: "failed", error: { message: "The folder's metadata can't be read", path: null, details: "Disk broke" } });
     expect(screen.getByRole("alert").textContent).toBe("The folder's metadata can't be read: Disk broke");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
+  });
+
+  describe("for ZIP files of the library", () => {
+    const items = [golden.zips.unpacked![0]!, { ...golden.zips.items[1]!, problem: "It is protected with a password" }];
+    const ready: PreviewDropOutcome = { status: "ready", items, unpacked: null };
+
+    it("says what is unpacked, and that the ZIP files stay", async () => {
+      const { onAdd } = await open(ready, all, { copies: true });
+      expect(screen.getByRole("dialog", { name: "Unpack ZIP files" }).textContent).toContain("In F");
+      expect(screen.getByRole("region", { name: "Items to unpack" }).textContent).toContain("From Dragon.zip");
+      expect(screen.getByRole("region", { name: "Items that can't be unpacked" }).textContent).toContain("password");
+      expect(screen.getByText("The ZIP file stays where it is.")).toBeTruthy();
+      expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Copy tags and notes from the ZIP file" }));
+      await click("Unpack 1 ZIP file");
+      expect(onAdd).toHaveBeenCalledWith(true, expect.any(Function), false);
+    });
+
+    it("offers no copy without tags or notes", async () => {
+      await open(ready, all, { copies: false });
+      expect(screen.queryByRole("checkbox")).toBeNull();
+    });
+
+    it("stays open when the tags could not be copied", async () => {
+      const { onClose } = await open(ready, { ...all, notCopied: "The tags and notes could not be copied: Disk full" } as AddDroppedOutcome, { copies: true });
+      await click("Unpack 1 ZIP file");
+      expect(screen.getByRole("status").textContent).toBe("1 of 1 item unpacked.");
+      expect(screen.getByRole("alert").textContent).toContain("Disk full");
+      expect(screen.queryByText("Not unpacked")).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+    });
   });
 });

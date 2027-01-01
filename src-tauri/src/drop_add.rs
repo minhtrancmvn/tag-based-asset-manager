@@ -9,14 +9,14 @@
 //! other action puts an item or an entry under one of them.
 
 use super::asset_move::{self, check_name, find, fold, look, CHANGED};
-use super::asset_operations::reading_downloads;
+use super::asset_operations::{reading_downloads, validate_fresh_target};
 use super::backup_import::{lock, Registration};
 use super::duplicates::Downloads;
 use super::library_move::LibraryMoveProgress;
 use super::library_move_copy::{copy_tree, free_space, Ended, Meter, Tree, Work};
 use super::unpack::{is_zip, Plan, Refused};
 use super::*;
-use crate::drop_in::DropState;
+use crate::drop_in::{DropState, Waiting};
 use crate::manifest::ReadManifest;
 use crate::reconcile::item_path;
 use crate::reconcile_apply::read_sidecar;
@@ -65,6 +65,8 @@ pub struct AddedItem {
     /// Its row ID in the library.
     pub id: String,
     pub name: String,
+    /// The row ID of the ZIP file in the library it was unpacked from.
+    pub source: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -111,6 +113,8 @@ pub(super) const DISK: Tools<'static> = Tools {
 
 /// A dropped item after a look at it.
 struct Looked {
+    /// Its row ID, for a ZIP file of the library.
+    row: Option<String>,
     name: String,
     is_folder: bool,
     /// Where it really is and what it holds, or why it can't be added.
@@ -123,6 +127,7 @@ struct Looked {
 
 /// An item as it will be added.
 struct Chosen<'l> {
+    row: Option<&'l String>,
     name: &'l str,
     is_folder: bool,
     source: Source<'l>,
@@ -148,10 +153,10 @@ impl Source<'_> {
         }
     }
 
-    fn write(&self, to: &Path, meter: &mut Meter) -> Result<(), Ended> {
+    fn write(&self, to: &Path, meter: &mut Meter, hint: &str) -> Result<(), Ended> {
         match self {
             Self::Copy(real, tree) => copy_tree(real, tree, to, meter),
-            Self::Unpack(plan) => plan.write(to, meter),
+            Self::Unpack(plan) => plan.write(to, meter, hint),
         }
     }
 }
@@ -163,6 +168,7 @@ impl Looked {
         let (chosen, own) = match &self.plan {
             Some(Ok(plan)) if unpack => {
                 let chosen = Chosen {
+                    row: self.row.as_ref(),
                     name: &plan.name,
                     is_folder: plan.is_folder,
                     source: Source::Unpack(plan),
@@ -171,6 +177,7 @@ impl Looked {
             }
             _ => {
                 let chosen = Chosen {
+                    row: None,
                     name: &self.name,
                     is_folder: self.is_folder,
                     source: Source::Copy(real, tree),
@@ -297,8 +304,10 @@ fn free_name(name: &str, is_folder: bool, taken: &HashSet<String>) -> String {
     candidate
 }
 
+/// `row` is the row ID of a ZIP file of the library, which is unpacked or refused, never copied.
 fn look_at(
     path: &Path,
+    row: Option<&String>,
     target: &Target,
     unpack: bool,
     tools: &Tools,
@@ -310,6 +319,7 @@ fn look_at(
         .to_string_lossy()
         .into_owned();
     let mut item = Looked {
+        row: row.cloned(),
         name: shown,
         is_folder: false,
         found: Err(String::new()),
@@ -346,7 +356,13 @@ fn look_at(
         refuse("It holds a library of this app");
         return Ok(item);
     }
-    if target.roots.iter().any(|root| real.starts_with(root)) {
+    if row.is_some() {
+        let folder = fs::canonicalize(target.root.join(&target.folder)).ok();
+        if folder.as_deref() != real.parent() {
+            refuse("It is no longer in this folder");
+            return Ok(item);
+        }
+    } else if target.roots.iter().any(|root| real.starts_with(root)) {
         refuse("It is already in a library. Use Move to… there, so that it keeps its tags");
         return Ok(item);
     }
@@ -374,6 +390,10 @@ fn look_at(
         item.plan = Some(match Plan::read(&real, is_stopped) {
             Ok(plan) => Ok(plan),
             Err(Refused::Stopped) => return Err(Ended::Stopped),
+            Err(Refused::Reason(reason)) if row.is_some() => {
+                refuse(&capitalized(&reason));
+                return Ok(item);
+            }
             Err(Refused::Reason(reason)) => Err(reason),
         });
     }
@@ -381,6 +401,13 @@ fn look_at(
     item.name = name.to_string();
     item.found = Ok((real, tree));
     Ok(item)
+}
+
+fn capitalized(text: &str) -> String {
+    let mut characters = text.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
 }
 
 /// UUIDs in the tag files of a folder. A tag file that can't be read goes along as it is, and the scan reports it.
@@ -406,15 +433,26 @@ fn uuids_in(item: &Path, tree: &Tree) -> Vec<String> {
 }
 
 fn look_at_all(
-    paths: &[PathBuf],
+    items: &Waiting,
     target: &Target,
     unpack: bool,
     tools: &Tools,
     is_stopped: &dyn Fn() -> bool,
 ) -> Result<Vec<Looked>, Ended> {
-    paths
+    items
+        .paths
         .iter()
-        .map(|path| look_at(path, target, unpack, tools, is_stopped))
+        .enumerate()
+        .map(|(index, path)| {
+            look_at(
+                path,
+                items.rows.get(index),
+                target,
+                unpack,
+                tools,
+                is_stopped,
+            )
+        })
         .collect()
 }
 
@@ -427,12 +465,12 @@ pub(super) fn preview_drop_domain(
     tools: &Tools,
 ) -> CommandResult<DropPreview> {
     let registration = Registration::new(state, library_id, run_id)?;
-    let paths = drops
-        .paths(drop_id)
+    let waiting = drops
+        .items(drop_id)
         .ok_or_else(|| AppError::from(NOT_THERE))?;
     let target = target(state, library_id, folder_id)?;
     let (_, taken) = taken_names(&target)?;
-    let looked = match look_at_all(&paths, &target, true, tools, &|| {
+    let looked = match look_at_all(&waiting, &target, true, tools, &|| {
         registration.is_cancelled()
     }) {
         Ok(looked) => looked,
@@ -447,10 +485,11 @@ pub(super) fn preview_drop_domain(
             .collect()
     };
     Ok(DropPreview::Ready {
-        items: list(false),
+        // ZIP files of the library are only ever unpacked.
+        items: list(!waiting.rows.is_empty()),
         unpacked: looked
             .iter()
-            .any(|item| item.plan.is_some())
+            .any(|item| item.plan.is_some() && item.row.is_none())
             .then(|| list(true)),
     })
 }
@@ -466,15 +505,18 @@ pub(super) fn add_dropped_domain(
     report: &mut dyn FnMut(LibraryMoveProgress),
 ) -> CommandResult<DropOutcome> {
     let registration = Registration::new(state, library_id, run_id)?;
-    let paths = drops
-        .paths(drop_id)
+    let waiting = drops
+        .items(drop_id)
         .ok_or_else(|| AppError::from(NOT_THERE))?;
     let target = target(state, library_id, folder_id)?;
     let is_stopped = || registration.is_cancelled();
+    if !waiting.rows.is_empty() && !unpack {
+        return Err(AppError::from("These items are already in the library"));
+    }
     match add(
         state,
         &target,
-        (&paths, unpack),
+        (&waiting, unpack),
         run_id,
         tools,
         &is_stopped,
@@ -494,7 +536,7 @@ pub(super) fn add_dropped_domain(
 fn add(
     state: &BackendState,
     target: &Target,
-    (paths, unpack): (&[PathBuf], bool),
+    (items, unpack): (&Waiting, bool),
     run_id: &str,
     tools: &Tools,
     is_stopped: &dyn Fn() -> bool,
@@ -503,7 +545,7 @@ fn add(
     let (folder, _) = taken_names(target)?;
     let mut result = DropResult::default();
     let mut ready = Vec::new();
-    let looked = look_at_all(paths, target, unpack, tools, is_stopped)?;
+    let looked = look_at_all(items, target, unpack, tools, is_stopped)?;
     let mut uuids = target.uuids.clone();
     for item in &looked {
         match item.choose(unpack, &mut uuids) {
@@ -543,7 +585,12 @@ fn add(
         done: 0,
     };
     for (number, item) in ready.iter().enumerate() {
-        item.source.write(&work.place(number), &mut meter)?;
+        // What else can be done when it can't be unpacked.
+        let hint = match item.row {
+            Some(_) => "",
+            None => ". Turn off Unpack ZIP files to add it as it is",
+        };
+        item.source.write(&work.place(number), &mut meter, hint)?;
     }
     report(progress(2 * bytes, true));
 
@@ -585,6 +632,7 @@ fn add(
             Ok(name) => result.added.push(AddedItem {
                 id: format!("path:{}", item_path(&target.folder, &name)),
                 name,
+                source: item.row.cloned(),
             }),
             Err(reason) => result.not_added.push(NotAdded {
                 name: item.name.to_string(),
@@ -613,6 +661,77 @@ pub(super) fn choose_files_domain(
     }
     let paths = pick()?.filter(|paths| !paths.is_empty());
     Ok(paths.map(|paths| drops.keep(paths)))
+}
+
+/// Lets ZIP files of one folder of the library wait to be unpacked there, like chosen ones, and returns their ID.
+pub(super) fn wait_for_unpacking_domain(
+    state: &BackendState,
+    drops: &DropState,
+    library_id: &str,
+    asset_ids: &[String],
+) -> CommandResult<String> {
+    if asset_ids.is_empty() {
+        return Err(AppError::from("Select at least one ZIP file"));
+    }
+    let (root, found) = look(state, library_id, |assets| {
+        asset_ids
+            .iter()
+            .map(|id| {
+                let asset = find(assets, id)?;
+                if asset.kind != "file" || !is_zip(Path::new(&asset.relative_path)) {
+                    return Err(asset_move::refusal(&asset, "is not a ZIP file"));
+                }
+                Ok(asset)
+            })
+            .collect::<CommandResult<Vec<_>>>()
+    })?;
+    let folder = |asset: &Asset| {
+        Path::new(&asset.relative_path)
+            .parent()
+            .map(Path::to_path_buf)
+    };
+    if found.iter().any(|asset| folder(asset) != folder(&found[0])) {
+        return Err(AppError::from(
+            "Only ZIP files of one folder can be unpacked together",
+        ));
+    }
+    let paths = found
+        .iter()
+        .map(|asset| {
+            let path = root.join(&asset.relative_path);
+            let changed = || AppError::at_path(CHANGED, &path);
+            validate_fresh_target(&root, &path).map_err(|_| changed())?;
+            let now = fs::symlink_metadata(&path).map_err(|_| changed())?;
+            let modified = now.modified().ok().and_then(system_time_string);
+            if !now.is_file()
+                || asset.size_bytes != Some(now.len())
+                || asset.modified_at != modified
+            {
+                return Err(changed());
+            }
+            Ok(path)
+        })
+        .collect::<CommandResult<Vec<_>>>()?;
+    Ok(drops.keep_rows(paths, asset_ids.to_vec()))
+}
+
+/// Takes row IDs, never a path. `preview_drop` and `add_dropped` then work as for chosen files.
+#[tauri::command]
+pub async fn wait_for_unpacking(
+    library_id: String,
+    asset_ids: Vec<String>,
+    app: tauri::AppHandle,
+) -> CommandResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        wait_for_unpacking_domain(
+            &app.state::<BackendState>(),
+            &app.state::<DropState>(),
+            &library_id,
+            &asset_ids,
+        )
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Looking at the ZIP files failed: {error}")))?
 }
 
 /// Opens the system's window. The page learns only the ID of what was chosen, never a path.

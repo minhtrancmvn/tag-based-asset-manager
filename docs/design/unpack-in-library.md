@@ -1,6 +1,6 @@
 # Unpack a ZIP file that is already in the library
 
-Status: proposed on 2027-01-01, not built. It builds on [unpack-zip.md](unpack-zip.md), which unpacks ZIP files while they are added.
+Status: approved and built on 2027-01-01. It builds on [unpack-zip.md](unpack-zip.md), which unpacks ZIP files while they are added.
 
 ## Problem
 
@@ -59,9 +59,9 @@ ZIP files that came into the library before, or were added as they are, stay clo
 
 ### Page
 
-- **Unpack…** in the row menu of the list and the cards, for one item and for several.
+- **Unpack…** in the row menu of the list and the cards, for one item and for several. It works from search results too: the result goes to the folder of the ZIP.
 - `AddDroppedDialog.tsx` gets the title, the button text and the second checkbox for this use. The checkbox **Unpack ZIP files** is not shown.
-- `useLibrary.unpackItems` runs as one operation: add, read the list again, then `change_tags` and `change_notes` for the new rows. Notes are joined by the rule of [bulk-notes.md](bulk-notes.md).
+- `useLibrary.addDropped` gets the ZIP rows when the checkbox is on and runs as one operation: add, read the list again, then `change_tags` and `change_notes` for the new rows. Notes are joined by the rule of [bulk-notes.md](bulk-notes.md).
 - If the tags or notes can't be saved, the unpacked item stays and the dialog says what is missing. Nothing is taken back, because the files are right.
 - Undo is the one for added items. Tags on the unpacked item don't get in its way, because it compares only the files. An item whose files changed since is not deleted.
 - The open dialog blocks background refresh, cleanup and updates, as it does today.

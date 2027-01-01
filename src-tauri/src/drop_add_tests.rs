@@ -412,6 +412,7 @@ fn drop_shapes_are_pinned() {
             added: vec![AddedItem {
                 id: "path:F/dragon 2.stl".into(),
                 name: "dragon 2.stl".into(),
+                source: None,
             }],
             not_added: vec![NotAdded {
                 name: "link.stl".into(),

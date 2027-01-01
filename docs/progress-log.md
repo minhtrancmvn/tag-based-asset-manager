@@ -1547,3 +1547,13 @@ Design: `docs/design/unpack-zip.md`. Built on `feature/unpack-zip`.
 - Writing many small files was slow at first (3,000 files in 11 seconds), because each one waited for the drive to empty its own memory. On macOS it now takes 1.3 seconds.
 
 Checks: Rust 1,162 + 2 tests pass (13 ignored), frontend 2,441 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. UNPACK-ZIP-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## Unpacking ZIP files that are already in the library (2027-01-01)
+
+Design: `docs/design/unpack-in-library.md`. Built on `feature/unpack-in-library`.
+
+- **Unpack…** in the row menu unpacks one or several ZIP files of one folder beside themselves. The ZIP files stay.
+- The unpacked item gets the tags and notes of its ZIP, unless that is turned off. Tags and notes it brings along stay.
+- It uses the dialog, the checks and the Undo of adding files.
+
+Checks: Rust 1,165 + 2 tests pass (13 ignored), frontend 2,457 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. UNPACK-IN-LIBRARY-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.

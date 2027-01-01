@@ -4,7 +4,7 @@ import type { Asset } from "./types";
 
 const row = (relativePath: string, over: Partial<Asset> = {}): Asset => ({ id: `path:${relativePath}`, name: relativePath.split("/").pop()!, relativePath, kind: "file", extension: "stl", modifiedAt: "2026-12-30T00:00:00Z", sizeBytes: 5, tags: [], status: "untagged", ...over });
 const rows = [row("F", { kind: "folder" }), row("F/a.stl"), row("F/Set", { kind: "folder" }), row("F/Set/x.stl"), row("F/Set 2.stl")];
-const added = [{ id: "path:F/a.stl", name: "a.stl" }, { id: "path:F/Set", name: "Set" }];
+const added = [{ id: "path:F/a.stl", name: "a.stl", source: null }, { id: "path:F/Set", name: "Set", source: null }];
 const undo = () => addedNotice(added, rows, "F")!.undo!;
 
 describe("the line after adding", () => {
