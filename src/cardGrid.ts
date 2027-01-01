@@ -65,9 +65,19 @@ export function scrollTopToReveal(index: number, metrics: GridMetrics, scrollTop
   return scrollTop;
 }
 
-/** Where an arrow, Home or End key moves focus from `index`, or null for any other key. A key that would leave the grid stays. */
-export function nextCardIndex(index: number, key: string, columns: number, count: number): number | null {
+/** How many whole rows of cards fit on the screen, at least one. */
+export function rowsPerPage(metrics: GridMetrics, viewportHeight: number): number {
+  return Math.max(1, Math.floor(viewportHeight / metrics.rowStride));
+}
+
+/**
+ * Where an arrow, Page, Home or End key moves focus from `index`, or null for any other key. A key that would leave the
+ * grid stays; a page keeps the column. `pageRows`: rows a page key moves.
+ */
+export function nextCardIndex(index: number, key: string, columns: number, count: number, pageRows = 1): number | null {
   if (count <= 0) return null;
+  const lastRow = Math.floor((count - 1) / columns);
+  const row = Math.floor(index / columns);
   switch (key) {
     case "ArrowRight": return Math.min(index + 1, count - 1);
     case "ArrowLeft": return Math.max(index - 1, 0);
@@ -76,6 +86,8 @@ export function nextCardIndex(index: number, key: string, columns: number, count
       // From the row above a shorter last row, the last card.
       return Math.floor(index / columns) < Math.floor((count - 1) / columns) ? count - 1 : index;
     case "ArrowUp": return index - columns >= 0 ? index - columns : index;
+    case "PageDown": return Math.min(count - 1, index + Math.min(pageRows, lastRow - row) * columns);
+    case "PageUp": return index - Math.min(pageRows, row) * columns;
     case "Home": return 0;
     case "End": return count - 1;
     default: return null;

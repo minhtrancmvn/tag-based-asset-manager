@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
-import { X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
@@ -18,22 +18,30 @@ interface PreviewDialogProps {
   loadVideo: (asset: Asset, readAll?: boolean) => Promise<VideoSource | null>;
   loadSubtitles?: (asset: Asset) => Promise<Subtitles | null>;
   loadInsideSubtitles?: (asset: Asset, track: number | null, readAll?: boolean) => Promise<InsideSubtitles | null>;
+  /** The place of this file among those that can be shown one after the other. */
+  place?: { index: number; total: number };
+  /** Shows the file before or after this one. */
+  onStep?: (by: -1 | 1) => void;
   onClose: () => void;
   onShown?: (kind: ShownPreview) => void;
 }
 
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && target.closest("button, input, textarea, select, a[href], video") !== null;
+/** The player seeks and the 3D view moves with the arrow keys once they have the focus. */
+const usesArrows = (target: EventTarget | null) => target instanceof HTMLElement && target.closest("input, textarea, select, video, canvas[tabindex], [role='listbox'], [role='menu']") !== null;
 
 /**
  * Larger preview of one file, opened with Space like Quick Look. Space or Escape closes it. Focus returns to what had
- * it before, or to the file's row when that node was replaced while the window was open.
+ * it before, or to the file's row when that node was replaced while the window was open. After a step to another file
+ * the app brings that one into view instead.
  */
-export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadVideo, loadSubtitles, loadInsideSubtitles, onClose, onShown }: PreviewDialogProps) {
+export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadVideo, loadSubtitles, loadInsideSubtitles, place, onStep, onClose, onShown }: PreviewDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const assetId = useRef(asset.id);
   assetId.current = asset.id;
+  const openedId = useRef(asset.id);
   const close = useRef(onClose);
   close.current = onClose;
 
@@ -42,11 +50,17 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
     dialogRef.current?.focus();
     return () => {
       const previous = previousFocus.current;
-      if (previous?.isConnected) { previous.focus(); return; }
-      const row = [...document.querySelectorAll<HTMLElement>("tr[data-asset-id]")].find((item) => item.dataset.assetId === assetId.current);
+      if (previous?.isConnected && assetId.current === openedId.current) { previous.focus(); return; }
+      const row = [...document.querySelectorAll<HTMLElement>("[data-asset-id]")].find((item) => item.dataset.assetId === assetId.current);
       row?.focus();
     };
   }, []);
+
+  // The previous file's controls took the focus with them, or the button just pressed has reached the end.
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (!dialogRef.current?.contains(focused) || focused?.matches(":disabled")) dialogRef.current?.focus();
+  }, [asset.id]);
 
   // Escape is caught on its way down: once a video has played, WebKit's player controls keep the key press to themselves.
   useEffect(() => {
@@ -68,6 +82,13 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
       if (!event.repeat) onClose();
       return;
     }
+    const by = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : null;
+    if (by !== null && onStep && !usesArrows(event.target) && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      onStep(by);
+      return;
+    }
     if (event.key !== "Tab" || !dialogRef.current) return;
     const controls = [...dialogRef.current.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), canvas[tabindex]")];
     if (!controls.length) return;
@@ -82,10 +103,15 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
       <section ref={dialogRef} tabIndex={-1} className="workflow-dialog preview-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={handleKeyDown}>
         <div className="workflow-dialog-heading">
           <div><h2 id={titleId} title={asset.name}>{asset.name}</h2>{asset.relativePath !== asset.name && <p className="dialog-subtitle" title={asset.relativePath}>{asset.relativePath}</p>}</div>
+          {onStep && place && place.total > 1 && <div className="preview-steps">
+            <span role="status">{place.index + 1} of {place.total.toLocaleString()}</span>
+            <button className="icon-button" type="button" aria-label="Previous file" title="Previous file (←)" disabled={place.index === 0} onClick={() => onStep(-1)}><ChevronLeft size={17} /></button>
+            <button className="icon-button" type="button" aria-label="Next file" title="Next file (→)" disabled={place.index === place.total - 1} onClick={() => onStep(1)}><ChevronRight size={17} /></button>
+          </div>}
           <button className="icon-button" type="button" aria-label="Close preview" title="Close (Space or Esc)" onClick={onClose}><X size={17} /></button>
         </div>
         <div className="preview-dialog-body">
-          <PreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
+          <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
         </div>
       </section>
     </div>

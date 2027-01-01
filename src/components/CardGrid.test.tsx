@@ -48,7 +48,7 @@ function fakeThumbnails(states: Record<string, ThumbnailState> = {}) {
 }
 
 function grid(assets: Asset[], overrides: Partial<ComponentProps<typeof CardGrid>> = {}) {
-  const handlers = { onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onEditTags: vi.fn() };
+  const handlers = { onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onExtend: vi.fn(), onEditTags: vi.fn() };
   const thumbs = fakeThumbnails();
   const folderTree = new Map<string, Asset[]>();
   const props: ComponentProps<typeof CardGrid> = {
@@ -170,6 +170,29 @@ describe("CardGrid interaction", () => {
     expect(document.activeElement).toBe(cards()[11]);
     fireEvent.keyDown(cards()[11], { key: "Home" });
     expect(document.activeElement).toBe(cards()[0]);
+  });
+
+  it("moves by whole pages in the same column, and leaves keys with Cmd, Ctrl or Alt to the app", () => {
+    const items = Array.from({ length: 40 }, (_, index) => asset(`f${String(index).padStart(2, "0")}.txt`));
+    grid(items);
+    const focused = () => Number((document.activeElement as HTMLElement).getAttribute("aria-posinset"));
+    screen.getAllByRole("option")[1].focus();
+    fireEvent.keyDown(document.activeElement!, { key: "PageDown" });
+    const below = focused();
+    expect(below).toBeGreaterThan(2);
+    for (const modifier of [{ metaKey: true }, { altKey: true }, { ctrlKey: true }]) expect(fireEvent.keyDown(document.activeElement!, { key: "ArrowUp", ...modifier })).toBe(true);
+    expect(focused()).toBe(below);
+    fireEvent.keyDown(document.activeElement!, { key: "PageUp" });
+    expect(focused()).toBe(2);
+  });
+
+  it("extends the selection with Shift", () => {
+    const { onExtend } = grid([asset("a.txt"), asset("b.txt")]);
+    const cards = screen.getAllByRole("option");
+    cards[0].focus();
+    fireEvent.keyDown(cards[0], { key: "ArrowRight", shiftKey: true });
+    expect(onExtend.mock.calls.map(([from, to]) => [from.name, to.name])).toEqual([["a.txt", "b.txt"]]);
+    expect(document.activeElement).toBe(cards[1]);
   });
 
   it("never selects anything by arrowing", () => {
@@ -295,7 +318,7 @@ describe("reconcile: CardGrid restored focus", () => {
     const thumbs = fakeThumbnails();
     const props: ComponentProps<typeof CardGrid> = {
       assets: many, libraryId: "one", showFolders: false, searchWords: [], selectedIds: [], folderTree: new Map(), thumbnails: thumbs.api, scrollRef, scrollTop: 0, viewportHeight: 600,
-      onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onEditTags: null,
+      onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onExtend: vi.fn(), onEditTags: null,
     };
     const draw = (extra: Partial<ComponentProps<typeof CardGrid>>) => (
       <div ref={scrollRef as React.RefObject<HTMLDivElement>}><input aria-label="other" /><CardGrid {...props} {...extra} /></div>
@@ -342,7 +365,7 @@ it("shows where the notes hold a searched word in place of the type and size, as
   const named = asset("petg box.stl", { notes: "petg" });
   const props: ComponentProps<typeof CardGrid> = {
     assets: [found, named], libraryId: "one", showFolders: true, searchWords: ["petg"], selectedIds: [], folderTree: new Map(), thumbnails: fakeThumbnails().api,
-    scrollRef: createRef<HTMLDivElement>(), scrollTop: 0, viewportHeight: 600, onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onEditTags: null,
+    scrollRef: createRef<HTMLDivElement>(), scrollTop: 0, viewportHeight: 600, onSelect: vi.fn(), onOpen: vi.fn(), onContextMenu: vi.fn(), onChoose: vi.fn(), onExtend: vi.fn(), onEditTags: null,
   };
   render(<CardGrid {...props} />);
   const [first, second] = screen.getAllByRole("option");

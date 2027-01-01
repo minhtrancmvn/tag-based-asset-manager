@@ -1578,3 +1578,17 @@ Design: `docs/design/new-folder-other-library.md`. Built on `feature/new-folder-
 - The README no longer says that items can't be moved to another library.
 
 Checks: Rust 1,168 + 2 tests pass (13 ignored), frontend 2,475 tests pass, clippy, format check and type check clean. MOVE-LIBRARY-02 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## Everyday use: keys, folders and the preview window (2027-01-01)
+
+Design: `docs/design/quality-of-life.md`. Built on `feature/quality-of-life`. The owner asked for improvements of everyday use and left the choice open.
+
+- The preview window goes to the previous and next file with the arrow keys or two buttons.
+- Back and Forward, also with keys. Going up selects the folder that was left.
+- Keys in the list and on the cards: selecting several, a page at a time, jumping to a typed name, select all, open, delete, clear the selection.
+- F5 and Cmd/Ctrl+R rescan. Before, they made the web view load the page again on Windows.
+- An overview of all shortcuts, opened with `?` or from the top bar.
+- The size of a selection and of a folder.
+- Each library opens in the folder it was left in, and the window keeps its size and place (`folders.json` and `window.json` in the app's data folder).
+
+Checks: Rust 1,175 + 2 tests pass (13 ignored), frontend 2,507 tests pass, clippy, format check and type check clean. QOL-01 to QOL-05 pass in the real app on one Mac for what was run. Nothing was tried in the app on Windows.

@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import App from "./App";
 import * as appUpdatesModule from "./appUpdates";
 import { DEVELOPMENT_VERSION, getAppVersion } from "./appVersion";
+import { keepFoldersOf, lastFolder, rememberFolder } from "./lastFolders";
 import { useRememberedLayout } from "./layoutPrefs";
 import { forgetDrop, watchDrops } from "./native";
 import { useLibrary } from "./useLibrary";
@@ -33,6 +34,7 @@ vi.mock("./windowVisibility", async (importActual) => {
   return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
 });
 vi.mock("./native", async (importActual) => ({ ...await importActual<typeof import("./native")>(), watchDrops: vi.fn(), forgetDrop: vi.fn() }));
+vi.mock("./lastFolders", () => ({ lastFolder: vi.fn(async () => ""), rememberFolder: vi.fn(), keepFoldersOf: vi.fn() }));
 vi.mock("./layoutPrefs", () => ({ useRememberedLayout: vi.fn() }));
 vi.mock("./appVersion", () => ({ DEVELOPMENT_VERSION: "Development build · version unavailable", getAppVersion: vi.fn() }));
 vi.mock("./appUpdates", () => ({
@@ -8390,5 +8392,224 @@ describe("rename and move", () => {
       expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
     });
     const blockedNow = () => vi.mocked(vi.mocked(useLibrary).mock.results.slice(-1)[0]!.value.setRefreshBlocked as (blocked: boolean) => void).mock.lastCall?.[0];
+  });
+});
+
+describe("keys for the list and its folders", () => {
+  const item = (path: string, extra: Partial<Asset> = {}): Asset => ({
+    ...assets[0], id: `path:${path}`, name: path.split("/").pop()!, relativePath: path, extension: path.split(".").pop()!, sizeBytes: 1024, tags: [], metadataRevision: `rev-${path}`, ...extra,
+  });
+  const folderAt = (path: string): Asset => ({ ...assets[1], id: `path:${path}`, name: path.split("/").pop()!, relativePath: path });
+  const rows = [folderAt("Models"), folderAt("Models/Old"), item("Models/Inner.txt"), item("Models/Old/Deep.txt"), item("Bolt.txt"), item("Bracket.txt"), item("Clip.txt"), item("Đèn.txt"), item("Part.iges")];
+  const row = (title: string) => assetRows().find((entry) => entry.getAttribute("title") === title)!;
+  const shown = () => assetRows().map((entry) => entry.getAttribute("title"));
+  const chosen = () => assetRows().filter((entry) => entry.getAttribute("aria-selected") === "true").map((entry) => entry.getAttribute("title"));
+  const focused = () => document.activeElement?.getAttribute("title");
+  const press = (key: string, extra: object = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...extra });
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+
+  beforeEach(() => {
+    setLibraryResult({ assets: rows });
+    vi.mocked(lastFolder).mockResolvedValue("");
+    actions.previewAsset.mockResolvedValue({ kind: "text", content: "text", mimeType: "text/plain", truncated: false, message: null });
+  });
+
+  it("selects several rows with Shift and the arrows, also back over the anchor", () => {
+    render(<App />);
+    fireEvent.click(row("Bracket.txt"));
+    row("Bracket.txt").focus();
+    press("ArrowDown", { shiftKey: true });
+    press("ArrowDown", { shiftKey: true });
+    expect(chosen()).toEqual(["Bracket.txt", "Clip.txt", "Đèn.txt"]);
+    for (let step = 0; step < 3; step += 1) press("ArrowUp", { shiftKey: true });
+    expect(chosen()).toEqual(["Bolt.txt", "Bracket.txt"]);
+    // From a row outside the selection a new one starts.
+    press("End");
+    press("ArrowUp", { shiftKey: true });
+    expect(chosen()).toEqual(["Đèn.txt", "Part.iges"]);
+  });
+
+  it("selects everything in the list with Cmd+A and nothing with Escape, and says how large it is", () => {
+    render(<App />);
+    expect(press("a", { metaKey: true })).toBe(false);
+    expect(chosen()).toEqual(shown());
+    expect(document.querySelector(".bulk-action-bar > span")?.textContent).toBe("6 selected · 7.0 KB");
+    press("Escape");
+    expect(chosen()).toEqual([]);
+  });
+
+  it("leaves these keys to text fields, menus and dialogs", () => {
+    render(<App />);
+    const search = screen.getByRole("textbox", { name: "Search names and notes" });
+    search.focus();
+    for (const key of ["a", "ArrowUp", "["]) expect(press(key, { metaKey: true })).toBe(true);
+    expect(press("Delete")).toBe(true);
+    expect(press("?")).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.contextMenu(row("Bolt.txt"));
+    press("Escape");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(chosen()).toEqual(["Bolt.txt"]);
+  });
+
+  it("jumps to a name by its first letters, without accents, and goes on from the top", () => {
+    render(<App />);
+    row("Models").focus();
+    press("b");
+    expect(focused()).toBe("Bolt.txt");
+    press("r");
+    expect(focused()).toBe("Bracket.txt");
+    // After a pause a new name starts.
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5000);
+    press("d");
+    later.mockRestore();
+    expect(focused()).toBe("Đèn.txt");
+    expect(chosen()).toEqual([]);
+  });
+
+  it("goes into the list with an arrow key when nothing has the focus", () => {
+    render(<App />);
+    press("ArrowDown");
+    expect(focused()).toBe("Models");
+  });
+
+  it("asks before deleting with Delete or Cmd+Backspace, for the whole selection", () => {
+    render(<App />);
+    fireEvent.click(row("Bolt.txt"));
+    fireEvent.click(row("Clip.txt"), { metaKey: true });
+    row("Clip.txt").focus();
+    expect(press("Delete", { shiftKey: true })).toBe(true);
+    expect(press("Backspace")).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    press("Backspace", { metaKey: true });
+    expect(within(screen.getByRole("dialog")).getByText("Clip.txt")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Bolt.txt")).toBeTruthy();
+    expect(actions.deleteAssets).not.toHaveBeenCalled();
+  });
+
+  it("opens with Cmd+O or Cmd+Down, goes up again, and shows the folder it came from", () => {
+    render(<App />);
+    row("Bolt.txt").focus();
+    press("o", { ctrlKey: true });
+    expect(actions.performAction).toHaveBeenCalledWith(rows[4], "open");
+    row("Models").focus();
+    press("ArrowDown", { metaKey: true });
+    expect(shown()).toEqual(["Models/Old", "Models/Inner.txt"]);
+    press("ArrowDown");
+    expect(focused()).toBe("Models/Old");
+    press("ArrowDown", { metaKey: true });
+    expect(shown()).toEqual(["Models/Old/Deep.txt"]);
+    press("ArrowUp", { altKey: true });
+    expect([focused(), chosen()]).toEqual(["Models/Old", ["Models/Old"]]);
+    press("ArrowUp", { metaKey: true });
+    expect([focused(), chosen()]).toEqual(["Models", ["Models"]]);
+  });
+
+  it("goes back and forward through the folders with their filters, by key, button and mouse", () => {
+    render(<App />);
+    expect(button("Back").disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search names and notes" }), { target: { value: "models" } });
+    fireEvent.doubleClick(row("Models"));
+    fireEvent.doubleClick(row("Models/Old"));
+    press("[", { metaKey: true });
+    expect(shown()).toEqual(["Models/Old", "Models/Inner.txt"]);
+    fireEvent.click(button("Back"), { detail: 1 });
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search names and notes" }).value).toBe("models");
+    expect(chosen()).toEqual(["Models"]);
+    expect(button("Back").disabled).toBe(true);
+    fireEvent(window, new MouseEvent("mouseup", { button: 4, cancelable: true }));
+    press("ArrowRight", { altKey: true });
+    expect(shown()).toEqual(["Models/Old/Deep.txt"]);
+    expect(button("Forward").disabled).toBe(true);
+  });
+
+  it.each([["F5", {}], ["r", { metaKey: true }], ["r", { ctrlKey: true, shiftKey: true }]])("rescans with %s and never lets the web view load the page again", (key, extra) => {
+    render(<App />);
+    expect(press(key, extra)).toBe(false);
+    expect(actions.rescan).toHaveBeenCalledTimes(1);
+    press("?");
+    expect(press(key, extra)).toBe(false);
+    expect(actions.rescan).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the shortcuts with ? or the button and closes them with Escape", () => {
+    render(<App />);
+    press("?");
+    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    press("Escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(button("Keyboard shortcuts"));
+    expect(screen.getByText("Jump to a name by typing its start")).toBeTruthy();
+  });
+
+  it("says how much a folder holds", () => {
+    render(<App />);
+    fireEvent.click(row("Models"));
+    expect(within(screen.getByRole("complementary", { name: "Asset details" })).getByText("2.0 KB in 2 files")).toBeTruthy();
+  });
+
+  it("goes through the files it can show with the arrow keys in the preview, and ends on the last one shown", async () => {
+    render(<App />);
+    row("Bolt.txt").focus();
+    press(" ");
+    const dialog = await screen.findByRole("dialog", { name: "Bolt.txt" });
+    expect(within(dialog).getByText("1 of 4")).toBeTruthy();
+    expect(button("Previous file").disabled).toBe(true);
+    expect(document.activeElement).toBe(dialog);
+    press("ArrowLeft");
+    press("ArrowRight");
+    press("ArrowRight");
+    expect(screen.getByRole("dialog", { name: "Clip.txt" })).toBe(dialog);
+    expect(chosen()).toEqual(["Clip.txt"]);
+    button("Next file").focus();
+    fireEvent.click(button("Next file"));
+    expect(within(dialog).getByText("4 of 4")).toBeTruthy();
+    // The button reached the end; the window keeps the focus and its keys.
+    expect(document.activeElement).toBe(dialog);
+    press("ArrowLeft");
+    press(" ");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(focused()).toBe("Clip.txt");
+  });
+
+  it("works the same on cards", async () => {
+    render(<App />);
+    fireEvent.click(button("Cards"));
+    const card = (title: string) => screen.getAllByRole("option").find((entry) => entry.getAttribute("title")?.startsWith(title) || entry.textContent?.includes(title))!;
+    card("Bolt.txt").focus();
+    press("ArrowRight", { shiftKey: true });
+    expect(screen.getAllByRole("option", { selected: true })).toHaveLength(2);
+    press("c");
+    expect(document.activeElement).toBe(card("Clip.txt"));
+    press(" ");
+    await screen.findByRole("dialog", { name: "Clip.txt" });
+    press("ArrowLeft");
+    press("Escape");
+    expect(document.activeElement).toBe(card("Bracket.txt"));
+  });
+
+  it("opens the library in the folder it was left in and remembers the next one", async () => {
+    vi.mocked(lastFolder).mockResolvedValue("Models");
+    render(<App />);
+    await waitFor(() => expect(shown()).toEqual(["Models/Old", "Models/Inner.txt"]));
+    expect(rememberFolder).not.toHaveBeenCalled();
+    fireEvent.doubleClick(row("Models/Old"));
+    expect(rememberFolder).toHaveBeenLastCalledWith(expect.any(String), "Models/Old");
+    fireEvent.click(button("Library"));
+    expect(rememberFolder).toHaveBeenLastCalledWith(expect.any(String), "");
+    expect(keepFoldersOf).toHaveBeenCalled();
+  });
+
+  it("gives way to the folder above when the remembered one is gone, and to a folder opened meanwhile", async () => {
+    vi.mocked(lastFolder).mockResolvedValue("Models/Gone/Deeper");
+    const first = render(<App />);
+    await waitFor(() => expect(shown()).toEqual(["Models/Old", "Models/Inner.txt"]));
+    first.unmount();
+    let answer = (_: string) => {};
+    vi.mocked(lastFolder).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    render(<App />);
+    fireEvent.doubleClick(row("Models"));
+    await act(async () => answer("Models/Old"));
+    expect(shown()).toEqual(["Models/Old", "Models/Inner.txt"]);
   });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
-import { gridMetrics, gridWindow, GRID_GAP, nextCardIndex, scrollTopToReveal } from "../cardGrid";
+import { gridMetrics, gridWindow, GRID_GAP, nextCardIndex, rowsPerPage, scrollTopToReveal } from "../cardGrid";
 import type { ThumbnailApi } from "../thumbnailApi";
 import type { Asset } from "../types";
 import { AssetCard } from "./AssetCard";
@@ -25,6 +25,8 @@ export interface CardGridProps {
   onContextMenu: (event: MouseEvent<HTMLElement>, asset: Asset) => void;
   /** Enter or Space on a card: select it alone, and with Space open its preview window. */
   onChoose: (asset: Asset, openPreview: boolean) => void;
+  /** Shift with an arrow, Page, Home or End key: select from the anchor to where the focus goes. */
+  onExtend: (from: Asset, to: Asset) => void;
   /** The tag button on a card; null while no tag can be changed. */
   onEditTags: ((asset: Asset, button: HTMLElement) => void) | null;
   /** Focus this card, because the focused row went away. A new object asks again. `take`: also when something else has the focus. */
@@ -37,7 +39,7 @@ const FALLBACK_WIDTH = 960;
 /** The catalog as cards: a windowed grid, so only the cards near the viewport exist. */
 export function CardGrid({
   assets, libraryId, showFolders, searchWords, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
-  onSelect, onOpen, onContextMenu, onChoose, onEditTags, restoreFocus,
+  onSelect, onOpen, onContextMenu, onChoose, onExtend, onEditTags, restoreFocus,
 }: CardGridProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(FALLBACK_WIDTH);
@@ -127,14 +129,18 @@ export function CardGrid({
       if (!event.repeat) onChoose(asset, event.key === " ");
       return;
     }
+    // Together with these, the arrows belong to the app: folder up, back, forward and open.
+    if (event.metaKey || event.altKey || event.ctrlKey && event.key.startsWith("Arrow")) return;
     const index = assets.findIndex((item) => item.id === asset.id);
-    const next = index < 0 ? null : nextCardIndex(index, event.key, metrics.columns, assets.length);
+    const pageRows = rowsPerPage(metrics, scrollRef.current?.clientHeight || viewportHeight);
+    const next = index < 0 ? null : nextCardIndex(index, event.key, metrics.columns, assets.length, pageRows);
     if (next === null) return;
     event.preventDefault();
+    if (event.shiftKey) onExtend(asset, assets[next]);
     reveal(next);
     pendingFocus.current = assets[next].id;
     setFocusedId(assets[next].id);
-  }, [assets, metrics, onChoose, reveal]);
+  }, [assets, metrics, onChoose, onExtend, reveal, scrollRef, viewportHeight]);
 
   const handleFocus = useCallback((asset: Asset) => setFocusedId(asset.id), []);
 
