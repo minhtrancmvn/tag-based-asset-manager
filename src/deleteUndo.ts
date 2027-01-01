@@ -1,4 +1,5 @@
 import type { LeftOut } from "./renameUndo";
+import type { AddUndo } from "./dropAdd";
 import { planTagUndo, type TagChangeRequest, type TagUndo } from "./tagUndo";
 import type { Asset, UndoDeleteResult } from "./types";
 
@@ -19,6 +20,8 @@ export interface DeleteUndo {
   items: DeletedItem[];
   /** Tags that staying copies got before their duplicates were deleted. */
   added: TagUndo | null;
+  /** What Undo offers once these are back: the unpacked items, when the ZIP files went right after unpacking. */
+  then?: AddUndo;
   /** Said once it is undone. */
   doneText: string;
 }
@@ -91,6 +94,12 @@ export function deleteNotice(moved: readonly Asset[], subtitles: readonly Asset[
     text: `Moved ${what} to Trash / Recycle Bin${along}${tags ? ` and added ${tags.what} to ${tags.where}` : ""}`,
     undo: undoId === null ? null : withDoneText({ kind: "delete", undoId, items, added }),
   };
+}
+
+/** After unpacking, when the ZIP files went to the Trash. Undo first brings them back, and then offers to take the unpacked items away. */
+export function unpackedNotice(text: string, zips: readonly Asset[], undoId: string | null, then: AddUndo | null): { text: string; undo: DeleteUndo | null } {
+  const undo = deleteNotice(zips, [], undoId)?.undo ?? null;
+  return { text: `${text} and moved ${zips.length === 1 ? "it" : "them"} to Trash / Recycle Bin`, undo: undo && { ...undo, ...(then ? { then } : {}) } };
 }
 
 /** What is left to undo after `result` stopped halfway: the items still in the Trash. */

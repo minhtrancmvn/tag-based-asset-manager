@@ -63,6 +63,20 @@ describe("DuplicatesDialog", () => {
     expect(screen.getByRole("note").textContent).toContain("network or cloud drive");
   });
 
+  it("names folders that are copies as a whole, and chooses the files of all but one", async () => {
+    const files = ["A/Dragon/body.stl", "A/Dragon/wing.stl", "B/Dragon/body.stl", "B/Dragon/wing.stl"].map((path) => copy(path));
+    const all = [copy("A", { kind: "folder" }), copy("B", { kind: "folder" }), copy("A/Dragon", { kind: "folder" }), copy("B/Dragon", { kind: "folder" }), copy("B/other.stl", { sizeBytes: 3 }), ...files];
+    const result = { ...nothing, groups: [{ sizeBytes: 1024, assetIds: [files[0]!.id, files[2]!.id] }, { sizeBytes: 1024, assetIds: [files[1]!.id, files[3]!.id] }] };
+    const { props } = open({ assetsById: new Map(all.map((asset) => [asset.id, asset])), onSearch: vi.fn<Props["onSearch"]>().mockResolvedValue({ status: "found", result }) });
+    await press("Start");
+    expect(screen.getByRole("region", { name: "Folders with the same contents" }).textContent).toContain("2 folders with the same 2 files, 2.0 KB each");
+    await press("Keep only the files in A/Dragon");
+    await press("Keep only the files in B/Dragon");
+    expect(files.filter((file) => box(file).checked)).toEqual([files[0], files[1]]);
+    await press("Show A/Dragon in its folder");
+    expect(props.onShow).toHaveBeenCalledWith(all[2]);
+  });
+
   it("chooses nothing ahead and says what could be freed", async () => {
     open();
     await press("Start");

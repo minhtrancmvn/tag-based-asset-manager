@@ -1,3 +1,4 @@
+import { isInsideFolder, parentFolder } from "./folderBrowse";
 import { plural } from "./plural";
 import type { TagChangeRequest } from "./tagUndo";
 import type { Asset, DuplicateGroup, Duplicates } from "./types";
@@ -14,6 +15,98 @@ export function copiesOf(groups: readonly DuplicateGroup[], assetsById: Readonly
     const assets = assetIds.flatMap((id) => assetsById.get(id) ?? []);
     return assets.length > 1 ? [{ sizeBytes, assets }] : [];
   });
+}
+
+/** Folders that hold the same: as many files under the same names, each a copy of the other. */
+export interface FolderCopies {
+  folders: Asset[];
+  files: number;
+  sizeBytes: number;
+}
+
+/**
+ * Folders with the same contents, worked out from the groups without reading anything, the largest first. Folders inside
+ * others that are the same as a whole are left out. A file that was not compared makes its folders count as different.
+ */
+export function folderCopies(groups: readonly DuplicateGroup[], assetsById: ReadonlyMap<string, Asset>): FolderCopies[] {
+  // Only folders around a copied file can be copies.
+  const groupOf = new Map<string, number>();
+  const wanted = new Set<string>();
+  groups.forEach(({ assetIds }, index) => assetIds.forEach((id) => {
+    groupOf.set(id, index);
+    for (let path = parentFolder(assetsById.get(id)?.relativePath ?? ""); path !== "" && !wanted.has(path); path = parentFolder(path)) wanted.add(path);
+  }));
+  const parents = new Set<string>();
+  const inside = new Map<string, Asset[]>();
+  for (const asset of assetsById.values()) {
+    const parent = parentFolder(asset.relativePath);
+    parents.add(parent);
+    if (!wanted.has(parent)) continue;
+    const known = inside.get(parent);
+    if (known) known.push(asset); else inside.set(parent, [asset]);
+  }
+
+  interface Contents { sameAs: number; files: number; sizeBytes: number }
+  const numbers = new Map<string, number>();
+  /** By folder path; null for one that can't be a copy. */
+  const known = new Map<string, Contents | null>();
+  const look = (path: string): Contents | null => {
+    const parts: string[] = [];
+    let [files, sizeBytes] = [0, 0];
+    for (const item of inside.get(path) ?? []) {
+      if (item.kind === "folder" && item.status !== "missing") {
+        // One without a copied file in it can still be an empty folder, which is like any other empty folder.
+        const below = contentsOf(item.relativePath);
+        if (!below) return null;
+        parts.push(JSON.stringify([item.name, "folder", below.sameAs]));
+        files += below.files;
+        sizeBytes += below.sizeBytes;
+      } else {
+        const group = groupOf.get(item.id);
+        if (item.status === "missing" || (group === undefined && item.sizeBytes !== 0)) return null;
+        parts.push(JSON.stringify([item.name, "file", group ?? "empty"]));
+        files += 1;
+        sizeBytes += item.sizeBytes ?? 0;
+      }
+    }
+    const text = parts.sort().join("\n");
+    if (!numbers.has(text)) numbers.set(text, numbers.size);
+    return { sameAs: numbers.get(text)!, files, sizeBytes };
+  };
+  const contentsOf = (path: string): Contents | null => {
+    if (!known.has(path)) known.set(path, wanted.has(path) || !parents.has(path) ? look(path) : null);
+    return known.get(path)!;
+  };
+
+  const same = new Map<number, string[]>();
+  for (const path of wanted) {
+    const contents = contentsOf(path);
+    if (contents) same.set(contents.sameAs, [...same.get(contents.sameAs) ?? [], path]);
+  }
+  return [...same.values()].flatMap((paths) => {
+    if (paths.length < 2) return [];
+    const around = new Set(paths.map(parentFolder));
+    const [first] = around;
+    const number = first ? known.get(first)?.sameAs : undefined;
+    if (number !== undefined && around.size === paths.length && [...around].every((path) => path !== "" && known.get(path)?.sameAs === number)) return [];
+    const folders = paths.flatMap((path) => assetsById.get(`path:${path}`) ?? []).sort((a, b) => a.relativePath < b.relativePath ? -1 : 1);
+    const { files, sizeBytes } = known.get(paths[0]!)!;
+    return folders.length > 1 ? [{ folders, files, sizeBytes }] : [];
+  }).sort((a, b) => b.sizeBytes * (b.folders.length - 1) - a.sizeBytes * (a.folders.length - 1));
+}
+
+/** The choice that leaves only the files of `keep`, among folders with the same contents. */
+export function chooseOtherFolders(chosen: ReadonlySet<string>, copies: readonly Copies[], { folders }: FolderCopies, keep: Asset): Set<string> {
+  const next = new Set(chosen);
+  const others = folders.filter((folder) => folder !== keep);
+  for (const { assets } of copies) {
+    if (!assets.some((asset) => isInsideFolder(asset.relativePath, keep.relativePath))) continue;
+    for (const asset of assets) {
+      if (isInsideFolder(asset.relativePath, keep.relativePath)) next.delete(asset.id);
+      else if (others.some((folder) => isInsideFolder(asset.relativePath, folder.relativePath))) next.add(asset.id);
+    }
+  }
+  return next;
 }
 
 const hasMetadata = (asset: Asset) => asset.tags.length > 0 || Boolean(asset.notes?.trim());

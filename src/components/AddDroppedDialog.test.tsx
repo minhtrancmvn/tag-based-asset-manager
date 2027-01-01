@@ -46,16 +46,16 @@ describe("adding dropped files", () => {
     expect(list()).toBe("Dragon.zip 20 Blocked.zip 20 B");
     expect(onPreview).toHaveBeenCalledTimes(1);
     await click("Add 2 items");
-    expect(onAdd).toHaveBeenCalledWith(false, expect.any(Function), true, []);
+    expect(onAdd).toHaveBeenCalledWith(false, expect.any(Function), true, [], false);
   });
 
   it("keeps the choice after a refusal", async () => {
     const { onAdd } = await open(golden.zips, { status: "refused", error: { message: "“Dragon.zip” could not be unpacked, because it is damaged. Turn off Unpack ZIP files to add it as it is", path: null, details: null } });
     await click("Add 2 items");
-    expect(onAdd).toHaveBeenLastCalledWith(true, expect.any(Function), true, []);
+    expect(onAdd).toHaveBeenLastCalledWith(true, expect.any(Function), true, [], false);
     fireEvent.click(screen.getByRole("checkbox", { name: "Unpack ZIP files" }));
     await click("Add 2 items");
-    expect(onAdd).toHaveBeenLastCalledWith(false, expect.any(Function), true, []);
+    expect(onAdd).toHaveBeenLastCalledWith(false, expect.any(Function), true, [], false);
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Unpack ZIP files" }).checked).toBe(false);
   });
 
@@ -161,7 +161,7 @@ describe("adding dropped files", () => {
       expect(document.activeElement).toBe(box());
       type("Desk Clamp");
       await click("Add 2 items");
-      expect(onAdd).toHaveBeenCalledWith(true, expect.any(Function), true, ["style:flexi", "desk clamp"]);
+      expect(onAdd).toHaveBeenCalledWith(true, expect.any(Function), true, ["style:flexi", "desk clamp"], false);
     });
 
     it("keeps them after a refusal", async () => {
@@ -171,7 +171,7 @@ describe("adding dropped files", () => {
       expect(chosen()).toEqual(["gift"]);
       expect(box().value).toBe("");
       await click("Add 2 items");
-      expect(onAdd).toHaveBeenLastCalledWith(true, expect.any(Function), true, ["gift"]);
+      expect(onAdd).toHaveBeenLastCalledWith(true, expect.any(Function), true, ["gift"], false);
     });
 
     it("says when they could not be saved", async () => {
@@ -198,15 +198,19 @@ describe("adding dropped files", () => {
       expect(screen.getByRole("region", { name: "Items to unpack" }).textContent).toContain("From Dragon.zip");
       expect(screen.getByRole("region", { name: "Items that can't be unpacked" }).textContent).toContain("password");
       expect(screen.getByText("The ZIP file stays where it is.")).toBeTruthy();
-      expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+      expect(screen.getAllByRole("checkbox")).toHaveLength(2);
       fireEvent.click(screen.getByRole("checkbox", { name: "Copy tags and notes from the ZIP file" }));
       await click("Unpack 1 ZIP file");
-      expect(onAdd).toHaveBeenCalledWith(true, expect.any(Function), false, []);
+      expect(onAdd).toHaveBeenCalledWith(true, expect.any(Function), false, [], false);
     });
 
     it("offers no copy without tags or notes", async () => {
-      await open(ready, all, { copies: false });
-      expect(screen.queryByRole("checkbox")).toBeNull();
+      const { onAdd } = await open(ready, all, { copies: false });
+      expect(screen.queryByRole("checkbox", { name: /Copy tags/ })).toBeNull();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Move the ZIP file to Trash / Recycle Bin afterwards" }));
+      expect(screen.getByText("Undo brings the ZIP files back.")).toBeTruthy();
+      await click("Unpack 1 ZIP file");
+      expect(onAdd).toHaveBeenCalledWith(true, expect.any(Function), true, [], true);
     });
 
     it("stays open when the tags could not be saved", async () => {

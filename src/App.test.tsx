@@ -8214,6 +8214,47 @@ describe("rename and move", () => {
         expect(screen.getByText("Unpacked 2 ZIP files")).toBeTruthy();
       });
 
+      it("moves the ZIP to the Trash afterwards when asked, and undoes both one after the other", async () => {
+        setLibraryResult({ assets: [...tree, one, two] });
+        const view = render(<App />);
+        inModels();
+        unpacks(view, [one]);
+        fireEvent.contextMenu(rowNamed("one.zip"));
+        fireEvent.click(entry()!);
+        await settle();
+        fireEvent.click(screen.getByRole("checkbox", { name: "Move the ZIP file to Trash / Recycle Bin afterwards" }));
+        actions.deleteAssets.mockReset().mockImplementation(async (targets, onDeleted) => { onDeleted?.(targets, "undo-1"); return true; });
+        await submit("Unpack 1 ZIP file");
+        expect(actions.deleteAssets.mock.calls.map(([targets]) => targets.map((item: Asset) => item.id))).toEqual([[one.id]]);
+        expect(screen.getByText("Unpacked one.zip and moved it to Trash / Recycle Bin")).toBeTruthy();
+        actions.undoDelete.mockReset().mockResolvedValue({ status: "done", result: { restored: [one.id], notRestored: [], withoutTags: [], error: null } });
+        fireEvent.click(undoButton()!);
+        await settle();
+        expect(actions.undoDelete).toHaveBeenCalledWith("undo-1");
+        expect(screen.getByText("Brought back one.zip")).toBeTruthy();
+        fireEvent.click(undoButton()!);
+        await settle();
+        expect(actions.deleteAssets.mock.calls[1]![0].map((item: Asset) => item.id)).toEqual(["path:Models/one"]);
+        expect(undoButton()).toBeNull();
+      });
+
+      it("keeps the ZIP when its tags could not be handed on", async () => {
+        setLibraryResult({ assets: [...tree, one, two] });
+        const view = render(<App />);
+        inModels();
+        unpacks(view, [one]);
+        const unpack = actions.addDropped.getMockImplementation()!;
+        actions.addDropped.mockImplementation(async (...args) => ({ ...await unpack(...args), notSaved: "The tags were not saved." } as Awaited<ReturnType<typeof unpack>>));
+        actions.deleteAssets.mockClear();
+        fireEvent.contextMenu(rowNamed("one.zip"));
+        fireEvent.click(entry()!);
+        await settle();
+        fireEvent.click(screen.getByRole("checkbox", { name: "Move the ZIP file to Trash / Recycle Bin afterwards" }));
+        await submit("Unpack 1 ZIP file");
+        expect(actions.deleteAssets).not.toHaveBeenCalled();
+        expect(screen.getByText("The tags were not saved. Nothing was moved to Trash / Recycle Bin.")).toBeTruthy();
+      });
+
       it("is not there for other files, and off for a ZIP with a metadata problem", async () => {
         setLibraryResult({ assets: [...tree, zip("bad.zip", { metadataState: "blocked" })] });
         render(<App />);
@@ -8450,6 +8491,31 @@ describe("keys for the list and its folders", () => {
     expect(document.querySelector(".bulk-action-bar > span")?.textContent).toBe("6 selected · 7.0 KB");
     press("Escape");
     expect(chosen()).toEqual([]);
+  });
+
+  it("keeps favorite folders in the sidebar, opens them from anywhere, and shows one that is gone", async () => {
+    const view = render(<App />);
+    const menu = async (title: string, name: string) => {
+      fireEvent.contextMenu(row(title));
+      await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name })); });
+    };
+    fireEvent.contextMenu(row("Bolt.txt"));
+    expect(screen.queryByRole("menuitem", { name: "Add to favorites" })).toBeNull();
+    await menu("Models", "Add to favorites");
+    const favorites = () => within(screen.getByRole("navigation", { name: "Favorite folders" }));
+    fireEvent.click(favorites().getByRole("button", { name: "Models" }));
+    expect(shown()).toEqual(["Models/Old", "Models/Inner.txt"]);
+    expect(button("Add the open folder to favorites").disabled).toBe(true);
+    fireEvent.doubleClick(row("Models/Old"));
+    await act(async () => { fireEvent.click(button("Add the open folder to favorites")); });
+    expect(favorites().getAllByRole("button").map((entry) => entry.textContent).filter(Boolean)).toEqual(["Models", "Old"]);
+    expect(document.querySelector("[data-drop-folder='Models/Old']")).toBeTruthy();
+    setLibraryResult({ assets: rows.filter((entry) => !entry.relativePath.startsWith("Models/Old")) });
+    view.rerender(<App />);
+    expect(favorites().getByRole<HTMLButtonElement>("button", { name: "Old not found" }).disabled).toBe(true);
+    await act(async () => { fireEvent.click(button("Remove Old from favorites")); });
+    await act(async () => { fireEvent.click(button("Remove Models from favorites")); });
+    expect(screen.queryByRole("navigation", { name: "Favorite folders" })).toBeNull();
   });
 
   it("leaves these keys to text fields, menus and dialogs", () => {

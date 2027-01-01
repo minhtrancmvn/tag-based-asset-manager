@@ -383,4 +383,10 @@ The owner approved the design on 2027-01-01. Not included: several levels at onc
 
 The owner asked for improvements of everyday use and left the choice open; the design was not approved beforehand. Not included: tabs, a second window, favorite folders, remembering the scroll position or the selection, and changing the shortcuts.
 
+## ZIP-AND-FOLDERS — Looking inside ZIP files, favorite folders and copied folders
+
+**Status:** Implemented on 2027-01-02 on `feature/zip-and-folders`. The app on Windows is untested. See the designs for [looking inside a ZIP file](design/look-in-zip.md), [favorite folders](design/favorite-folders.md), [the ZIP file after unpacking](design/trash-zip-after-unpacking.md) and [copied folders](design/copied-folders.md), and ZIP-FOLDERS-01 to ZIP-FOLDERS-04 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open; the designs were not approved beforehand. Not included: previews of files inside a ZIP, unpacking single files, own names or order for favorites, favorites in the backup, and deleting copied folders in one step.
+
 ## Broader deferred capabilities

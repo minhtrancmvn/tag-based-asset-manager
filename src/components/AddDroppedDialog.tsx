@@ -16,8 +16,8 @@ interface AddDroppedDialogProps {
   availableTags: readonly string[];
   /** Looks at the items. Changes nothing. */
   onPreview: () => Promise<PreviewDropOutcome>;
-  /** `copy`: the unpacked items get the tags and notes of their ZIP files. `tags`: all new items get these. */
-  onAdd: (unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, copy: boolean, tags: string[]) => Promise<AddDroppedOutcome>;
+  /** `copy`: the unpacked items get the tags and notes of their ZIP files. `tags`: all new items get these. `trashZips`: the ZIP files go to the Trash once they are unpacked. */
+  onAdd: (unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, copy: boolean, tags: string[], trashZips: boolean) => Promise<AddDroppedOutcome>;
   /** Stops the preview or the copying. The call's own answer settles whether it did. */
   onStop: () => void;
   onClose: () => void;
@@ -47,6 +47,7 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
   const [found, setFound] = useState<{ items: DroppedItem[]; unpacked: DroppedItem[] | null }>({ items: [], unpacked: null });
   const [unpack, setUnpack] = useState(true);
   const [copy, setCopy] = useState(true);
+  const [trashZips, setTrashZips] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +102,7 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
     const given = take(typed);
     stopped.current = false;
     setStep({ kind: "adding", progress: null });
-    const outcome = await onAdd(unpack, (progress) => setStep((current) => current.kind === "adding" ? { ...current, progress } : current), copy, given);
+    const outcome = await onAdd(unpack, (progress) => setStep((current) => current.kind === "adding" ? { ...current, progress } : current), copy, given, trashZips);
     setStopping(false);
     if (outcome.status === "done") {
       if (outcome.result.notAdded.length === 0 && !outcome.notSaved) onClose();
@@ -126,7 +127,8 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
         {good.length > 0 && unpacking?.copies && <label className="duplicate-adds"><input type="checkbox" checked={copy} onChange={(event) => setCopy(event.target.checked)} /> <span>Copy tags and notes from the ZIP {good.length === 1 ? "file" : "files"}</span></label>}
         {good.length > 0 && <>
           <PagedList label={unpacking ? "Items to unpack" : "Items to add"} noun="items" items={good} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{details(item)}</em></li>} />
-          <p className="dialog-hint">{unpacking ? good.length === 1 ? "The ZIP file stays where it is." : "The ZIP files stay where they are." : good.length === 1 ? "It is copied. The original stays where it is." : "They are copied. The originals stay where they are."}</p>
+          {unpacking && <label className="duplicate-adds"><input type="checkbox" checked={trashZips} onChange={(event) => setTrashZips(event.target.checked)} /> <span>Move the ZIP {good.length === 1 ? "file" : "files"} to Trash / Recycle Bin afterwards</span></label>}
+          <p className="dialog-hint">{unpacking && trashZips ? unpacking.copies && !copy ? "Tags and notes of the ZIP files go with them. Undo brings both back." : "Undo brings the ZIP files back." : unpacking ? good.length === 1 ? "The ZIP file stays where it is." : "The ZIP files stay where they are." : good.length === 1 ? "It is copied. The original stays where it is." : "They are copied. The originals stay where they are."}</p>
           <div className="add-tags">
             <label className="dialog-field">Tags for the new items <TagInput label="Tags for the new items" value={typed} onValueChange={setTyped} availableTags={availableTags} exclude={tags} onSubmit={take} placeholder="Type a tag and press Enter" disabled={false} /></label>
             {tags.length > 0 && <div className="bulk-tag-drafts" role="group" aria-label="Tags to add">{tags.map((tag) => <button type="button" key={tag} onClick={() => { setTags(tags.filter((other) => other !== tag)); dialogRef.current?.querySelector<HTMLElement>("[role='combobox']")?.focus(); }}>{tag} <span aria-hidden="true">×</span><span className="sr-only">Remove</span></button>)}</div>}

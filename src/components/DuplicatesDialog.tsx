@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { formatDate, formatSize } from "../catalog";
-import { copiesOf, copyToKeep, leftOutTexts, lostText, noCopiesText, stayingCopies, tagAddition, wastedBytes, type Copies, type TagAddition } from "../duplicates";
+import { chooseOtherFolders, copiesOf, copyToKeep, folderCopies, leftOutTexts, lostText, noCopiesText, stayingCopies, tagAddition, wastedBytes, type Copies, type FolderCopies, type TagAddition } from "../duplicates";
 import { parentFolder } from "../folderBrowse";
 import { plural } from "../plural";
 import type { ThumbnailApi } from "../thumbnailApi";
@@ -84,6 +84,7 @@ export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetw
 
   const groups = stage.kind === "result" ? stage.result.groups : NO_GROUPS;
   const copies = useMemo(() => copiesOf(groups, assetsById), [groups, assetsById]);
+  const sameFolders = useMemo(() => chosenFile ? [] : folderCopies(groups, assetsById), [chosenFile, groups, assetsById]);
   const targets = useMemo(() => copies.flatMap(({ assets }) => assets.filter((asset) => chosen.has(asset.id))), [copies, chosen]);
 
   const put = (id: string, isIn: boolean) => (current: ReadonlySet<string>) => {
@@ -132,6 +133,23 @@ export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetw
     </>;
   }
 
+  function renderFolders(same: FolderCopies) {
+    return (
+      <li key={same.folders[0]!.id}>
+        <div className="duplicate-group-body">
+          <div className="duplicate-group-heading"><strong>{plural(same.folders.length, "folder")} with the same {plural(same.files, "file")}, {formatSize(same.sizeBytes)} each</strong></div>
+          {same.folders.map((folder) => (
+            <div className="duplicate-folder" key={folder.id}>
+              <span title={folder.relativePath}>{folder.relativePath}</span>
+              <button className="quiet-button" type="button" aria-label={`Show ${folder.relativePath} in its folder`} onClick={() => onShow(folder)}>Show</button>
+              <button className="quiet-button" type="button" aria-label={`Keep only the files in ${folder.relativePath}`} title="Choose the files in the other folders for deleting" onClick={() => setChosen((current) => chooseOtherFolders(current, copies, same, folder))}>Keep only this one</button>
+            </div>
+          ))}
+        </div>
+      </li>
+    );
+  }
+
   function renderGroup(group: Copies, index: number) {
     const { assets, sizeBytes } = group;
     return (
@@ -178,6 +196,10 @@ export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetw
           <p className="duplicates-summary" role="status">
             {copies.length === 0 ? <strong>{chosenFile ? noCopiesText(chosenFile.name, stage.result) : "No duplicates found."}</strong> : <><strong>{chosenFile ? `${plural(files - 1, "copy", "copies")} found.` : `${plural(copies.length, "group")}, ${plural(files, "file")}.`}</strong> Up to {formatSize(wastedBytes(copies))} could be freed once the Trash / Recycle Bin is emptied.</>}
           </p>
+          {sameFolders.length > 0 && <div className="duplicates-folders">
+            <PagedList label="Folders with the same contents" noun="folder groups" items={sameFolders} render={renderFolders} />
+            <p className="dialog-hint">Their files are also in the groups below. The choice is for files only, so the folders themselves stay.</p>
+          </div>}
           {copies.length > 0 && <>
             <div className="duplicates-choices">{chosenFile && <CopiesPicture assets={copies[0]!.assets} thumbnails={thumbnails} />}{chosenFile
               ? <button className="secondary-button" type="button" onClick={() => setChosen(new Set(copies[0]!.assets.filter((asset) => asset.id !== chosenFile.id).map((asset) => asset.id)))}>Choose all others</button>

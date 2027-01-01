@@ -4,6 +4,7 @@ mod backend;
 mod catalog_cache;
 mod document_preview;
 mod drop_in;
+mod favorite_folders;
 mod file_id;
 mod last_folders;
 mod layout_prefs;
@@ -111,6 +112,7 @@ pub fn run() {
             app.manage(layout_prefs::LayoutStore::new(&data_dir));
             app.manage(player_prefs::PlayerStore::new(&data_dir));
             app.manage(last_folders::FolderStore::new(&data_dir));
+            app.manage(favorite_folders::FavoriteStore::new(&data_dir));
             app.manage(program_prefs::ProgramStore::new(&data_dir));
             app.manage(backend::ListedPrograms::default());
             // A stored opt-in resumes sending and records `app_open`.
@@ -134,6 +136,8 @@ pub fn run() {
             player_prefs::save_player_prefs,
             last_folders::load_last_folders,
             last_folders::save_last_folders,
+            favorite_folders::load_favorite_folders,
+            favorite_folders::save_favorite_folders,
             backend::choose_library,
             backend::activate_library,
             backend::remove_library,
