@@ -1557,3 +1557,13 @@ Design: `docs/design/unpack-in-library.md`. Built on `feature/unpack-in-library`
 - It uses the dialog, the checks and the Undo of adding files.
 
 Checks: Rust 1,165 + 2 tests pass (13 ignored), frontend 2,457 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. UNPACK-IN-LIBRARY-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## Tags while adding items (2027-01-01)
+
+Design: `docs/design/add-with-tags.md`. Built on `feature/add-with-tags`. Only the page changed.
+
+- The dialogs **Add to library** and **Unpack ZIP files** have a box **Tags for the new items**, with the suggestions of the other tag boxes.
+- Every new item gets the tags. They join those an item brings along or gets from its ZIP, in one write.
+- If they can't be saved, the items stay and the dialog says why.
+
+Checks: Rust 1,165 + 2 tests pass (13 ignored), frontend 2,465 tests pass, clippy, format check and type check clean. ADD-WITH-TAGS-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.

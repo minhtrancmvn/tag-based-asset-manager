@@ -6,16 +6,18 @@ import type { AppError, DroppedItem, DropResult, LibraryMoveProgress } from "../
 import type { AddDroppedOutcome, PreviewDropOutcome } from "../useLibrary";
 import { MoveProgress } from "./MoveProgress";
 import { PagedList } from "./PagedList";
+import { TagInput } from "./TagInput";
 import { useDialogKeys } from "./useDialogKeys";
 
 interface AddDroppedDialogProps {
   folderName: string;
   /** The items are ZIP files of the library, to be unpacked beside themselves. `copies`: one of them has tags or notes. */
   unpacking?: { copies: boolean };
+  availableTags: readonly string[];
   /** Looks at the items. Changes nothing. */
   onPreview: () => Promise<PreviewDropOutcome>;
-  /** `copy`: the unpacked items get the tags and notes of their ZIP files. */
-  onAdd: (unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, copy: boolean) => Promise<AddDroppedOutcome>;
+  /** `copy`: the unpacked items get the tags and notes of their ZIP files. `tags`: all new items get these. */
+  onAdd: (unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, copy: boolean, tags: string[]) => Promise<AddDroppedOutcome>;
   /** Stops the preview or the copying. The call's own answer settles whether it did. */
   onStop: () => void;
   onClose: () => void;
@@ -25,7 +27,7 @@ type Step =
   | { kind: "reading" }
   | { kind: "ready" }
   | { kind: "adding"; progress: LibraryMoveProgress | null }
-  | { kind: "partly"; result: DropResult; notCopied?: string }
+  | { kind: "partly"; result: DropResult; notSaved?: string }
   | { kind: "failed" };
 
 const CANT_NOW = "The items can't be added right now. Close this and choose them again.";
@@ -39,12 +41,14 @@ const details = (item: DroppedItem) => [
 const errorText = (error: AppError) => [error.message, error.details].filter(Boolean).join(": ");
 
 /** Asks before dropped or chosen files are copied into the library, or ZIP files of the library are unpacked, and shows how that goes. */
-export function AddDroppedDialog({ folderName, unpacking, onPreview, onAdd, onStop, onClose }: AddDroppedDialogProps) {
+export function AddDroppedDialog({ folderName, unpacking, availableTags, onPreview, onAdd, onStop, onClose }: AddDroppedDialogProps) {
   const titleId = useId();
   const [step, setStep] = useState<Step>({ kind: "reading" });
   const [found, setFound] = useState<{ items: DroppedItem[]; unpacked: DroppedItem[] | null }>({ items: [], unpacked: null });
   const [unpack, setUnpack] = useState(true);
   const [copy, setCopy] = useState(true);
+  const [tags, setTags] = useState<string[]>([]);
+  const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const done = unpacking ? "unpacked" : "added";
@@ -82,15 +86,26 @@ export function AddDroppedDialog({ folderName, unpacking, onPreview, onAdd, onSt
   // The button that had the focus is gone with its step. Before paint, or it could undo a quick Tab.
   useLayoutEffect(() => { (mainRef.current && !mainRef.current.disabled ? mainRef.current : dialogRef.current)?.focus(); }, [step.kind, stopping, finishing, dialogRef]);
 
+  /** Puts a typed tag with the others. Returns all of them. */
+  function take(text: string): string[] {
+    const tag = text.trim().toLowerCase();
+    const next = tag && !tags.includes(tag) ? [...tags, tag] : tags;
+    setTags(next);
+    setTyped("");
+    return next;
+  }
+
   async function add(): Promise<void> {
     setError(null);
+    // What is still in the box would otherwise be lost without a word.
+    const given = take(typed);
     stopped.current = false;
     setStep({ kind: "adding", progress: null });
-    const outcome = await onAdd(unpack, (progress) => setStep((current) => current.kind === "adding" ? { ...current, progress } : current), copy);
+    const outcome = await onAdd(unpack, (progress) => setStep((current) => current.kind === "adding" ? { ...current, progress } : current), copy, given);
     setStopping(false);
     if (outcome.status === "done") {
-      if (outcome.result.notAdded.length === 0 && !outcome.notCopied) onClose();
-      else setStep({ kind: "partly", result: outcome.result, notCopied: outcome.notCopied });
+      if (outcome.result.notAdded.length === 0 && !outcome.notSaved) onClose();
+      else setStep({ kind: "partly", result: outcome.result, notSaved: outcome.notSaved });
     } else if (outcome.status === "refused" || outcome.status === "unavailable") {
       setError(outcome.status === "refused" ? `${errorText(outcome.error).replace(/[^.!?]$/, "$&.")} Nothing was ${done}.` : CANT_NOW);
       setStep({ kind: "ready" });
@@ -112,11 +127,15 @@ export function AddDroppedDialog({ folderName, unpacking, onPreview, onAdd, onSt
         {good.length > 0 && <>
           <PagedList label={unpacking ? "Items to unpack" : "Items to add"} noun="items" items={good} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{details(item)}</em></li>} />
           <p className="dialog-hint">{unpacking ? good.length === 1 ? "The ZIP file stays where it is." : "The ZIP files stay where they are." : good.length === 1 ? "It is copied. The original stays where it is." : "They are copied. The originals stay where they are."}</p>
+          <div className="add-tags">
+            <label className="dialog-field">Tags for the new items <TagInput label="Tags for the new items" value={typed} onValueChange={setTyped} availableTags={availableTags} exclude={tags} onSubmit={take} placeholder="Type a tag and press Enter" disabled={false} /></label>
+            {tags.length > 0 && <div className="bulk-tag-drafts" role="group" aria-label="Tags to add">{tags.map((tag) => <button type="button" key={tag} onClick={() => { setTags(tags.filter((other) => other !== tag)); dialogRef.current?.querySelector<HTMLElement>("[role='combobox']")?.focus(); }}>{tag} <span aria-hidden="true">×</span><span className="sr-only">Remove</span></button>)}</div>}
+          </div>
         </>}
         {bad.length > 0 && <div className="move-outcome-group"><strong>Can't be {done}</strong><PagedList label={`Items that can't be ${done}`} noun="items" items={bad} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{item.problem}</em></li>} /></div>}
         {step.kind === "partly" && <>
           <p className="bulk-target-summary" role="status">{step.result.added.length} of {plural(step.result.added.length + step.result.notAdded.length, "item")} {done}.</p>
-          {step.notCopied && <p className="bulk-warning" role="alert">{step.notCopied}</p>}
+          {step.notSaved && <p className="bulk-warning" role="alert">{step.notSaved}</p>}
           {step.result.notAdded.length > 0 && <div className="move-outcome-group"><strong>Not {done}</strong><PagedList label={`Items not ${done}`} noun="items" items={step.result.notAdded} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{item.reason}</em></li>} /></div>}
         </>}
         {error && <div className="dialog-error" role="alert">{error}</div>}

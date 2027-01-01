@@ -22,7 +22,7 @@ import { remainingRenameItems, sameFilters } from "./renameUndo";
 import type { LeftOut, RenameChange, RenameUndo } from "./renameUndo";
 import { planAddedUndo } from "./deleteUndo";
 import type { NotesChangeRequest } from "./notesUndo";
-import { planNotesCopy, planTagCopy } from "./unpackItems";
+import { planNewTags, planNotesCopy } from "./unpackItems";
 import { remainingTagUndo, type TagChangeRequest, type TagUndo } from "./tagUndo";
 import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
@@ -137,9 +137,9 @@ export type MoveFoldersResult = LibraryFoldersOutcome | { status: "failed"; erro
 
 export type PreviewDropOutcome = DropPreview | { status: "failed"; error: AppError } | { status: "stale" | "unavailable" };
 
-/** `assets` are the rows after it, or null when the list could not be read again. `notCopied` says why an unpacked item lacks tags or notes of its ZIP. */
+/** `assets` are the rows after it, or null when the list could not be read again. `notSaved` says why a new item lacks the entered tags, or the tags or notes of its ZIP. */
 export type AddDroppedOutcome =
-  | { status: "done"; result: DropResult; assets: Asset[] | null; notCopied?: string }
+  | { status: "done"; result: DropResult; assets: Asset[] | null; notSaved?: string }
   | { status: "cancelled" }
   | { status: "refused"; error: AppError }
   | StaleRefreshed
@@ -1713,30 +1713,32 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       endOperation();
     }
   }, [client, stoppable]);
-  /** Hands the tags and notes of `zips` on to what was unpacked from them. Returns the rows after it, and what did not work. */
-  const copyToUnpacked = useCallback(async (libraryId: string, added: readonly AddedItem[], zips: readonly Asset[], rows: Asset[], live: () => boolean): Promise<{ assets: Asset[]; notCopied?: string }> => {
+  /** Gives the new items `tags`, and what was unpacked from `zips` their tags and notes. Returns the rows after it, and what did not work. */
+  const describeAdded = useCallback(async (libraryId: string, added: readonly AddedItem[], zips: readonly Asset[], tags: readonly string[], rows: Asset[], live: () => boolean): Promise<{ assets: Asset[]; notSaved?: string }> => {
     const problem = (outcome: TagChangeOutcome) => outcome.status === "done" ? outcome.result.error && (outcome.result.error.details ?? outcome.result.error.message) : outcome.status === "refused" ? outcome.error.message : CHANGED_ONE;
-    const tags = planTagCopy(added, zips, rows);
+    const what = zips.length > 0 ? "tags and notes" : "tags";
+    const planned = planNewTags(added, zips, rows, tags);
     let now = rows;
-    if (tags.changes.length > 0) {
-      const outcome = await commitTagEdit(libraryId, tags.changes.map(({ asset }) => asset), () => client.changeTags(libraryId, tagChanges(tags.changes)), (saved) => { now = withRows(now, saved); }, false, live);
+    if (planned.changes.length > 0) {
+      const outcome = await commitTagEdit(libraryId, planned.changes.map(({ asset }) => asset), () => client.changeTags(libraryId, tagChanges(planned.changes)), (saved) => { now = withRows(now, saved); }, false, live);
       const reason = problem(outcome);
-      if (reason) return { assets: now, notCopied: `The tags and notes could not be copied: ${reason}` };
+      if (reason) return { assets: now, notSaved: `The ${what} could not be saved: ${reason}` };
     }
     // Saving the tags gave the rows new revisions.
     const notes = planNotesCopy(added, zips, now);
     if (notes.changes.length > 0) {
       const outcome = await commitTagEdit(libraryId, notes.changes.map(({ asset }) => asset), () => client.changeNotes(libraryId, notes.changes.map(({ asset, notes: text }) => ({ assetId: asset.id, expectedRevision: asset.metadataRevision!, notes: text }))), (saved) => { now = withRows(now, saved); }, false, live);
       const reason = problem(outcome);
-      if (reason) return { assets: now, notCopied: `The notes could not be copied: ${reason}` };
+      if (reason) return { assets: now, notSaved: `The notes could not be saved: ${reason}` };
     }
-    return { assets: now, ...(notes.left.length > 0 && { notCopied: `The tags and notes could not be copied completely to ${notes.left.join(", ")}.` }) };
+    const left = [...new Set([...planned.left, ...notes.left])];
+    return { assets: now, ...(left.length > 0 && { notSaved: `The ${what} could not be saved completely for ${left.join(", ")}.` }) };
   }, [client, commitTagEdit]);
   /**
-   * Copies dropped items into `folder` and refreshes once inside the operation, so the new rows are there when this resolves. What is unpacked from `zips` of the
-   * library gets their tags and notes; `notCopied` says when it didn't.
+   * Copies dropped items into `folder` and refreshes once inside the operation, so the new rows are there when this resolves. They get `tags`, and
+   * what is unpacked from `zips` of the library also their tags and notes; `notSaved` says when they didn't.
    */
-  const addDropped = useCallback(async (folder: Asset, dropId: string, unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, zips: readonly Asset[] = []): Promise<AddDroppedOutcome> => {
+  const addDropped = useCallback(async (folder: Asset, dropId: string, unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, zips: readonly Asset[] = [], tags: readonly string[] = []): Promise<AddDroppedOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1755,8 +1757,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       setValidation(null);
       setExportResult(null);
       const fresh = await refreshInOperation(libraryId);
-      const copied = !live() || zips.length === 0 ? null : fresh ? await copyToUnpacked(libraryId, result.added, zips, fresh.assets, live) : { assets: null, notCopied: "The tags and notes were not copied, because the list could not be read again." };
-      return live() ? { status: "done", result, assets: fresh?.assets ?? null, ...copied } : { status: "stale" };
+      const described = !live() || (zips.length === 0 && tags.length === 0) ? null : fresh ? await describeAdded(libraryId, result.added, zips, tags, fresh.assets, live) : { assets: null, notSaved: `The ${zips.length > 0 ? "tags and notes" : "tags"} were not saved, because the list could not be read again.` };
+      return live() ? { status: "done", result, assets: fresh?.assets ?? null, ...described } : { status: "stale" };
     } catch (failure) {
       if (!live()) return { status: "stale" };
       const native = toAppError(failure);
@@ -1768,7 +1770,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       endOperation();
       if (mounted.current) setMoving(false);
     }
-  }, [client, stoppable, dismissCleanupNotice, refreshInOperation, recoverStale, copyToUnpacked]);
+  }, [client, stoppable, dismissCleanupNotice, refreshInOperation, recoverStale, describeAdded]);
   const previewAsset = useCallback(async (asset: Asset): Promise<PreviewResult | null> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || asset.status === "missing" || scanBusy.current || operation.current) return null;

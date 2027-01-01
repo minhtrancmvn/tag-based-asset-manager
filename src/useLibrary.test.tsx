@@ -4490,9 +4490,31 @@ describe("adding dropped files", () => {
       expect(api.changeTags).toHaveBeenCalledWith("root1", [{ assetId: row.id, expectedRevision: "r1", addTags: ["a"], removeTags: [] }]);
       // With the revision that saving the tags gave it.
       expect(api.changeNotes).toHaveBeenCalledWith("root1", [{ assetId: row.id, expectedRevision: "r2", notes: "own\nfrom a friend" }]);
-      expect(outcome).not.toHaveProperty("notCopied");
+      expect(outcome).not.toHaveProperty("notSaved");
       expect(hook.current.assets.find((asset) => asset.id === row.id)).toMatchObject({ tags: ["a", "b"], notes: "own\nfrom a friend" });
       expect(hook.current.moving).toBe(false);
+    });
+
+    it("saves entered tags together with those of the ZIP", async () => {
+      const { result: hook, api } = await start();
+      await act(async () => { await hook.current.addDropped(folder, "d1", true, vi.fn(), [zip], ["gift", "b"]); });
+      expect(api.changeTags).toHaveBeenCalledTimes(1);
+      expect(api.changeTags).toHaveBeenCalledWith("root1", [{ assetId: row.id, expectedRevision: "r1", addTags: ["a", "gift"], removeTags: [] }]);
+    });
+
+    it("saves entered tags alone, and says when they can't be", async () => {
+      const { result: hook, api } = await start();
+      await act(async () => { await hook.current.addDropped(folder, "d1", true, vi.fn(), [], ["gift"]); });
+      expect(api.changeTags).toHaveBeenCalledWith("root1", [{ assetId: row.id, expectedRevision: "r1", addTags: ["gift"], removeTags: [] }]);
+      expect(api.changeNotes).not.toHaveBeenCalled();
+      vi.mocked(api.changeTags).mockRejectedValueOnce({ message: "Disk full", path: null, details: null });
+      await act(async () => { expect(await hook.current.addDropped(folder, "d1", true, vi.fn(), [], ["gift"])).toMatchObject({ status: "done", result, assets: expect.arrayContaining([expect.objectContaining({ id: row.id })]), notSaved: "The tags could not be saved: Disk full" }); });
+    });
+
+    it("names an item whose own tag file is damaged", async () => {
+      const { result: hook, api } = await start({ refresh: vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({ status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, assets: [...scanResult.assets, { ...row, metadataState: "blocked" } as Asset] } })) });
+      await act(async () => { expect(await hook.current.addDropped(folder, "d1", true, vi.fn(), [], ["gift"])).toMatchObject({ status: "done", notSaved: `The tags could not be saved completely for ${added.name}.` }); });
+      expect(api.changeTags).not.toHaveBeenCalled();
     });
 
     it("leaves both out when they are not wanted", async () => {
@@ -4504,7 +4526,7 @@ describe("adding dropped files", () => {
 
     it("keeps the item and says so when they can't be saved", async () => {
       const { result: hook, api } = await start({ changeTags: vi.fn().mockRejectedValue({ message: "Disk full", path: null, details: null }) });
-      await act(async () => { expect(await hook.current.addDropped(folder, "d1", true, vi.fn(), [zip])).toMatchObject({ status: "done", result, notCopied: "The tags and notes could not be copied: Disk full" }); });
+      await act(async () => { expect(await hook.current.addDropped(folder, "d1", true, vi.fn(), [zip])).toMatchObject({ status: "done", result, notSaved: "The tags and notes could not be saved: Disk full" }); });
       expect(api.changeNotes).not.toHaveBeenCalled();
       expect(hook.current.error).toBeNull();
     });

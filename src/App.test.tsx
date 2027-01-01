@@ -7974,8 +7974,9 @@ describe("rename and move", () => {
       await signal("dropped", target);
       expect(actions.previewDrop).toHaveBeenCalledWith(tree[1], "d1");
       expect(actions.addDropped).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByRole("combobox", { name: "Tags for the new items" }), { target: { value: "gift" } });
       await submit("Add 2 items");
-      expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "d1", true, expect.any(Function));
+      expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "d1", true, expect.any(Function), [], ["gift"]);
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(forgetDrop).toHaveBeenCalledWith("d1");
       expect(path()).toContain("Models");
@@ -8066,7 +8067,7 @@ describe("rename and move", () => {
         expect(screen.queryByRole("menu")).toBeNull();
         expect(actions.previewDrop).toHaveBeenCalledWith(tree[1], "c1");
         await submit("Add 1 item");
-        expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "c1", true, expect.any(Function));
+        expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "c1", true, expect.any(Function), [], []);
         expect(forgetDrop).toHaveBeenCalledWith("c1");
         expect(screen.getByText("Added new.stl to Models")).toBeTruthy();
         expect(rowNamed("new.stl").getAttribute("aria-selected")).toBe("true");
@@ -8154,7 +8155,7 @@ describe("rename and move", () => {
         expect(actions.previewDrop).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1");
         expect(screen.getByRole("dialog", { name: "Unpack ZIP files" })).toBeTruthy();
         await submit("Unpack 1 ZIP file");
-        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one]);
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one], []);
         expect(screen.getByText("Unpacked one.zip")).toBeTruthy();
         expect(undoButton()).toBeTruthy();
         expect(document.querySelector("[data-asset-id='path:Models/one']")!.getAttribute("aria-selected")).toBe("true");
@@ -8173,7 +8174,7 @@ describe("rename and move", () => {
         await settle();
         fireEvent.click(screen.getByRole("checkbox", { name: "Copy tags and notes from the ZIP files" }));
         await submit("Unpack 2 ZIP files");
-        expect(actions.addDropped.mock.calls[0]).toHaveLength(4);
+        expect(actions.addDropped.mock.calls[0]!.slice(4)).toEqual([[], []]);
         expect(screen.getByText("Unpacked 2 ZIP files")).toBeTruthy();
       });
 
@@ -8227,7 +8228,7 @@ describe("rename and move", () => {
         press(document.body, { metaKey: false, ctrlKey: true });
         await settle();
         await submit("Add 1 item");
-        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1", true, expect.any(Function));
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1", true, expect.any(Function), [], []);
         expect(screen.getByText(`Added new.stl to ${library.name}`)).toBeTruthy();
       });
 

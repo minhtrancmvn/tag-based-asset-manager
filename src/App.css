@@ -884,6 +884,8 @@ button.tag-chip:hover { filter: brightness(.96); }
 .batch-rename .rename-list-scroll li > span:first-child, .batch-rename-same { color: var(--muted); }
 .batch-rename .rename-list-scroll em { grid-column: 1 / -1; color: var(--error-ink); }
 /* Not a whole number of rows, so that a longer list shows it goes on. */
+.add-tags { display: grid; gap: 8px; }
+.add-tags button { max-width: 100%; }
 .add-dropped .rename-list-scroll { max-height: min(300px, 38vh); }
 /* Backup import: the rename dialog's parts plus the mode choice and lists that open. */
 .import-modes { display: grid; margin: 0; padding: 0; gap: 8px; border: 0; }
