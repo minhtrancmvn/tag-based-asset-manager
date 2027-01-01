@@ -2,17 +2,35 @@
   "ready": {
     "status": "ready",
     "items": [
-      { "name": "dragon.stl", "kind": "file", "newName": "dragon 2.stl", "files": 1, "sizeBytes": 20, "problem": null },
-      { "name": "Set", "kind": "folder", "newName": null, "files": 3, "sizeBytes": 60, "problem": null },
-      { "name": "link.stl", "kind": "file", "newName": null, "files": 0, "sizeBytes": 0, "problem": "It is a link or not a regular file" }
+      { "name": "dragon.stl", "kind": "file", "newName": "dragon 2.stl", "files": 1, "sizeBytes": 20, "problem": null, "from": null, "note": null },
+      { "name": "Set", "kind": "folder", "newName": null, "files": 3, "sizeBytes": 60, "problem": null, "from": null, "note": null },
+      { "name": "link.stl", "kind": "file", "newName": null, "files": 0, "sizeBytes": 0, "problem": "It is a link or not a regular file", "from": null, "note": null }
+    ],
+    "unpacked": null
+  },
+  "zips": {
+    "status": "ready",
+    "items": [
+      { "name": "Dragon.zip", "kind": "file", "newName": null, "files": 1, "sizeBytes": 20, "problem": null, "from": null, "note": null },
+      { "name": "locked.zip", "kind": "file", "newName": null, "files": 1, "sizeBytes": 20, "problem": null, "from": null, "note": null }
+    ],
+    "unpacked": [
+      { "name": "Dragon", "kind": "folder", "newName": "Dragon 2", "files": 12, "sizeBytes": 240, "problem": null, "from": "Dragon.zip", "note": null },
+      { "name": "locked.zip", "kind": "file", "newName": null, "files": 1, "sizeBytes": 20, "problem": null, "from": null, "note": "it is protected with a password" }
     ]
   },
   "done": {
     "status": "done",
     "result": {
-      "added": [{ "id": "path:F/dragon 2.stl", "name": "dragon 2.stl" }],
-      "notAdded": [{ "name": "link.stl", "reason": "It is a link or not a regular file" }]
+      "added": [
+        { "id": "path:F/dragon 2.stl", "name": "dragon 2.stl" }
+      ],
+      "notAdded": [
+        { "name": "link.stl", "reason": "It is a link or not a regular file" }
+      ]
     }
   },
-  "cancelled": { "status": "cancelled" }
+  "cancelled": {
+    "status": "cancelled"
+  }
 }

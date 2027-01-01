@@ -28,7 +28,7 @@ impl From<AppError> for Ended {
     }
 }
 
-fn failed(message: &str, path: &Path, error: impl ToString) -> AppError {
+pub(super) fn failed(message: &str, path: &Path, error: impl ToString) -> AppError {
     AppError {
         details: Some(error.to_string()),
         ..AppError::at_path(message, path)
@@ -156,7 +156,7 @@ impl Tree {
     }
 }
 
-fn path_in(item: &Path, relative: &Path) -> PathBuf {
+pub(super) fn path_in(item: &Path, relative: &Path) -> PathBuf {
     if relative.as_os_str().is_empty() {
         item.to_path_buf()
     } else {
@@ -284,7 +284,7 @@ pub(super) struct Meter<'a> {
 }
 
 impl Meter<'_> {
-    fn advance(&mut self, bytes: u64) -> Result<(), Ended> {
+    pub(super) fn advance(&mut self, bytes: u64) -> Result<(), Ended> {
         self.done += bytes;
         (self.report)(self.done);
         if (self.is_stopped)() {
@@ -349,7 +349,7 @@ fn compare(source: &Path, copy: &Path, meter: &mut Meter) -> Result<(), Ended> {
 }
 
 /// Reads until the buffer is full or the file ends.
-fn fill(file: &mut fs::File, buffer: &mut [u8]) -> io::Result<usize> {
+pub(super) fn fill(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
     let mut filled = 0;
     while filled < buffer.len() {
         match file.read(&mut buffer[filled..]) {

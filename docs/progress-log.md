@@ -1535,3 +1535,15 @@ Design: `docs/design/paste-files.md`. Built on `feature/paste-files`.
 - Fixed on the way: closing the **Add to library** dialog gives the focus back to where it was.
 
 Checks: Rust 1,146 + 2 tests pass (13 ignored), frontend 2,437 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. PASTE-FILES-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## Unpacking ZIP files when adding them (2027-01-01)
+
+Design: `docs/design/unpack-zip.md`. Built on `feature/unpack-zip`.
+
+- The **Add to library** dialog has a checkbox **Unpack ZIP files** when a ZIP is among the items. It is on, and the list shows what each ZIP becomes.
+- One folder or file in a ZIP keeps its name; several items go into a folder named like the ZIP. Helper files of macOS and Windows stay out.
+- A ZIP that is protected with a password, damaged or unsafe to unpack is added as a file, with the reason.
+- Files are unpacked into the hidden working folder and get their names at the end. Each one is read again and compared with its checksum. Files from the internet stay marked as such.
+- Writing many small files was slow at first (3,000 files in 11 seconds), because each one waited for the drive to empty its own memory. On macOS it now takes 1.3 seconds.
+
+Checks: Rust 1,162 + 2 tests pass (13 ignored), frontend 2,441 tests pass, clippy, format check and type check clean. The Windows code was type-checked on the Mac. UNPACK-ZIP-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.

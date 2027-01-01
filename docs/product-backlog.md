@@ -355,6 +355,8 @@ The owner approved the design on 2026-12-31. Not included: moving instead of cop
 
 ## UNPACK-ZIP — Unpacking ZIP files when adding them
 
-**Status:** Proposed on 2026-12-31, not built. See the [design](design/unpack-zip.md).
+**Status:** Implemented on 2027-01-01 on `feature/unpack-zip`. The app on Windows is untested. See the [design](design/unpack-zip.md) and UNPACK-ZIP-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2027-01-01. Not included: passwords, RAR and 7z, ZIPs inside ZIPs, choosing single files, and unpacking a ZIP that already is in the library.
 
 ## Broader deferred capabilities

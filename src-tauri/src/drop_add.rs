@@ -1,5 +1,5 @@
 //! Copies files and folders dropped on the app, or chosen in the system's window, into a folder of the library. Rules:
-//! `docs/design/drag-in.md` and `docs/design/add-files.md`.
+//! `docs/design/drag-in.md` and `docs/design/add-files.md`. ZIP files can be unpacked on the way (`unpack.rs`).
 //!
 //! The page names a drop by its ID and never sees a path outside the library. The originals are only read. Copies are
 //! made in a hidden working folder and get their names at the very end, so nothing half-copied is ever on show, and
@@ -14,6 +14,7 @@ use super::backup_import::{lock, Registration};
 use super::duplicates::Downloads;
 use super::library_move::LibraryMoveProgress;
 use super::library_move_copy::{copy_tree, free_space, Ended, Meter, Tree, Work};
+use super::unpack::{is_zip, Plan, Refused};
 use super::*;
 use crate::drop_in::DropState;
 use crate::manifest::ReadManifest;
@@ -41,12 +42,20 @@ pub struct DroppedItem {
     pub size_bytes: u64,
     /// Why it can't be added.
     pub problem: Option<String>,
+    /// The ZIP file it is unpacked from.
+    pub from: Option<String>,
+    /// Why a ZIP file is added as it is. Follows "because".
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum DropPreview {
-    Ready { items: Vec<DroppedItem> },
+    Ready {
+        items: Vec<DroppedItem>,
+        /// The same items when ZIP files are unpacked. None without a ZIP file.
+        unpacked: Option<Vec<DroppedItem>>,
+    },
     Cancelled,
 }
 
@@ -106,6 +115,109 @@ struct Looked {
     is_folder: bool,
     /// Where it really is and what it holds, or why it can't be added.
     found: Result<(PathBuf, Tree), String>,
+    /// UUIDs in the tag files of a folder.
+    uuids: Vec<String>,
+    /// Only for a ZIP file: what it becomes, or why it can't be unpacked.
+    plan: Option<Result<Plan, String>>,
+}
+
+/// An item as it will be added.
+struct Chosen<'l> {
+    name: &'l str,
+    is_folder: bool,
+    source: Source<'l>,
+}
+
+enum Source<'l> {
+    Copy(&'l Path, &'l Tree),
+    Unpack(&'l Plan),
+}
+
+impl Source<'_> {
+    fn files(&self) -> usize {
+        match self {
+            Self::Copy(_, tree) => tree.files().count(),
+            Self::Unpack(plan) => plan.files(),
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        match self {
+            Self::Copy(_, tree) => tree.bytes(),
+            Self::Unpack(plan) => plan.bytes(),
+        }
+    }
+
+    fn write(&self, to: &Path, meter: &mut Meter) -> Result<(), Ended> {
+        match self {
+            Self::Copy(real, tree) => copy_tree(real, tree, to, meter),
+            Self::Unpack(plan) => plan.write(to, meter),
+        }
+    }
+}
+
+impl Looked {
+    /// `uuids` are those in use, also by the items before this one.
+    fn choose(&self, unpack: bool, uuids: &mut HashSet<String>) -> Result<Chosen<'_>, &str> {
+        let (real, tree) = self.found.as_ref().map_err(String::as_str)?;
+        let (chosen, own) = match &self.plan {
+            Some(Ok(plan)) if unpack => {
+                let chosen = Chosen {
+                    name: &plan.name,
+                    is_folder: plan.is_folder,
+                    source: Source::Unpack(plan),
+                };
+                (chosen, &plan.uuids)
+            }
+            _ => {
+                let chosen = Chosen {
+                    name: &self.name,
+                    is_folder: self.is_folder,
+                    source: Source::Copy(real, tree),
+                };
+                (chosen, &self.uuids)
+            }
+        };
+        if own.iter().any(|uuid| uuids.contains(uuid)) {
+            return Err("Tags in it already belong to something in this library");
+        }
+        uuids.extend(own.iter().cloned());
+        Ok(chosen)
+    }
+
+    fn show(
+        &self,
+        unpack: bool,
+        uuids: &mut HashSet<String>,
+        taken: &mut HashSet<String>,
+    ) -> DroppedItem {
+        let plan = self.plan.as_ref().filter(|_| unpack);
+        let mut shown = DroppedItem {
+            name: self.name.clone(),
+            kind: String::new(),
+            new_name: None,
+            files: 0,
+            size_bytes: 0,
+            problem: None,
+            from: plan.is_some_and(Result::is_ok).then(|| self.name.clone()),
+            note: plan.and_then(|plan| plan.as_ref().err().cloned()),
+        };
+        let mut is_folder = self.is_folder;
+        match self.choose(unpack, uuids) {
+            Ok(chosen) => {
+                is_folder = chosen.is_folder;
+                let name = free_name(chosen.name, is_folder, taken);
+                taken.insert(fold(&name));
+                shown.new_name = (name != chosen.name).then_some(name);
+                shown.name = chosen.name.to_string();
+                shown.files = chosen.source.files();
+                shown.size_bytes = chosen.source.bytes();
+            }
+            Err(problem) => shown.problem = Some(problem.to_string()),
+        }
+        shown.kind = if is_folder { "folder" } else { "file" }.to_string();
+        shown
+    }
 }
 
 /// The folder the items go to.
@@ -188,7 +300,7 @@ fn free_name(name: &str, is_folder: bool, taken: &HashSet<String>) -> String {
 fn look_at(
     path: &Path,
     target: &Target,
-    uuids: &mut HashSet<String>,
+    unpack: bool,
     tools: &Tools,
     is_stopped: &dyn Fn() -> bool,
 ) -> Result<Looked, Ended> {
@@ -201,6 +313,8 @@ fn look_at(
         name: shown,
         is_folder: false,
         found: Err(String::new()),
+        uuids: Vec::new(),
+        plan: None,
     };
     let mut refuse = |reason: &str| {
         item.found = Err(reason.to_string());
@@ -256,12 +370,14 @@ fn look_at(
         refuse("It holds a link");
         return Ok(item);
     }
-    let own = uuids_in(&real, &tree);
-    if own.iter().any(|uuid| uuids.contains(uuid)) {
-        refuse("Tags in it already belong to something in this library");
-        return Ok(item);
+    if unpack && !item.is_folder && is_zip(&real) {
+        item.plan = Some(match Plan::read(&real, is_stopped) {
+            Ok(plan) => Ok(plan),
+            Err(Refused::Stopped) => return Err(Ended::Stopped),
+            Err(Refused::Reason(reason)) => Err(reason),
+        });
     }
-    uuids.extend(own);
+    item.uuids = uuids_in(&real, &tree);
     item.name = name.to_string();
     item.found = Ok((real, tree));
     Ok(item)
@@ -292,13 +408,13 @@ fn uuids_in(item: &Path, tree: &Tree) -> Vec<String> {
 fn look_at_all(
     paths: &[PathBuf],
     target: &Target,
+    unpack: bool,
     tools: &Tools,
     is_stopped: &dyn Fn() -> bool,
 ) -> Result<Vec<Looked>, Ended> {
-    let mut uuids = target.uuids.clone();
     paths
         .iter()
-        .map(|path| look_at(path, target, &mut uuids, tools, is_stopped))
+        .map(|path| look_at(path, target, unpack, tools, is_stopped))
         .collect()
 }
 
@@ -315,41 +431,28 @@ pub(super) fn preview_drop_domain(
         .paths(drop_id)
         .ok_or_else(|| AppError::from(NOT_THERE))?;
     let target = target(state, library_id, folder_id)?;
-    let (_, mut taken) = taken_names(&target)?;
-    let looked = match look_at_all(&paths, &target, tools, &|| registration.is_cancelled()) {
+    let (_, taken) = taken_names(&target)?;
+    let looked = match look_at_all(&paths, &target, true, tools, &|| {
+        registration.is_cancelled()
+    }) {
         Ok(looked) => looked,
         Err(Ended::Stopped) => return Ok(DropPreview::Cancelled),
         Err(Ended::Failed(error)) => return Err(error),
     };
-    let items = looked
-        .into_iter()
-        .map(|item| {
-            let kind = if item.is_folder { "folder" } else { "file" }.to_string();
-            match item.found {
-                Ok((_, tree)) => {
-                    let name = free_name(&item.name, item.is_folder, &taken);
-                    taken.insert(fold(&name));
-                    DroppedItem {
-                        new_name: (name != item.name).then_some(name),
-                        name: item.name,
-                        kind,
-                        files: tree.files().count(),
-                        size_bytes: tree.bytes(),
-                        problem: None,
-                    }
-                }
-                Err(problem) => DroppedItem {
-                    name: item.name,
-                    kind,
-                    new_name: None,
-                    files: 0,
-                    size_bytes: 0,
-                    problem: Some(problem),
-                },
-            }
-        })
-        .collect();
-    Ok(DropPreview::Ready { items })
+    let list = |unpack| {
+        let (mut uuids, mut taken) = (target.uuids.clone(), taken.clone());
+        looked
+            .iter()
+            .map(|item| item.show(unpack, &mut uuids, &mut taken))
+            .collect()
+    };
+    Ok(DropPreview::Ready {
+        items: list(false),
+        unpacked: looked
+            .iter()
+            .any(|item| item.plan.is_some())
+            .then(|| list(true)),
+    })
 }
 
 /// An `Err` means that nothing was added.
@@ -357,6 +460,7 @@ pub(super) fn add_dropped_domain(
     state: &BackendState,
     drops: &DropState,
     (library_id, folder_id, drop_id): (&str, &str, &str),
+    unpack: bool,
     run_id: &str,
     tools: &Tools,
     report: &mut dyn FnMut(LibraryMoveProgress),
@@ -367,7 +471,15 @@ pub(super) fn add_dropped_domain(
         .ok_or_else(|| AppError::from(NOT_THERE))?;
     let target = target(state, library_id, folder_id)?;
     let is_stopped = || registration.is_cancelled();
-    match add(state, &target, &paths, run_id, tools, &is_stopped, report) {
+    match add(
+        state,
+        &target,
+        (&paths, unpack),
+        run_id,
+        tools,
+        &is_stopped,
+        report,
+    ) {
         Ok(result) => {
             if !result.added.is_empty() {
                 drops.forget(drop_id);
@@ -382,7 +494,7 @@ pub(super) fn add_dropped_domain(
 fn add(
     state: &BackendState,
     target: &Target,
-    paths: &[PathBuf],
+    (paths, unpack): (&[PathBuf], bool),
     run_id: &str,
     tools: &Tools,
     is_stopped: &dyn Fn() -> bool,
@@ -391,19 +503,21 @@ fn add(
     let (folder, _) = taken_names(target)?;
     let mut result = DropResult::default();
     let mut ready = Vec::new();
-    for item in look_at_all(paths, target, tools, is_stopped)? {
-        match item.found {
-            Ok((real, tree)) => ready.push((item.name, item.is_folder, real, tree)),
+    let looked = look_at_all(paths, target, unpack, tools, is_stopped)?;
+    let mut uuids = target.uuids.clone();
+    for item in &looked {
+        match item.choose(unpack, &mut uuids) {
+            Ok(chosen) => ready.push(chosen),
             Err(reason) => result.not_added.push(NotAdded {
-                name: item.name,
-                reason,
+                name: item.name.clone(),
+                reason: reason.to_string(),
             }),
         }
     }
     if ready.is_empty() {
         return Ok(result);
     }
-    let bytes: u64 = ready.iter().map(|(.., tree)| tree.bytes()).sum();
+    let bytes: u64 = ready.iter().map(|item| item.source.bytes()).sum();
     if (tools.free_space)(&folder).is_some_and(|free| free < bytes) {
         return Err(
             AppError::at_path("There is not enough free space for these items", &folder).into(),
@@ -428,8 +542,8 @@ fn add(
         },
         done: 0,
     };
-    for (number, (.., real, tree)) in ready.iter().enumerate() {
-        copy_tree(real, tree, &work.place(number), &mut meter)?;
+    for (number, item) in ready.iter().enumerate() {
+        item.source.write(&work.place(number), &mut meter)?;
     }
     report(progress(2 * bytes, true));
 
@@ -449,9 +563,9 @@ fn add(
     if now != folder {
         return Err(AppError::at_path(CHANGED, &folder).into());
     }
-    for (number, (name, is_folder, ..)) in ready.into_iter().enumerate() {
+    for (number, item) in ready.into_iter().enumerate() {
         let placed = loop {
-            let free = free_name(&name, is_folder, &taken);
+            let free = free_name(item.name, item.is_folder, &taken);
             taken.insert(fold(&free));
             if let Err(problem) = check_name(&free) {
                 break Err(problem.message().to_string());
@@ -472,7 +586,10 @@ fn add(
                 id: format!("path:{}", item_path(&target.folder, &name)),
                 name,
             }),
-            Err(reason) => result.not_added.push(NotAdded { name, reason }),
+            Err(reason) => result.not_added.push(NotAdded {
+                name: item.name.to_string(),
+                reason,
+            }),
         }
     }
     // A refresh that listed the folder before this must not be applied after it.
@@ -553,6 +670,7 @@ pub async fn add_dropped(
     library_id: String,
     folder_id: String,
     drop_id: String,
+    unpack: bool,
     run_id: String,
     on_progress: Channel<LibraryMoveProgress>,
     app: tauri::AppHandle,
@@ -562,6 +680,7 @@ pub async fn add_dropped(
             &app.state::<BackendState>(),
             &app.state::<DropState>(),
             (&library_id, &folder_id, &drop_id),
+            unpack,
             &run_id,
             &DISK,
             &mut |progress| {
