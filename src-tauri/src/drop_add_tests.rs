@@ -9,12 +9,12 @@ use crate::drop_in::DropState;
 use std::collections::BTreeMap;
 
 /// `F/a.stl` with tags in the library, and a folder outside it to drop from.
-struct Setup {
-    library: Library,
-    outside: PathBuf,
+pub(super) struct Setup {
+    pub(super) library: Library,
+    pub(super) outside: PathBuf,
 }
 
-fn setup() -> Setup {
+pub(super) fn setup() -> Setup {
     let library = Library::new();
     library.file("F/a.stl");
     library.sidecar("F", &[("a.stl", 1)]);
@@ -27,7 +27,7 @@ fn setup() -> Setup {
     Setup { library, outside }
 }
 
-fn everything(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+pub(super) fn everything(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
     let mut found = BTreeMap::new();
     let mut open = vec![root.to_path_buf()];
     while let Some(folder) = open.pop() {
@@ -55,10 +55,19 @@ impl Setup {
     }
 
     fn preview(&self, folder: &str, paths: &[PathBuf]) -> CommandResult<Vec<DroppedItem>> {
+        self.preview_both(folder, paths).map(|(items, _)| items)
+    }
+
+    /// As they are, and with ZIP files unpacked.
+    pub(super) fn preview_both(
+        &self,
+        folder: &str,
+        paths: &[PathBuf],
+    ) -> CommandResult<(Vec<DroppedItem>, Option<Vec<DroppedItem>>)> {
         let drops = DropState::with_drop("drop", paths.to_vec());
         let names = ("library", folder, "drop");
         match preview_drop_domain(&self.library.state, &drops, names, "run", &DISK)? {
-            DropPreview::Ready { items } => Ok(items),
+            DropPreview::Ready { items, unpacked } => Ok((items, unpacked)),
             DropPreview::Cancelled => panic!("cancelled"),
         }
     }
@@ -69,10 +78,20 @@ impl Setup {
         paths: &[PathBuf],
         tools: &Tools,
     ) -> CommandResult<DropResult> {
+        self.add_choosing(folder, paths, false, tools)
+    }
+
+    pub(super) fn add_choosing(
+        &self,
+        folder: &str,
+        paths: &[PathBuf],
+        unpack: bool,
+        tools: &Tools,
+    ) -> CommandResult<DropResult> {
         let drops = DropState::with_drop("drop", paths.to_vec());
         let names = ("library", folder, "drop");
         let state = &self.library.state;
-        match add_dropped_domain(state, &drops, names, "run", tools, &mut |_| {})? {
+        match add_dropped_domain(state, &drops, names, unpack, "run", tools, &mut |_| {})? {
             DropOutcome::Done { result } => {
                 assert_eq!(drops.paths("drop").is_none(), !result.added.is_empty());
                 Ok(result)
@@ -98,7 +117,7 @@ impl Setup {
     }
 }
 
-fn names(result: &DropResult) -> Vec<&str> {
+pub(super) fn names(result: &DropResult) -> Vec<&str> {
     result.added.iter().map(|item| item.name.as_str()).collect()
 }
 
@@ -295,7 +314,7 @@ fn a_stop_while_copying_adds_nothing() {
     let state = &setup.library.state;
     let names = ("library", "path:F", "drop");
     let mut seen = Vec::new();
-    let outcome = add_dropped_domain(state, &drops, names, "run", &DISK, &mut |progress| {
+    let outcome = add_dropped_domain(state, &drops, names, false, "run", &DISK, &mut |progress| {
         seen.push(progress.finishing);
         cancel_scan_domain(state, "library", "run").unwrap();
     })
@@ -339,7 +358,7 @@ fn refuses_an_unknown_drop_a_file_as_target_and_a_folder_that_is_gone() {
     let state = &setup.library.state;
     let unknown = ("library", "path:F", "other");
     assert!(preview_drop_domain(state, &drops, unknown, "run", &DISK).is_err());
-    assert!(add_dropped_domain(state, &drops, unknown, "run", &DISK, &mut |_| {}).is_err());
+    assert!(add_dropped_domain(state, &drops, unknown, false, "run", &DISK, &mut |_| {}).is_err());
     let paths = [file];
     assert!(setup.preview("path:F/a.stl", &paths).is_err());
     fs::remove_dir_all(setup.library.root.join("F")).unwrap();
@@ -358,6 +377,8 @@ fn drop_shapes_are_pinned() {
             files,
             size_bytes: files as u64 * 20,
             problem: problem.map(str::to_string),
+            from: None,
+            note: None,
         }
     };
     let link = "It is a link or not a regular file";
@@ -367,6 +388,24 @@ fn drop_shapes_are_pinned() {
             item("Set", "folder", None, 3, None),
             item("link.stl", "file", None, 0, Some(link)),
         ],
+        unpacked: None,
+    };
+    let unpacked = |name: &str, kind: &str, new_name, files| DroppedItem {
+        from: Some("Dragon.zip".into()),
+        ..item(name, kind, new_name, files, None)
+    };
+    let zips = DropPreview::Ready {
+        items: vec![
+            item("Dragon.zip", "file", None, 1, None),
+            item("locked.zip", "file", None, 1, None),
+        ],
+        unpacked: Some(vec![
+            unpacked("Dragon", "folder", Some("Dragon 2"), 12),
+            DroppedItem {
+                note: Some("it is protected with a password".into()),
+                ..item("locked.zip", "file", None, 1, None)
+            },
+        ]),
     };
     let done = DropOutcome::Done {
         result: DropResult {
@@ -382,6 +421,7 @@ fn drop_shapes_are_pinned() {
     };
     let value = |value: serde_json::Result<serde_json::Value>| value.unwrap();
     assert_eq!(value(serde_json::to_value(ready)), fixture["ready"]);
+    assert_eq!(value(serde_json::to_value(zips)), fixture["zips"]);
     assert_eq!(value(serde_json::to_value(done)), fixture["done"]);
     for cancelled in [
         value(serde_json::to_value(DropPreview::Cancelled)),
@@ -405,7 +445,8 @@ fn chosen_items_wait_like_dropped_ones_and_cancel_keeps_nothing() {
     assert_ne!(first, second);
     for id in [&first, &second] {
         let chosen = ("library", "path:F", id.as_str());
-        let outcome = add_dropped_domain(state, &drops, chosen, "run", &DISK, &mut |_| {}).unwrap();
+        let outcome =
+            add_dropped_domain(state, &drops, chosen, false, "run", &DISK, &mut |_| {}).unwrap();
         assert!(matches!(outcome, DropOutcome::Done { result } if result.added.len() == 1));
         assert_eq!(drops.paths(id), None);
     }

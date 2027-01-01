@@ -1690,7 +1690,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client, stoppable]);
   /** Copies dropped items into `folder` and refreshes once inside the operation, so the new rows are there when this resolves. */
-  const addDropped = useCallback(async (folder: Asset, dropId: string, onProgress: (progress: LibraryMoveProgress) => void): Promise<AddDroppedOutcome> => {
+  const addDropped = useCallback(async (folder: Asset, dropId: string, unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void): Promise<AddDroppedOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1699,7 +1699,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setMoving(true);
     setError(null);
     try {
-      const outcome = await stoppable<LibraryMoveProgress, DropOutcome>(libraryId, live, onProgress, (runId, report) => client.addDropped(libraryId, folder.id, dropId, runId, report));
+      const outcome = await stoppable<LibraryMoveProgress, DropOutcome>(libraryId, live, onProgress, (runId, report) => client.addDropped(libraryId, folder.id, dropId, unpack, runId, report));
       if (!live()) return { status: "stale" };
       if (outcome.status === "cancelled") return outcome;
       const { result } = outcome;

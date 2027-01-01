@@ -353,4 +353,10 @@ The owner approved the design on 2026-12-31. Not included: cut, pasting files in
 
 The owner approved the design on 2026-12-31. Not included: moving instead of copying, pasting pictures or text as new files, duplicating items inside a library, and pasting into a folder from its row menu.
 
+## UNPACK-ZIP — Unpacking ZIP files when adding them
+
+**Status:** Implemented on 2027-01-01 on `feature/unpack-zip`. The app on Windows is untested. See the [design](design/unpack-zip.md) and UNPACK-ZIP-01 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2027-01-01. Not included: passwords, RAR and 7z, ZIPs inside ZIPs, choosing single files, and unpacking a ZIP that already is in the library.
+
 ## Broader deferred capabilities

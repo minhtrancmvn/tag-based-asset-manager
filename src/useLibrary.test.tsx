@@ -4460,9 +4460,11 @@ describe("adding dropped files", () => {
 
   it("has the new rows on screen when it is done", async () => {
     const refresh = vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({ status: "changed", committed: true, result: { ...scanResult, libraryId, scanId, assets: [...scanResult.assets, added] } }));
-    const { result } = await setupRefresh({ refresh, addDropped: vi.fn().mockResolvedValue(golden.done) });
+    const addDropped = vi.fn().mockResolvedValue(golden.done);
+    const { result } = await setupRefresh({ refresh, addDropped });
     refresh.mockClear();
-    await act(async () => { expect(await result.current.addDropped(folder, "d1", vi.fn())).toMatchObject({ status: "done", result: golden.done.result, assets: [{ id: "path:a.stl" }, { id: added.id }] }); });
+    await act(async () => { expect(await result.current.addDropped(folder, "d1", true, vi.fn())).toMatchObject({ status: "done", result: golden.done.result, assets: [{ id: "path:a.stl" }, { id: added.id }] }); });
+    expect(addDropped).toHaveBeenCalledWith("root1", "path:F", "d1", true, expect.any(String), expect.any(Function));
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(refresh.mock.calls[0]![2]).toBeNull();
     expect(result.current.assets.map((asset) => asset.id)).toContain(added.id);
@@ -4472,17 +4474,17 @@ describe("adding dropped files", () => {
   it("reads nothing again when nothing was added", async () => {
     const { result, api } = await (async () => { const api = client({ addDropped: vi.fn().mockResolvedValueOnce({ status: "cancelled" }).mockResolvedValueOnce({ status: "done", result: { added: [], notAdded: [{ name: "a", reason: "b" }] } }) }); return { api, ...await loadedHook(api) }; })();
     const before = vi.mocked(api.refresh).mock.calls.length;
-    await act(async () => { expect(await result.current.addDropped(folder, "d1", vi.fn())).toEqual({ status: "cancelled" }); });
-    await act(async () => { expect(await result.current.addDropped(folder, "d1", vi.fn())).toMatchObject({ status: "done", assets: null }); });
+    await act(async () => { expect(await result.current.addDropped(folder, "d1", true, vi.fn())).toEqual({ status: "cancelled" }); });
+    await act(async () => { expect(await result.current.addDropped(folder, "d1", true, vi.fn())).toMatchObject({ status: "done", assets: null }); });
     expect(vi.mocked(api.refresh).mock.calls.length).toBe(before);
   });
 
   it("can be stopped, and lets nothing else run meanwhile", async () => {
     const run = { id: "", settle: (_: import("./types").DropOutcome) => {} };
-    const api = client({ addDropped: vi.fn((_library, _folder, _drop, id) => new Promise<import("./types").DropOutcome>((settle) => Object.assign(run, { id, settle }))) });
+    const api = client({ addDropped: vi.fn((_library, _folder, _drop, _unpack, id) => new Promise<import("./types").DropOutcome>((settle) => Object.assign(run, { id, settle }))) });
     const { result } = await loadedHook(api);
     let answer!: Promise<unknown>;
-    act(() => { answer = result.current.addDropped(folder, "d1", vi.fn()); });
+    act(() => { answer = result.current.addDropped(folder, "d1", true, vi.fn()); });
     expect(result.current.moving).toBe(true);
     await act(async () => { expect(await result.current.previewDrop(folder, "d2")).toEqual({ status: "unavailable" }); });
     act(() => { result.current.stopLibraryMove(); });
@@ -4495,9 +4497,9 @@ describe("adding dropped files", () => {
     const refuse = vi.fn().mockRejectedValueOnce({ message: "Full", path: null, details: null }).mockRejectedValueOnce({ message: "Asset changed since scan; rescan before renaming or moving", path: null, details: null });
     const refresh = vi.fn<LibraryClient["refresh"]>(async (libraryId, scanId) => ({ status: "changed", committed: true, result: { ...scanResult, libraryId, scanId } }));
     const { result } = await setupRefresh({ refresh, addDropped: refuse });
-    await act(async () => { expect(await result.current.addDropped(folder, "d1", vi.fn())).toMatchObject({ status: "refused", error: { message: "Full" } }); });
+    await act(async () => { expect(await result.current.addDropped(folder, "d1", true, vi.fn())).toMatchObject({ status: "refused", error: { message: "Full" } }); });
     expect(result.current.error).toBeNull();
-    await act(async () => { expect(await result.current.addDropped(folder, "d1", vi.fn())).toEqual({ status: "stale-refreshed" }); });
+    await act(async () => { expect(await result.current.addDropped(folder, "d1", true, vi.fn())).toEqual({ status: "stale-refreshed" }); });
     expect(result.current.error).not.toBeNull();
   });
 });

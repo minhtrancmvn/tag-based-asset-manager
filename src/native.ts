@@ -49,7 +49,7 @@ export interface LibraryClient {
   pasteFiles: (libraryId: string) => Promise<string | null>;
   previewDrop: (libraryId: string, folderId: string, dropId: string, runId: string) => Promise<DropPreview>;
   /** Copies the items of a drop into a scanned folder. A rejection or a stop added nothing. */
-  addDropped: (libraryId: string, folderId: string, dropId: string, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<DropOutcome>;
+  addDropped: (libraryId: string, folderId: string, dropId: string, unpack: boolean, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<DropOutcome>;
   /** Makes an empty folder in a scanned folder and resolves to its row ID. */
   createFolder: (libraryId: string, parentId: string, name: string) => Promise<string>;
   previewAsset: (libraryId: string, assetId: string) => Promise<PreviewResult>;
@@ -202,7 +202,7 @@ export const nativeClient: LibraryClient = {
   chooseFiles: (libraryId, kind) => invoke<string | null>("choose_files", { libraryId, kind }),
   pasteFiles: (libraryId) => invoke<string | null>("paste_files", { libraryId }),
   previewDrop: (libraryId, folderId, dropId, runId) => invoke<DropPreview>("preview_drop", { libraryId, folderId, dropId, runId }),
-  addDropped: (libraryId, folderId, dropId, runId, onProgress) => invoke<DropOutcome>("add_dropped", { libraryId, folderId, dropId, runId, onProgress: channelFor(onProgress) }),
+  addDropped: (libraryId, folderId, dropId, unpack, runId, onProgress) => invoke<DropOutcome>("add_dropped", { libraryId, folderId, dropId, unpack, runId, onProgress: channelFor(onProgress) }),
   createFolder: (libraryId, parentId, name) => invoke<string>("create_folder", { libraryId, parentId, name }),
   previewAsset: (libraryId, assetId) => invoke<PreviewResult>("preview_asset", { libraryId, assetId }),
   previewModel: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model", { libraryId, assetId }),

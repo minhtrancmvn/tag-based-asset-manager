@@ -19,7 +19,7 @@ pub const MAX_TRIANGLES: usize = 3_000_000;
 pub const MAX_VERTICES: usize = 3_000_000;
 /// Most bytes all 3MF parts may unpack to together.
 pub const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_ZIP_ENTRIES: u64 = 10_000;
+pub(crate) const MAX_ZIP_ENTRIES: u64 = 10_000;
 const MAX_XML_DEPTH: usize = 64;
 const MAX_COMPONENT_DEPTH: usize = 32;
 const MAX_INSTANCES: usize = 1_000_000;

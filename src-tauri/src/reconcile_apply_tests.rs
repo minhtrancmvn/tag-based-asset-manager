@@ -21,6 +21,8 @@ mod duplicates_tests;
 mod library_move_tests;
 #[path = "undo_delete_tests.rs"]
 mod undo_delete_tests;
+#[path = "unpack_tests.rs"]
+mod unpack_tests;
 
 const T0: Millis = 1_800_000_000_000;
 const SECOND: Millis = 1000;

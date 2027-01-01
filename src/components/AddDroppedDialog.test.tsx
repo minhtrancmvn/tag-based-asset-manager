@@ -9,11 +9,11 @@ import type { DropOutcome, DropPreview, LibraryMoveProgress } from "../types";
 import type { AddDroppedOutcome, PreviewDropOutcome } from "../useLibrary";
 
 afterEach(cleanup);
-const golden = JSON.parse(readFileSync(resolve("fixtures/drop.json"), "utf8")) as { ready: Extract<DropPreview, { status: "ready" }>; done: Extract<DropOutcome, { status: "done" }>; cancelled: { status: "cancelled" } };
+const golden = JSON.parse(readFileSync(resolve("fixtures/drop.json"), "utf8")) as { ready: Extract<DropPreview, { status: "ready" }>; zips: Extract<DropPreview, { status: "ready" }>; done: Extract<DropOutcome, { status: "done" }>; cancelled: { status: "cancelled" } };
 const all: AddDroppedOutcome = { status: "done", assets: null, result: { added: golden.done.result.added, notAdded: [] } };
 
 async function open(preview: PreviewDropOutcome | Promise<PreviewDropOutcome> = golden.ready, add: AddDroppedOutcome | Promise<AddDroppedOutcome> = all) {
-  const props = { folderName: "F", onPreview: vi.fn(async () => preview), onAdd: vi.fn((_: (progress: LibraryMoveProgress) => void) => Promise.resolve(add)), onStop: vi.fn(), onClose: vi.fn() };
+  const props = { folderName: "F", onPreview: vi.fn(async () => preview), onAdd: vi.fn((_unpack: boolean, _: (progress: LibraryMoveProgress) => void) => Promise.resolve(add)), onStop: vi.fn(), onClose: vi.fn() };
   await act(async () => { render(<StrictMode><AddDroppedDialog {...props} /></StrictMode>); });
   return props;
 }
@@ -35,8 +35,50 @@ describe("adding dropped files", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("unpacks ZIP files unless that is turned off", async () => {
+    const { onPreview, onAdd } = await open(golden.zips);
+    const list = () => screen.getByRole("region", { name: "Items to add" }).textContent;
+    const choice = screen.getByRole<HTMLInputElement>("checkbox", { name: "Unpack ZIP files" });
+    expect(choice.checked).toBe(true);
+    expect(list()).toBe("Dragon From Dragon.zip · The name is taken, so it is added as Dragon 2 · Folder, 12 files, 240 Blocked.zip Added as a ZIP file, because it is protected with a password · 20 B");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add 2 items" }));
+    fireEvent.click(choice);
+    expect(list()).toBe("Dragon.zip 20 Blocked.zip 20 B");
+    expect(onPreview).toHaveBeenCalledTimes(1);
+    await click("Add 2 items");
+    expect(onAdd).toHaveBeenCalledWith(false, expect.any(Function));
+  });
+
+  it("keeps the choice after a refusal", async () => {
+    const { onAdd } = await open(golden.zips, { status: "refused", error: { message: "“Dragon.zip” could not be unpacked, because it is damaged. Turn off Unpack ZIP files to add it as it is", path: null, details: null } });
+    await click("Add 2 items");
+    expect(onAdd).toHaveBeenLastCalledWith(true, expect.any(Function));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Unpack ZIP files" }));
+    await click("Add 2 items");
+    expect(onAdd).toHaveBeenLastCalledWith(false, expect.any(Function));
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Unpack ZIP files" }).checked).toBe(false);
+  });
+
+  it("offers no choice when there is nothing to unpack, but says why", async () => {
+    await open({ status: "ready", items: golden.zips.items.slice(1), unpacked: golden.zips.unpacked!.slice(1) });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByRole("region", { name: "Items to add" }).textContent).toContain("because it is protected with a password");
+    cleanup();
+    await open();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("can still add a ZIP file whose tags are already used", async () => {
+    const used = { ...golden.zips.unpacked![0]!, name: "Dragon.zip", newName: null, problem: "Tags in it already belong to something in this library" };
+    await open({ status: "ready", items: golden.zips.items.slice(0, 1), unpacked: [used] });
+    expect(screen.queryByRole("button", { name: /^Add / })).toBeNull();
+    expect(screen.getByRole("region", { name: "Items that can't be added" }).textContent).toContain("already belong");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Unpack ZIP files" }));
+    await click("Add 1 item");
+  });
+
   it("only closes when nothing can be added", async () => {
-    await open({ status: "ready", items: golden.ready.items.slice(2) });
+    await open({ status: "ready", items: golden.ready.items.slice(2), unpacked: null });
     expect(screen.queryByRole("button", { name: /^Add / })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
   });
@@ -57,7 +99,7 @@ describe("adding dropped files", () => {
     const answer = later<AddDroppedOutcome>();
     const { onAdd, onStop, onClose } = await open(golden.ready, answer.promise);
     await click("Add 2 items");
-    const report = (over: Partial<LibraryMoveProgress>) => act(() => onAdd.mock.calls[0]![0]({ runId: "r", doneBytes: 40, totalBytes: 160, finishing: false, ...over }));
+    const report = (over: Partial<LibraryMoveProgress>) => act(() => onAdd.mock.calls[0]![1]({ runId: "r", doneBytes: 40, totalBytes: 160, finishing: false, ...over }));
     report({});
     expect(screen.getByRole<HTMLProgressElement>("progressbar", { name: "Copy progress" }).value).toBe(40);
     expect(screen.getByRole("dialog").textContent).toContain("20 B of 80 B");

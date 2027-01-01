@@ -7952,7 +7952,7 @@ describe("rename and move", () => {
     const now = (path: string) => row(path, { status: "untagged", tags: [] });
     /** Native's part: the rows are there when the call resolves. */
     function willAdd(view: { rerender: (ui: React.ReactElement) => void }, ...paths: string[]) {
-      actions.previewDrop.mockResolvedValue({ status: "ready", items: paths.map((path) => ({ name: path.split("/").pop()!, kind: "file", newName: null, files: 1, sizeBytes: 5, problem: null })) });
+      actions.previewDrop.mockResolvedValue({ status: "ready", items: paths.map((path) => ({ name: path.split("/").pop()!, kind: "file", newName: null, files: 1, sizeBytes: 5, problem: null, from: null, note: null })), unpacked: null });
       actions.addDropped.mockImplementation(async () => {
         const assets = [...tree, ...paths.map(now)];
         setLibraryResult({ assets });
@@ -7973,7 +7973,7 @@ describe("rename and move", () => {
       expect(actions.previewDrop).toHaveBeenCalledWith(tree[1], "d1");
       expect(actions.addDropped).not.toHaveBeenCalled();
       await submit("Add 2 items");
-      expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "d1", expect.any(Function));
+      expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "d1", true, expect.any(Function));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(forgetDrop).toHaveBeenCalledWith("d1");
       expect(path()).toContain("Models");
@@ -8064,7 +8064,7 @@ describe("rename and move", () => {
         expect(screen.queryByRole("menu")).toBeNull();
         expect(actions.previewDrop).toHaveBeenCalledWith(tree[1], "c1");
         await submit("Add 1 item");
-        expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "c1", expect.any(Function));
+        expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "c1", true, expect.any(Function));
         expect(forgetDrop).toHaveBeenCalledWith("c1");
         expect(screen.getByText("Added new.stl to Models")).toBeTruthy();
         expect(rowNamed("new.stl").getAttribute("aria-selected")).toBe("true");
@@ -8146,7 +8146,7 @@ describe("rename and move", () => {
         press(document.body, { metaKey: false, ctrlKey: true });
         await settle();
         await submit("Add 1 item");
-        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1", expect.any(Function));
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1", true, expect.any(Function));
         expect(screen.getByText(`Added new.stl to ${library.name}`)).toBeTruthy();
       });
 

@@ -229,9 +229,14 @@ export interface DroppedItem {
   sizeBytes: number;
   /** Why it can't be added. */
   problem: string | null;
+  /** The ZIP file it is unpacked from. */
+  from: string | null;
+  /** Why a ZIP file is added as it is. Follows "because". */
+  note: string | null;
 }
 
-export type DropPreview = { status: "ready"; items: DroppedItem[] } | { status: "cancelled" };
+/** `unpacked` holds the same items when ZIP files are unpacked, and is null without a ZIP file. */
+export type DropPreview = { status: "ready"; items: DroppedItem[]; unpacked: DroppedItem[] | null } | { status: "cancelled" };
 
 export interface AddedItem {
   /** Its row ID in the library. */
