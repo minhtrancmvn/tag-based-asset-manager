@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 /// Time between two progress messages.
 const PROGRESS_PAUSE: Duration = Duration::from_millis(100);
+const CHOOSE_AGAIN: &str = "Choose the other library again";
 
 /// Between two moves: the folders of the other library the page may name, and what the latest move did.
 #[derive(Default)]
@@ -263,6 +264,62 @@ pub(super) fn list_move_folders_domain(
     Ok(outcome)
 }
 
+/// The latest listing, if the page means that one.
+fn current_listing(state: &BackendState, listing_id: &str) -> CommandResult<Listing> {
+    moves(state)
+        .listing
+        .clone()
+        .filter(|listing| listing.id == listing_id)
+        .ok_or_else(|| AppError::from(CHOOSE_AGAIN))
+}
+
+/// The library of a listing, and a folder on it as a path.
+fn listed_folder<'l>(
+    state: &BackendState,
+    listing: &'l Listing,
+    folder_id: &str,
+) -> CommandResult<(Library, &'l str)> {
+    let to = library(state, &listing.library_id)?;
+    let folder = listing
+        .folders
+        .get(folder_id)
+        .filter(|_| to.root == listing.root)
+        .ok_or_else(|| AppError::from(CHOOSE_AGAIN))?;
+    Ok((to, folder))
+}
+
+/// Makes an empty folder in the listed library and adds it to the listing, so nothing is scanned again and the move
+/// accepts it. An `Err` means that no folder was made.
+pub(super) fn create_move_folder_domain(
+    state: &BackendState,
+    library_id: &str,
+    listing_id: &str,
+    parent_id: &str,
+    name: &str,
+) -> CommandResult<MoveFolder> {
+    let listing = current_listing(state, listing_id)?;
+    let sidecar_writes = state.sidecar_write_guard();
+    let (to, parent) = listed_folder(state, &listing, parent_id)?;
+    refuse_nested(&library(state, library_id)?, &to)?;
+    let id = asset_move::make_folder(state, &sidecar_writes, &to.root, parent, name)?;
+    let made = MoveFolder {
+        id,
+        name: name.to_string(),
+        relative_path: item_path(parent, name),
+    };
+    let mut moves = moves(state);
+    if let Some(listing) = moves
+        .listing
+        .as_mut()
+        .filter(|listing| listing.id == listing_id)
+    {
+        listing
+            .folders
+            .insert(made.id.clone(), made.relative_path.clone());
+    }
+    Ok(made)
+}
+
 /// An `Err` means that nothing changed.
 pub(super) fn move_to_library_domain(
     state: &BackendState,
@@ -274,17 +331,8 @@ pub(super) fn move_to_library_domain(
     report: &mut dyn FnMut(LibraryMoveProgress),
 ) -> CommandResult<LibraryMoveOutcome> {
     let registration = Registration::new(state, library_id, run_id)?;
-    let listing = moves(state)
-        .listing
-        .clone()
-        .filter(|listing| listing.id == listing_id)
-        .ok_or_else(|| AppError::from("Choose the other library again"))?;
-    let to = library(state, &listing.library_id)?;
-    let to_folder = listing
-        .folders
-        .get(folder_id)
-        .filter(|_| to.root == listing.root)
-        .ok_or_else(|| AppError::from("Choose the other library again"))?;
+    let listing = current_listing(state, listing_id)?;
+    let (to, to_folder) = listed_folder(state, &listing, folder_id)?;
     if asset_ids.is_empty() {
         return Err(AppError::from("Select at least one item to move"));
     }
@@ -295,7 +343,7 @@ pub(super) fn move_to_library_domain(
                 let asset = find(assets, id)?;
                 Ok(Wanted {
                     inner: uuids_below(assets, &asset),
-                    to_folder: to_folder.clone(),
+                    to_folder: to_folder.to_string(),
                     asset,
                 })
             })
@@ -950,7 +998,24 @@ pub async fn list_move_folders(
     .map_err(|error| AppError::from(format!("Reading the library failed: {error}")))?
 }
 
-/// `folder_id` is a row ID that `list_move_folders` returned with this listing ID.
+/// `parent_id` is a row ID that `list_move_folders` returned with this listing ID, or one that this returned for it.
+#[tauri::command]
+pub async fn create_move_folder(
+    library_id: String,
+    listing_id: String,
+    parent_id: String,
+    name: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<MoveFolder> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        create_move_folder_domain(&state, &library_id, &listing_id, &parent_id, &name)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("New folder task failed: {error}")))?
+}
+
+/// `folder_id` is a row ID that `list_move_folders` or `create_move_folder` returned with this listing ID.
 #[tauri::command]
 pub async fn move_to_library(
     library_id: String,

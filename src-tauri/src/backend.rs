@@ -3233,9 +3233,11 @@ pub use open_with::{
 #[path = "library_move.rs"]
 mod library_move;
 pub use library_move::{
-    __cmd__list_move_folders, __cmd__move_to_library, __cmd__undo_library_move,
+    __cmd__create_move_folder, __cmd__list_move_folders, __cmd__move_to_library,
+    __cmd__undo_library_move, __tauri_command_name_create_move_folder,
     __tauri_command_name_list_move_folders, __tauri_command_name_move_to_library,
-    __tauri_command_name_undo_library_move, list_move_folders, move_to_library, undo_library_move,
+    __tauri_command_name_undo_library_move, create_move_folder, list_move_folders, move_to_library,
+    undo_library_move,
 };
 
 #[path = "library_move_copy.rs"]

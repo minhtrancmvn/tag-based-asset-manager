@@ -321,7 +321,7 @@ The owner approved the design on 2026-12-29. Not included: an entry for notes in
 
 **Status:** Implemented on 2026-12-30 on `feature/move-library`. Tested in the app on one Mac; the app on Windows is untested. See the [design](design/move-library.md) and MOVE-LIBRARY-01 in the [manual test plan](manual-test-plan.md).
 
-The owner approved the design on 2026-12-30. Not included: making a new folder in the other library, dragging items to another library, and moving saved searches or pinned categories along.
+The owner approved the design on 2026-12-30. Not included: making a new folder in the other library (added later, see MOVE-LIBRARY-FOLDER), dragging items to another library, and moving saved searches or pinned categories along.
 
 ## DRAG-OUT — Dragging files out of the app
 
@@ -370,5 +370,11 @@ The owner approved the design on 2027-01-01. Not included: deleting the ZIP in t
 **Status:** Implemented on 2027-01-01 on `feature/add-with-tags`. The app on Windows is untested. See the [design](design/add-with-tags.md) and ADD-WITH-TAGS-01 in the [manual test plan](manual-test-plan.md).
 
 The owner approved the design on 2027-01-01. Not included: different tags per item, notes, suggestions from the name, and remembered tags.
+
+## MOVE-LIBRARY-FOLDER — New folder in another library
+
+**Status:** Implemented on 2027-01-01 on `feature/new-folder-other-library`. The app on Windows is untested. See the [design](design/new-folder-other-library.md) and MOVE-LIBRARY-02 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2027-01-01. Not included: several levels at once, removing the folder again on Cancel or Undo, and making folders in another library outside the Move dialog.
 
 ## Broader deferred capabilities

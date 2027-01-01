@@ -100,6 +100,7 @@ const actions = {
   renameAssets: vi.fn<ReturnType<typeof useLibrary>["renameAssets"]>(),
   moveAssets: vi.fn<(_: Asset[], __: string, ___: OnMoved) => Promise<import("./useLibrary").AssetMoveOutcome>>(),
   listMoveFolders: vi.fn<ReturnType<typeof useLibrary>["listMoveFolders"]>(),
+  createMoveFolder: vi.fn<ReturnType<typeof useLibrary>["createMoveFolder"]>(),
   moveToLibrary: vi.fn<ReturnType<typeof useLibrary>["moveToLibrary"]>(),
   undoLibraryMove: vi.fn<ReturnType<typeof useLibrary>["undoLibraryMove"]>(),
   stopLibraryMove: vi.fn<() => void>(),
@@ -227,6 +228,7 @@ function setLibraryResult(overrides: Partial<{
     renameAssets: actions.renameAssets,
     moveAssets: actions.moveAssets,
     listMoveFolders: actions.listMoveFolders,
+    createMoveFolder: actions.createMoveFolder,
     moveToLibrary: actions.moveToLibrary,
     undoLibraryMove: actions.undoLibraryMove,
     stopLibraryMove: actions.stopLibraryMove,
@@ -6794,6 +6796,24 @@ describe("rename and move", () => {
         await submit("Move 1 item");
         return view;
       }
+
+      it("goes to a folder made there, without reading that library again", async () => {
+        setLibraryResult({ assets: tree });
+        render(<App />);
+        fireEvent.doubleClick(rowNamed("Models"));
+        actions.listMoveFolders.mockResolvedValue({ status: "listed", listingId: "list-1", otherDrive: false, folders: [{ id: "path:.", name: "x", relativePath: "." }] });
+        actions.createMoveFolder.mockResolvedValue({ status: "done", folder: { id: "path:New folder", name: "New folder", relativePath: "New folder" } });
+        actions.moveToLibrary.mockResolvedValue(done({ moved: [{ assetId: "path:Models/a.stl", from: "Models/a.stl", to: "New folder/a.stl" }] }));
+        fireEvent.click(menu("a.stl").getByRole("menuitem", { name: "Move to…" }));
+        await act(async () => { fireEvent.change(screen.getByRole("combobox", { name: "Library" }), { target: { value: secondLibrary.id } }); });
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "New folder" }));
+        await submit("Make folder");
+        expect(actions.createMoveFolder).toHaveBeenCalledExactlyOnceWith("list-1", "path:.", "New folder");
+        await submit("Move 1 item");
+        expect(actions.moveToLibrary.mock.calls[0]!.slice(1, 3)).toEqual(["list-1", "path:New folder"]);
+        expect(actions.listMoveFolders).toHaveBeenCalledOnce();
+        expect(screen.getByText(`Moved a.stl to ${secondLibrary.name} / New folder`)).toBeTruthy();
+      });
 
       it("names the library, moves the focus on and brings the item back", async () => {
         const view = await sendAway();

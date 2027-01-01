@@ -1,6 +1,6 @@
 # New folder in another library
 
-Status: draft, waiting for the owner's approval. It adds what [move-library.md](move-library.md) left out, and extends [move-new-folder.md](move-new-folder.md) to the other library.
+Status: approved by the owner on 2027-01-01, built on `feature/new-folder-other-library`. It adds what [move-library.md](move-library.md) left out, and extends [move-new-folder.md](move-new-folder.md) to the other library.
 
 ## Problem
 
@@ -14,9 +14,9 @@ The Move dialog can make a folder in the open library, but as soon as another li
 4. The selection stays, and nothing moves before the user confirms the move.
 5. Nothing changes for moves inside one library.
 
-## Decisions to confirm
+## Decisions
 
-| Question | Recommendation | Reason |
+| Question | Decision | Reason |
 |---|---|---|
 | When is the folder made? | At once, with **Make folder**. Moving stays a second step | As in the open library |
 | Where is it made? | In the folder chosen in the list, otherwise in the library folder. The user can switch between the two | The items are in another library, so there is no "folder they are in now" |
@@ -47,7 +47,7 @@ The Move dialog can make a folder in the open library, but as soon as another li
 - **The open library isn't refreshed.** Nothing in it changed. The other library isn't opened, and its saved rows aren't touched. It is scanned anyway when it is opened, and the folder then shows up.
 - **The move checks everything again,** as it does today. If the new folder was removed meanwhile, the move is refused and nothing changes.
 - **While the folder is being made** the dialog can't be closed and all its controls are off. Making one folder can't be stopped.
-- **No answer.** If the drive disconnects while the folder is being made, the error is shown. The folder may be there; a second try then says that the name is taken, and **Read again** is offered there as well.
+- **No answer.** If the drive disconnects while the folder is being made, the error is shown. The folder may be there; a second try then says that the name is taken. **Read again** is offered beside every refusal, so the user can look.
 
 ## Changes
 

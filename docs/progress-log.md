@@ -1567,3 +1567,14 @@ Design: `docs/design/add-with-tags.md`. Built on `feature/add-with-tags`. Only t
 - If they can't be saved, the items stay and the dialog says why.
 
 Checks: Rust 1,165 + 2 tests pass (13 ignored), frontend 2,465 tests pass, clippy, format check and type check clean. ADD-WITH-TAGS-01 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## New folder in another library (2027-01-01)
+
+Design: `docs/design/new-folder-other-library.md`. Built on `feature/new-folder-other-library`.
+
+- **New folder** in the Move dialog also works when another library is chosen. The folder is made in the one chosen in the list or in the library folder, and is then the chosen destination.
+- The new command `create_move_folder` adds the folder to the list that is already read, so the other library is not scanned again. It shares its checks with `create_folder`.
+- A refusal keeps the typed name and offers **Read again**.
+- The README no longer says that items can't be moved to another library.
+
+Checks: Rust 1,168 + 2 tests pass (13 ignored), frontend 2,475 tests pass, clippy, format check and type check clean. MOVE-LIBRARY-02 passes in the real app on one Mac for what was run. Nothing was tried in the app on Windows.

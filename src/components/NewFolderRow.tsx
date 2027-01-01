@@ -1,28 +1,30 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { folderNameProblem, freeName } from "../assetName";
-import type { Asset } from "../types";
+import { folderNameProblem, freeName, type FolderContent } from "../assetName";
+import type { MoveFolder } from "../types";
 import type { NewFolderOutcome } from "../useLibrary";
 
 interface NewFolderRowProps {
-  /** Where the moved items are now. */
-  current: Asset;
+  /** Where the moved items are now, or the library folder of another library. */
+  current: MoveFolder;
   /** The folder chosen in the list: the place for the new one, unless the user takes `current` instead. */
-  chosen: Asset | null;
-  nameOf: (folder: Asset) => string;
-  /** What is in a folder now. */
-  contentOf: (folder: Asset) => readonly Asset[];
+  chosen: MoveFolder | null;
+  nameOf: (folder: MoveFolder) => string;
+  /** What is in a folder, as far as it is known. */
+  contentOf: (folder: MoveFolder) => readonly FolderContent[];
   /** The first text of the name field, or null for "New folder". */
   suggestion: string | null;
   disabled: boolean;
-  onCreate: (parent: Asset, name: string) => Promise<NewFolderOutcome>;
+  onCreate: (parent: MoveFolder, name: string) => Promise<NewFolderOutcome>;
   onMade: (folderId: string) => void;
   onCancel: () => void;
+  /** Reads the folders again. Offered beside an error; absent when the rows follow the disk by themselves. */
+  onReadAgain?: () => void;
   /** The library is no longer the one on screen. */
   onStale: () => void;
 }
 
 /** Makes a folder from inside the Move dialog. Part of that dialog's form, so it handles Enter itself; the dialog handles Escape. */
-export function NewFolderRow({ current, chosen, nameOf, contentOf, suggestion, disabled: busy, onCreate, onMade, onCancel, onStale }: NewFolderRowProps) {
+export function NewFolderRow({ current, chosen, nameOf, contentOf, suggestion, disabled: busy, onCreate, onMade, onCancel, onReadAgain, onStale }: NewFolderRowProps) {
   const problemId = useId();
   // Null until the user types: the suggestion then follows the place.
   const [typed, setTyped] = useState<string | null>(suggestion);
@@ -71,7 +73,7 @@ export function NewFolderRow({ current, chosen, nameOf, contentOf, suggestion, d
           ? <label className="dialog-field">In<select value={place.id} disabled={disabled} onChange={(event) => { setInsteadOf(event.target.value === chosen.id ? null : chosen.id); setError(null); }}>{[chosen, current].map((folder) => <option key={folder.id} value={folder.id}>{nameOf(folder)}</option>)}</select></label>
           : <div className="dialog-field">In<span className="new-folder-place">{nameOf(current)}</span></div>}
       </div>
-      {error && <div className="dialog-error" role="alert">{error}</div>}
+      {error && <div className={onReadAgain ? "dialog-error move-unreachable" : "dialog-error"} role="alert">{onReadAgain ? <><span>{error}</span> <button className="secondary-button" type="button" onClick={onReadAgain} disabled={disabled}>Read again</button></> : error}</div>}
       <div className="new-folder-actions">
         <div id={problemId} className="rename-problem" role="status">{problem}</div>
         <button className="secondary-button" type="button" aria-label="Cancel new folder" onClick={onCancel} disabled={disabled}>Cancel</button>

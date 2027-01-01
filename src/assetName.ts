@@ -51,8 +51,11 @@ export function freeName(name: string, taken: readonly Pick<Asset, "name">[]): s
   return candidate;
 }
 
+/** What a folder name is checked against. Without a status the item is there. */
+export type FolderContent = Pick<Asset, "name"> & Partial<Pick<Asset, "status">>;
+
 /** Why a new folder can't have this name in a folder that holds `content`, or null. */
-export function folderNameProblem(name: string, content: readonly Asset[]): string | null {
+export function folderNameProblem(name: string, content: readonly FolderContent[]): string | null {
   const found = nameProblem(name);
   if (found) return NAME_PROBLEM_TEXT[found];
   const other = content.find((item) => sameName(item.name, name));

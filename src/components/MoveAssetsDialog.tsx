@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { Check, Folder, FolderPlus, FolderRoot, Search, X } from "lucide-react";
-import { nameProblem, type VideoSubtitles } from "../assetName";
+import { nameProblem, type FolderContent, type VideoSubtitles } from "../assetName";
 import { canMoveInto, commonFolder, isInsideFolder, notYetIn, parentFolders } from "../folderBrowse";
 import { isLibraryMoveComplete } from "../libraryMove";
 import type { Asset, AssetMoveResult, LibraryFoldersOutcome, LibraryMoveProgress, LibraryMoveResult, MoveFolder } from "../types";
-import type { AssetMoveOutcome, LibraryMoveRun, MoveFoldersResult, NewFolderOutcome } from "../useLibrary";
+import type { AssetMoveOutcome, LibraryMoveRun, MoveFoldersResult, NewFolderOutcome, NewMoveFolderOutcome } from "../useLibrary";
 import { LibraryMoveOutcome } from "./LibraryMoveOutcome";
 import { MoveProgress } from "./MoveProgress";
 import { MoveOutcome, SubtitleChoice, isComplete } from "./MoveOutcome";
@@ -63,18 +63,20 @@ interface MoveAssetsDialogProps {
   subtitles: VideoSubtitles;
   busy: boolean;
   /** What is in a folder now. */
-  contentOf: (folder: Asset) => readonly Asset[];
+  contentOf: (folder: MoveFolder) => readonly FolderContent[];
   onClose: () => void;
   /** When it resolves, `folders` has the new folder, unless the library could not be read again. */
   onCreateFolder: (parent: Asset, name: string) => Promise<NewFolderOutcome>;
   onMove: (assets: Asset[], folder: Asset, subtitles: Asset[]) => Promise<AssetMoveOutcome>;
   onListFolders: (libraryId: string, onProgress: (visited: number) => void) => Promise<MoveFoldersResult>;
+  /** Makes a folder in the library of the latest `onListFolders`. */
+  onCreateFolderThere: (listingId: string, parentId: string, name: string) => Promise<NewMoveFolderOutcome>;
   onMoveToLibrary: (assets: Asset[], libraryName: string, listingId: string, folder: MoveFolder, subtitles: Asset[], onProgress: (progress: LibraryMoveProgress) => void) => Promise<LibraryMoveRun>;
   /** Stops `onListFolders`, or `onMoveToLibrary` while it still copies. */
   onStop: () => void;
 }
 
-export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, libraries, subtitles, busy, contentOf, onClose, onCreateFolder, onMove, onListFolders, onMoveToLibrary, onStop }: MoveAssetsDialogProps) {
+export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, libraries, subtitles, busy, contentOf, onClose, onCreateFolder, onMove, onListFolders, onCreateFolderThere, onMoveToLibrary, onStop }: MoveAssetsDialogProps) {
   const titleId = useId();
   const [search, setSearch] = useState("");
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -136,7 +138,9 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, 
   // A folder the search hides is not chosen any more: what is confirmed is always on the list.
   const chosen = droppedOn ?? shown.find((folder) => folder.id === chosenId) ?? null;
   // The folder around the items is often no destination, but the most likely place for a new one.
-  const current = other ? undefined : folders.find((folder) => folder.relativePath === (commonFolder(assets) || "."));
+  const placeForNew = other ? "." : commonFolder(assets) || ".";
+  const known: readonly MoveFolder[] = other ? listing?.folders ?? [] : folders;
+  const current = known.find((folder) => folder.relativePath === placeForNew);
   const searched = shown.length === 0 && nameProblem(search.trim()) === null ? search.trim() : null;
   const tree = placeInTree(shown);
   const itemCount = (items: number) => items === 1 ? "1 item" : `${items} items`;
@@ -151,6 +155,28 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, 
   function closeNewFolder(): void {
     setNewFolderOpen(false);
     newFolderRef.current?.focus();
+  }
+
+  async function createFolder(parent: MoveFolder, name: string): Promise<NewFolderOutcome> {
+    if (listing) {
+      const outcome = await onCreateFolderThere(listing.listingId, parent.id, name);
+      switch (outcome.status) {
+        case "gone": return { status: "refused", error: { message: `This folder is no longer in ${libraryName}.`, path: null, details: null } };
+        case "done":
+          setOther({ kind: "listed", listing: { ...listing, folders: [...listing.folders, outcome.folder] } });
+          return { status: "done", folderId: outcome.folder.id };
+        default: return outcome;
+      }
+    }
+    const folder = folders.find((item) => item.id === parent.id);
+    return folder ? onCreateFolder(folder, name) : { status: "unavailable" };
+  }
+
+  /** Only the folders of another library are known here; native checks the files. */
+  function contentKnown(folder: MoveFolder): readonly FolderContent[] {
+    if (!listing) return contentOf(folder);
+    const start = folder.relativePath === "." ? "" : `${folder.relativePath}/`;
+    return listing.folders.filter(({ relativePath }) => relativePath !== "." && relativePath.startsWith(start) && !relativePath.includes("/", start.length));
   }
 
   function chooseMade(folderId: string): void {
@@ -264,8 +290,8 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, 
               </fieldset>}
             </div>
           </>}
-          {newFolderOpen && current && <NewFolderRow current={current} chosen={folders.find((folder) => folder.id === chosen?.id) ?? null} nameOf={(folder) => folder.relativePath === "." ? libraryName : folder.relativePath} contentOf={contentOf} suggestion={searched} disabled={disabled} onCreate={onCreateFolder} onMade={chooseMade} onCancel={closeNewFolder} onStale={onClose} />}
-          {madeId && !folders.some((folder) => folder.id === madeId) && <div className="dialog-error" role="alert">The folder was made, but the list could not be read again. Close this and choose Rescan.</div>}
+          {newFolderOpen && current && <NewFolderRow current={current} chosen={known.find((folder) => folder.id === chosen?.id && folder.id !== current.id) ?? null} nameOf={(folder) => folder.relativePath === "." ? libraryName : folder.relativePath} contentOf={contentKnown} suggestion={searched} disabled={disabled} onCreate={createFolder} onMade={chooseMade} onCancel={closeNewFolder} onReadAgain={listing ? () => void chooseLibrary(targetId) : undefined} onStale={onClose} />}
+          {madeId && !known.some((folder) => folder.id === madeId) && <div className="dialog-error" role="alert">The folder was made, but the list could not be read again. Close this and choose Rescan.</div>}
           <SubtitleChoice subtitles={subtitles} action="move" checked={withSubtitles} disabled={disabled} onChange={(checked) => { setWithSubtitles(checked); setError(null); }} />
           {staying > 0 && <p className="dialog-hint">{staying === 1 ? "1 item is" : `${staying} items are`} in this folder already and {staying === 1 ? "stays" : "stay"} there.</p>}
           {fromSeveral && <p className="dialog-hint">The items come from several folders, so Undo won't be offered.</p>}

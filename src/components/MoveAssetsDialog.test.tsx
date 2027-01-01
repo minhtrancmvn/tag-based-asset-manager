@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MoveAssetsDialog } from "./MoveAssetsDialog";
 import type { Asset, AssetMoveResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress } from "../types";
-import type { AssetMoveOutcome, LibraryMoveRun, MoveFoldersResult, NewFolderOutcome } from "../useLibrary";
+import type { AssetMoveOutcome, LibraryMoveRun, MoveFoldersResult, NewFolderOutcome, NewMoveFolderOutcome } from "../useLibrary";
 
 afterEach(cleanup);
 const golden = JSON.parse(readFileSync(resolve("fixtures/asset-move-result.json"), "utf8")) as AssetMoveResult;
@@ -13,7 +13,7 @@ const row = (relativePath: string, kind: Asset["kind"]): Asset => ({ id: `path:$
 const folders = [".", "G", "F", "F/In", "F/In/Deep", "F10", "F2"].map((path) => row(path, "folder"));
 
 function setup(assets: Asset[], over: Partial<Parameters<typeof MoveAssetsDialog>[0]> = {}) {
-  const props = { assets, folders, library: { id: "one", name: "Workshop" }, libraries: [{ id: "one", name: "Workshop" }], subtitles: { several: false, along: [], stay: [] }, busy: false, contentOf: () => [], onCreateFolder: vi.fn(), onListFolders: vi.fn(), onMoveToLibrary: vi.fn(), onStop: vi.fn(), onClose: vi.fn(), onMove: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "done", result: { ...golden, notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null } })), ...over };
+  const props = { assets, folders, library: { id: "one", name: "Workshop" }, libraries: [{ id: "one", name: "Workshop" }], subtitles: { several: false, along: [], stay: [] }, busy: false, contentOf: () => [], onCreateFolder: vi.fn(), onListFolders: vi.fn(), onCreateFolderThere: vi.fn(), onMoveToLibrary: vi.fn(), onStop: vi.fn(), onClose: vi.fn(), onMove: vi.fn(async (): Promise<AssetMoveOutcome> => ({ status: "done", result: { ...golden, notMoved: [], leftElsewhere: [], oldEntriesLeft: false, error: null } })), ...over };
   const view = render(<MoveAssetsDialog {...props} />);
   return { ...props, again: (change: Partial<typeof props>) => view.rerender(<MoveAssetsDialog {...props} {...change} />) };
 }
@@ -321,7 +321,6 @@ describe("MoveAssetsDialog with another library", () => {
     expect(button("Move 2 items").disabled).toBe(true);
     await act(async () => settle(listed));
     expect(offered()).toEqual(["Prints (library folder)", "Dragons"]);
-    expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Dragons" }));
     // Same path as in the open library, but another folder: nothing stays, and Undo works from several folders.
     expect(screen.queryByText(/stays there|Undo won't/)).toBeNull();
@@ -330,6 +329,105 @@ describe("MoveAssetsDialog with another library", () => {
     expect(onMove).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onStop).not.toHaveBeenCalled();
+  });
+
+  describe("new folder", () => {
+    const asset = row("F/a.stl", "file");
+    const nameField = () => screen.getByRole<HTMLInputElement>("textbox", { name: "New folder name" });
+    const place = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "In" });
+    const made = (relativePath: string) => ({ id: `path:${relativePath}`, name: relativePath.split("/").pop()!, relativePath });
+    const setupMaking = async (over: Partial<Parameters<typeof MoveAssetsDialog>[0]> = {}) => {
+      const onCreateFolderThere = vi.fn(async (_: string, parentId: string, name: string): Promise<NewMoveFolderOutcome> => ({ status: "done", folder: made(parentId === "path:." ? name : `${parentId.slice(5)}/${name}`) }));
+      const props = setup([asset], { libraries: two, onListFolders: vi.fn(async () => listed), onCreateFolderThere, onMoveToLibrary: vi.fn(async (): Promise<LibraryMoveRun> => ({ status: "done", result: clean })), ...over });
+      await choose("two");
+      return { ...props, onCreateFolderThere };
+    };
+
+    it("is offered once the folders are there, and makes one in the library folder that Enter moves to", async () => {
+      let settle!: (value: MoveFoldersResult) => void;
+      const props = await setupMaking({ onListFolders: vi.fn(() => new Promise<MoveFoldersResult>((done) => { settle = done; })) });
+      expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
+      await act(async () => settle(listed));
+      fireEvent.click(button("New folder"));
+      expect(document.querySelector(".new-folder-place")!.textContent).toBe("Prints");
+      expect(document.activeElement).toBe(nameField());
+      fireEvent.change(nameField(), { target: { value: "dragons" } });
+      expect(screen.getByText("An item in this folder already has this name.")).toBeTruthy();
+      expect(button("Make folder").disabled).toBe(true);
+      fireEvent.change(nameField(), { target: { value: "Cats" } });
+      await act(async () => { fireEvent.keyDown(nameField(), { key: "Enter" }); });
+      expect(props.onCreateFolderThere).toHaveBeenCalledExactlyOnceWith("9a3c", "path:.", "Cats");
+      expect(props.onCreateFolder).not.toHaveBeenCalled();
+      expect(offered()).toEqual(["Prints (library folder)", "Cats", "Dragons"]);
+      expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Cats" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(props.onMoveToLibrary).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.keyDown(document.activeElement!, { key: "Enter" }); });
+      expect(props.onMoveToLibrary).toHaveBeenCalledWith([asset], "Prints", "9a3c", made("Cats"), [], expect.any(Function));
+      expect(props.onListFolders).toHaveBeenCalledOnce();
+    });
+
+    it("makes it in the chosen folder or in the library folder, with the names each of them has", async () => {
+      const { onCreateFolderThere } = await setupMaking({ onListFolders: vi.fn(async () => ({ ...listed, folders: [...("folders" in listed ? listed.folders : []), made("Dragons/New folder"), made("Dragons/New folder/New folder 2")] }) as MoveFoldersResult) });
+      fireEvent.click(screen.getByRole("radio", { name: "Dragons" }));
+      fireEvent.click(button("New folder"));
+      expect([...place().options].map((option) => option.textContent)).toEqual(["Dragons", "Prints"]);
+      expect(nameField().value).toBe("New folder 2");
+      fireEvent.change(place(), { target: { value: "path:." } });
+      expect(nameField().value).toBe("New folder");
+      fireEvent.change(place(), { target: { value: "path:Dragons" } });
+      await press("Make folder");
+      expect(onCreateFolderThere).toHaveBeenCalledWith("9a3c", "path:Dragons", "New folder 2");
+      // A second one, inside the first.
+      fireEvent.click(button("New folder"));
+      await press("Make folder");
+      expect(onCreateFolderThere).toHaveBeenLastCalledWith("9a3c", "path:Dragons/New folder 2", "New folder");
+      expect(screen.getByRole<HTMLInputElement>("radio", { name: "Dragons/New folder 2/New folder" }).checked).toBe(true);
+    });
+
+    it("has no choice of place when the library folder is the chosen one", async () => {
+      await setupMaking();
+      fireEvent.click(screen.getByRole("radio", { name: "Prints (library folder)" }));
+      fireEvent.click(button("New folder"));
+      expect(screen.queryByRole("combobox", { name: "In" })).toBeNull();
+    });
+
+    it("offers the searched name, and draws the new folder far down a long list", async () => {
+      const many = Array.from({ length: 60 }, (_, index) => made(`Box ${index + 1}`));
+      await setupMaking({ onListFolders: vi.fn(async () => ({ ...listed, folders: [made("."), ...many] }) as MoveFoldersResult) });
+      fireEvent.change(screen.getByRole("textbox", { name: "Find a folder" }), { target: { value: "Zebra" } });
+      await press("Make “Zebra”…");
+      await press("Make folder");
+      expect(screen.getByRole<HTMLInputElement>("radio", { name: "Zebra" }).checked).toBe(true);
+    });
+
+    it.each<[NewMoveFolderOutcome, string]>([
+      [{ status: "gone" }, "This folder is no longer in Prints."],
+      [{ status: "refused", error: { message: "The name is already used.", path: null, details: "a file" } }, "The name is already used. a file"],
+    ])("keeps the name after a refusal and can read the folders again", async (outcome, text) => {
+      const { onListFolders, onClose } = await setupMaking({ onCreateFolderThere: vi.fn(async () => outcome) });
+      fireEvent.click(button("New folder"));
+      fireEvent.change(nameField(), { target: { value: "Cats" } });
+      await press("Make folder");
+      expect(screen.getByRole("alert").querySelector("span")!.textContent).toBe(text);
+      expect(nameField().value).toBe("Cats");
+      await press("Read again");
+      expect(onListFolders).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("textbox", { name: "New folder name" })).toBeNull();
+      expect(offered()).toEqual(["Prints (library folder)", "Dragons"]);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("closes the row when another library is chosen, and the dialog when the page shows another one", async () => {
+      const { onClose } = await setupMaking({ onCreateFolderThere: vi.fn(async (): Promise<NewMoveFolderOutcome> => ({ status: "stale" })) });
+      fireEvent.click(button("New folder"));
+      await choose("one");
+      expect(screen.queryByRole("textbox", { name: "New folder name" })).toBeNull();
+      await choose("two");
+      fireEvent.click(button("New folder"));
+      await press("Make folder");
+      expect(onClose).toHaveBeenCalledOnce();
+    });
   });
 
   it("stops the reading for another choice and starts the next only after it ended", async () => {

@@ -176,7 +176,7 @@ export interface AssetMoveResult {
   error: AppError | null;
 }
 
-/** A folder of another library. */
+/** A folder of another library. Pinned by fixtures/library-move.json, also as the answer of `createMoveFolder`. */
 export type MoveFolder = Pick<Asset, "id" | "name" | "relativePath">;
 
 /** The folders of another library, read for the Move dialog. Pinned by fixtures/library-move.json on both sides, like the types below. */

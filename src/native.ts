@@ -1,6 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
-  ChosenKind, DropOutcome, DropPreview, DropSignal, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress,
+  ChosenKind, DropOutcome, DropPreview, DropSignal, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, MoveFolder,
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, DuplicateProgress, DuplicatesOutcome, ExportResult, LibraryState, ProgramChoice,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
   AssetMoveResult, NotesChange, SearchFilters, TagChange, TrashResult, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport, WatchArm, WatchSignal,
@@ -38,7 +38,9 @@ export interface LibraryClient {
   moveAssets: (libraryId: string, assetIds: string[], folderId: string) => Promise<AssetMoveResult>;
   /** Scans another library for its folders. `cancelScan` with the run ID stops it, like the two below. */
   listMoveFolders: (libraryId: string, targetId: string, runId: string, onProgress: (progress: ScanProgress) => void) => Promise<LibraryFoldersOutcome>;
-  /** `folderId` is one that `listMoveFolders` gave with this listing ID. A rejection or a stop changed nothing. */
+  /** Makes an empty folder in the library of this listing, in a folder on it. The move then accepts the new one too. */
+  createMoveFolder: (libraryId: string, listingId: string, parentId: string, name: string) => Promise<MoveFolder>;
+  /** `folderId` is one that `listMoveFolders` or `createMoveFolder` gave with this listing ID. A rejection or a stop changed nothing. */
   moveToLibrary: (libraryId: string, assetIds: string[], listingId: string, folderId: string, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<LibraryMoveOutcome>;
   /** Takes back the latest move to another library, named by its `undoId`. */
   undoLibraryMove: (libraryId: string, undoId: string, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<LibraryMoveOutcome>;
@@ -199,6 +201,7 @@ export const nativeClient: LibraryClient = {
   renameAssets: (libraryId, renames) => invoke<AssetMoveResult>("rename_assets", { libraryId, renames }),
   moveAssets: (libraryId, assetIds, folderId) => invoke<AssetMoveResult>("move_assets", { libraryId, assetIds, folderId }),
   listMoveFolders: (libraryId, targetId, runId, onProgress) => invoke<LibraryFoldersOutcome>("list_move_folders", { libraryId, targetId, runId, onProgress: channelFor(onProgress) }),
+  createMoveFolder: (libraryId, listingId, parentId, name) => invoke<MoveFolder>("create_move_folder", { libraryId, listingId, parentId, name }),
   moveToLibrary: (libraryId, assetIds, listingId, folderId, runId, onProgress) => invoke<LibraryMoveOutcome>("move_to_library", { libraryId, assetIds, listingId, folderId, runId, onProgress: channelFor(onProgress) }),
   undoLibraryMove: (libraryId, undoId, runId, onProgress) => invoke<LibraryMoveOutcome>("undo_library_move", { libraryId, undoId, runId, onProgress: channelFor(onProgress) }),
   chooseFiles: (libraryId, kind) => invoke<string | null>("choose_files", { libraryId, kind }),
