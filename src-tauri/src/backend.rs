@@ -3058,6 +3058,28 @@ pub async fn preview_document(
     .map_err(|error| AppError::from(format!("Document preview task failed: {error}")))?
 }
 
+/// Latest ZIP contents request; a running read stops once a newer request takes this number.
+static LATEST_ZIP_PREVIEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Lists what is in one ZIP asset (`zip_contents`). Nothing is unpacked. Only the newest request runs to the end.
+#[tauri::command]
+pub async fn preview_zip(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<zip_contents::ZipContents> {
+    use std::sync::atomic::Ordering;
+    let state = state.inner().clone();
+    let request = LATEST_ZIP_PREVIEW.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        let superseded = || LATEST_ZIP_PREVIEW.load(Ordering::SeqCst) != request;
+        let downloads = &asset_operations::reading_downloads;
+        asset_operations::preview_zip_domain(&state, &library_id, &asset_id, downloads, &superseded)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("ZIP preview task failed: {error}")))?
+}
+
 /// Reads one PDF asset and returns its bytes as raw bytes (an `ArrayBuffer` in the webview) for the PDF viewer.
 #[tauri::command]
 pub async fn preview_pdf(
@@ -3245,6 +3267,9 @@ mod library_move_copy;
 
 #[path = "unpack.rs"]
 mod unpack;
+
+#[path = "zip_contents.rs"]
+mod zip_contents;
 
 #[path = "drop_add.rs"]
 mod drop_add;

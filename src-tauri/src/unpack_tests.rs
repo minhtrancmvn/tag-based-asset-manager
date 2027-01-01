@@ -702,3 +702,70 @@ fn a_zip_of_the_library_that_breaks_gets_no_hint_about_adding() {
         .message
         .ends_with("only one part of a ZIP file"));
 }
+
+fn listed(entries: &[Entry]) -> Result<crate::backend::zip_contents::ZipContents, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.zip");
+    fs::write(&path, zip_bytes(entries)).unwrap();
+    crate::backend::zip_contents::read(fs::File::open(path).unwrap(), &|| false)
+}
+
+#[test]
+fn the_contents_of_a_zip_match_the_shared_fixture() {
+    let found = listed(&[
+        entry("Dragon/", ""),
+        entry("Dragon/Dragon v2.stl", "solid"),
+        entry("Dragon/parts/Flügel.3mf", "12"),
+        entry("read me.txt", "hello"),
+        entry("__MACOSX/Dragon/._Dragon v2.stl", "x"),
+        entry("Dragon/.DS_Store", "x"),
+    ])
+    .unwrap();
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../fixtures/zip-contents.json")).unwrap();
+    assert_eq!(serde_json::to_value(found).unwrap(), fixture);
+}
+
+#[test]
+fn what_cannot_be_unpacked_is_still_listed() {
+    let mut secret = entry("secret.stl", "abc");
+    secret.flags = 1;
+    let mut link = entry("link", "target");
+    link.mode = 0o120_777;
+    let mut odd = entry("odd.bin", "abc");
+    odd.method = 99;
+    let found = listed(&[
+        secret,
+        link,
+        odd,
+        entry("../outside.txt", "1"),
+        entry("/a//b/./c.txt", "1"),
+    ])
+    .unwrap();
+    assert!(found.protected);
+    let paths: Vec<_> = found.entries.iter().map(|entry| &entry.path[..]).collect();
+    assert_eq!(
+        paths,
+        [
+            "secret.stl",
+            "link",
+            "odd.bin",
+            "../outside.txt",
+            "a/b/c.txt"
+        ]
+    );
+    assert_eq!(listed(&[]).unwrap().entries, []);
+    let long = "a/".repeat(600) + "b";
+    assert!(listed(&[entry(&long, "1")])
+        .unwrap_err()
+        .contains("too long"));
+}
+
+#[test]
+fn a_newer_request_stops_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.zip");
+    fs::write(&path, zip_bytes(&[entry("a", "1")])).unwrap();
+    let file = fs::File::open(path).unwrap();
+    assert!(crate::backend::zip_contents::read(file, &|| true).is_err());
+}

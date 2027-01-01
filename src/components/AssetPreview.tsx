@@ -3,6 +3,7 @@ import { Maximize2 } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
+import type { ZipContents } from "../zipContents";
 import type { VideoSource } from "../videoSource";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
 import { previewKind } from "../previewKinds";
@@ -12,9 +13,10 @@ import { formatSize } from "../catalog";
 import { ModelViewer } from "./ModelViewer";
 import { PdfViewer } from "./PdfViewer";
 import { DocumentViewer } from "./DocumentViewer";
+import { ZipViewer } from "./ZipViewer";
 import { VideoPlayer } from "./VideoPlayer";
 
-export type ShownPreview = "image" | "text" | "model" | "pdf" | "document" | "video";
+export type ShownPreview = "image" | "text" | "model" | "pdf" | "document" | "archive" | "video";
 
 interface PreviewBodyProps {
   asset: Asset;
@@ -27,6 +29,8 @@ interface PreviewBodyProps {
   loadPdf?: (asset: Asset) => Promise<ArrayBuffer | null>;
   /** Reads the text of a Word, Excel or PowerPoint file. Without it, those files fall back to `load`. */
   loadDocument?: (asset: Asset) => Promise<DocumentPreview | null>;
+  /** Lists what is in a ZIP file. Without it, those files fall back to `load`. */
+  loadZip?: (asset: Asset) => Promise<ZipContents | null>;
   /** Prepares a video for playback. Without it, videos fall back to `load` like any other file. */
   loadVideo?: (asset: Asset, readAll?: boolean) => Promise<VideoSource | null>;
   /** Reads the subtitle files beside a video. */
@@ -69,6 +73,10 @@ export function PreviewBody(props: PreviewBodyProps) {
   if (props.loadDocument && kind === "document") {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadDocument} loading="Loading document…"
       render={(preview) => <DocumentViewer preview={preview} large={large} onShown={() => onShown?.("document")} />} />;
+  }
+  if (props.loadZip && kind === "archive") {
+    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadZip} loading="Reading ZIP file…"
+      render={(contents) => <ZipViewer contents={contents} large={large} onShown={() => onShown?.("archive")} />} />;
   }
   if (props.loadVideo && kind === "video") {
     return <VideoPreviewBody key={`${libraryId}\u0000${asset.id}`} asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo}

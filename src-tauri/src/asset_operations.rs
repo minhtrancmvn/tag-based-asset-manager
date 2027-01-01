@@ -761,6 +761,24 @@ fn open_scanned_preview_file(
     max_bytes: u64,
     too_large: &str,
 ) -> CommandResult<ScannedFile> {
+    let allowed = |metadata: &fs::Metadata| {
+        if metadata.len() > max_bytes {
+            Err(AppError::from(too_large))
+        } else {
+            Ok(())
+        }
+    };
+    open_scanned_file(state, library_id, asset_id, extension_ok, &allowed)
+}
+
+/// As `open_scanned_preview_file`. `allowed` sees the file's attributes before it is opened.
+fn open_scanned_file(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    extension_ok: impl Fn(&str) -> bool,
+    allowed: &dyn Fn(&fs::Metadata) -> CommandResult<()>,
+) -> CommandResult<ScannedFile> {
     let (root, path, extension, expected_size, expected_modified) = {
         let inner = state
             .inner
@@ -819,9 +837,7 @@ fn open_scanned_preview_file(
     if expected_size != Some(metadata.len()) || expected_modified != modified {
         return Err(AppError::from(MODEL_CHANGED));
     }
-    if metadata.len() > max_bytes {
-        return Err(AppError::from(too_large));
-    }
+    allowed(&metadata)?;
     let file = open_checked_file(&root, &path, metadata.len()).map_err(unsafe_target)?;
     Ok(ScannedFile {
         file,
@@ -1315,6 +1331,31 @@ pub(super) fn preview_document_domain(
         cancelled,
     )
     .map_err(|error| AppError::from(error.message()))
+}
+
+/// The one extension the ZIP viewer reads.
+fn is_zip_extension(extension: &str) -> bool {
+    extension.eq_ignore_ascii_case("zip")
+}
+
+/// Lists what is in one scanned ZIP file (`zip_contents`). `downloads` tells whether reading would fetch the file from
+/// the cloud. A ZIP can be many gigabytes, so selecting one must not start that.
+pub(super) fn preview_zip_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+    cancelled: &dyn Fn() -> bool,
+) -> CommandResult<super::zip_contents::ZipContents> {
+    let allowed = |metadata: &fs::Metadata| {
+        if downloads(metadata) {
+            Err(AppError::from(super::zip_contents::IN_CLOUD))
+        } else {
+            Ok(())
+        }
+    };
+    let zip = open_scanned_file(state, library_id, asset_id, is_zip_extension, &allowed)?;
+    super::zip_contents::read(zip.file, cancelled).map_err(AppError::from)
 }
 
 pub(super) fn open_checked_file(
@@ -2108,6 +2149,7 @@ mod tests {
                 "text" => is_text_candidate(&path),
                 "model" => ModelFormat::from_extension(extension).is_some(),
                 "pdf" => is_pdf_extension(extension),
+                "archive" => is_zip_extension(extension),
                 "video" => crate::media_stream::is_video_extension(extension),
                 "document" => {
                     crate::document_preview::DocumentFormat::from_extension(extension).is_some()
@@ -2117,12 +2159,12 @@ mod tests {
         };
         assert_eq!(
             kinds.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["document", "image", "model", "pdf", "text", "video"]
+            ["archive", "document", "image", "model", "pdf", "text", "video"]
         );
         let mut every: Vec<&str> = kinds.values().flatten().map(String::as_str).collect();
         every.extend([
-            "iges", "igs", "zip", "html", "odt", "rtf", "xlsm", "docm", "jxl", "psd", "mp3", "ogv",
-            "svgz",
+            "iges", "igs", "rar", "7z", "html", "odt", "rtf", "xlsm", "docm", "jxl", "psd", "mp3",
+            "ogv", "svgz",
         ]);
         for kind in kinds.keys() {
             for extension in &every {
@@ -2521,6 +2563,40 @@ mod tests {
                 .unwrap_err()
                 .message,
             crate::document_preview::DocumentError::Cancelled.message()
+        );
+    }
+
+    #[test]
+    fn zip_preview_lists_the_scanned_file_and_never_downloads_one() {
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("Pack.ZIP"), small_docx("Hello")).unwrap();
+        fs::write(root.join("broken.zip"), b"not a zip").unwrap();
+        fs::write(root.join("notes.txt"), "text").unwrap();
+        let _ = targets_for(&state, &root, &["Pack.ZIP", "broken.zip", "notes.txt"]);
+        let read =
+            |id: &str, online: bool| preview_zip_domain(&state, "library", id, &|_| online, &never);
+        let found = read("path:Pack.ZIP", false).unwrap();
+        assert!(found
+            .entries
+            .iter()
+            .any(|entry| entry.path == "word/document.xml"));
+        assert_eq!(
+            read("path:Pack.ZIP", true).unwrap_err().message,
+            super::super::zip_contents::IN_CLOUD
+        );
+        assert!(read("path:broken.zip", false)
+            .unwrap_err()
+            .message
+            .contains("damaged"));
+        assert_eq!(
+            read("path:notes.txt", false).unwrap_err().message,
+            "Preview unavailable for this file type"
+        );
+        // A file that changed since the scan isn't the one the page asks for.
+        fs::write(root.join("Pack.ZIP"), small_docx("Hello again")).unwrap();
+        assert_eq!(
+            read("path:Pack.ZIP", false).unwrap_err().message,
+            MODEL_CHANGED
         );
     }
 

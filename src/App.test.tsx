@@ -115,6 +115,7 @@ const actions = {
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
   previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
+  previewZip: vi.fn<(_: Asset) => Promise<import("./zipContents").ZipContents | null>>(async () => null),
   previewDocument: vi.fn<(_: Asset) => Promise<import("./documentPreview").DocumentPreview | null>>(),
   previewVideo: vi.fn<(_: Asset) => Promise<import("./videoSource").VideoSource | null>>(),
   previewSubtitles: vi.fn(async () => null),
@@ -216,6 +217,7 @@ function setLibraryResult(overrides: Partial<{
     previewModel: actions.previewModel,
     previewPdf: actions.previewPdf,
     previewDocument: actions.previewDocument,
+    previewZip: actions.previewZip,
     previewVideo: actions.previewVideo,
     previewSubtitles: actions.previewSubtitles,
     previewInsideSubtitles: actions.previewInsideSubtitles,
@@ -5440,6 +5442,18 @@ describe("preview window", () => {
     const dialog = await screen.findByRole("dialog", { name: "Brief.docx" });
     expect(await within(dialog).findByRole("heading", { name: "Quarterly report" })).toBeTruthy();
     expect(actions.previewDocument).toHaveBeenCalledWith(brief);
+  });
+
+  it("lists what is in a ZIP file in the details panel and the preview window", async () => {
+    const pack: Asset = { ...brief, id: "pack", name: "Pack.zip", relativePath: "Pack.zip", extension: "zip" };
+    setLibraryResult({ assets: [textFile, pack] });
+    actions.previewZip.mockResolvedValue({ entries: [{ path: "wing.stl", isFolder: false, sizeBytes: 12 }], protected: false });
+    render(<App />);
+    fireEvent.click(row("Pack.zip"));
+    expect(await within(screen.getByRole("complementary", { name: "Asset details" })).findByText("wing.stl")).toBeTruthy();
+    fireEvent.keyDown(row("Pack.zip"), { key: " " });
+    expect(await within(await screen.findByRole("dialog", { name: "Pack.zip" })).findByText("wing.stl")).toBeTruthy();
+    expect(actions.previewAsset).not.toHaveBeenCalledWith(pack);
   });
 
   it("opens a PDF with Space and gives the viewer the file's bytes", async () => {

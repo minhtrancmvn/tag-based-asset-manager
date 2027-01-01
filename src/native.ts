@@ -7,6 +7,7 @@ import type {
 } from "./types";
 import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
+import type { ZipContents } from "./zipContents";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { SoundTrack, VideoSource } from "./videoSource";
 
@@ -65,6 +66,8 @@ export interface LibraryClient {
   previewPdf: (libraryId: string, assetId: string) => Promise<ArrayBuffer>;
   /** Text preview of a Word, Excel or PowerPoint file. */
   previewDocument: (libraryId: string, assetId: string) => Promise<DocumentPreview>;
+  /** Lists what is in a ZIP file. */
+  previewZip: (libraryId: string, assetId: string) => Promise<ZipContents>;
   /** Prepares a video for playback from the app's private streaming address, or says why it can't play. */
   /** `readAll` allows reading a very large MKV file once; without it such a file answers `needsFullRead`. */
   prepareVideo: (libraryId: string, assetId: string, readAll?: boolean) => Promise<VideoSource>;
@@ -215,6 +218,7 @@ export const nativeClient: LibraryClient = {
   previewModelThumbnail: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model_thumbnail", { libraryId, assetId }),
   previewPdf: (libraryId, assetId) => invoke<ArrayBuffer>("preview_pdf", { libraryId, assetId }),
   previewDocument: (libraryId, assetId) => invoke<DocumentPreview>("preview_document", { libraryId, assetId }),
+  previewZip: (libraryId, assetId) => invoke<ZipContents>("preview_zip", { libraryId, assetId }),
   prepareVideo: (libraryId, assetId, readAll = false) => prepareVideoWith("prepare_video", { libraryId, assetId, readAll }),
   loadSubtitles: (libraryId, assetId) => invoke<Subtitles>("load_subtitles", { libraryId, assetId }),
   loadInsideSubtitles: (libraryId, assetId, track, readAll) => invoke<InsideSubtitles>("load_inside_subtitles", { libraryId, assetId, track, readAll }),

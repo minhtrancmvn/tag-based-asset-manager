@@ -1061,6 +1061,18 @@ h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
 .document-table { border-collapse: collapse; font-size: var(--fs-micro); }
 .document-table td { max-width: 220px; padding: 3px 8px; overflow: hidden; border: 1px solid var(--line); color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
 .asset-preview .document-note, .document-note { margin: 0; color: var(--muted); font-size: var(--fs-micro); }
+.zip-tree ul { margin: 0; padding: 0; list-style: none; }
+.zip-tree ul ul { padding-left: 14px; }
+.zip-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 4px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--ink); font: inherit; text-align: left; }
+button.zip-row { cursor: pointer; }
+button.zip-row:hover { background: var(--active); }
+button.zip-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.zip-row svg { flex: none; }
+.zip-arrow { flex: none; width: 13px; }
+.zip-row[aria-expanded="true"] .zip-arrow { transform: rotate(90deg); }
+.zip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zip-size { flex: none; color: var(--muted); }
+.zip-more { color: var(--muted); }
 .document-viewer-large .document-scroll { max-height: min(68vh, 680px); padding: 14px 18px; font-size: var(--fs-small); }
 .document-viewer-large .document-scroll p { font-size: var(--fs-small); }
 .document-viewer-large .document-table td { max-width: 360px; font-size: var(--fs-small); }

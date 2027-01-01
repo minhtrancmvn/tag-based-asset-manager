@@ -275,6 +275,7 @@ export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, m
 
 /** One for all comparisons: `localeCompare` with options builds a new one each time, which takes 20 times as long. */
 const byText = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export const compareText = byText.compare;
 
 export function sortAssets(assets: Asset[], key: SortKey, direction: SortDirection): Asset[] {
   const text = (asset: Asset): string => {

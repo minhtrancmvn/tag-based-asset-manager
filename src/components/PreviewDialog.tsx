@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
+import type { ZipContents } from "../zipContents";
 import type { VideoSource } from "../videoSource";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
 import { PreviewBody, type ShownPreview } from "./AssetPreview";
@@ -15,6 +16,7 @@ interface PreviewDialogProps {
   loadModel: (asset: Asset) => Promise<ModelMesh | null>;
   loadPdf: (asset: Asset) => Promise<ArrayBuffer | null>;
   loadDocument: (asset: Asset) => Promise<DocumentPreview | null>;
+  loadZip?: (asset: Asset) => Promise<ZipContents | null>;
   loadVideo: (asset: Asset, readAll?: boolean) => Promise<VideoSource | null>;
   loadSubtitles?: (asset: Asset) => Promise<Subtitles | null>;
   loadInsideSubtitles?: (asset: Asset, track: number | null, readAll?: boolean) => Promise<InsideSubtitles | null>;
@@ -35,7 +37,7 @@ const usesArrows = (target: EventTarget | null) => target instanceof HTMLElement
  * it before, or to the file's row when that node was replaced while the window was open. After a step to another file
  * the app brings that one into view instead.
  */
-export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadVideo, loadSubtitles, loadInsideSubtitles, place, onStep, onClose, onShown }: PreviewDialogProps) {
+export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadZip, loadVideo, loadSubtitles, loadInsideSubtitles, place, onStep, onClose, onShown }: PreviewDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -111,7 +113,7 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
           <button className="icon-button" type="button" aria-label="Close preview" title="Close (Space or Esc)" onClick={onClose}><X size={17} /></button>
         </div>
         <div className="preview-dialog-body">
-          <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
+          <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadZip={loadZip} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
         </div>
       </section>
     </div>

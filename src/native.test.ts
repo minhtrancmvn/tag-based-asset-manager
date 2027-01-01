@@ -169,12 +169,14 @@ describe("native DTO bridge", () => {
       ["rename_pinned_category", { libraryId: "root1", from: "category", to: "kind" }],
     ]);
   });
-  it("reads PDFs and Office files by library and asset ID only", async () => {
+  it("reads PDFs, Office and ZIP files by library and asset ID only", async () => {
     await nativeClient.previewPdf("root1", "path:Spec.pdf");
     await nativeClient.previewDocument("root1", "path:Brief.docx");
+    await nativeClient.previewZip("root1", "path:Pack.zip");
     expect(mocks.invoke.mock.calls).toEqual([
       ["preview_pdf", { libraryId: "root1", assetId: "path:Spec.pdf" }],
       ["preview_document", { libraryId: "root1", assetId: "path:Brief.docx" }],
+      ["preview_zip", { libraryId: "root1", assetId: "path:Pack.zip" }],
     ]);
   });
   it("prepares a video by library and asset ID and turns its token into the platform's streaming address", async () => {
