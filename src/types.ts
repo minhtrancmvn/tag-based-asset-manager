@@ -32,7 +32,9 @@ export interface LibrarySummary {
 }
 
 export type TagMatchMode = "all" | "any";
-export type KindFilter = "all" | AssetKind;
+/** Groups of file extensions; which ones is in fileTypes.ts. */
+export type FileType = "model" | "print" | "picture" | "document" | "video" | "archive";
+export type KindFilter = "all" | AssetKind | FileType;
 
 export interface SearchFilters {
   query: string;

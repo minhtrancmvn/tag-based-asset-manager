@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
 import type { SearchFilters, SavedSearch } from "../types";
+import { kindOnly } from "../fileTypes";
 import { describeTags, serializeFilters } from "../savedSearches";
 import { queryNameText } from "../catalog";
 
@@ -108,7 +109,7 @@ export function SavedSearchDialog({ filters, searches, busy, onCancel, onSave, o
         <form onSubmit={(event) => void submit(event)}>
           {searches.length > 0 && <label className="dialog-field">Existing search<select aria-label="Existing saved search" value={selectedId} onChange={(event) => { setSelectedId(event.target.value); setError(null); }} disabled={busy || confirmingDelete}><option value="">Create new search</option>{searches.map((search) => <option key={search.id} value={search.id}>{search.name}</option>)}</select></label>}
           <label className="dialog-field">Search name<input aria-label="Search name" autoFocus value={name} onChange={(event) => { setName(event.target.value); setError(null); }} maxLength={100} placeholder="e.g. Untagged miniatures" disabled={busy || confirmingDelete} /></label>
-          <div className="saved-filter-summary"><strong>Filters saved</strong><span>View: {filters.view}</span><span>Text: {queryNameText(filters.query).trim() || "None"}</span><span>Tags: {describeTags(filters.query)}</span><span>Tag matching: {filters.matchMode === "all" ? "All required tags" : "Any required tag"}</span><span>Kind: {filters.kind === "all" ? "Files and folders" : `${filters.kind}s only`}</span></div>
+          <div className="saved-filter-summary"><strong>Filters saved</strong><span>View: {filters.view}</span><span>Text: {queryNameText(filters.query).trim() || "None"}</span><span>Tags: {describeTags(filters.query)}</span><span>Tag matching: {filters.matchMode === "all" ? "All required tags" : "Any required tag"}</span><span>Kind: {filters.kind === "all" ? "Files and folders" : kindOnly(filters.kind)}</span></div>
           {selected && !savingCurrent && <p className="dialog-hint">Update replaces saved filters. Rename changes only the name and preserves its saved filters.</p>}
           {error && <div className="dialog-error" role="alert">{error}</div>}
           {selected && confirmingDelete ? <>

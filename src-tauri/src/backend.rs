@@ -222,6 +222,13 @@ pub enum SearchKind {
     All,
     File,
     Folder,
+    /// From here on groups of file extensions. Only the page knows which; see `fileTypes.ts`.
+    Model,
+    Print,
+    Picture,
+    Document,
+    Video,
+    Archive,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -4580,6 +4587,17 @@ mod tests {
                 .map(|tag| tag.to_string())
                 .collect::<Vec<_>>(),
         )
+    }
+
+    #[test]
+    fn every_kind_the_page_offers_can_be_saved() {
+        // `fileTypes.test.ts` pins the same file.
+        let kinds = include_str!("../../fixtures/search-kinds.json");
+        let parsed: Vec<SearchKind> = serde_json::from_str(kinds).unwrap();
+        assert_eq!(
+            serde_json::to_value(&parsed).unwrap(),
+            serde_json::from_str::<serde_json::Value>(kinds).unwrap()
+        );
     }
 
     #[test]

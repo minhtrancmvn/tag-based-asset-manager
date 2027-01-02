@@ -1,4 +1,5 @@
 import { isGroupQueryTag, matchesWords, parseQuery, queryNameText, queryWords, tokenizeQuery, withNameText } from "./catalog";
+import { isKindFilter, kindOnly } from "./fileTypes";
 import type { Asset } from "./types";
 import type { SearchFilters } from "./types";
 
@@ -13,10 +14,10 @@ export function deserializeFilters(json: string): SearchFilters {
   if (typeof value !== "object" || value === null || !("query" in value) || typeof value.query !== "string" ||
     !("view" in value) || typeof value.view !== "string" || !["all", "untagged", "attention"].includes(value.view) ||
     !("matchMode" in value) || typeof value.matchMode !== "string" || !["all", "any"].includes(value.matchMode) ||
-    !("kind" in value) || typeof value.kind !== "string" || !["all", "file", "folder"].includes(value.kind)) {
+    !("kind" in value) || typeof value.kind !== "string" || !isKindFilter(value.kind)) {
     throw new Error("Saved search contains invalid filters.");
   }
-  return { query: value.query, view: value.view as SearchFilters["view"], matchMode: value.matchMode as SearchFilters["matchMode"], kind: value.kind as SearchFilters["kind"] };
+  return { query: value.query, view: value.view as SearchFilters["view"], matchMode: value.matchMode as SearchFilters["matchMode"], kind: value.kind };
 }
 
 /** The saved tags as the summary lists them: required ones, then excluded ones marked "not". */
@@ -41,7 +42,7 @@ export function describeFilters({ query, view, matchMode, kind }: SearchFilters)
     parseQuery(query).requiredTags.length > 1 && matchMode === "any" && "any of the tags",
     text && `text “${text}”`,
     viewText[view],
-    kind !== "all" && `${kind}s only`,
+    kind !== "all" && kindOnly(kind),
   ].filter(Boolean);
   return parts.length > 0 ? parts.join("; ") : "no filters";
 }

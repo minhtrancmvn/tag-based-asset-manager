@@ -1,3 +1,4 @@
+import { matchesKind } from "./fileTypes";
 import type { Asset, KindFilter, SortDirection, SortKey, TagMatchMode, ViewKey } from "./types";
 
 export interface CatalogQuery {
@@ -315,7 +316,7 @@ export const tagMeets = (tag: string, wanted: string): boolean => isGroupQueryTa
 const hasQueryTag = (tags: readonly string[], wanted: string): boolean => tags.some((tag) => tagMeets(tag, wanted));
 
 export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, matchMode: TagMatchMode = "all", kind: KindFilter = "all", inside?: Inside): boolean {
-  if (kind !== "all" && asset.kind !== kind) return false;
+  if (!matchesKind(asset, kind)) return false;
   if (view === "untagged" && (asset.tags.length > 0 || asset.metadataState === "blocked")) return false;
   if (view === "attention" && asset.status !== "missing" && asset.status !== "warning" && asset.metadataState !== "blocked") return false;
   // A hand-edited sidecar can hold a tag with spaces or capitals; the query holds it trimmed and lowercased.

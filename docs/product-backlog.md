@@ -457,4 +457,10 @@ The owner gave time for the backlog and left the choice open. Not included: choo
 
 The owner gave time for the backlog and left the choice open. The JSON backup holds the option too.
 
+## FILE-TYPES — Filter by file type
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/file-types.md) and FILE-TYPES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: choosing several types at once, and own lists of file extensions.
+
 ## Broader deferred capabilities
