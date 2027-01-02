@@ -40,7 +40,7 @@ import { followKeyRename, keepTagKeysOf, keyOfTag, keyTakesOff, setTagKey, useTa
 import { ZipSearchLine } from "./components/ZipSearchLine";
 import { useZipSearch } from "./zipSearch";
 import { GoToDialog } from "./components/GoToDialog";
-import { withRecent, type GoToPlace } from "./goTo";
+import { withRecent, type Command, type GoToPlace } from "./goTo";
 import { SelectionTags } from "./components/SelectionTags";
 import { RelatedFilesList } from "./components/RelatedFilesList";
 import { relatedTo, relateFiles } from "./relatedFiles";
@@ -115,7 +115,7 @@ import { LibraryPicker } from "./components/LibraryPicker";
 import { SelectMenu } from "./components/SelectMenu";
 import { normalizeRenameMapping } from "./tagRename";
 import type { RenameMapping, RenameMode } from "./tagRename";
-import { themeCssVariables } from "./themes";
+import { themeAppearance, themeCssVariables, themeOptions } from "./themes";
 import { getAppVersion } from "./appVersion";
 import { useRememberedLayout } from "./layoutPrefs";
 import { loadPlayerPrefs } from "./playerPrefs";
@@ -1336,9 +1336,54 @@ function App() {
     setRevealId(asset.id);
   }
 
+  /** What the Go to window offers to do: only what is possible right now, with the same handlers as the buttons and menus. */
+  function commands(): Command[] {
+    if (!library) return [];
+    const chosen = selectedAssets.length === selectedIds.length ? selectedAssets : [];
+    const forThem = chosen.length === 1 ? `For ${chosen[0]!.name}` : `For the ${chosen.length} selected items`;
+    const folders = chosen.filter((asset) => asset.kind === "folder");
+    const able = isDesktop && !busy;
+    const here = foldersByPath.get(currentFolder || ".");
+    const all: (Command & { when: boolean })[] = [
+      { id: "tags", name: "Edit tags", when: able && chosen.length > 0 && chosen.every(canEditTags), within: forThem, run: () => tagByKey(null) },
+      { id: "name-tags", name: "Tags from names", when: able && chosen.some(canEditTags), within: forThem, run: () => beginNameTags(chosen) },
+      { id: "folder-tags", name: "Tag files by folder name", when: able && filesInside(assets, folders).length > 0, within: folders.length === 1 ? `For ${folders[0]!.name}` : `For the ${folders.length} selected folders`, run: () => beginFolderTags(folders) },
+      { id: "notes", name: "Add notes to several items", when: able && chosen.length > 1, within: forThem, run: () => beginBulkNotes(chosen) },
+      { id: "rename", name: "Rename", when: able && renameBlock(chosen) === null, within: forThem, run: () => beginRelocation("rename", chosen) },
+      { id: "move", name: "Move to another folder", when: able && relocationBlock(chosen) === null, within: forThem, run: () => beginRelocation("move", chosen) },
+      { id: "move-new", name: "Move to a new folder", when: able && relocationBlock(chosen) === null, within: forThem, run: () => beginRelocation("move", chosen, undefined, true) },
+      { id: "sort", name: "Sort into folders by tag", words: "organize", when: able && chosen.length > 1 && sortBlock(chosen) === null, within: forThem, run: () => beginSort(chosen) },
+      { id: "compare", name: "Compare side by side", when: able && compareBlock(chosen) === null, within: forThem, run: () => beginCompare(chosen) },
+      { id: "unpack", name: "Unpack ZIP files", words: "extract unzip", when: able && chosen.length > 0 && chosen.every(isZip) && unpackBlock(chosen) === null, within: forThem, run: () => void beginUnpack(chosen) },
+      { id: "restore", name: "Restore tags and notes from backup", when: able && chosen.length > 0, within: forThem, run: () => beginRestore(chosen) },
+      { id: "new-folder", name: "New folder", words: "create", when: able && here !== undefined, run: beginNewFolder },
+      { id: "add-files", name: "Add files", words: "import copy", when: able && here !== undefined, run: () => void chooseToAdd("files") },
+      { id: "add-folders", name: "Add folders", words: "import copy", when: able && here !== undefined, run: () => void chooseToAdd("folders") },
+      { id: "duplicates", name: "Find duplicates", words: "same copies", when: able && assets.length > 0, run: () => setDuplicatesOpen({ chosenFile: null }) },
+      { id: "empty", name: "Find empty folders", when: able && assets.length > 0, run: () => setEmptyOpen(true) },
+      { id: "similar", name: "Find similar tags", words: "merge", when: able && tagCounts.length > 1, run: () => setSimilarOpen(true) },
+      { id: "validate", name: "Validate metadata", words: "check", when: able, run: () => void validateMetadata() },
+      { id: "export", name: "Export JSON backup", words: "save", when: able, run: () => void exportMetadata() },
+      { id: "import", name: "Import JSON backup", words: "load", when: able, run: () => { dismissError(); setBackupImportOpen(true); } },
+      { id: "rescan", name: "Rescan the library", words: "refresh reload", when: !busy, run: () => void rescan() },
+      { id: "list", name: "Show as list", words: "rows table", when: layout !== "list", run: () => setLayout("list") },
+      { id: "cards", name: "Show as cards", words: "pictures grid thumbnails", when: layout !== "cards", run: () => setLayout("cards") },
+      { id: "details", name: inspectorOpen ? "Hide details" : "Show details", words: "panel", when: true, run: () => setInspectorOpen(!inspectorOpen) },
+      { id: "keys", name: "Keyboard shortcuts", words: "help", when: true, run: () => setShortcutsOpen(true) },
+      ...themeOptions.filter((option) => option.value !== theme).map((option) => ({ id: `theme-${option.value}`, name: `Theme ${option.label}`, words: `color ${themeAppearance[option.value].mode}`, when: able, run: () => void setTheme(option.value) })),
+    ];
+    return all.filter(({ when }) => when);
+  }
+
   /** Opens what was chosen in the Go to window. */
   function goTo(place: GoToPlace): void {
     setGoToOpen(false);
+    if (place.kind === "command") {
+      setRecentPlaces((recent) => withRecent(recent, place.key));
+      // Once the window is closed and has given the focus back, so that what opens now keeps it.
+      setTimeout(place.run);
+      return;
+    }
     if (browseBlocked) return;
     if (place.kind === "file") showInFolder(place.asset);
     else if (place.kind === "tag") openWithFilters({ relativePath: "." }, { query: addRequiredTag("", place.tag) });
@@ -3064,7 +3109,7 @@ function App() {
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
       {previewTarget && library && <PreviewDialog key={library.id} onUseOnCard={thumbnails.useView} tagKeys={tagKeys} onTagKey={canEditTags(previewTarget) ? (key) => pressTagKey(key, [previewTarget]) : undefined} tagging={isDesktop && canEditTags(previewTarget) ? { availableTags, saving: editingAssetId !== null, onAdd: (tag) => addTag(previewTarget, tag), onRemove: (tag) => editTags(previewTarget, [], [tag], noteTags), suggestions: suggestionsFor?.id === previewTarget.id ? suggestions : [] } : undefined} place={previewPlace} onStep={stepPreview} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadModelFacts={loadModelFacts} loadPrint={loadPrint} loadZip={previewZip} loadZipItem={previewZipItem} onUnpackPart={unpackPart} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={closePreview} />}
       {compared.length === 2 && library && <CompareDialog assets={[compared[0]!, compared[1]!]} libraryId={library.id} disabled={!isDesktop || busy} loaders={{ load: previewAsset, loadModel: previewModel, loadPdf: previewPdf, loadDocument: previewDocument, loadModelFacts: previewModelFacts, loadPrint: previewPrint, loadZip: previewZip, loadZipItem: previewZipItem, loadVideo: previewVideo, loadSubtitles: previewSubtitles, loadInsideSubtitles: previewInsideSubtitles }} formatSize={formatSize} onShow={(asset) => { setComparedIds(null); showInFolder(asset); }} onDelete={(asset) => { setComparedIds(null); requestDelete(asset, false); }} onClose={() => setComparedIds(null)} />}
-      {goToOpen && library && <GoToDialog assets={assets} tags={availableTags} searches={librarySavedSearches} favorites={favorites} recent={recentElsewhere} onGo={goTo} onClose={() => setGoToOpen(false)} />}
+      {goToOpen && library && <GoToDialog assets={assets} tags={availableTags} searches={librarySavedSearches} favorites={favorites} commands={commands()} recent={recentElsewhere} onGo={goTo} onClose={() => setGoToOpen(false)} />}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null && !shortcutsOpen} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onDropTag={(targets, tag) => void addTagsTo(targets, [tag])} onLeave={(targets) => void dragOut(targets)} />}
       {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} blocked={busy ? "Wait until the current action is done" : otherDialogOpen || usageDialog !== null || previewTargetId !== null || shortcutsOpen ? "Close the open window first" : null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} onRefused={forgetDrop} onDrop={(dropId, folder) => { setContextTarget(null); dismissError(); setDropped({ dropId, folder }); }} />}

@@ -5,10 +5,14 @@ import type { Asset, SavedSearch } from "./types";
 export type GoToPlace =
   | { kind: "folder" | "file"; key: string; name: string; within: string; asset: Asset }
   | { kind: "tag"; key: string; name: string; within: string; tag: string }
-  | { kind: "search"; key: string; name: string; within: string; search: SavedSearch };
+  | { kind: "search"; key: string; name: string; within: string; search: SavedSearch }
+  | { kind: "command"; key: string; name: string; within: string; run: () => void };
+
+/** Something the app can do now, by name. `words` are other ways to call it. */
+export interface Command { id: string; name: string; words?: string; within?: string; run: () => void }
 
 export const MAX_PLACES = 50;
-const ORDER: Record<GoToPlace["kind"], number> = { folder: 0, tag: 1, search: 2, file: 3 };
+const ORDER: Record<GoToPlace["kind"], number> = { folder: 0, tag: 1, search: 2, command: 3, file: 4 };
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 const isLetter = (char: string | undefined) => char !== undefined && /[\p{L}\p{N}]/u.test(char);
 
@@ -24,6 +28,14 @@ export function knownPlaces(assets: readonly Asset[], tags: readonly string[], s
     ...tags.map((tag) => known({ kind: "tag", key: `tag:${tag}`, name: tag, within: "Tag", tag }, tag)),
     ...searches.map((search) => known({ kind: "search", key: `search:${search.id}`, name: search.name, within: "Saved search", search }, search.name)),
   ];
+}
+
+/** What the app can do, in the same form. */
+export function knownCommands(commands: readonly Command[]): Known[] {
+  return commands.map(({ id, name, words = "", within = "Command", run }) => {
+    const text = foldText(`${name} ${words}`.trim());
+    return { place: { kind: "command", key: `command:${id}`, name, within, run }, name: text, path: text };
+  });
 }
 
 /** How well it fits, 0 best; null when a word is missing, or is only in the folders above. */

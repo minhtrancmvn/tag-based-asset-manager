@@ -255,7 +255,7 @@ A tag group such as `status:` or `material:` can have a column of its own in the
 
 Undo has several steps for tags and notes. After one is taken back, the line below the list names the edit before it, and **Undo** or Cmd/Ctrl+Z takes that back too, up to 20 edits. A rename, move or Delete can only be undone while it is the latest change.
 
-**Cmd+K** or **Ctrl+K**, or **Go to…** in the sidebar, opens any folder, file, tag or saved search by a part of its name. Words can also be from the folders above, such as `dragon wing`. Before you type, it lists what you opened last. Before you type, it lists your favorite folders and saved searches.
+**Cmd+K** or **Ctrl+K**, or **Go to…** in the sidebar, opens any folder, file, tag or saved search by a part of its name. Words can also be from the folders above, such as `dragon wing`. Before you type, it lists what you opened last. Before you type, it lists your favorite folders and saved searches. It also runs what the app can do: type `duplicates`, `sort`, `cards` or `dark` and press Enter.
 
 With several items selected, the details panel lists all their tags. A tag that only some of them have shows how many; **+** adds it to the others and **×** takes it off. The box below adds a new tag to all of them. Changes are made at once, and **Undo** takes them back.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findPlaces, knownPlaces, MAX_PLACES, MAX_RECENT, startPlaces, withRecent } from "./goTo";
+import { findPlaces, knownCommands, knownPlaces, MAX_PLACES, MAX_RECENT, startPlaces, withRecent } from "./goTo";
 import type { Asset, SavedSearch } from "./types";
 
 const at = (relativePath: string, over: Partial<Asset> = {}) => ({ id: `path:${relativePath}`, name: relativePath.split("/").pop(), relativePath, kind: relativePath.includes(".") ? "file" : "folder", status: "ready", ...over }) as Asset;
@@ -27,6 +27,14 @@ describe("the Go to window", () => {
 
   it("starts with favorite folders that are still there, and saved searches", () => {
     expect(startPlaces(known, ["Gone", "Models/Dragon"]).map(({ key }) => key)).toEqual(["path:Models/Dragon", "search:s1"]);
+  });
+
+  it("finds commands also by other words, after places that fit as well", () => {
+    const run = () => {};
+    const both = [...knownCommands([{ id: "dup", name: "Find duplicates", words: "same copies", run }, { id: "new", name: "New folder", run }]), ...knownPlaces([at("Copies"), at("Copies/new.stl")], [], [])];
+    expect(findPlaces(both, "copies").map(({ key }) => key)).toEqual(["path:Copies", "command:dup"]);
+    expect(findPlaces(both, "dupl")[0]).toMatchObject({ name: "Find duplicates", within: "Command", run });
+    expect(findPlaces(both, "new").map(({ key }) => key)).toEqual(["command:new", "path:Copies/new.stl"]);
   });
 
   it("takes a typed path as its words", () => {

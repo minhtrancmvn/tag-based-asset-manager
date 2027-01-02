@@ -9882,6 +9882,28 @@ describe("keys for the list and its folders", () => {
     expect([screen.queryByRole("dialog"), focused()]).toEqual([null, "Part.iges"]);
   });
 
+  it("runs a command from the Go to window, for the selection too, and offers only what is possible", async () => {
+    render(<App />);
+    const names = (text: string) => {
+      press("k", { metaKey: true });
+      fireEvent.change(screen.getByRole("combobox", { name: /^Go to/ }), { target: { value: text } });
+      return screen.queryAllByRole("option").map((option) => option.textContent);
+    };
+    expect(names("move to")).toEqual([]);
+    press("Escape");
+    expect(names("empty fold")).toEqual(["Find empty foldersCommand"]);
+    press("Enter");
+    await act(async () => { await new Promise((done) => setTimeout(done)); });
+    const dialog = screen.getByRole("dialog", { name: "Empty folders" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    press("Escape");
+    fireEvent.click(row("Bolt.txt"));
+    expect(names("move to")).toEqual(["Move to a new folderFor Bolt.txt", "Move to another folderFor Bolt.txt"]);
+    press("Escape");
+    expect(names("bulk")).toEqual([]);
+    press("Escape");
+  });
+
   it("opens the menu of the row with Shift+F10 or the menu key, and gives the focus back", () => {
     render(<App />);
     for (const [key, extra] of [["F10", { shiftKey: true }], ["ContextMenu", {}]] as const) {
