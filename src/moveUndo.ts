@@ -29,6 +29,8 @@ export type MoveUndo =
 export interface UndoNotice {
   text: string;
   undo: MoveUndo | LibraryMoveUndo | TagUndo | RenameUndo | NotesUndo | DeleteUndo | AddUndo | ImportUndo | null;
+  /** What `undo` takes back, when `text` is about the change after it, which is undone already. */
+  next?: string;
 }
 
 export type UndoPlan =

@@ -1,3 +1,4 @@
+import { matchesKind } from "./fileTypes";
 import type { Asset, KindFilter, SortDirection, SortKey, TagMatchMode, ViewKey } from "./types";
 
 export interface CatalogQuery {
@@ -210,7 +211,7 @@ export function withNameText(input: string, text: string): string {
 }
 
 /** One form for comparing: macOS can store "é" as two characters, and capitals don't count. */
-const foldText = (text: string): string => text.normalize("NFC").toLowerCase();
+export const foldText = (text: string): string => text.normalize("NFC").toLowerCase();
 
 /** The words a query's text asks for. */
 export function queryWords(query: CatalogQuery): string[] {
@@ -233,8 +234,8 @@ function pathWith(inside: Inside, words: readonly string[]): string | null {
   return line < 0 ? null : inside.text.split("\n")[line];
 }
 
-/** The words that neither the name nor the notes hold. */
-function missingWords(asset: Asset, words: readonly string[]): readonly string[] {
+/** The words that neither the name nor the notes hold: the ones a ZIP file was found by. */
+export function missingWords(asset: Asset, words: readonly string[]): readonly string[] {
   const name = foldText(asset.name);
   const inNotes = words.filter((word) => !name.includes(word));
   if (inNotes.length === 0 || !asset.notes) return inNotes;
@@ -315,7 +316,7 @@ export const tagMeets = (tag: string, wanted: string): boolean => isGroupQueryTa
 const hasQueryTag = (tags: readonly string[], wanted: string): boolean => tags.some((tag) => tagMeets(tag, wanted));
 
 export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, matchMode: TagMatchMode = "all", kind: KindFilter = "all", inside?: Inside): boolean {
-  if (kind !== "all" && asset.kind !== kind) return false;
+  if (!matchesKind(asset, kind)) return false;
   if (view === "untagged" && (asset.tags.length > 0 || asset.metadataState === "blocked")) return false;
   if (view === "attention" && asset.status !== "missing" && asset.status !== "warning" && asset.metadataState !== "blocked") return false;
   // A hand-edited sidecar can hold a tag with spaces or capitals; the query holds it trimmed and lowercased.

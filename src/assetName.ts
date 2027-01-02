@@ -51,6 +51,19 @@ export function freeName(name: string, taken: readonly Pick<Asset, "name">[]): s
   return candidate;
 }
 
+/** What the names of these items start with, up to a whole word, as the name of a folder for them; null when that says nothing. */
+export function commonName(assets: readonly Pick<Asset, "kind" | "name">[]): string | null {
+  const stems = assets.map((asset) => splitName(asset).stem.normalize("NFC"));
+  const first = stems[0] ?? "";
+  let end = first.length;
+  for (const stem of stems) while (end > 0 && !sameName(stem.slice(0, end), first.slice(0, end))) --end;
+  // "wing_left" and "wing_lower" share "wing", not "wing_l".
+  const inWord = (stem: string) => /[\p{L}\p{N}\p{M}]/u.test(stem[end] ?? "");
+  if (stems.some(inWord)) while (end > 0 && /[\p{L}\p{N}\p{M}]/u.test(first[end - 1]!)) --end;
+  const name = first.slice(0, end).replace(/[\s_.\-(\[+,]+$/, "").trim();
+  return name.length >= 3 && nameProblem(name) === null ? name : null;
+}
+
 /** What a folder name is checked against. Without a status the item is there. */
 export type FolderContent = Pick<Asset, "name"> & Partial<Pick<Asset, "status">>;
 

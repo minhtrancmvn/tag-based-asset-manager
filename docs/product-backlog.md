@@ -457,4 +457,202 @@ The owner gave time for the backlog and left the choice open. Not included: choo
 
 The owner gave time for the backlog and left the choice open. The JSON backup holds the option too.
 
+## FILE-TYPES — Filter by file type
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/file-types.md) and FILE-TYPES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: choosing several types at once, and own lists of file extensions.
+
+## NOTE-LINKS — Web addresses in notes as links
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/note-links.md) and NOTE-LINKS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: addresses without `http://` or `https://`, e-mail addresses, and links in the shortened notes of the list and the cards.
+
+## DOWNLOADED-FROM — Where a file was downloaded from
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/downloaded-from.md) and DOWNLOADED-FROM-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: searching or sorting by website, folders, and files that were downloaded by a program that leaves no note.
+
+## PRINT-FILES — What a print file says about the print
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/print-files.md) and PRINT-FILES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: sliced 3MF projects (`.gcode.3mf`), resin printer files, the path of the nozzle, and searching by print time or filament.
+
+## TAG-KEYS — Tag with the number keys
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/tag-keys.md) and TAG-KEYS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: keys other than 1 to 9, several tags on one key, and the keys in the JSON backup.
+
+## SEARCH-COUNTS — Numbers beside saved searches
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/saved-search-counts.md) and SEARCH-COUNTS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: changing the order of saved searches and folders of them.
+
+## MODEL-FACTS — What model files say about themselves
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/model-facts.md) and MODEL-FACTS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: compressed Blender files, Fusion, SketchUp, SolidWorks and Rhino files, and searching for designer or license without adding them to the notes.
+
+## PLY-GLB — PLY and GLB models
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/ply-glb.md) and PLY-GLB-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: colors and textures, point clouds, `.gltf` with separate files, and Draco compression.
+
+## FOLDER-CONTENTS — What is in a folder, and tagging all its files
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/folder-summary.md) and FOLDER-CONTENTS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: tags that a folder passes on to its files by itself.
+
+## GROUP-COLUMNS — A tag group as a column
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/group-columns.md) and GROUP-COLUMNS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: changing the order of the columns, and remembering the sort order by such a column after a restart.
+
+## UNDO-STEPS — Several steps of Undo for tags and notes
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/undo-steps.md) and UNDO-STEPS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: Redo, steps below a rename, move or Delete that is itself below a newer change, and a history that outlives the app.
+
+## GO-TO — Go to a folder, file, tag or saved search by typing
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/go-to.md) and GO-TO-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: commands in the same window, places in other libraries, and recently opened folders.
+
+## SELECTION-TAGS — The tags of several selected items
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/selection-tags.md) and SELECTION-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: notes and file details of several items at once.
+
+## RELATED-FILES — Files that belong together by their names
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/related-files.md) and RELATED-FILES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: joining files by hand, files that only share a folder, moving or renaming them together, and showing them as one item in the list.
+
+## ZIP-FOUND — A found ZIP file opens where the search found something
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/zip-found.md) and ZIP-FOUND-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: showing a found file's picture at once, and jumping from one match to the next.
+
+## LIST-PICTURES — Pictures beside the names in the list
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/list-pictures.md) and LIST-PICTURES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: collages for folders, other picture sizes, and a larger picture under the pointer.
+
+## MOVE-TOGETHER — Move to a new folder
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/move-to-new-folder.md) and MOVE-TOGETHER-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: choosing another library for it in one step.
+
+## PREVIEW-TAGS — Typing tags in the preview window
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/preview-tags.md) and PREVIEW-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: notes in the preview window.
+
+## FOLDER-PICTURES — Pictures of folders
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/folder-pictures.md) and FOLDER-PICTURES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: the chosen pictures in the JSON backup, and choosing one for a folder further up.
+
+## CARD-SIZE — Card size
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/card-size.md) and CARD-SIZE-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: sharper pictures for the largest cards on screens with fine pixels.
+
+## SUGGESTED-TAGS — Suggested tags
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/suggested-tags.md) and SUGGESTED-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: suggestions for several selected items at once; **Tags from names…** does that for names.
+
+## MODEL-COLORS — Models in their colors
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/model-colors.md) and MODEL-COLORS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: colors of PLY scans and pictures on surfaces; painting finer than one triangle.
+
+## FOLDER-TREE — Folder tree
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/folder-tree.md) and FOLDER-TREE-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: numbers of files in the tree; which folders were unfolded is forgotten when the app closes.
+
+## MODEL-VIEW — Sides, turning and measuring in the 3D view
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/model-view.md) and MODEL-VIEW-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: remembering how a model was turned; angles and diameters.
+
+## COMPARE — Compare two files
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/compare.md) and COMPARE-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: more than two files at once; showing what changed inside a model or picture.
+
+## PLATES — The plates of a sliced project
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/plates.md) and PLATES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: drawing one plate alone in the 3D view; the plates of PrusaSlicer, which keeps only one per file.
+
+## EMPTY-FOLDERS — Find empty folders
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/empty-folders.md) and EMPTY-FOLDERS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: deleting without a question; folders that hold nothing but links.
+
+## PREVIEW-NOTES — Notes in the preview window
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/preview-notes.md) and PREVIEW-NOTES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: writing notes in the preview window; they are still written in the details panel.
+
+## OPEN-FOLDER — The open folder in the details panel
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/open-folder-panel.md) and OPEN-FOLDER-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: changing tags and notes of the open folder there; select it in the folder above for that.
+
+## MODEL-VOLUME — Volume and weight of a model
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/model-volume.md) and MODEL-VOLUME-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: other plastics than PLA; an estimate with walls and infill, which is the work of a slicer.
+
+## SORT-TO-FOLDERS — Sort items into folders by a tag
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/sort-into-folders.md) and SORT-TO-FOLDERS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: sorting by two groups at once (folders inside folders); sorting items of several folders together; doing it by itself for new files.
+
+## TAGS-FROM-FOLDERS — Tag files by the name of their folder
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/tags-from-folders.md) and TAGS-FROM-FOLDERS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: new files that come into such a folder later get nothing by themselves; a tag from two levels of folders at once.
+
+## CARD-VIEW — Choose from where a card shows a model
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/card-view.md) and CARD-VIEW-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: models inside ZIP files; zoom and the middle of the view; the same view for several models at once; not in the JSON backup.
+
 ## Broader deferred capabilities

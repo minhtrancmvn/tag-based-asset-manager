@@ -1,6 +1,8 @@
-import { isGroupQueryTag, matchesWords, parseQuery, queryNameText, queryWords, tokenizeQuery, withNameText } from "./catalog";
+import { isGroupQueryTag, matchesAsset, matchesWords, parseQuery, queryNameText, queryWords, tokenizeQuery, withNameText } from "./catalog";
+import { isKindFilter, kindOnly } from "./fileTypes";
+import type { Inside } from "./catalog";
 import type { Asset } from "./types";
-import type { SearchFilters } from "./types";
+import type { SavedSearch, SearchFilters } from "./types";
 
 export const defaultFilters: SearchFilters = { query: "", view: "all", matchMode: "all", kind: "all" };
 
@@ -13,10 +15,25 @@ export function deserializeFilters(json: string): SearchFilters {
   if (typeof value !== "object" || value === null || !("query" in value) || typeof value.query !== "string" ||
     !("view" in value) || typeof value.view !== "string" || !["all", "untagged", "attention"].includes(value.view) ||
     !("matchMode" in value) || typeof value.matchMode !== "string" || !["all", "any"].includes(value.matchMode) ||
-    !("kind" in value) || typeof value.kind !== "string" || !["all", "file", "folder"].includes(value.kind)) {
+    !("kind" in value) || typeof value.kind !== "string" || !isKindFilter(value.kind)) {
     throw new Error("Saved search contains invalid filters.");
   }
-  return { query: value.query, view: value.view as SearchFilters["view"], matchMode: value.matchMode as SearchFilters["matchMode"], kind: value.kind as SearchFilters["kind"] };
+  return { query: value.query, view: value.view as SearchFilters["view"], matchMode: value.matchMode as SearchFilters["matchMode"], kind: value.kind };
+}
+
+/** How many items the list would hold with these filters. Without any it shows one folder, `direct`, else `searchable`. */
+export function countMatches({ query, view, matchMode, kind }: SearchFilters, searchable: readonly Asset[], direct: readonly Asset[], inside: ReadonlyMap<string, Inside>): number {
+  if (query.trim() === "" && view === "all" && kind === "all") return direct.length;
+  const parsed = parseQuery(query);
+  let count = 0;
+  for (const asset of searchable) if (matchesAsset(asset, parsed, view, matchMode, kind, inside.get(asset.id))) ++count;
+  return count;
+}
+
+/** The saved search that the list shows now, or undefined. Filters that let everything through are no search. */
+export function activeSearchId(searches: readonly SavedSearch[], filters: SearchFilters): string | undefined {
+  const now = serializeFilters(filters);
+  return now === serializeFilters(defaultFilters) ? undefined : searches.find((search) => serializeFilters(search.filters) === now)?.id;
 }
 
 /** The saved tags as the summary lists them: required ones, then excluded ones marked "not". */
@@ -41,7 +58,7 @@ export function describeFilters({ query, view, matchMode, kind }: SearchFilters)
     parseQuery(query).requiredTags.length > 1 && matchMode === "any" && "any of the tags",
     text && `text “${text}”`,
     viewText[view],
-    kind !== "all" && `${kind}s only`,
+    kind !== "all" && kindOnly(kind),
   ].filter(Boolean);
   return parts.length > 0 ? parts.join("; ") : "no filters";
 }

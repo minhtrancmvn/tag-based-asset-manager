@@ -557,9 +557,12 @@ fn files_from_the_internet_stay_marked() {
         String::from_utf8(output.stdout).unwrap()
     };
     xattr(&["-w", "com.apple.quarantine", mark], &zip);
+    let source = "com.apple.metadata:kMDItemWhereFroms";
+    xattr(&["-w", source, "where it came from"], &zip);
     setup.add_unpacked(&[zip]);
     let added = setup.library.root.join("F/Set/run.command");
     assert_eq!(xattr(&["-p", "com.apple.quarantine"], &added).trim(), mark);
+    assert_eq!(xattr(&["-p", source], &added).trim(), "where it came from");
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(
         fs::metadata(&added).unwrap().permissions().mode() & 0o111,

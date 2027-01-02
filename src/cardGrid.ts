@@ -3,8 +3,10 @@
 /** Space around the grid and between cards, in CSS pixels. */
 export const GRID_PADDING = 20;
 export const GRID_GAP = 16;
-/** Narrowest and widest a card gets. Columns are added as soon as one more card of the narrowest width fits. */
-export const CARD_MIN_WIDTH = 196;
+/** The narrowest a card gets in each size. Columns are added as soon as one more card of this width fits. */
+export const CARD_WIDTHS = [140, 196, 270, 360] as const;
+export const DEFAULT_CARD_SIZE = 1;
+export const CARD_MIN_WIDTH = CARD_WIDTHS[DEFAULT_CARD_SIZE];
 /** The thumbnail frame is 4:3. */
 export const THUMBNAIL_RATIO = 3 / 4;
 /** Height of the name, type line and tag row under the thumbnail. */
@@ -21,13 +23,23 @@ export interface GridMetrics {
   rowStride: number;
 }
 
-export function gridMetrics(width: number): GridMetrics {
+export function gridMetrics(width: number, size: number = DEFAULT_CARD_SIZE): GridMetrics {
+  const narrowest = CARD_WIDTHS[size] ?? CARD_MIN_WIDTH;
   const usable = Math.max(0, width - GRID_PADDING * 2);
-  const columns = Math.max(1, Math.floor((usable + GRID_GAP) / (CARD_MIN_WIDTH + GRID_GAP)));
+  // One card as wide as a small window would hide all the others.
+  const fewest = usable >= CARD_MIN_WIDTH * 2 + GRID_GAP ? 2 : 1;
+  const columns = Math.max(fewest, Math.floor((usable + GRID_GAP) / (narrowest + GRID_GAP)));
   const cardWidth = Math.max(120, Math.floor((usable - GRID_GAP * (columns - 1)) / columns));
   const thumbnailHeight = Math.round(cardWidth * THUMBNAIL_RATIO);
   const cardHeight = thumbnailHeight + CARD_TEXT_HEIGHT;
   return { columns, cardWidth, thumbnailHeight, cardHeight, rowStride: cardHeight + GRID_GAP };
+}
+
+/** Scroll position after the cards got another size, with the first card of the row on top still on top. */
+export function keepTopCard(scrollTop: number, before: GridMetrics, after: GridMetrics): number {
+  if (scrollTop <= GRID_PADDING) return scrollTop;
+  const first = Math.floor((scrollTop - GRID_PADDING) / before.rowStride + 0.5) * before.columns;
+  return GRID_PADDING + Math.floor(first / after.columns) * after.rowStride;
 }
 
 export interface GridWindow {

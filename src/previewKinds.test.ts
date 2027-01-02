@@ -18,6 +18,8 @@ describe("preview kinds", () => {
     expect(previewKind(file("part.obj"))).toBe("model");
     expect(previewKind(file("photo.JPG", "JPG"))).toBe("image");
     expect(previewKind(file("notes.md"))).toBe("text");
+    for (const name of ["a.blend", "b.FCStd"]) expect(previewKind(file(name))).toBe("design");
+    for (const name of ["a.gcode", "b.BGCODE", "c.g", "d.gco"]) expect(previewKind(file(name))).toBe("print");
     expect(previewKind(file("drawing.step"))).toBe("model");
     expect(previewKind(file("drawing.STP", "STP"))).toBe("model");
     expect(previewKind(file("drawing.iges"))).toBeNull();

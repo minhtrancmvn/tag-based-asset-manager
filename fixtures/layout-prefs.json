@@ -6,5 +6,8 @@
   "inspectorOpen": true,
   "visibleColumns": { "path": false, "modified": true, "size": true, "status": false },
   "columnWidths": { "name": 300.5, "tags": 365.0, "type": 88.0, "path": 268.0, "modified": 130.0, "size": 100.0, "status": 122.0 },
-  "searchBelow": false
+  "searchBelow": false,
+  "listPictures": true,
+  "cardSize": 3,
+  "folderTree": true
 }

@@ -1,9 +1,11 @@
 {
   "archive": ["zip"],
+  "design": ["blend", "fcstd"],
   "document": ["doc", "docx", "ppt", "pptx", "xls", "xlsx"],
   "image": ["avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"],
-  "model": ["3mf", "obj", "step", "stl", "stp"],
+  "model": ["3mf", "glb", "obj", "ply", "step", "stl", "stp"],
   "pdf": ["pdf"],
-  "text": ["cfg", "csv", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
+  "print": ["bgcode", "g", "gco", "gcode"],
+  "text": ["cfg", "csv", "g", "gco", "gcode", "ini", "json", "log", "md", "mtl", "scad", "toml", "txt", "xml", "yaml", "yml"],
   "video": ["3gp", "avi", "flv", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "webm", "wmv"]
 }

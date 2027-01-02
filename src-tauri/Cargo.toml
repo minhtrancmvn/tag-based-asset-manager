@@ -77,6 +77,8 @@ windows-core = "0.62"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+# Where a file was downloaded from (`file_source.rs`). The version Tauri already locks.
+plist = "1.10"
 # Trash: the version `trash` uses, which doesn't say where an item landed (`trash_place.rs`).
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSError", "NSFileManager", "NSGeometry", "NSString", "NSURL"] }
 # Open with (`open_with_macos.rs`) and dragging out of the window (`drag_out_macos.rs`), and copying files (`copy_files_macos.rs`). Versions already in the lock file through Tauri.

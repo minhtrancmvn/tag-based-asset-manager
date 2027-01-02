@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
-import { gridMetrics, gridWindow, GRID_GAP, nextCardIndex, rowsPerPage, scrollTopToReveal } from "../cardGrid";
+import { gridMetrics, gridWindow, GRID_GAP, keepTopCard, nextCardIndex, rowsPerPage, scrollTopToReveal } from "../cardGrid";
 import type { ThumbnailApi } from "../thumbnailApi";
 import type { Inside } from "../catalog";
 import type { Asset } from "../types";
@@ -15,8 +15,12 @@ export interface CardGridProps {
   searchWords: readonly string[];
   insideOf?: ReadonlyMap<string, Inside>;
   selectedIds: string[];
+  /** One of `CARD_WIDTHS`. */
+  size?: number;
   /** The scan index: what is directly inside each folder, for folder collages. */
   folderTree: Map<string, Asset[]>;
+  /** The picture chosen for a folder, by folder. */
+  folderPictures?: ReadonlyMap<string, string>;
   thumbnails: ThumbnailApi;
   /** The scrolling element that holds the grid. Its scroll position is `scrollTop`. */
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -37,10 +41,11 @@ export interface CardGridProps {
 
 /** Width assumed before the first measurement, and in tests where nothing has a size. */
 const FALLBACK_WIDTH = 960;
+const NO_PICTURES: ReadonlyMap<string, string> = new Map();
 
 /** The catalog as cards: a windowed grid, so only the cards near the viewport exist. */
 export function CardGrid({
-  assets, libraryId, showFolders, searchWords, insideOf, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
+  assets, libraryId, showFolders, searchWords, insideOf, selectedIds, size, folderTree, folderPictures = NO_PICTURES, thumbnails, scrollRef, scrollTop, viewportHeight,
   onSelect, onOpen, onContextMenu, onChoose, onExtend, onEditTags, restoreFocus,
 }: CardGridProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -59,7 +64,14 @@ export function CardGrid({
     return () => observer.disconnect();
   }, []);
 
-  const metrics = useMemo(() => gridMetrics(width), [width]);
+  const metrics = useMemo(() => gridMetrics(width, size), [width, size]);
+  const drawn = useRef({ size, metrics });
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { size, metrics };
+    const scroll = scrollRef.current;
+    if (before.size !== size && scroll) scroll.scrollTop = keepTopCard(scroll.scrollTop, before.metrics, metrics);
+  }, [size, metrics, scrollRef]);
   const visible = useMemo(
     () => gridWindow(scrollTop, viewportHeight, assets.length, metrics),
     [scrollTop, viewportHeight, assets.length, metrics],
@@ -74,7 +86,7 @@ export function CardGrid({
     if (!scroll || last === undefined) return;
     const index = assets.findIndex((asset) => asset.id === last);
     if (index < 0) return;
-    const target = scrollTopToReveal(index, gridMetrics(rootRef.current?.clientWidth || FALLBACK_WIDTH), scroll.scrollTop, scroll.clientHeight || viewportHeight);
+    const target = scrollTopToReveal(index, gridMetrics(rootRef.current?.clientWidth || FALLBACK_WIDTH, size), scroll.scrollTop, scroll.clientHeight || viewportHeight);
     if (target !== scroll.scrollTop) scroll.scrollTop = target;
     // Once, on entering the card view.
   }, []);
@@ -166,7 +178,8 @@ export function CardGrid({
             showFolder={showFolders}
             searchWords={searchWords}
             inside={insideOf?.get(asset.id)}
-            folderChildren={asset.kind === "folder" ? folderTree.get(asset.relativePath) : undefined}
+            folderTree={asset.kind === "folder" ? folderTree : undefined}
+            folderPictures={folderPictures}
             selected={selectedSet.has(asset.id)}
             tabbable={asset.id === tabbableId}
             position={visible.firstIndex + offset + 1}

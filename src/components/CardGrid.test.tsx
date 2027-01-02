@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef, type ComponentProps } from "react";
 import { CardGrid } from "./CardGrid";
-import { collageFor } from "./AssetCard";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { IDLE_THUMBNAIL, thumbnailKind, type ThumbnailState } from "../thumbnails";
 import type { Asset } from "../types";
@@ -34,7 +33,7 @@ function fakeThumbnails(states: Record<string, ThumbnailState> = {}) {
       listeners.set(key, set);
       return () => set.delete(listener);
     },
-    live: () => true,
+    live: () => true as const, useView: async () => null,
     request: (item) => {
       requested.push(item.id);
       return () => { released.push(item.id); };
@@ -256,6 +255,14 @@ describe("CardGrid thumbnails", () => {
     expect(card.querySelector(".card-folder-badge")).not.toBeNull();
   });
 
+  it("shows only the picture chosen for a folder", () => {
+    const thumbs = fakeThumbnails();
+    const inside = ["a.png", "b.png"].map((name) => asset(name, { relativePath: `Art/${name}` }));
+    grid([folder("Art")], { thumbnails: thumbs.api, folderTree: new Map([["Art", inside]]), folderPictures: new Map([["Art", "Art/b.png"]]) });
+    expect(thumbs.requested).toEqual(["path:Art/b.png"]);
+    expect(screen.getByRole("option").querySelector(".card-collage-1")).not.toBeNull();
+  });
+
   it("shows the folder icon when nothing inside can have a thumbnail", () => {
     const thumbs = fakeThumbnails();
     const art = folder("Docs");
@@ -264,16 +271,6 @@ describe("CardGrid thumbnails", () => {
     expect(card.querySelector(".card-collage")).toBeNull();
     expect(card.querySelector(".card-icon .icon-folder")).not.toBeNull();
     expect(thumbs.requested).toEqual([]);
-  });
-});
-
-describe("collageFor", () => {
-  it("is empty for files and folders without thumbnailed files, and orders names naturally", () => {
-    expect(collageFor(asset("a.png"), [asset("b.png")])).toEqual([]);
-    expect(collageFor(folder("F"), undefined)).toEqual([]);
-    const names = ["img10.png", "img2.png", "img1.png"].map((name) => asset(name));
-    expect(collageFor(folder("F"), names).map((item) => item.name)).toEqual(["img1.png", "img2.png", "img10.png"]);
-    expect(collageFor(folder("F"), Array.from({ length: 9 }, (_, index) => asset(`p${index}.png`)))).toHaveLength(4);
   });
 });
 

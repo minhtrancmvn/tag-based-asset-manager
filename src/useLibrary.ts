@@ -13,6 +13,8 @@ import { createThumbnailApi } from "./thumbnailApi";
 import { ThumbnailStore } from "./thumbnails";
 import type { ModelMesh } from "./modelMesh";
 import type { DocumentPreview } from "./documentPreview";
+import type { ModelFacts } from "./modelFacts";
+import type { PrintFacts } from "./printFacts";
 import { zipItemKind, type ZipContents, type ZipItem } from "./zipContents";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { VideoSource } from "./videoSource";
@@ -27,7 +29,7 @@ import { planNewTags, planNotesCopy } from "./unpackItems";
 import { remainingTagUndo, type TagChangeRequest, type TagUndo } from "./tagUndo";
 import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
-import type {
+import type { FileSource,
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, ProgramChoice, RenameApplyResult, RenameDiscardReason,
   AddedItem, ChosenKind, DropOutcome, DropPreview, DropResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, MoveFolder, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
@@ -396,6 +398,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const documentCache = useRef<{ key: string; value: DocumentPreview } | null>(null);
   const documentRequest = useRef<{ key: string; promise: Promise<DocumentPreview | null> } | null>(null);
   const zipCache = useRef<{ key: string; value: ZipContents } | null>(null);
+  const modelFactsCache = useRef<{ key: string; value: ModelFacts } | null>(null);
+  const modelFactsRequest = useRef<{ key: string; promise: Promise<ModelFacts | null> } | null>(null);
+  const printCache = useRef<{ key: string; value: PrintFacts } | null>(null);
+  const printRequest = useRef<{ key: string; promise: Promise<PrintFacts | null> } | null>(null);
   const zipRequest = useRef<{ key: string; promise: Promise<ZipContents | null> } | null>(null);
   const videoCache = useRef<{ key: string; value: VideoSource } | null>(null);
   const videoRequest = useRef<{ key: string; promise: Promise<VideoSource | null> } | null>(null);
@@ -1877,9 +1883,22 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const previewDocument = useCallback((asset: Asset): Promise<DocumentPreview | null> => (
     sharedPreview(documentCache, documentRequest, asset, (libraryId) => client.previewDocument(libraryId, asset.id))
   ), [client, sharedPreview]);
+  const previewModelFacts = useCallback((asset: Asset): Promise<ModelFacts | null> => (
+    sharedPreview(modelFactsCache, modelFactsRequest, asset, (libraryId) => client.previewModelFacts(libraryId, asset.id))
+  ), [client, sharedPreview]);
+  const previewPrint = useCallback((asset: Asset): Promise<PrintFacts | null> => (
+    sharedPreview(printCache, printRequest, asset, (libraryId) => client.previewPrint(libraryId, asset.id))
+  ), [client, sharedPreview]);
   const previewZip = useCallback((asset: Asset): Promise<ZipContents | null> => (
     sharedPreview(zipCache, zipRequest, asset, (libraryId) => client.previewZip(libraryId, asset.id))
   ), [client, sharedPreview]);
+  /** Where a file was downloaded from. Null also when it can't be told right now. */
+  const fileSource = useCallback(async (asset: Asset): Promise<FileSource | null> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId) return null;
+    const source = await client.fileSource(libraryId, asset.id);
+    return stateRef.current.activeLibraryId === libraryId ? source : null;
+  }, [client]);
   /** One file of a ZIP. Not cached, and dropped like the previews above when it arrives too late. */
   const previewZipItem = useCallback(async (asset: Asset, inside: string): Promise<ZipItem | null> => {
     const libraryId = stateRef.current.activeLibraryId;
@@ -2241,7 +2260,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewZip, previewZipItem, readZipNames: client.zipNames, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewModelFacts, previewPrint, previewZip, previewZipItem, fileSource, readZipNames: client.zipNames, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

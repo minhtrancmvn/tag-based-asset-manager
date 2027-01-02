@@ -1699,3 +1699,48 @@ The JSON backup holds the option too, as it holds tag colors and favorite folder
 ## This branch with a large library (2027-01-02)
 
 A made-up library with 20,000 files in 100 folders, four tags on 19,700 of them, 608 different tags and 300 ZIP files, in the debug build on one Mac (macOS 27.2.1), local drive. Searching inside all ZIP files took about one second, and their cards filled at once. Adding `status:printed` to 6,572 selected items, with the option for one tag per item on, took 3.3 seconds and its Undo 2.6; the tag files were checked before and after, and each item had exactly one `status:` tag. Not tried: a network drive.
+
+## Library tools (2027-01-02)
+
+Built on `feature/library-tools` in six hours that the user gave for free work, one commit per feature. The choices in the design documents were not reviewed by the user beforehand.
+
+| Feature | Design | Results |
+|---|---|---|
+| Filter by file type | `docs/design/file-types.md` | FILE-TYPES-01 |
+| Web addresses in notes | `docs/design/note-links.md` | NOTE-LINKS-01 |
+| Where a file came from | `docs/design/downloaded-from.md` | DOWNLOADED-FROM-01 |
+| Print files | `docs/design/print-files.md` | PRINT-FILES-01 |
+| Number keys for tags | `docs/design/tag-keys.md` | TAG-KEYS-01 |
+| Numbers beside saved searches | `docs/design/saved-search-counts.md` | SEARCH-COUNTS-01 |
+| What model files say about themselves | `docs/design/model-facts.md` | MODEL-FACTS-01 |
+| PLY and GLB models | `docs/design/ply-glb.md` | PLY-GLB-01 |
+| What a folder holds | `docs/design/folder-summary.md` | FOLDER-CONTENTS-01 |
+| A tag group as a column | `docs/design/group-columns.md` | GROUP-COLUMNS-01 |
+| Several steps of Undo | `docs/design/undo-steps.md` | UNDO-STEPS-01 |
+| Go to | `docs/design/go-to.md` | GO-TO-01 |
+| Commands in Go to | `docs/design/go-to.md` | GO-TO-02 |
+| Tags of a selection | `docs/design/selection-tags.md` | SELECTION-TAGS-01 |
+| Files that belong together | `docs/design/related-files.md` | RELATED-FILES-01 |
+| Found files in a ZIP | `docs/design/zip-found.md` | ZIP-FOUND-01 |
+| Pictures in the list | `docs/design/list-pictures.md` | LIST-PICTURES-01 |
+| Move to a new folder | `docs/design/move-to-new-folder.md` | MOVE-TOGETHER-01 |
+| Tags in the preview window | `docs/design/preview-tags.md` | PREVIEW-TAGS-01 |
+| Pictures of folders | `docs/design/folder-pictures.md` | FOLDER-PICTURES-01 |
+| Card sizes | `docs/design/card-size.md` | CARD-SIZE-01 |
+| Suggested tags | `docs/design/suggested-tags.md` | SUGGESTED-TAGS-01 |
+| Models in their colors | `docs/design/model-colors.md` | MODEL-COLORS-01 |
+| Folder tree | `docs/design/folder-tree.md` | FOLDER-TREE-01 |
+| Sides, turning and measuring | `docs/design/model-view.md` | MODEL-VIEW-01 |
+| Compare two files | `docs/design/compare.md` | COMPARE-01 |
+| Plates of a project | `docs/design/plates.md` | PLATES-01 |
+| Find empty folders | `docs/design/empty-folders.md` | EMPTY-FOLDERS-01 |
+| Notes in the preview window | `docs/design/preview-notes.md` | PREVIEW-NOTES-01 |
+| The open folder in the details panel | `docs/design/open-folder-panel.md` | OPEN-FOLDER-01 |
+| Volume of a model | `docs/design/model-volume.md` | MODEL-VOLUME-01 |
+| Sort into folders by tag | `docs/design/sort-into-folders.md` | SORT-TO-FOLDERS-01 |
+| Tag files by folder name | `docs/design/tags-from-folders.md` | TAGS-FROM-FOLDERS-01 |
+| View of a model on its card | `docs/design/card-view.md` | CARD-VIEW-01 |
+
+Smaller changes without a design of their own: the row menu is grouped, shows its shortcuts and scrolls in a low window; the buttons at the bottom of the sidebar become one row of icons there; Shift+F10 opens the menu of a row on macOS; OpenSCAD files are shown as text. The web view's own menu no longer opens on empty places, because its **Reload** dropped typed text. The 3D view shows the whole model; before, a corner could be cut off.
+
+Checks: TypeScript, 688 App tests and 2,134 other page tests, 1,241 Rust tests, clippy and the format check pass. A made-up library with 20,000 files in 420 folders and 372 tags, in the debug build on one Mac: seven letters typed in the search box took 0.7 seconds of work in all, opening a folder through **Go to** and selecting stayed at once. Not run on Windows.

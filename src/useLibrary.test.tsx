@@ -58,6 +58,9 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewPdf: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
     zipNames: vi.fn().mockResolvedValue([]),
+    previewModelFacts: vi.fn().mockResolvedValue({}),
+    previewPrint: vi.fn().mockResolvedValue({ materials: [] }),
+    fileSource: vi.fn().mockResolvedValue(null),
     previewZip: vi.fn().mockResolvedValue({ entries: [], protected: false }),
     previewZipItem: vi.fn().mockResolvedValue({ kind: "text", content: "hello", mimeType: "text/plain", truncated: false, message: null }),
     previewZipModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
@@ -3014,6 +3017,7 @@ describe("one file of a ZIP", () => {
 describe.each([
   ["PDF", "previewPdf" as const, () => new ArrayBuffer(16), (value: unknown) => (value as ArrayBuffer).byteLength === 16],
   ["ZIP", "previewZip" as const, () => ({ entries: [], protected: false }), (value: unknown) => (value as { protected: boolean }).protected === false],
+  ["print file", "previewPrint" as const, () => ({ picture: null, seconds: 60, grams: null, metres: null, materials: [], layerHeight: null, layers: null, nozzle: null, printer: null, slicer: null }), (value: unknown) => (value as { seconds: number }).seconds === 60],
   ["document", "previewDocument" as const, () => ({ kind: "text" as const, blocks: [], truncated: false, picturesLeftOut: 0 }), (value: unknown) => (value as { kind: string }).kind === "text"],
 ])("%s preview", (_name, method, reply, isReply) => {
   it("shares one request and keeps the last result, so the panel and the window read a file once", async () => {

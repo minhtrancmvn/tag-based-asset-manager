@@ -545,52 +545,25 @@ impl<R: Seek> Seek for Capped<R> {
 /// The mark of a file from the internet, which makes the system ask before it opens a program.
 #[cfg(target_os = "macos")]
 mod origin {
-    use std::ffi::CString;
+    use super::super::file_source::attribute::{self, QUARANTINE, WHERE_FROM};
     use std::io;
-    use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
-    const NAME: &std::ffi::CStr = c"com.apple.quarantine";
-
-    pub(super) type Mark = Option<Vec<u8>>;
+    /// The mark, and where the file was downloaded from.
+    pub(super) type Mark = [Option<Vec<u8>>; 2];
 
     pub(super) fn read(path: &Path) -> Mark {
-        let path = CString::new(path.as_os_str().as_bytes()).ok()?;
-        let mut value = vec![0_u8; 4096];
-        // SAFETY: both strings end in a zero byte, and `value` is valid for writes of its length.
-        let length = unsafe {
-            libc::getxattr(
-                path.as_ptr(),
-                NAME.as_ptr(),
-                value.as_mut_ptr().cast(),
-                value.len(),
-                0,
-                libc::XATTR_NOFOLLOW,
-            )
-        };
-        value.truncate(usize::try_from(length).ok()?);
-        Some(value)
+        [QUARANTINE, WHERE_FROM].map(|name| attribute::read(path, name))
     }
 
-    pub(super) fn write(mark: &Mark, path: &Path) -> io::Result<()> {
-        let Some(value) = mark else { return Ok(()) };
-        let path = CString::new(path.as_os_str().as_bytes())?;
-        // SAFETY: both strings end in a zero byte, and `value` is valid for reads of its length.
-        let answer = unsafe {
-            libc::setxattr(
-                path.as_ptr(),
-                NAME.as_ptr(),
-                value.as_ptr().cast(),
-                value.len(),
-                0,
-                libc::XATTR_NOFOLLOW,
-            )
-        };
-        if answer == 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
-        }
+    pub(super) fn write([quarantine, source]: &Mark, path: &Path) -> io::Result<()> {
+        let source = source
+            .as_ref()
+            .map_or(Ok(()), |value| attribute::write(path, WHERE_FROM, value));
+        quarantine
+            .as_ref()
+            .map_or(Ok(()), |value| attribute::write(path, QUARANTINE, value))?;
+        source
     }
 }
 

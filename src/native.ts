@@ -1,5 +1,5 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
-import type {
+import type { FileSource,
   ChosenKind, DropOutcome, DropPreview, DropSignal, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, MoveFolder,
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, DuplicateProgress, DuplicatesOutcome, ExportResult, LibraryState, ProgramChoice,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
@@ -9,6 +9,8 @@ import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
 import type { ZipContents } from "./zipContents";
 import type { ZipNames } from "./zipSearch";
+import type { ModelFacts } from "./modelFacts";
+import type { PrintFacts } from "./printFacts";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { SoundTrack, VideoSource } from "./videoSource";
 
@@ -68,12 +70,18 @@ export interface LibraryClient {
   /** Text preview of a Word, Excel or PowerPoint file. */
   previewDocument: (libraryId: string, assetId: string) => Promise<DocumentPreview>;
   /** Lists what is in a ZIP file. */
+  /** What a 3MF, FreeCAD or Blender file says about itself. */
+  previewModelFacts: (libraryId: string, assetId: string) => Promise<ModelFacts>;
+  /** What a slicer noted in a print file. Reads only its beginning and end. */
+  previewPrint: (libraryId: string, assetId: string) => Promise<PrintFacts>;
   previewZip: (libraryId: string, assetId: string) => Promise<ZipContents>;
   /** A picture or text file in a ZIP; `inside` is its path as `previewZip` lists it. A newer request stops an older one, unless it is `forCard`. */
   previewZipItem: (libraryId: string, assetId: string, inside: string, forCard?: boolean) => Promise<PreviewResult>;
   /** The mesh of a 3D model in a ZIP, in the layout of `previewModel`. */
   previewZipModel: (libraryId: string, assetId: string, inside: string, forCard?: boolean) => Promise<ArrayBuffer>;
   zipNames: (libraryId: string, assetIds: string[]) => Promise<ZipNames[]>;
+  /** Where a file was downloaded from, or null. Reads only what the system keeps beside the file. */
+  fileSource: (libraryId: string, assetId: string) => Promise<FileSource | null>;
   /** Prepares a video for playback from the app's private streaming address, or says why it can't play. */
   /** `readAll` allows reading a very large MKV file once; without it such a file answers `needsFullRead`. */
   prepareVideo: (libraryId: string, assetId: string, readAll?: boolean) => Promise<VideoSource>;
@@ -224,10 +232,13 @@ export const nativeClient: LibraryClient = {
   previewModelThumbnail: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model_thumbnail", { libraryId, assetId }),
   previewPdf: (libraryId, assetId) => invoke<ArrayBuffer>("preview_pdf", { libraryId, assetId }),
   previewDocument: (libraryId, assetId) => invoke<DocumentPreview>("preview_document", { libraryId, assetId }),
+  previewModelFacts: (libraryId, assetId) => invoke<ModelFacts>("preview_model_facts", { libraryId, assetId }),
+  previewPrint: (libraryId, assetId) => invoke<PrintFacts>("preview_print", { libraryId, assetId }),
   previewZip: (libraryId, assetId) => invoke<ZipContents>("preview_zip", { libraryId, assetId }),
   previewZipItem: (libraryId, assetId, inside, forCard = false) => invoke<PreviewResult>("preview_zip_item", { libraryId, assetId, inside, forCard }),
   previewZipModel: (libraryId, assetId, inside, forCard = false) => invoke<ArrayBuffer>("preview_zip_model", { libraryId, assetId, inside, forCard }),
   zipNames: (libraryId, assetIds) => invoke<ZipNames[]>("zip_names", { libraryId, assetIds }),
+  fileSource: (libraryId, assetId) => invoke<FileSource | null>("file_source", { libraryId, assetId }),
   prepareVideo: (libraryId, assetId, readAll = false) => prepareVideoWith("prepare_video", { libraryId, assetId, readAll }),
   loadSubtitles: (libraryId, assetId) => invoke<Subtitles>("load_subtitles", { libraryId, assetId }),
   loadInsideSubtitles: (libraryId, assetId, track, readAll) => invoke<InsideSubtitles>("load_inside_subtitles", { libraryId, assetId, track, readAll }),

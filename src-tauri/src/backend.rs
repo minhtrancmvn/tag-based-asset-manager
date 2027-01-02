@@ -222,6 +222,13 @@ pub enum SearchKind {
     All,
     File,
     Folder,
+    /// From here on groups of file extensions. Only the page knows which; see `fileTypes.ts`.
+    Model,
+    Print,
+    Picture,
+    Document,
+    Video,
+    Archive,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -3083,6 +3090,40 @@ pub async fn preview_zip(
     .map_err(|error| AppError::from(format!("ZIP preview task failed: {error}")))?
 }
 
+/// Reads what a 3MF, FreeCAD or Blender file says about itself (`model_facts`). Apart from the mesh, so it can't stop
+/// one that is being read.
+#[tauri::command]
+pub async fn preview_model_facts(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<crate::model_facts::ModelFacts> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let downloads = &asset_operations::reading_downloads;
+        asset_operations::preview_model_facts_domain(&state, &library_id, &asset_id, downloads)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Model preview task failed: {error}")))?
+}
+
+/// Reads what a slicer wrote into a print file (`print_facts`). Only a few MiB at both ends, so a newer request needs
+/// not stop it.
+#[tauri::command]
+pub async fn preview_print(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<crate::print_facts::PrintFacts> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let downloads = &asset_operations::reading_downloads;
+        asset_operations::preview_print_domain(&state, &library_id, &asset_id, downloads)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Print file preview task failed: {error}")))?
+}
+
 /// Latest request for a file in a ZIP, of both commands below.
 static LATEST_ZIP_ITEM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -3335,7 +3376,11 @@ pub use drag_out::{__cmd__drag_out, __tauri_command_name_drag_out, drag_out};
 
 #[path = "copy_files.rs"]
 mod copy_files;
+
+#[path = "file_source.rs"]
+mod file_source;
 pub use copy_files::{__cmd__copy_files, __tauri_command_name_copy_files, copy_files};
+pub use file_source::{__cmd__file_source, __tauri_command_name_file_source, file_source};
 #[path = "paste_files.rs"]
 mod paste_files;
 pub use paste_files::{__cmd__paste_files, __tauri_command_name_paste_files, paste_files};
@@ -4580,6 +4625,17 @@ mod tests {
                 .map(|tag| tag.to_string())
                 .collect::<Vec<_>>(),
         )
+    }
+
+    #[test]
+    fn every_kind_the_page_offers_can_be_saved() {
+        // `fileTypes.test.ts` pins the same file.
+        let kinds = include_str!("../../fixtures/search-kinds.json");
+        let parsed: Vec<SearchKind> = serde_json::from_str(kinds).unwrap();
+        assert_eq!(
+            serde_json::to_value(&parsed).unwrap(),
+            serde_json::from_str::<serde_json::Value>(kinds).unwrap()
+        );
     }
 
     #[test]

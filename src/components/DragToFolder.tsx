@@ -133,9 +133,13 @@ export function DragToFolder(props: DragToFolderProps) {
     const scrollOn = () => {
       const scroll = live.current.scrollRef.current;
       if (!press || press.phase !== "dragging") return;
-      const tags = press.canTag ? document.querySelector<HTMLElement>("[data-drop-scroll]") : null;
-      // Another row or tag is under the resting pointer now.
-      if (press.problem === null && scroll && scrollAtEdge(scroll, point.current.x, point.current.y) || tags && scrollAtEdge(tags, point.current.x, point.current.y)) aim(press, null);
+      const { x, y } = point.current;
+      let scrolled = press.problem === null && scroll !== null && scrollAtEdge(scroll, x, y);
+      // The sidebar, and first what scrolls by itself in it.
+      let side = press.canTag || press.problem === null ? (document.elementFromPoint?.(x, y) ?? document.body.querySelector("[data-drop-scroll]"))?.closest<HTMLElement>("[data-drop-scroll]") : null;
+      for (; side && !scrolled; side = side.parentElement?.closest<HTMLElement>("[data-drop-scroll]")) scrolled = scrollAtEdge(side, x, y);
+      // Another row, folder or tag is under the resting pointer now.
+      if (scrolled) aim(press, null);
     };
     /** Takes away everything the drag shows. The press itself lasts until the button is up. */
     const stop = () => {

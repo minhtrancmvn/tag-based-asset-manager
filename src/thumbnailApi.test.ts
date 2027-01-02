@@ -4,7 +4,8 @@ import { ThumbnailStore } from "./thumbnails";
 import type { Asset } from "./types";
 
 const loadThumbnail = vi.hoisted(() => vi.fn());
-vi.mock("./thumbnailLoaders", () => ({ loadThumbnail }));
+const modelPicture = vi.hoisted(() => vi.fn(async () => "data:turned"));
+vi.mock("./thumbnailLoaders", () => ({ loadThumbnail, modelPicture }));
 
 const asset: Asset = { id: "path:a.png", name: "a.png", relativePath: "a.png", kind: "file", extension: "png", modifiedAt: "2026-12-27T00:00:00.000Z", sizeBytes: 5, tags: [], status: "ready" };
 const file = { assetId: "path:a.png", sizeBytes: 5, modifiedAt: "2026-12-27T00:00:00.000Z" };
@@ -72,5 +73,23 @@ describe("createThumbnailApi", () => {
     expect(state(unknown)).toEqual({ status: "ready", url: "data:drawn" });
     expect(client.loadSavedThumbnail).not.toHaveBeenCalled();
     expect(client.saveThumbnail).not.toHaveBeenCalled();
+  });
+
+  it("draws a model's card from a chosen view, keeps it under a new key, and changes nothing when that fails", async () => {
+    const { api, client } = setup("data:kept");
+    const model: Asset = { ...asset, id: "path:a.stl", name: "a.stl", relativePath: "a.stl", extension: "stl" };
+    const mesh = {} as never;
+    const usual = api.keyFor(model);
+    client.saveThumbnail.mockResolvedValueOnce(false);
+    expect(await api.useView(model, mesh, [0, 0, 1, 1])).toBe("The picture could not be kept.");
+    expect(api.keyFor(model)).toBe(usual);
+    expect(await api.useView(model, mesh, [0, 0, 1, 1])).toBeNull();
+    expect(modelPicture).toHaveBeenLastCalledWith(mesh, [0, 0, 1, 1]);
+    expect(client.saveThumbnail).toHaveBeenLastCalledWith("lib", { ...file, assetId: "path:a.stl" }, "data:turned");
+    expect(api.keyFor(model)).not.toBe(usual);
+    api.request(model);
+    expect(await api.useView(model, mesh, null)).toBeNull();
+    expect(api.keyFor(model)).toBe(usual);
+    expect(await api.useView({ ...model, modifiedAt: null }, mesh, null)).toBe("The card of this file can't be changed.");
   });
 });

@@ -1,22 +1,29 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Maximize2 } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
+import { modelHasFacts, type ModelFacts } from "../modelFacts";
+import type { PrintFacts } from "../printFacts";
 import type { ZipContents, ZipItem } from "../zipContents";
 import type { VideoSource } from "../videoSource";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
-import { previewKind } from "../previewKinds";
+import { PREVIEW_EXTENSIONS, previewKind } from "../previewKinds";
 import { toAppError } from "../native";
 import { filmOf } from "../watchPlace";
-import { formatSize } from "../catalog";
+import { formatSize, missingWords } from "../catalog";
+import { SearchWordsContext } from "../searchWords";
+import type { ThumbnailApi } from "../thumbnailApi";
 import { ModelViewer } from "./ModelViewer";
 import { PdfViewer } from "./PdfViewer";
 import { DocumentViewer } from "./DocumentViewer";
+import { ModelFactsView } from "./ModelFactsView";
+import type { ViewLink } from "../viewLink";
+import { PrintViewer } from "./PrintViewer";
 import { ZipViewer } from "./ZipViewer";
 import { VideoPlayer } from "./VideoPlayer";
 
-export type ShownPreview = "image" | "text" | "model" | "pdf" | "document" | "archive" | "video";
+export type ShownPreview = "image" | "text" | "model" | "pdf" | "document" | "design" | "print" | "archive" | "video";
 
 interface PreviewBodyProps {
   asset: Asset;
@@ -29,6 +36,12 @@ interface PreviewBodyProps {
   loadPdf?: (asset: Asset) => Promise<ArrayBuffer | null>;
   /** Reads the text of a Word, Excel or PowerPoint file. Without it, those files fall back to `load`. */
   loadDocument?: (asset: Asset) => Promise<DocumentPreview | null>;
+  /** Reads what a 3MF, FreeCAD or Blender file says about itself. */
+  loadModelFacts?: (asset: Asset) => Promise<ModelFacts | null>;
+  /** Adds a text to the file's notes. */
+  onKeepNote?: (text: string) => void;
+  /** Reads what a slicer noted in a print file. Without it, those files fall back to `load`. */
+  loadPrint?: (asset: Asset) => Promise<PrintFacts | null>;
   /** Lists what is in a ZIP file. Without it, those files fall back to `load`. */
   loadZip?: (asset: Asset) => Promise<ZipContents | null>;
   /** Reads a picture, text file or 3D model in a ZIP by its path in the list. Without it, the list is only a list. */
@@ -45,6 +58,10 @@ interface PreviewBodyProps {
   onShown?: (kind: ShownPreview) => void;
   /** The larger layout of the preview window. */
   large?: boolean;
+  /** Turns a 3D model together with others. */
+  viewLink?: ViewLink;
+  /** Draws the card of a model from another side. */
+  onUseOnCard?: ThumbnailApi["useView"];
 }
 
 interface AssetPreviewProps extends PreviewBodyProps {
@@ -65,10 +82,20 @@ export function AssetPreview({ onOpen, ...body }: AssetPreviewProps) {
 /** The preview itself, shared by the details panel and the preview window. */
 export function PreviewBody(props: PreviewBodyProps) {
   const { asset, libraryId, disabled, onShown, large } = props;
+  const searchWords = useContext(SearchWordsContext);
   const kind = previewKind(asset);
   if (props.loadModel && kind === "model") {
+    const facts = props.loadModelFacts && modelHasFacts(asset.extension)
+      ? (picture: boolean) => <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadModelFacts!} quiet
+          render={(found) => <ModelFactsView key={asset.id} facts={found} asset={asset} picture={picture && found.picture !== null} large={large} disabled={disabled} onKeep={props.onKeepNote} />} />
+      : undefined;
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadModel} loading="Loading model…"
-      render={(mesh) => <ModelViewer mesh={mesh} label={asset.name} large={large} onShown={() => onShown?.("model")} />} />;
+      render={(mesh) => <><ModelViewer mesh={mesh} label={asset.name} large={large} link={props.viewLink} onUseOnCard={props.onUseOnCard && ((view) => props.onUseOnCard!(asset, mesh, view))} onShown={() => onShown?.("model")} />{facts?.(false)}</>}
+      failed={facts && ((message) => <div className="model-failed"><p role="alert">{message}</p>{facts(true)}</div>)} />;
+  }
+  if (props.loadModelFacts && kind === "design") {
+    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadModelFacts} loading="Reading file…"
+      render={(found) => <ModelFactsView key={asset.id} facts={found} asset={asset} picture large={large} disabled={disabled} onKeep={props.onKeepNote} onShown={() => onShown?.("design")} />} />;
   }
   if (props.loadPdf && kind === "pdf") {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadPdf} loading="Loading PDF…"
@@ -78,9 +105,14 @@ export function PreviewBody(props: PreviewBodyProps) {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadDocument} loading="Loading document…"
       render={(preview) => <DocumentViewer preview={preview} large={large} onShown={() => onShown?.("document")} />} />;
   }
+  if (props.loadPrint && kind === "print") {
+    const readable = (PREVIEW_EXTENSIONS.text as readonly string[]).includes((asset.extension ?? "").toLowerCase());
+    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadPrint} loading="Reading print file…"
+      render={(facts) => <PrintViewer key={asset.id} facts={facts} label={asset.name} large={large} text={readable ? () => <FilePreviewBody {...props} onShown={undefined} /> : undefined} onShown={() => onShown?.("print")} />} />;
+  }
   if (props.loadZip && kind === "archive") {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadZip} loading="Reading ZIP file…"
-      render={(contents) => <ZipViewer contents={contents} renderItem={props.loadZipItem && ((inside) => <ZipItemBody key={inside} {...{ asset, libraryId, disabled, inside, large }} load={props.loadZipItem!} />)} onUnpack={disabled ? undefined : props.onUnpackPart?.(asset)} large={large} onShown={() => onShown?.("archive")} />} />;
+      render={(contents) => <ZipViewer contents={contents} words={missingWords(asset, searchWords)} renderItem={props.loadZipItem && ((inside) => <ZipItemBody key={inside} {...{ asset, libraryId, disabled, inside, large }} load={props.loadZipItem!} />)} onUnpack={disabled ? undefined : props.onUnpackPart?.(asset)} large={large} onShown={() => onShown?.("archive")} />} />;
   }
   if (props.loadVideo && kind === "video") {
     return <VideoPreviewBody key={`${libraryId}\u0000${asset.id}`} asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo}
@@ -110,13 +142,17 @@ function ZipItemBody({ asset, libraryId, disabled, inside, large, load }: { asse
  * before an operation started stays on screen while it runs (re-reading it would rebuild the view); a new file waits
  * until the operation ends.
  */
-function LoadedPreviewBody<T>({ asset, libraryId, disabled, load, loading, render }: {
+function LoadedPreviewBody<T>({ asset, libraryId, disabled, load, loading, render, failed, quiet = false }: {
   asset: Asset;
   libraryId: string;
   disabled: boolean;
   load: (asset: Asset) => Promise<T | null>;
-  loading: string;
+  loading?: string;
   render: (value: T) => ReactNode;
+  /** Shown in place of the message alone when the file can't be read. */
+  failed?: (message: string) => ReactNode;
+  /** Shows nothing until there is a value: this is an addition to something else. */
+  quiet?: boolean;
 }) {
   const key = `${libraryId}\u0000${asset.id}\u0000${asset.modifiedAt ?? ""}\u0000${asset.sizeBytes ?? ""}`;
   const [result, setResult] = useState<{ key: string; value: T | null; error: string | null } | null>(null);
@@ -136,6 +172,8 @@ function LoadedPreviewBody<T>({ asset, libraryId, disabled, load, loading, rende
   }, [key, disabled, settled, load]);
 
   if (current?.value != null) return <>{render(current.value)}</>;
+  if (quiet) return null;
+  if (current?.error && failed) return <>{failed(current.error)}</>;
   if (current?.error) return <p role="alert">{current.error}</p>;
   if (disabled) return <p>Preview unavailable while another operation is running.</p>;
   return <p role="status">{loading}</p>;
@@ -161,42 +199,40 @@ function VideoPreviewBody({ asset, libraryId, disabled, load, render }: {
         </div>} />;
 }
 
+/** A picture or the beginning of a text file. Like `LoadedPreviewBody`, it stays on screen while something else runs. */
 function FilePreviewBody({ asset, libraryId, disabled, load, onShown }: PreviewBodyProps) {
-  const [preview, setPreview] = useState<PreviewResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const key = [libraryId, asset.id, asset.modifiedAt ?? "", asset.sizeBytes ?? ""].join("\u0000");
+  const [result, setResult] = useState<{ key: string; preview: PreviewResult | null; error: string | null } | null>(null);
+  const current = result?.key === key ? result : null;
+  const settled = current !== null;
+  const readable = asset.status !== "missing" && asset.kind !== "folder";
   // Kept in a ref so a new callback never restarts the preview load.
   const onShownRef = useRef(onShown);
   onShownRef.current = onShown;
-  const textShown = !disabled && asset.status !== "missing" && asset.kind !== "folder" && !loading && !error && preview?.kind === "text" && preview.content !== null;
+  const textShown = current?.preview?.kind === "text" && current.preview.content !== null;
 
   useEffect(() => {
     if (textShown) onShownRef.current?.("text");
-  }, [textShown]);
+  }, [textShown, key]);
 
   useEffect(() => {
+    if (disabled || settled || !readable) return;
     let cancelled = false;
-    setPreview(null);
-    setError(null);
-    setLoading(false);
-    if (disabled || asset.status === "missing" || asset.kind === "folder") return;
-    setLoading(true);
-    void load(asset).then((result) => {
-      if (!cancelled) setPreview(result);
+    void load(asset).then((preview) => {
+      if (!cancelled && preview !== null) setResult({ key, preview, error: null });
     }).catch(() => {
-      if (!cancelled) setError("Could not load preview. The file may be unavailable or changed since scanning.");
-    }).finally(() => {
-      if (!cancelled) setLoading(false);
+      if (!cancelled) setResult({ key, preview: null, error: "Could not load preview. The file may be unavailable or changed since scanning." });
     });
     return () => { cancelled = true; };
-  }, [asset.id, asset.relativePath, asset.modifiedAt, asset.sizeBytes, asset.status, asset.kind, libraryId, disabled, load]);
+    // `asset` is captured for this key only: a new id, size or modification time is a new key.
+  }, [key, disabled, settled, readable, load]);
 
-  return asset.status === "missing" ? <p>Missing file cannot be previewed.</p>
-    : asset.kind === "folder" ? <p>Double-click this folder to browse its contents.</p>
-      : disabled ? <p>Preview unavailable while another operation is running.</p>
-        : loading ? <p role="status">Loading preview…</p>
-          : error ? <p role="alert">{error}</p>
-            : preview?.kind === "image" && preview.content ? <><img src={preview.content} alt={`Preview of ${asset.name}`} onLoad={() => onShownRef.current?.("image")} onError={() => setError("Image could not be decoded.")} />{preview.truncated && preview.message && <p>{preview.message}</p>}</>
-              : preview?.kind === "text" && preview.content !== null ? <><pre>{preview.content || "Empty file."}</pre>{preview.truncated && <p>Showing first 64 KiB.</p>}</>
-                : <p>{preview?.message ?? "No preview available for this file."}</p>;
+  if (asset.status === "missing") return <p>Missing file cannot be previewed.</p>;
+  if (asset.kind === "folder") return <p>Double-click this folder to browse its contents.</p>;
+  if (!current) return disabled ? <p>Preview unavailable while another operation is running.</p> : <p role="status">Loading preview…</p>;
+  const { preview, error } = current;
+  if (error) return <p role="alert">{error}</p>;
+  if (preview?.kind === "image" && preview.content) return <><img src={preview.content} alt={`Preview of ${asset.name}`} onLoad={() => onShownRef.current?.("image")} onError={() => setResult({ key, preview: null, error: "Image could not be decoded." })} />{preview.truncated && preview.message && <p>{preview.message}</p>}</>;
+  if (preview?.kind === "text" && preview.content !== null) return <><pre>{preview.content || "Empty file."}</pre>{preview.truncated && <p>Showing first 64 KiB.</p>}</>;
+  return <p>{preview?.message ?? "No preview available for this file."}</p>;
 }

@@ -2,11 +2,10 @@ import { memo, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { CircleAlert, Plus } from "lucide-react";
 import { canEditTags, formatDuration, formatSize, searchExcerpt, type Inside } from "../catalog";
 import { parentFolder } from "../folderBrowse";
+import { FOLDER_COLLAGE_SIZE, picturesOfFolder } from "../folderPictures";
 import type { ThumbnailApi } from "../thumbnailApi";
-import { thumbnailKind } from "../thumbnails";
 import type { Asset } from "../types";
 import { useTagColorAttribute } from "../tagColors";
-import { useThumbnail } from "../useThumbnail";
 import { useWatchPlace } from "../useWatchPlace";
 import { filmOf, percentWatched } from "../watchPlace";
 import { AssetIcon } from "./AssetIcon";
@@ -15,8 +14,6 @@ import { NotesLine } from "./NotesLine";
 
 /** Tags shown on a card before the rest collapse into "+N". The details panel lists them all. */
 const VISIBLE_TAGS = 2;
-/** Pictures in a folder card's collage. */
-export const FOLDER_COLLAGE_SIZE = 4;
 
 export interface AssetCardProps {
   asset: Asset;
@@ -27,8 +24,10 @@ export interface AssetCardProps {
   searchWords: readonly string[];
   /** What is in this ZIP file, when it was looked into. */
   inside?: Inside;
-  /** What is directly inside this folder (from the scan index); undefined for files. */
-  folderChildren: readonly Asset[] | undefined;
+  /** What is directly inside each folder (from the scan index); undefined for files. */
+  folderTree: ReadonlyMap<string, readonly Asset[]> | undefined;
+  /** The picture chosen for a folder, by folder. */
+  folderPictures: ReadonlyMap<string, string>;
   selected: boolean;
   tabbable: boolean;
   position: number;
@@ -45,15 +44,6 @@ export interface AssetCardProps {
   onEditTags: ((asset: Asset, button: HTMLElement) => void) | null;
 }
 
-/** Folders with thumbnailed files inside, as the first few of them. Pure, so the cards stay cheap to render. */
-export function collageFor(asset: Asset, children: readonly Asset[] | undefined): Asset[] {
-  if (asset.kind !== "folder" || !children || children.length === 0) return [];
-  // Many ZIP files have nothing to show, which would leave an empty place.
-  const candidates = children.filter((child) => ![null, "zip"].includes(thumbnailKind(child)));
-  candidates.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  return candidates.slice(0, FOLDER_COLLAGE_SIZE);
-}
-
 function problemLabel(asset: Asset): string | null {
   if (asset.metadataState === "blocked") return "Metadata issue";
   if (asset.status === "missing") return "Missing";
@@ -67,13 +57,6 @@ function metaLine(asset: Asset): string {
   return asset.sizeBytes === null ? type : `${type} · ${formatSize(asset.sizeBytes)}`;
 }
 
-/** One picture of a thumbnail, or nothing until it is drawn. Used by files and by a folder's collage. */
-function ThumbnailPicture({ asset, thumbnails, className }: { asset: Asset; thumbnails: ThumbnailApi; className: string }) {
-  const state = useThumbnail(thumbnails, asset);
-  if (state.status !== "ready") return null;
-  return <img className={className} src={state.url} alt="" draggable={false} />;
-}
-
 function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage: Asset[]; thumbnails: ThumbnailApi }) {
   if (collage.length === 0) return <span className="card-icon"><AssetIcon asset={asset} size={44} /></span>;
   return (
@@ -81,7 +64,7 @@ function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage
       <span className={`card-collage card-collage-${Math.min(collage.length, FOLDER_COLLAGE_SIZE)}`} aria-hidden="true">
         {collage.map((child) => (
           <span className="card-collage-tile" key={child.id}>
-            <ThumbnailPicture asset={child} thumbnails={thumbnails} className="card-picture" />
+            <FileThumbnail asset={child} thumbnails={thumbnails} iconSize={22} />
           </span>
         ))}
       </span>
@@ -91,14 +74,14 @@ function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage
 }
 
 function AssetCardView({
-  asset, libraryId, showFolder, searchWords, inside, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
+  asset, libraryId, showFolder, searchWords, inside, folderTree, folderPictures, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
   onClick, onDoubleClick, onContextMenu, onKeyDown, onFocus, onEditTags,
 }: AssetCardProps) {
   const colorOf = useTagColorAttribute();
   const problem = problemLabel(asset);
   const place = useWatchPlace(filmOf(libraryId, asset));
   const percent = place && percentWatched(place);
-  const collage = useMemo(() => collageFor(asset, folderChildren), [asset, folderChildren]);
+  const collage = useMemo(() => picturesOfFolder(asset, folderTree, folderPictures), [asset, folderTree, folderPictures]);
   const excerpt = useMemo(() => searchExcerpt(asset, searchWords, inside), [asset, searchWords, inside]);
   const visibleTags = useMemo(() => asset.tags.slice(0, VISIBLE_TAGS), [asset.tags]);
   const editTags = canEditTags(asset) ? onEditTags : null;

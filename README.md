@@ -233,6 +233,70 @@ Source builds without `TAURI_UPDATER_PUBLIC_KEY` show updates unavailable and ma
 - `src-tauri/src/manifest.rs` owns strict manifest parsing, normalization, revision and atomic write logic; backend selects approved owners and supplies scanned metadata DTOs.
 - Vite/Tailwind build the frontend; Vitest tests DTO bridge, asynchronous lifecycle, catalog and UI; Rust tests cover settings and scanner safety.
 
+**Kind**, above the list, shows only files of one type: 3D models, print files, pictures, documents, videos, or ZIP and other archives. It works together with tags and the search, and a saved search remembers it.
+
+A web address in the notes of an item is a link in the details panel. A click shows the full address and asks before the browser opens it.
+
+For a downloaded file, the details panel says **Downloaded from** with the website, as far as the browser noted it on this computer. **Add to notes** keeps the address with the item's tags, because that note of the browser can get lost when the file is copied or synced. Files unpacked from a downloaded ZIP file name the same website.
+
+For print files (`.gcode`, `.gco`, `.g` and `.bgcode`), the preview shows what the slicer noted in them: print time, filament with weight and length, layers, nozzle, printer and slicer, and its picture of the print, which is on the card too. **Show G-code** shows the beginning of the file itself. PrusaSlicer, OrcaSlicer, Bambu Studio, Cura and Simplify3D write such notes. OpenSCAD files (`.scad`) are shown as text.
+
+For tags you use all the time, right-click the tag in the sidebar and choose a **Key** from 1 to 9. That key then adds the tag to the selected items, or takes it off when all of them have it. It works in the preview window too, which shows the file's tags: open the first untagged file with Space, press a key, go on with the right arrow.
+
+Saved searches in the sidebar show how many items they find right now. The one in use is marked; click it again to turn it off.
+
+3MF files show their title, designer, license and description, and how they were sliced. **Add designer to notes** puts that where search finds it. FreeCAD (`.FCStd`) and uncompressed Blender (`.blend`) files show the picture that was saved with them.
+
+3D scans (`.ply`) and `.glb` models are drawn like STL files, in the details panel and on cards.
+
+Select a folder to see what is in it: how many files of each type, how many without a tag, and the tags used most. Click one to open the folder with that filter. **Edit tags of … files inside…** in the right-click menu tags everything in a folder at once, and **Tags from names…** can also look in the names of the folders.
+
+A tag group such as `status:` or `material:` can have a column of its own in the list: right-click its heading in the sidebar and choose **Show as column**. Click the column heading to sort by it; cards can be sorted by it too.
+
+Undo has several steps for tags and notes. After one is taken back, the line below the list names the edit before it, and **Undo** or Cmd/Ctrl+Z takes that back too, up to 20 edits. A rename, move or Delete can only be undone while it is the latest change.
+
+**Cmd+K** or **Ctrl+K**, or **Go to…** in the sidebar, opens any folder, file, tag or saved search by a part of its name. Words can also be from the folders above, such as `dragon wing`. Before you type, it lists what you opened last. Before you type, it lists your favorite folders and saved searches. It also runs what the app can do: type `duplicates`, `sort`, `cards` or `dark` and press Enter.
+
+With several items selected, the details panel lists all their tags. A tag that only some of them have shows how many; **+** adds it to the others and **×** takes it off. The box below adds a new tag to all of them. Changes are made at once, and **Undo** takes them back.
+
+For a file, the details panel lists what **belongs together** with it: files with the same name and another type, and print files and pictures named after a model, such as `Dragon_0.2mm_PLA.gcode` for `Dragon.stl`, wherever they are in the library. Click one to go to it. **Add its tags to N files** gives them the tags of the selected file.
+
+The list can show a small picture of each file beside its name, the same one as on the cards: turn on **Pictures beside names** in the menu that chooses the columns.
+
+To put loose files of one model into a folder of their own, select them and choose **Move to a new folder…** in the row menu: the folder's name is suggested from what their names share.
+
+The preview window also has the box for tags: press Cmd/Ctrl+T, type a tag and press Enter. Enter in the empty box goes on to the next file, so a whole folder can be tagged without leaving the large picture.
+
+A folder's card shows the first pictures in it, also from its subfolders when it has none itself. Right-click a file and choose **Use as folder picture** to show only that one.
+
+The two magnifier buttons above the cards make them smaller or larger.
+
+Below the tags of a selected item, and in its preview window, dashed tags are suggestions for one click: tags of the library that stand in its name or its folders' names, the filament a sliced file names, and what the files beside it have. The window for adding and unpacking files offers them too.
+
+Multi-color 3MF projects (Bambu Studio, OrcaSlicer, PrusaSlicer) and GLB models are shown in their colors, in the preview and on the cards.
+
+**Folders** in the sidebar unfolds to a tree of all folders. Click one to open it, right-click it for its menu, or drag items onto it.
+
+In the preview window a 3D model can be looked at from the front, the side, above and below, turned when it lies on its back, and measured between two points.
+
+Select two files and choose **Compare…** to see them side by side: 3D models at the same scale and turned together, with what differs in date, size and tags.
+
+A Bambu Studio or OrcaSlicer project with several plates lists them with their picture, name, print time and weight.
+
+**Find empty folders** lists folders without a single file, to move those you no longer need to the Trash.
+
+The preview window shows a file's notes above it.
+
+While nothing is selected, the details panel shows what the open folder contains, and each line filters the list.
+
+Closed 3D models show their volume and what they weigh in solid PLA.
+
+**Sort into folders by tag…** in the row menu of several items moves them into one folder per tag of a group, such as `category:toys` into `toys`. You see and can change the folder names first, and one Undo brings everything back.
+
+**Tag files by folder name…** in the row menu of folders gives all files in `Toys` the tag `category:toys`, and the same for every other chosen folder. You choose the group and can change each name first. Files that already have a tag of that group keep it.
+
+Does a model's card show it from behind, or lying on its face? Turn it in the preview window and press **Use on card**: its card, its picture in the list and the card of its folder then show it from there.
+
 Canonical tags live in per-directory sidecars, never app-local catalog paths or database. Scan row IDs remain path-derived UI identifiers; `metadataId` is persistent manifest UUID. New folder tags use local `.` entry. Legacy parent-owned folder entries honored when no self-entry exists; both-present ownership conflicts block writes. See [`docs/metadata-format.md`](docs/metadata-format.md). Path-based checks protect against stable symlink escapes but are not a sandbox against a hostile process racing filesystem substitution between validation and native operations. Do not scan untrusted folders undergoing hostile concurrent mutation. Strong handle-relative traversal is a later hardening item. Removing registration stops future requests and discards its frontend results, but a scan already running can finish reading its previously approved root; it cannot restore removed registration.
 
 ## Search examples

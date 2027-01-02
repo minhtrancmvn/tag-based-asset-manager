@@ -13,6 +13,12 @@ export interface LayoutPrefs {
   columnWidths: Record<string, number>;
   /** Search and filters also look in the folders below the open one. */
   searchBelow: boolean;
+  /** The list shows a small picture of each file in place of its icon. */
+  listPictures: boolean;
+  /** How large cards are, as a place in `CARD_WIDTHS`. */
+  cardSize: number;
+  /** The sidebar shows the library's folders as a tree. */
+  folderTree: boolean;
 }
 
 /** Wait after the last change, so dragging a column writes once. */
@@ -22,7 +28,7 @@ export const LAYOUT_SAVE_DELAY_MS = 300;
 function layoutKey(prefs: LayoutPrefs): string {
   const { visibleColumns: columns } = prefs;
   return JSON.stringify([
-    prefs.layout, prefs.sortKey, prefs.sortDirection, prefs.sidebarOpen, prefs.inspectorOpen, prefs.searchBelow,
+    prefs.layout, prefs.sortKey, prefs.sortDirection, prefs.sidebarOpen, prefs.inspectorOpen, prefs.searchBelow, prefs.listPictures, prefs.cardSize, prefs.folderTree,
     columns.path, columns.modified, columns.size, columns.status, Object.entries(prefs.columnWidths).sort(([a], [b]) => a.localeCompare(b)),
   ]);
 }

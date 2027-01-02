@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 const FOLDER: &str = "thumbnails";
 /// Raise this whenever the page draws thumbnails differently (`src/thumbnailLoaders.ts`, `renderModelThumbnail`).
-const DRAWING: u32 = 1;
+const DRAWING: u32 = 2;
 /// The size of every thumbnail, as `THUMBNAIL_WIDTH` and `THUMBNAIL_HEIGHT` in `src/thumbnails.ts`.
 const SIZE: (u32, u32) = (400, 300);
 const MAX_PICTURE: usize = 1024 * 1024;

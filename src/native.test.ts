@@ -176,6 +176,9 @@ describe("native DTO bridge", () => {
     await nativeClient.previewZipItem("root1", "path:Pack.zip", "a/b.png");
     await nativeClient.previewZipModel("root1", "path:Pack.zip", "a/b.stl", true);
     await nativeClient.zipNames("root1", ["path:Pack.zip"]);
+    await nativeClient.previewPrint("root1", "path:Part.gcode");
+    await nativeClient.previewModelFacts("root1", "path:Part.3mf");
+    await nativeClient.fileSource("root1", "path:Pack.zip");
     expect(mocks.invoke.mock.calls).toEqual([
       ["preview_pdf", { libraryId: "root1", assetId: "path:Spec.pdf" }],
       ["preview_document", { libraryId: "root1", assetId: "path:Brief.docx" }],
@@ -183,6 +186,9 @@ describe("native DTO bridge", () => {
       ["preview_zip_item", { libraryId: "root1", assetId: "path:Pack.zip", inside: "a/b.png", forCard: false }],
       ["preview_zip_model", { libraryId: "root1", assetId: "path:Pack.zip", inside: "a/b.stl", forCard: true }],
       ["zip_names", { libraryId: "root1", assetIds: ["path:Pack.zip"] }],
+      ["preview_print", { libraryId: "root1", assetId: "path:Part.gcode" }],
+      ["preview_model_facts", { libraryId: "root1", assetId: "path:Part.3mf" }],
+      ["file_source", { libraryId: "root1", assetId: "path:Pack.zip" }],
     ]);
   });
   it("prepares a video by library and asset ID and turns its token into the platform's streaming address", async () => {

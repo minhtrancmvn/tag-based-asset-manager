@@ -1338,6 +1338,49 @@ pub(super) fn preview_document_domain(
     .map_err(|error| AppError::from(error.message()))
 }
 
+/// What a scanned model file says about itself. One that is only in the cloud is not read for it.
+pub(super) fn preview_model_facts_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+) -> CommandResult<crate::model_facts::ModelFacts> {
+    use crate::model_facts::{has_facts, read};
+    let allowed = |metadata: &fs::Metadata| {
+        if downloads(metadata) {
+            Err(AppError::from(
+                "This file is only in the cloud. Download it first to see it here.",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let model = open_scanned_file(state, library_id, asset_id, has_facts, &allowed)?;
+    read(&model.extension, model.file).map_err(AppError::from)
+}
+
+/// What a slicer wrote into a scanned print file. A file that is only in the cloud is not read: it can be large, and a
+/// whole folder of cards asks for it.
+pub(super) fn preview_print_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+) -> CommandResult<crate::print_facts::PrintFacts> {
+    use crate::print_facts::{is_print_extension, read};
+    let allowed = |metadata: &fs::Metadata| {
+        if downloads(metadata) {
+            Err(AppError::from(
+                "This print file is only in the cloud. Download it first to see it here.",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let print = open_scanned_file(state, library_id, asset_id, is_print_extension, &allowed)?;
+    read(print.file).map_err(AppError::from)
+}
+
 /// The one extension the ZIP viewer reads.
 fn is_zip_extension(extension: &str) -> bool {
     extension.eq_ignore_ascii_case("zip")
@@ -1540,6 +1583,9 @@ fn is_text_candidate(path: &Path) -> bool {
                 | "cfg"
                 | "mtl"
                 | "gcode"
+                | "gco"
+                | "g"
+                | "scad"
         )
     )
 }
@@ -2271,6 +2317,8 @@ mod tests {
                 "model" => ModelFormat::from_extension(extension).is_some(),
                 "pdf" => is_pdf_extension(extension),
                 "archive" => is_zip_extension(extension),
+                "print" => crate::print_facts::is_print_extension(extension),
+                "design" => crate::model_facts::is_design_extension(extension),
                 "video" => crate::media_stream::is_video_extension(extension),
                 "document" => {
                     crate::document_preview::DocumentFormat::from_extension(extension).is_some()
@@ -2280,7 +2328,7 @@ mod tests {
         };
         assert_eq!(
             kinds.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["archive", "document", "image", "model", "pdf", "text", "video"]
+            ["archive", "design", "document", "image", "model", "pdf", "print", "text", "video"]
         );
         let mut every: Vec<&str> = kinds.values().flatten().map(String::as_str).collect();
         every.extend([

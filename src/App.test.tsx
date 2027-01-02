@@ -10,6 +10,7 @@ import { keepFoldersOf, lastFolder, rememberFolder } from "./lastFolders";
 import { useRememberedLayout } from "./layoutPrefs";
 import { forgetDrop, watchDrops } from "./native";
 import { useLibrary } from "./useLibrary";
+import { openWebLink } from "./webLink";
 import { filmOf, keepPlace, knownPlace } from "./watchPlace";
 import { watchWindowVisibility } from "./windowVisibility";
 import { deriveRenameMigration } from "./tagRename";
@@ -24,7 +25,7 @@ import type { Asset, LibraryState, LibrarySummary, RenameApplyResult, RenameMapp
 
 vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
 // jsdom has no WebGL; the viewer draws through this stand-in.
-vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
+vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), direction: vi.fn((): [number, number, number] => [0, 0, 1]), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
 vi.mock("./pdfPages", () => {
   class PdfPasswordError extends Error {}
   return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, text: vi.fn(async () => []), textLayer: vi.fn(async () => ({ elements: [] })), links: vi.fn(async () => []), render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
@@ -34,6 +35,7 @@ vi.mock("./windowVisibility", async (importActual) => {
   return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
 });
 vi.mock("./native", async (importActual) => ({ ...await importActual<typeof import("./native")>(), watchDrops: vi.fn(), forgetDrop: vi.fn() }));
+vi.mock("./webLink", async (importActual) => ({ ...await importActual<typeof import("./webLink")>(), openWebLink: vi.fn(async () => {}) }));
 vi.mock("./lastFolders", () => ({ lastFolder: vi.fn(async () => ""), rememberFolder: vi.fn(), keepFoldersOf: vi.fn() }));
 vi.mock("./layoutPrefs", () => ({ useRememberedLayout: vi.fn() }));
 vi.mock("./appVersion", () => ({ DEVELOPMENT_VERSION: "Development build · version unavailable", getAppVersion: vi.fn() }));
@@ -65,7 +67,7 @@ const thumbnailApi = {
   get: vi.fn<(key: string) => import("./thumbnails").ThumbnailState>(() => idleThumbnail),
   subscribe: vi.fn<(key: string, listener: () => void) => () => void>(() => () => {}),
   request: vi.fn<(asset: Asset) => () => void>(() => () => {}),
-  live: vi.fn<() => boolean>(() => true),
+  useView: vi.fn<import("./thumbnailApi").ThumbnailApi["useView"]>(async () => null), live: vi.fn<() => boolean>(() => true),
 };
 const actions = {
   setTheme: vi.fn<(_: import("./themes").AppTheme) => Promise<boolean>>(),
@@ -117,6 +119,9 @@ const actions = {
   previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
   readZipNames: vi.fn<(libraryId: string, assetIds: string[]) => Promise<import("./zipSearch").ZipNames[]>>(async () => []),
   previewZip: vi.fn<(_: Asset) => Promise<import("./zipContents").ZipContents | null>>(async () => null),
+  previewModelFacts: vi.fn<(_: Asset) => Promise<import("./modelFacts").ModelFacts | null>>(async () => null),
+  previewPrint: vi.fn<(_: Asset) => Promise<import("./printFacts").PrintFacts | null>>(async () => null),
+  fileSource: vi.fn<(_: Asset) => Promise<import("./types").FileSource | null>>(async () => null),
   previewZipItem: vi.fn<(_: Asset, inside: string) => Promise<import("./zipContents").ZipItem | null>>(async () => null),
   previewDocument: vi.fn<(_: Asset) => Promise<import("./documentPreview").DocumentPreview | null>>(),
   previewVideo: vi.fn<(_: Asset) => Promise<import("./videoSource").VideoSource | null>>(),
@@ -222,6 +227,9 @@ function setLibraryResult(overrides: Partial<{
     readZipNames: actions.readZipNames,
     previewZip: actions.previewZip,
     previewZipItem: actions.previewZipItem,
+    previewModelFacts: actions.previewModelFacts,
+    previewPrint: actions.previewPrint,
+    fileSource: actions.fileSource,
     previewVideo: actions.previewVideo,
     previewSubtitles: actions.previewSubtitles,
     previewInsideSubtitles: actions.previewInsideSubtitles,
@@ -987,7 +995,7 @@ describe("scanned library UI", () => {
     fireEvent.click(assetRows()[0]);
     fireEvent.scroll(screen.getByRole("table").parentElement!, { target: { scrollTop: 500 * 40 } });
     fireEvent.click(within(screen.getByRole("table")).getByText(catalog[499].name, { selector: ".name-content span" }), { shiftKey: true });
-    expect(screen.getByText("500 rows selected · showing most recent")).toBeTruthy();
+    expect(screen.getByText("500 items selected")).toBeTruthy();
     expect(assetRows().every((row) => row.getAttribute("aria-selected") === "true")).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Edit tags in bulk" }).disabled).toBe(false);
   });
@@ -1547,6 +1555,42 @@ describe("scanned library UI", () => {
     expect(screen.getAllByRole("button", { name: "Remove tag style:flexi" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "style:flexi" })).toHaveLength(2);
     expect(screen.queryByText(/Tags and notes are stored in per-directory/)).toBeNull();
+  });
+
+  it("opens a web address in the notes only after asking", async () => {
+    vi.mocked(openWebLink).mockClear();
+    setLibraryResult({ assets: [{ ...assets[0], metadataId: "m", metadataRevision: "r", notes: "From https://example.com/thing:1, scaled." }] });
+    render(<App />);
+    fireEvent.click(assetRows()[0]);
+    const link = screen.getByRole("link", { name: "https://example.com/thing:1" });
+    expect(link.parentElement!.textContent).toBe("From https://example.com/thing:1, scaled.");
+    fireEvent.click(link);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Open web link" })).toBeNull();
+    expect(document.activeElement).toBe(link);
+    fireEvent.keyDown(link, { key: "Enter" });
+    expect(openWebLink).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
+    expect(openWebLink).toHaveBeenCalledWith("https://example.com/thing:1");
+    await act(async () => {});
+  });
+
+  it("shows where a file was downloaded from and keeps the address in the notes", async () => {
+    const noted: Asset = { ...assets[0], metadataId: "m", metadataRevision: "r", notes: "Print slowly." };
+    setLibraryResult({ assets: [noted, assets[1]] });
+    actions.fileSource.mockResolvedValue({ page: "https://www.example.com/thing/1", file: null });
+    render(<App />);
+    fireEvent.click(assetRows().find((row) => row.textContent!.includes("Gear.stl"))!);
+    const link = await screen.findByRole("link", { name: "example.com" });
+    expect(link.title).toBe("https://www.example.com/thing/1");
+    fireEvent.click(screen.getByRole("button", { name: "Add to notes" }));
+    expect(actions.editNotes).toHaveBeenLastCalledWith(noted, "Print slowly.\nhttps://www.example.com/thing/1", "Print slowly.", expect.any(Function));
+    actions.fileSource.mockClear();
+    fireEvent.click(assetRows().find((row) => row.textContent!.includes("Models"))!);
+    await act(async () => {});
+    expect(actions.fileSource).not.toHaveBeenCalled();
+    expect(screen.queryByText("Downloaded from")).toBeNull();
+    actions.fileSource.mockResolvedValue(null);
   });
 
   it("edits notes with explicit Save and Cancel; empty Save clears optional notes", async () => {
@@ -2173,7 +2217,7 @@ describe("scanned library UI", () => {
     const rows = assetRows();
     fireEvent.click(rows[0]);
     fireEvent.click(rows[1], { metaKey: true });
-    expect(screen.getByText(/2 rows selected/)).toBeTruthy();
+    expect(screen.getByText("2 items selected")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Choose visible columns" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Path" }));
     expect(screen.queryByRole("columnheader", { name: "Path" })).toBeNull();
@@ -2612,11 +2656,13 @@ describe("tag rename menus", () => {
     expect(document.activeElement).toBe(items[3]);
     fireEvent.keyDown(items[3], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[4]);
-    // The colors at the end are one stop.
-    const color = within(screen.getByRole("menu")).getByRole("menuitemradio", { checked: true });
+    // The keys and the colors at the end are one stop each.
+    const [key, color] = within(screen.getByRole("menu")).getAllByRole("menuitemradio", { checked: true });
     fireEvent.keyDown(items[4], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(key);
+    fireEvent.keyDown(key!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(color);
-    fireEvent.keyDown(color, { key: "ArrowDown" });
+    fireEvent.keyDown(color!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0], { key: "ArrowUp" });
     expect(document.activeElement).toBe(color);
@@ -4448,6 +4494,19 @@ describe("usage events from the app", () => {
       fireEvent.click(screen.getByTitle("Load Gear search"));
       expect(checkedTags()).toEqual(["favorite1"]);
       expect(tracked(mocks)).toEqual([{ name: "saved_search_apply" }]);
+    });
+
+    it("shows how many items a saved search finds, marks the one in use and turns it off again", () => {
+      setUsage({ assets: [tagged, assets[1]!], savedSearches: [savedSearch], mocks: usageMocks() });
+      render(<App />);
+      const item = () => screen.getByRole("button", { name: /^Gear search, / });
+      expect(item().textContent).toBe("Gear search1");
+      expect(item().getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(item());
+      expect(item().getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(item());
+      expect(item().getAttribute("aria-pressed")).toBe("false");
+      expect(checkedTags()).toEqual([]);
     });
 
     it("is not sent by Clear filters", () => {
@@ -6659,6 +6718,60 @@ describe("rename and move", () => {
     expect(rowNamed("x.stl").getAttribute("aria-selected")).toBe("true");
   });
 
+  it("shows the keys in the row menu without naming them, and a menu higher than the window scrolls instead of closing", () => {
+    setLibraryResult({ assets: tree });
+    render(<App />);
+    const items = menu("Gear.stl");
+    expect(items.getByRole("menuitem", { name: "Rename…" }).dataset.keys).toBe("F2");
+    expect(items.getByRole("menuitem", { name: "Copy" }).dataset.keys).toMatch(/^(?:⌘|Ctrl\+)C$/);
+    const entry = items.getByRole("menuitem", { name: "Rename…" });
+    const box = entry.closest<HTMLElement>("[role='menu']")!;
+    Object.defineProperty(box, "scrollHeight", { value: 700, configurable: true });
+    Object.defineProperty(box, "clientHeight", { value: 500, configurable: true });
+    fireEvent.wheel(entry);
+    expect(screen.queryByRole("menu")).toBe(box);
+    Object.defineProperty(box, "scrollHeight", { value: 500, configurable: true });
+    fireEvent.wheel(entry);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("keeps the web view's own menu with Reload away, except in a text field and for marked text", () => {
+    setLibraryResult({ assets: tree });
+    render(<App />);
+    // False means that the page took the event.
+    const opens = (target: Element) => fireEvent.contextMenu(target);
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(opens(title)).toBe(false);
+    expect(opens(screen.getByRole("textbox", { name: "Search names and notes" }))).toBe(true);
+    window.getSelection()!.selectAllChildren(title);
+    expect(opens(title)).toBe(true);
+    window.getSelection()!.removeAllRanges();
+  });
+
+  it("offers a file with a picture as the picture of its folder, and takes it back", async () => {
+    setLibraryResult({ assets: [...tree, row("top.stl")] });
+    render(<App />);
+    expect(menu("top.stl").queryByRole("menuitem", { name: /folder picture/ })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.doubleClick(rowNamed("Models"));
+    fireEvent.click(menu("a.stl").getByRole("menuitem", { name: "Use as folder picture" }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    fireEvent.click(menu("a.stl").getByRole("menuitem", { name: "No longer use as folder picture" }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(menu("a.stl").getByRole("menuitem", { name: "Use as folder picture" })).toBeTruthy();
+  });
+
+  it("offers a new folder named after the selected files", () => {
+    setLibraryResult({ assets: [...tree, row("wing_left.stl"), row("wing_right.stl")] });
+    render(<App />);
+    fireEvent.click(rowNamed("wing_left.stl"));
+    fireEvent.click(rowNamed("wing_right.stl"), { metaKey: true });
+    fireEvent.click(menu("wing_right.stl").getByRole("menuitem", { name: "Move to a new folder…" }));
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "New folder name" });
+    expect([field.value, document.activeElement === field]).toEqual(["wing", true]);
+    expect(actions.moveAssets).not.toHaveBeenCalled();
+  });
+
   it("moves the whole selection from the bar", async () => {
     setLibraryResult({ assets: tree });
     render(<App />);
@@ -7137,6 +7250,21 @@ describe("rename and move", () => {
     });
   });
 
+  it("deletes chosen empty folders through the usual question and closes the list", async () => {
+    const rows = [row("old", { kind: "folder", extension: null }), row("kept", { kind: "folder", extension: null, tags: ["status:todo"] }), row("a.stl")];
+    setLibraryResult({ assets: rows });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Find empty folders" }));
+    const list = screen.getByRole("dialog", { name: "Empty folders" });
+    expect(within(list).getAllByRole("checkbox").map((box) => (box as HTMLInputElement).checked)).toEqual([false, true]);
+    fireEvent.click(within(list).getByRole("button", { name: "Delete 1 folder…" }));
+    actions.deleteAssets.mockResolvedValueOnce(true);
+    await submit("Review delete");
+    await submit("Delete item");
+    expect(actions.deleteAssets.mock.calls[0]![0]).toEqual([rows[0]]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   describe("find duplicates", () => {
     const before = [row("a.stl", { sizeBytes: 100 }), row("b.stl", { sizeBytes: 100 }), row("c.stl", { sizeBytes: 100 }), row("d.stl", { sizeBytes: 9 })];
     const finder = () => screen.queryByRole("dialog", { name: "Find duplicates" });
@@ -7442,6 +7570,49 @@ describe("rename and move", () => {
       expect(rowNamed("b.stl").getAttribute("aria-selected")).toBe("true");
       await pressZ();
       expect(actions.changeTags).toHaveBeenCalledOnce();
+    });
+
+    it("adds and takes off tags of a whole selection in the details panel", async () => {
+      const before = [tagged("a.stl", ["pla", "old"]), tagged("b.stl", ["pla"]), tagged("c.stl", [])];
+      setLibraryResult({ assets: before });
+      const view = render(<App />);
+      fireEvent.click(rowNamed("a.stl"));
+      expect(screen.queryByRole("region", { name: "Tags of the selection" })).toBeNull();
+      fireEvent.click(rowNamed("b.stl"), { metaKey: true });
+      const panel = within(screen.getByRole("region", { name: "Tags of the selection" }));
+      actions.bulkEditTags.mockImplementationOnce(async (targets, _add, _remove, onChanged) => { const after = [tagged("a.stl", ["old"]), tagged("b.stl", [])]; show(view, [...after, before[2]!]); onChanged?.(targets, after); return true; });
+      await act(async () => { fireEvent.click(panel.getByRole("button", { name: "Remove pla from all" })); });
+      expect(actions.bulkEditTags.mock.lastCall!.slice(0, 3)).toEqual([before.slice(0, 2), [], ["pla"]]);
+      expect(screen.getByText("Removed pla from 2 items")).toBeTruthy();
+      // The typed text outlives new rows, and one item alone goes the way of one item.
+      fireEvent.change(panel.getByRole("combobox"), { target: { value: "ol" } });
+      show(view, [tagged("a.stl", ["old"]), tagged("b.stl", []), before[2]!]);
+      expect(panel.getByRole<HTMLInputElement>("combobox").value).toBe("ol");
+      actions.editTags.mockResolvedValueOnce(true);
+      await act(async () => { fireEvent.click(panel.getByRole("button", { name: "Add old to all" })); });
+      expect(actions.editTags.mock.lastCall!.slice(0, 2)).toEqual([expect.objectContaining({ name: "b.stl" }), ["old"]]);
+    });
+
+    it("takes several edits back one after the other, and names each before it does", async () => {
+      const { view, after } = await addTag();
+      const both = tagged("a.stl", ["old", "flexi", "pla"]);
+      const other = tagged("b.stl", []);
+      actions.editTags.mockImplementationOnce(async (asset, _add, _remove, onChanged) => { show(view, [both, other]); onChanged?.([asset], [both]); return true; });
+      const box = within(rowNamed("a.stl")).getByRole("combobox", { name: "Add tag" });
+      fireEvent.change(box, { target: { value: "pla" } });
+      await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+      expect(screen.getByText("Added pla to a.stl")).toBeTruthy();
+      actions.changeTags.mockImplementationOnce(async () => { show(view, [after, other]); return done([after]); });
+      await pressZ();
+      expect(screen.getByText("Undone: added pla to a.stl")).toBeTruthy();
+      expect(screen.getByText("Before that: Added flexi to a.stl")).toBeTruthy();
+      expect(undoButton()!.title).toContain("Added flexi to a.stl");
+      actions.changeTags.mockImplementationOnce(async () => { const first = tagged("a.stl", ["old"]); show(view, [first, other]); return done([first]); });
+      await submit("Undo");
+      expect(actions.changeTags).toHaveBeenLastCalledWith([{ asset: after, addTags: [], removeTags: ["flexi"] }]);
+      expect(screen.getByText("Undone: added flexi to a.stl")).toBeTruthy();
+      expect(screen.queryByText(/^Before that/)).toBeNull();
+      expect(undoButton()).toBeNull();
     });
 
     it("leaves a tag that an item had before a bulk edit", async () => {
@@ -8514,7 +8685,7 @@ describe("rename and move", () => {
       expect(chips()).toEqual({ "status:printed": "green", "status:todo": "gray", plain: null });
       // The menu shows what is chosen, and takes it back.
       fireEvent.contextMenu(tagNav("status:todo"));
-      expect(screen.getByRole("menuitemradio", { checked: true }).getAttribute("aria-label")).toBe("As the group (gray)");
+      expect(screen.getAllByRole("menuitemradio", { checked: true }).map((choice) => choice.getAttribute("aria-label"))).toEqual(["No key", "As the group (gray)"]);
       fireEvent.keyDown(document, { key: "Escape" });
       fireEvent.click(screen.getByRole("row", { name: /^Gear\.stl/ }));
       const details = screen.getByRole("complementary", { name: "Asset details" });
@@ -8525,6 +8696,82 @@ describe("rename and move", () => {
       expect(chips()["status:printed"]).toBe("gray");
       await color(header(), "No color");
       expect(document.querySelectorAll(".app-shell [data-tag-color]")).toHaveLength(0);
+      unmount();
+    });
+
+    it("adds a suggested tag with one click, in the details panel and in the preview window", async () => {
+      const file = (name: string, tags: string[]) => ({ ...tree.find((asset) => asset.name === "Gear.stl")!, id: name, name, relativePath: name, extension: "txt", tags });
+      setLibraryResult({ assets: [file("petg clip.txt", []), file("other.txt", ["material:petg"])] });
+      render(<App />);
+      await settle();
+      const clip = screen.getByRole("row", { name: /^petg clip/ });
+      fireEvent.click(clip);
+      const offer = () => screen.getAllByRole("button", { name: "Add material:petg, in its name" });
+      fireEvent.click(offer()[0]!);
+      await settle();
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: "petg clip.txt" }), ["material:petg"], [], expect.any(Function));
+      fireEvent.keyDown(clip, { key: " " });
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add material:petg, in its name" }));
+      await settle();
+      expect(actions.editTags).toHaveBeenCalledTimes(2);
+    });
+
+    it("makes the cards smaller and larger and remembers it", async () => {
+      setLibraryResult({ assets });
+      render(<App />);
+      await settle();
+      expect(screen.queryByRole("group", { name: "Card size" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+      const width = () => Number.parseInt(screen.getAllByRole("option")[0]!.style.width, 10);
+      const usual = width();
+      fireEvent.click(screen.getByRole("button", { name: "Larger cards" }));
+      expect(width()).toBeGreaterThan(usual);
+      fireEvent.click(screen.getByRole("button", { name: "Larger cards" }));
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Larger cards" }).disabled).toBe(true);
+      expect(vi.mocked(useRememberedLayout).mock.lastCall![0].cardSize).toBe(3);
+      for (let times = 0; times < 3; ++times) fireEvent.click(screen.getByRole("button", { name: "Smaller cards" }));
+      expect(width()).toBeLessThan(usual);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Smaller cards" }).disabled).toBe(true);
+    });
+
+    it("shows pictures beside the names once asked to, for files that have one", async () => {
+      setLibraryResult({ assets: [assets[1]!, { ...assets[0]!, tags: [] }] });
+      render(<App />);
+      await settle();
+      expect(document.querySelectorAll(".row-picture")).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: "Choose visible columns" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Pictures beside names" }));
+      // The folder keeps its icon in the same space, so the names stay in line.
+      expect(document.querySelectorAll(".row-picture")).toHaveLength(assetRows().length);
+      expect(document.querySelectorAll(".row-picture .card-icon")).toHaveLength(1);
+      expect(vi.mocked(useRememberedLayout).mock.lastCall![0].listPictures).toBe(true);
+    });
+
+    it("gives a tag group a column and sorts by it", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:todo", "plain"], "Other": ["status:failed"] }) });
+      const { unmount } = render(<App />);
+      await settle();
+      const choose = async (name: string) => {
+        fireEvent.contextMenu(screen.getByRole("button", { name: /^status group/ }));
+        // The web view's own menu stays away from the app's menu: macOS asks for it after Shift+F10.
+        expect(fireEvent.contextMenu(screen.getByRole("menuitemcheckbox", { name }))).toBe(false);
+        fireEvent.click(screen.getByRole("menuitemcheckbox", { name }));
+        await settle();
+      };
+      const heading = () => screen.queryByRole("columnheader", { name: "status" });
+      const names = () => assetRows().map((row) => row.dataset.assetId);
+      expect(heading()).toBeNull();
+      await choose("Show as column");
+      expect([...document.querySelectorAll(".group-cell")].map((cell) => cell.textContent).sort()).toEqual(["", "failed", "todo"]);
+      expect(names()).toEqual(["path:Models", "path:Other", "path:Gear.stl"]);
+      fireEvent.click(within(heading()!).getByRole("button"));
+      expect(heading()!.getAttribute("aria-sort")).toBe("ascending");
+      expect(screen.getByRole("columnheader", { name: "Name" }).getAttribute("aria-sort")).toBe("none");
+      // The folder without a value is last of the folders.
+      expect(names()).toEqual(["path:Other", "path:Models", "path:Gear.stl"]);
+      await choose("Hide column");
+      expect(heading()).toBeNull();
+      expect(names()).toEqual(["path:Models", "path:Other", "path:Gear.stl"]);
       unmount();
     });
 
@@ -8582,7 +8829,164 @@ describe("rename and move", () => {
       press("ArrowLeft");
       expect(at()).toBe("Gray");
       press("ArrowUp");
+      expect(at()).toBe("No key");
+      press("ArrowRight");
+      expect(at()).toBe("Key 1");
+      press("ArrowUp");
       expect(at()).toBe("Remove tag plain from all items…");
+    });
+
+    it("adds the tag of a number key to what is selected, and takes it off when all have it", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "plain"], "Models": ["plain"] }) });
+      const { unmount } = render(<App />);
+      await settle();
+      const give = async (tag: string, name: string) => { fireEvent.contextMenu(tagNav(tag)); fireEvent.click(screen.getByRole("menuitemradio", { name })); await settle(); };
+      await give("plain", "Key 1");
+      await give("status:printed", "Key 2");
+      expect(tagNav("plain").querySelector("kbd")!.textContent).toBe("1");
+      const gear = screen.getByRole("row", { name: /^Gear\.stl/ });
+      const models = screen.getByRole("row", { name: /^Models/ });
+      fireEvent.click(gear);
+      fireEvent.keyDown(gear, { key: "1" });
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: gear.dataset.assetId }), [], ["plain"], expect.any(Function));
+      await settle();
+      fireEvent.click(models, { metaKey: true });
+      fireEvent.keyDown(models, { key: "2" });
+      expect(actions.bulkEditTags).toHaveBeenLastCalledWith([expect.anything(), expect.anything()], ["status:printed"], [], expect.any(Function));
+      await settle();
+      // A key without a tag, and a digit in the middle of a name, look for a name as before.
+      fireEvent.keyDown(models, { key: "3" });
+      fireEvent.keyDown(models, { key: "1" });
+      expect(actions.editTags).toHaveBeenCalledOnce();
+      expect(actions.bulkEditTags).toHaveBeenCalledOnce();
+      // Taken over by another tag, and taken back.
+      await give("plain", "Key 2, now status:printed");
+      expect([...document.querySelectorAll(".tag-nav kbd")].map((key) => key.textContent)).toEqual(["2"]);
+      await give("plain", "No key");
+      expect(document.querySelector(".tag-nav kbd")).toBeNull();
+      unmount();
+    });
+
+    it("tags with the number keys in the preview window and goes on from where a tagged file was", async () => {
+      const files = ["a.txt", "b.txt", "c.txt"].map((name) => ({ ...tree.find((asset) => asset.name === "Gear.stl")!, id: name, name, relativePath: name, extension: "txt", tags: name === "a.txt" ? ["seen"] : [] }));
+      setLibraryResult({ assets: files });
+      const { rerender, unmount } = render(<App />);
+      await settle();
+      fireEvent.contextMenu(tagNav("seen"));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Key 1" }));
+      await settle();
+      fireEvent.click(screen.getByRole("button", { name: /^Untagged/ }));
+      fireEvent.keyDown(screen.getByRole("row", { name: /^b\.txt/ }), { key: " " });
+      const dialog = screen.getByRole("dialog", { name: "b.txt" });
+      const quick = () => within(dialog).getByRole("button", { name: /seen/ });
+      expect(quick().getAttribute("aria-pressed")).toBe("false");
+      fireEvent.keyDown(dialog, { key: "1" });
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: "b.txt" }), ["seen"], [], expect.any(Function));
+      await settle();
+      setLibraryResult({ assets: files.map((file) => file.name === "b.txt" ? { ...file, tags: ["seen"] } : file) });
+      rerender(<App />);
+      await settle();
+      expect(quick().getAttribute("aria-pressed")).toBe("true");
+      expect(dialog.textContent).toContain("No longer in the list · 1 left");
+      // The list must not take the focus: the arrow keys belong to the window.
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      fireEvent.keyDown(dialog, { key: "ArrowRight" });
+      await settle();
+      expect(screen.getByRole("dialog", { name: "c.txt" })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      fireEvent.contextMenu(tagNav("seen"));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "No key" }));
+      await settle();
+      unmount();
+    });
+
+    it("adds typed tags in the preview window, and Enter in the empty field goes on to the next file", async () => {
+      const files = ["a.txt", "b.txt", "c.txt"].map((name) => ({ ...tree.find((asset) => asset.name === "Gear.stl")!, id: name, name, relativePath: name, extension: "txt", tags: name === "a.txt" ? ["seen"] : [] }));
+      setLibraryResult({ assets: files });
+      render(<App />);
+      await settle();
+      fireEvent.keyDown(screen.getByRole("row", { name: /^a\.txt/ }), { key: " " });
+      const shown = () => screen.getByRole("dialog");
+      const field = () => within(shown()).getByRole<HTMLInputElement>("combobox", { name: "Add tag" });
+      fireEvent.keyDown(shown(), { key: "t", metaKey: true });
+      expect(document.activeElement).toBe(field());
+      // A digit in the field is text, not a key for a tag.
+      fireEvent.change(field(), { target: { value: "red 1" } });
+      fireEvent.keyDown(field(), { key: "1" });
+      expect(actions.editTags).not.toHaveBeenCalled();
+      actions.editTags.mockResolvedValueOnce(false);
+      fireEvent.keyDown(field(), { key: "Enter" });
+      await settle();
+      expect([field().value, within(shown()).getByRole("alert").textContent]).toEqual(["red 1", "The tags were not changed. The message above the list says why."]);
+      actions.editTags.mockResolvedValueOnce(true);
+      fireEvent.keyDown(field(), { key: "Enter" });
+      await settle();
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a.txt" }), ["red 1"], [], expect.any(Function));
+      expect([field().value, within(shown()).queryByRole("alert")]).toEqual(["", null]);
+      fireEvent.keyDown(field(), { key: "Enter", repeat: true });
+      expect(screen.getByRole("dialog", { name: "a.txt" })).toBeTruthy();
+      fireEvent.keyDown(field(), { key: "Enter" });
+      await settle();
+      expect(screen.getByRole("dialog", { name: "b.txt" })).toBeTruthy();
+      expect(document.activeElement).toBe(field());
+      fireEvent.click(within(shown()).getByRole("button", { name: "Previous file" }));
+      fireEvent.click(within(shown()).getByRole("button", { name: "Remove tag seen" }));
+      await settle();
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a.txt" }), [], ["seen"], expect.any(Function));
+      // Escape leaves the field first, then closes the window.
+      fireEvent.change(field(), { target: { value: "half" } });
+      field().focus();
+      fireEvent.keyDown(field(), { key: "Escape" });
+      if (field().value) fireEvent.keyDown(field(), { key: "Escape" });
+      expect([field().value, document.activeElement === shown()]).toEqual(["", true]);
+      fireEvent.keyDown(shown(), { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("says what is in the selected folder, and opens it with a filter on", () => {
+      setLibraryResult({ assets: withTags({ "Models/a.stl": ["red"], "Models/In/x.stl": ["red", "status:printed"] }).map((asset) => asset.name.endsWith(".stl") ? { ...asset, kind: "file" as const, extension: "stl" } : asset) });
+      render(<App />);
+      const names = () => [...document.querySelectorAll("tr[data-asset-id]")].map((item) => item.getAttribute("data-asset-id"));
+      fireEvent.click(screen.getByRole("row", { name: /^Models/ }));
+      const inside = () => screen.getByRole("region", { name: "Folder contents" });
+      expect(inside().textContent).toBe("Inside3 files, 1 folder3D models3Without a tag2red 2status:printed 1");
+      fireEvent.click(within(inside()).getByRole("button", { name: "red 2" }));
+      expect(names()).toEqual(["path:Models/a.stl", "path:Models/In/x.stl"]);
+      // Nothing is selected now, so the panel shows the open folder.
+      const panel = screen.getByRole("complementary", { name: "Asset details" });
+      expect(within(panel).getByRole("heading", { name: "Models" })).toBeTruthy();
+      fireEvent.click(within(panel).getByRole("button", { name: "status:printed 1" }));
+      expect(names()).toEqual(["path:Models/In/x.stl"]);
+    });
+
+    it("edits the tags of all files in a folder, not of the folder", async () => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.contextMenu(screen.getByRole("row", { name: /^Models/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Edit tags of 3 files inside…" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.change(addBox(dialog), { target: { value: "toy" } });
+      fireEvent.submit(dialog.querySelector("form")!);
+      await settle();
+      expect(actions.bulkEditTags.mock.calls[0]![0].map((asset: Asset) => asset.id)).toEqual(["path:Models/In/x.stl", "path:Models/a.stl", "path:Models/z.stl"]);
+      expect(actions.bulkEditTags.mock.calls[0]!.slice(1, 3)).toEqual([["toy"], []]);
+    });
+
+    it("tags files by the name of their folder, or of the folders inside", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["place:in"] }) });
+      actions.changeTags.mockResolvedValue({ status: "done", result: { assets: [], error: null }, refreshed: false } as never);
+      render(<App />);
+      fireEvent.contextMenu(screen.getByRole("row", { name: /^Models/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Tag files by folder name…" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Tag files by their folder" }));
+      const group = dialog.getByRole<HTMLInputElement>("combobox", { name: "Tag group" });
+      expect([group.value, document.activeElement === group, dialog.getByRole("status").textContent]).toEqual(["", true, "3 files get a tag."]);
+      fireEvent.click(dialog.getByRole("checkbox", { name: "Use the 1 folder inside it instead" }));
+      expect([group.value, dialog.getByRole("status").textContent]).toEqual(["place", "1 file gets a tag."]);
+      fireEvent.click(dialog.getByRole("button", { name: "Add tags" }));
+      await settle();
+      expect(actions.changeTags.mock.calls[0]![0]).toEqual([{ asset: expect.objectContaining({ id: "path:Models/In/x.stl" }), addTags: ["place:in"], removeTags: [] }]);
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
 
     it("lists the items with no tag of a group, with any, and stops again", () => {
@@ -9138,6 +9542,71 @@ describe("rename and move", () => {
     });
   });
 
+  describe("sort into folders", () => {
+    const tagged = (path: string, ...tags: string[]) => row(path, { tags, status: "ready", metadataState: "valid" });
+    const items = [row(".", { kind: "folder", name: "Workshop" }), dir("toys"), tagged("car.stl", "category:toys"), tagged("cup.stl", "category:home"), row("odd.stl")];
+    /** Native's part: each step changes the rows before it answers. */
+    function disk(view: { rerender: (ui: React.ReactElement) => void }) {
+      let rows = items;
+      const show = (next: Asset[]) => { rows = next; setLibraryResult({ assets: rows }); view.rerender(<App />); };
+      actions.createFolder.mockImplementation(async (_parent, name) => { show([...rows, dir(name)]); return { status: "done", folderId: `path:${name}` }; });
+      actions.moveAssets.mockImplementation(async (targets, folderId, onMoved) => {
+        const into = folderId === "path:." ? "" : `${folderId.slice(5)}/`;
+        const moves = targets.map((asset) => moved(asset.relativePath, into + asset.name));
+        const next = moves.reduce((all, move) => at(all, move.from, move.to), rows);
+        onMoved(moves);
+        show(next);
+        return result(moves);
+      });
+    }
+    const openIt = () => {
+      fireEvent.click(rowNamed("car.stl"));
+      for (const name of ["cup.stl", "odd.stl"]) fireEvent.click(rowNamed(name), { metaKey: true, ctrlKey: true });
+      fireEvent.click(menu("car.stl").getByRole("menuitem", { name: "Sort into folders by tag…" }));
+      return within(screen.getByRole("dialog", { name: "Sort 3 items into folders" }));
+    };
+
+    it("makes the folders it needs, moves the items and takes all of it back with one Undo", async () => {
+      setLibraryResult({ assets: items });
+      const view = render(<App />);
+      disk(view);
+      const dialog = openIt();
+      expect(dialog.getByRole("status").textContent).toBe("2 items into 2 folders.");
+      expect(dialog.getByText("odd.stl").parentElement!.textContent).toContain("no category: tag");
+      fireEvent.change(dialog.getByRole("textbox", { name: "Folder for category:home" }), { target: { value: "Household" } });
+      await submit("Move 2 items");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(actions.createFolder.mock.calls.map(([, name]) => name)).toEqual(["Household"]);
+      expect(actions.moveAssets.mock.calls.map(([rows, folderId]) => [rows.map((asset) => asset.name), folderId])).toEqual([[["cup.stl"], "path:Household"], [["car.stl"], "path:toys"]]);
+      expect(screen.getByText("Moved 2 items into 2 folders")).toBeTruthy();
+      await submit("Undo");
+      expect(actions.moveAssets.mock.calls.slice(2).flatMap(([rows, folderId]) => rows.map((asset) => [asset.relativePath, folderId])).sort()).toEqual([["Household/cup.stl", "path:."], ["toys/car.stl", "path:."]]);
+      expect(rowNamed("car.stl")).toBeTruthy();
+    });
+
+    it("stops at the first folder that can't be made and says what stayed", async () => {
+      setLibraryResult({ assets: items });
+      const view = render(<App />);
+      disk(view);
+      actions.createFolder.mockResolvedValueOnce({ status: "refused", error: { message: "The disk is full", path: null, details: null } });
+      const dialog = openIt();
+      await submit("Move 2 items");
+      expect(dialog.getByText(/The disk is full/)).toBeTruthy();
+      expect(actions.moveAssets).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.click(dialog.getByText("Close")); });
+      expect(rowNamed("cup.stl")).toBeTruthy();
+    });
+
+    it("is off when none of them has a tag of a group", () => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.click(rowNamed("Models"));
+      fireEvent.click(rowNamed("Gear.stl"), { metaKey: true, ctrlKey: true });
+      const entry = menu("Gear.stl").getByRole<HTMLButtonElement>("menuitem", { name: "Sort into folders by tag…" });
+      expect([entry.disabled, entry.title]).toEqual([true, "None of them has a tag of a group, such as category:toys"]);
+    });
+  });
+
   describe("new folder", () => {
     const button = () => screen.getByRole<HTMLButtonElement>("button", { name: "New folder" });
     /** Native's part: the row is there when the call resolves. */
@@ -9278,6 +9747,66 @@ describe("keys for the list and its folders", () => {
     expect(screen.queryByRole("navigation", { name: "Favorite folders" })).toBeNull();
   });
 
+  it("compares two selected files side by side, reading one after the other", async () => {
+    const two = [
+      { ...rows.find((entry) => entry.relativePath === "Bolt.txt")!, tags: ["steel", "m3"], sizeBytes: 900 },
+      { ...rows.find((entry) => entry.relativePath === "Clip.txt")!, tags: ["steel"], sizeBytes: 1000 },
+    ];
+    setLibraryResult({ assets: two });
+    let first!: (value: import("./types").PreviewResult) => void;
+    const settle = () => act(async () => {});
+    actions.previewAsset.mockImplementation((asset: Asset) => asset.name === "Bolt.txt" ? new Promise((done) => { first = done; }) : Promise.resolve({ kind: "text", content: "the clip", mimeType: "text/plain", truncated: false, message: null }));
+    render(<App />);
+    fireEvent.click(row("Bolt.txt"));
+    await settle();
+    first({ kind: "text", content: "", mimeType: "text/plain", truncated: false, message: null });
+    await settle();
+    expect(screen.queryByRole("button", { name: "Compare…" })).toBeNull();
+    fireEvent.click(row("Clip.txt"), { metaKey: true });
+    actions.previewAsset.mockClear();
+    fireEvent.click(button("Compare…"));
+    const dialog = within(screen.getByRole("dialog", { name: "Compare two files" }));
+    await settle();
+    expect(actions.previewAsset).toHaveBeenCalledTimes(1);
+    first({ kind: "text", content: "the bolt", mimeType: "text/plain", truncated: false, message: null });
+    expect(await dialog.findByText("the clip")).toBeTruthy();
+    expect(dialog.getByText("the bolt")).toBeTruthy();
+    const side = (name: string) => within(dialog.getByRole("region", { name }));
+    expect(side("Bolt.txt").getByText("smaller")).toBeTruthy();
+    expect(side("Bolt.txt").getByTitle("Only this one has it").textContent).toContain("m3");
+    expect(side("Clip.txt").queryByTitle("Only this one has it")).toBeNull();
+    fireEvent.click(side("Clip.txt").getByRole("button", { name: "Show in its folder" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(chosen()).toEqual(["Clip.txt"]);
+  });
+
+  it("shows all folders as a tree in the sidebar, which follows the open folder", () => {
+    render(<App />);
+    expect(screen.queryByRole("tree")).toBeNull();
+    fireEvent.click(button("Folders"));
+    expect(vi.mocked(useRememberedLayout).mock.lastCall![0].folderTree).toBe(true);
+    const names = () => screen.getAllByRole("treeitem").map((item) => item.getAttribute("aria-label"));
+    const item = (name: string) => screen.getByRole("treeitem", { name });
+    expect(names()).not.toContain("Old");
+    // Opening a folder elsewhere unfolds the way to it.
+    fireEvent.doubleClick(row("Models"));
+    expect(item("Models").getAttribute("aria-selected")).toBe("true");
+    fireEvent.doubleClick(row("Models/Old"));
+    expect(names()).toContain("Old");
+    expect(item("Old").getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(item("Models"));
+    expect(shown()).toEqual(["Models/Old", "Models/Inner.txt"]);
+    item("Models").focus();
+    press("ArrowRight");
+    expect(document.activeElement).toBe(item("Old"));
+    press("ArrowLeft");
+    press("ArrowLeft");
+    expect(names()).not.toContain("Old");
+    press("F10", { shiftKey: true });
+    expect(screen.getByRole("menu", { name: "Actions for Models" })).toBeTruthy();
+    expect(chosen()).toEqual([]);
+  });
+
   it("leaves these keys to text fields, menus and dialogs", () => {
     render(<App />);
     const search = screen.getByRole("textbox", { name: "Search names and notes" });
@@ -9325,6 +9854,73 @@ describe("keys for the list and its folders", () => {
     expect(within(screen.getByRole("dialog")).getByText("Clip.txt")).toBeTruthy();
     expect(within(screen.getByRole("dialog")).getByText("Bolt.txt")).toBeTruthy();
     expect(actions.deleteAssets).not.toHaveBeenCalled();
+  });
+
+  it("goes to a folder, a file and a tag by typing a part of the name", async () => {
+    setLibraryResult({ assets: [...rows.slice(0, -1), item("Part.iges", { tags: ["kind:part"] })] });
+    render(<App />);
+    const go = (text: string) => {
+      press("k", { metaKey: true });
+      const box = screen.getByRole("combobox", { name: /^Go to/ });
+      expect(document.activeElement).toBe(box);
+      fireEvent.change(box, { target: { value: text } });
+      press("Enter");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    };
+    go("old");
+    expect(shown()).toEqual(["Models/Old/Deep.txt"]);
+    go("inner");
+    expect([shown(), chosen(), focused()]).toEqual([["Models/Old", "Models/Inner.txt"], ["Models/Inner.txt"], "Models/Inner.txt"]);
+    const search = screen.getByRole("textbox", { name: "Search names and notes" });
+    search.focus();
+    go("kind:");
+    expect(shown()).toEqual(["Part.iges"]);
+    // The window gave the focus back to the search box; the list takes it from there.
+    await waitFor(() => expect(document.activeElement).not.toBe(search));
+    press("ArrowDown");
+    expect(focused()).toBe("Part.iges");
+    press("k", { ctrlKey: true });
+    // What was opened before comes first, except the folder that is open.
+    expect(screen.getAllByRole("option").map((option) => option.querySelector("span")!.textContent)).toEqual(["kind:part", "Inner.txt", "Models", "Old"]);
+    press("Escape");
+    expect([screen.queryByRole("dialog"), focused()]).toEqual([null, "Part.iges"]);
+  });
+
+  it("runs a command from the Go to window, for the selection too, and offers only what is possible", async () => {
+    render(<App />);
+    const names = (text: string) => {
+      press("k", { metaKey: true });
+      fireEvent.change(screen.getByRole("combobox", { name: /^Go to/ }), { target: { value: text } });
+      return screen.queryAllByRole("option").map((option) => option.textContent);
+    };
+    expect(names("move to")).toEqual([]);
+    press("Escape");
+    expect(names("empty fold")).toEqual(["Find empty foldersCommand"]);
+    press("Enter");
+    await act(async () => { await new Promise((done) => setTimeout(done)); });
+    const dialog = screen.getByRole("dialog", { name: "Empty folders" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    press("Escape");
+    fireEvent.click(row("Bolt.txt"));
+    expect(names("move to")).toEqual(["Move to a new folderFor Bolt.txt", "Move to another folderFor Bolt.txt"]);
+    press("Escape");
+    expect(names("bulk")).toEqual([]);
+    press("Escape");
+  });
+
+  it("opens the menu of the row with Shift+F10 or the menu key, and gives the focus back", () => {
+    render(<App />);
+    for (const [key, extra] of [["F10", { shiftKey: true }], ["ContextMenu", {}]] as const) {
+      row("Bracket.txt").focus();
+      press(key, extra);
+      const menu = screen.getByRole("menu", { name: "Actions for Bracket.txt" });
+      expect(menu.contains(document.activeElement)).toBe(true);
+      press("Escape");
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect([focused(), chosen()]).toEqual(["Bracket.txt", ["Bracket.txt"]]);
+    }
+    press("F10");
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("opens with Cmd+O or Cmd+Down, goes up again, and shows the folder it came from", () => {

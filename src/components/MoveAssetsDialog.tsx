@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { Check, Folder, FolderPlus, FolderRoot, Search, X } from "lucide-react";
-import { nameProblem, type FolderContent, type VideoSubtitles } from "../assetName";
+import { commonName, freeName, nameProblem, type FolderContent, type VideoSubtitles } from "../assetName";
 import { canMoveInto, commonFolder, isInsideFolder, notYetIn, parentFolders } from "../folderBrowse";
 import { isLibraryMoveComplete } from "../libraryMove";
 import type { Asset, AssetMoveResult, LibraryFoldersOutcome, LibraryMoveProgress, LibraryMoveResult, MoveFolder } from "../types";
@@ -55,6 +55,8 @@ interface MoveAssetsDialogProps {
   folders: readonly Asset[];
   /** Already chosen, by dropping the items on it: the dialog then only asks for the confirmation. */
   folder?: Asset;
+  /** Starts with the row for a new folder open, with a name taken from the items. */
+  together?: boolean;
   /** The open library. */
   library: { id: string; name: string };
   /** Every library in the app, the open one included. */
@@ -76,7 +78,7 @@ interface MoveAssetsDialogProps {
   onStop: () => void;
 }
 
-export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, libraries, subtitles, busy, contentOf, onClose, onCreateFolder, onMove, onListFolders, onCreateFolderThere, onMoveToLibrary, onStop }: MoveAssetsDialogProps) {
+export function MoveAssetsDialog({ assets, folders, folder: droppedOn, together = false, library, libraries, subtitles, busy, contentOf, onClose, onCreateFolder, onMove, onListFolders, onCreateFolderThere, onMoveToLibrary, onStop }: MoveAssetsDialogProps) {
   const titleId = useId();
   const [search, setSearch] = useState("");
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -84,7 +86,7 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AssetMoveResult | null>(null);
-  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderOpen, setNewFolderOpen] = useState(together);
   const [madeId, setMadeId] = useState<string | null>(null);
   const [targetId, setTargetId] = useState(library.id);
   const [other, setOther] = useState<Other | null>(null);
@@ -112,7 +114,8 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, 
   const focusMade = useRef(false);
 
   // Without a folder to offer there is no search field, and the keys only work with the focus inside.
-  useEffect(() => { (searchRef.current ?? newFolderRef.current ?? (droppedOn ? moveRef : cancelRef).current)?.focus(); }, []);
+  // The row for a new folder takes the focus by itself.
+  useEffect(() => { if (!together) (searchRef.current ?? newFolderRef.current ?? (droppedOn ? moveRef : cancelRef).current)?.focus(); }, []);
   useEffect(() => { if (result || wentResult) closeRef.current?.focus(); }, [result, wentResult]);
   useEffect(() => { if (copying) stopRef.current?.focus(); }, [copying]);
   // Closing the dialog stops the reading.
@@ -141,6 +144,10 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, 
   const placeForNew = other ? "." : commonFolder(assets) || ".";
   const known: readonly MoveFolder[] = other ? listing?.folders ?? [] : folders;
   const current = known.find((folder) => folder.relativePath === placeForNew);
+  const suggested = useMemo(() => {
+    const name = together ? commonName(assets) : null;
+    return name && current ? freeName(name, contentOf(current)) : null;
+  }, []);
   const searched = shown.length === 0 && nameProblem(search.trim()) === null ? search.trim() : null;
   const tree = placeInTree(shown);
   const itemCount = (items: number) => items === 1 ? "1 item" : `${items} items`;
@@ -290,7 +297,7 @@ export function MoveAssetsDialog({ assets, folders, folder: droppedOn, library, 
               </fieldset>}
             </div>
           </>}
-          {newFolderOpen && current && <NewFolderRow current={current} chosen={known.find((folder) => folder.id === chosen?.id && folder.id !== current.id) ?? null} nameOf={(folder) => folder.relativePath === "." ? libraryName : folder.relativePath} contentOf={contentKnown} suggestion={searched} disabled={disabled} onCreate={createFolder} onMade={chooseMade} onCancel={closeNewFolder} onReadAgain={listing ? () => void chooseLibrary(targetId) : undefined} onStale={onClose} />}
+          {newFolderOpen && current && <NewFolderRow current={current} chosen={known.find((folder) => folder.id === chosen?.id && folder.id !== current.id) ?? null} nameOf={(folder) => folder.relativePath === "." ? libraryName : folder.relativePath} contentOf={contentKnown} suggestion={searched ?? suggested} disabled={disabled} onCreate={createFolder} onMade={chooseMade} onCancel={closeNewFolder} onReadAgain={listing ? () => void chooseLibrary(targetId) : undefined} onStale={onClose} />}
           {madeId && !known.some((folder) => folder.id === madeId) && <div className="dialog-error" role="alert">The folder was made, but the list could not be read again. Close this and choose Rescan.</div>}
           <SubtitleChoice subtitles={subtitles} action="move" checked={withSubtitles} disabled={disabled} onChange={(checked) => { setWithSubtitles(checked); setError(null); }} />
           {staying > 0 && <p className="dialog-hint">{staying === 1 ? "1 item is" : `${staying} items are`} in this folder already and {staying === 1 ? "stays" : "stay"} there.</p>}

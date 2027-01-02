@@ -1,6 +1,6 @@
-import { compareText } from "./catalog";
+import { compareText, foldText } from "./catalog";
 import type { ModelMesh } from "./modelMesh";
-import { previewKind } from "./previewKinds";
+import { PREVIEW_EXTENSIONS, previewKind } from "./previewKinds";
 import type { PreviewResult } from "./types";
 
 /** What is in a ZIP file, as `preview_zip` returns it (src-tauri/src/zip_contents.rs). */
@@ -36,6 +36,8 @@ export type ZipItem = { kind: "model"; mesh: ModelMesh } | { kind: "file"; previ
 export function zipItemKind(path: string): "model" | "image" | "text" | null {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const kind = name.includes(".") ? previewKind({ kind: "file", status: "ready", extension: null, name }) : null;
+  if (kind === "design") return null;
+  if (kind === "print") return (PREVIEW_EXTENSIONS.text as readonly string[]).includes(name.slice(name.lastIndexOf(".") + 1).toLowerCase()) ? "text" : null;
   return kind === "model" || kind === "image" || kind === "text" ? kind : null;
 }
 
@@ -87,6 +89,23 @@ export function zipTree(entries: readonly ZipEntry[]): ZipNode {
   };
   finish(root);
   return root;
+}
+
+/** The paths that hold all of these words, as the search finds them, and every folder on the way to them. */
+export function foundInZip(entries: readonly ZipEntry[], words: readonly string[]): { paths: ReadonlySet<string>; folders: ReadonlySet<string> } {
+  const paths = new Set<string>();
+  const folders = new Set<string>();
+  if (words.length === 0) return { paths, folders };
+  for (const { path } of entries) {
+    const folded = foldText(path);
+    if (!words.every((word) => folded.includes(word))) continue;
+    // With a word in a folder's name, the folder is what was found, not each file in it.
+    const parts = path.split("/");
+    const last = Math.max(...words.map((word) => parts.findIndex((_, index) => foldText(parts.slice(0, index + 1).join("/")).includes(word))));
+    paths.add(parts.slice(0, last + 1).join("/"));
+    for (let end = last; end > 0; --end) folders.add(parts.slice(0, end).join("/"));
+  }
+  return { paths, folders };
 }
 
 /** Folders that are open at first: the only item of the ZIP, and the only one in it. */

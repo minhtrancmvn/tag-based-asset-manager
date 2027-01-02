@@ -1,0 +1,4 @@
+{
+  "full": { "picture": "data:image/png;base64,iVBORw0KGgpyZXN0", "seconds": 4200, "grams": 9.5, "metres": 3.25, "materials": ["PLA", "PETG"], "layerHeight": 0.2, "layers": 85, "nozzle": 0.4, "printer": "MK4", "slicer": "PrusaSlicer 2.8.0" },
+  "empty": { "picture": null, "seconds": null, "grams": null, "metres": null, "materials": [], "layerHeight": null, "layers": null, "nozzle": null, "printer": null, "slicer": null }
+}

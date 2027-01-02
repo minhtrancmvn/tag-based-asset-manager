@@ -36,4 +36,14 @@ describe("model mesh decoding", () => {
     expect(formatModelSize({ min: [0, 0, 0], max: [120.46, 8.04, 0.5] })).toBe("120 × 8.04 × 0.5 mm");
     expect(formatModelSize({ min: [-5, -5, 0], max: [5, 5, 12.25] })).toBe("10 × 10 × 12.3 mm");
   });
+
+  it("reads the colors of a multi-color model and refuses ones that don't fit", () => {
+    const two = (colors: { triangles: number; color: number | null }[]) => encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2, 0, 2, 1], true, colors);
+    const colors = [{ triangles: 1, color: 0xff8000 }, { triangles: 1, color: null }];
+    expect(decodeModelMesh(two(colors)).colors).toEqual(colors);
+    expect(decodeModelMesh(triangle()).colors).toEqual([]);
+    expect(() => decodeModelMesh(two([{ triangles: 1, color: 1 }]))).toThrow(/don't fit/);
+    expect(() => decodeModelMesh(two([{ triangles: 2, color: 0x1000000 }]))).toThrow(/invalid color/);
+    expect(() => decodeModelMesh(two(colors).slice(0, -4))).toThrow(/wrong length/);
+  });
 });
