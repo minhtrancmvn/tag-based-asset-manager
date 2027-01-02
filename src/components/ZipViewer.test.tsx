@@ -32,6 +32,18 @@ describe("ZipViewer", () => {
     expect(screen.getByText(/Protected with a password/)).toBeTruthy();
   });
 
+  it("unpacks one file or folder by its path, and nothing that needs a password", () => {
+    const onUnpack = vi.fn();
+    const entries = [file("Parts/wing.stl"), file("read me.txt")];
+    const { rerender } = render(<ZipViewer contents={{ entries, protected: false }} onUnpack={onUnpack} />);
+    fireEvent.click(screen.getByRole("button", { name: "Unpack Parts…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Parts/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Unpack wing.stl…" }));
+    expect(onUnpack.mock.calls).toEqual([["Parts"], ["Parts/wing.stl"]]);
+    rerender(<ZipViewer contents={{ entries, protected: true }} onUnpack={onUnpack} />);
+    expect(screen.queryByRole("button", { name: /^Unpack/ })).toBeNull();
+  });
+
   it("says when there is nothing in it", () => {
     render(<ZipViewer contents={{ entries: [], protected: false }} />);
     expect(screen.getByText("This ZIP file is empty.")).toBeTruthy();

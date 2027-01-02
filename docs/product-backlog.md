@@ -413,4 +413,10 @@ The owner gave time for the backlog and left the choice open. Not included: own 
 
 The owner gave time for the backlog and left the choice open. Not included: lists kept on disk, looking inside without being asked, and RAR and 7z.
 
+## UNPACK-PART — Take one file or folder out of a ZIP file
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/unpack-part.md) and UNPACK-PART-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: several items at once, and dragging one out of the list.
+
 ## Broader deferred capabilities

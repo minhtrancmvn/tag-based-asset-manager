@@ -8728,6 +8728,28 @@ describe("rename and move", () => {
         expect(document.querySelector("[data-asset-id='path:Models/one']")!.getAttribute("aria-selected")).toBe("true");
       });
 
+      it.each(["details", "preview window"])("takes one item out of it from the %s", async (place) => {
+        setLibraryResult({ assets: [...tree, one, two] });
+        actions.previewZip.mockResolvedValue({ entries: [{ path: "Pack/wing.stl", isFolder: false, sizeBytes: 12 }], protected: false });
+        const view = render(<App />);
+        inModels();
+        unpacks(view, [one]);
+        fireEvent.click(rowNamed("one.zip"));
+        if (place === "preview window") fireEvent.keyDown(rowNamed("one.zip"), { key: " " });
+        await settle();
+        const scope = place === "details" ? screen.getByRole("complementary", { name: "Asset details" }) : screen.getByRole("dialog", { name: "one.zip" });
+        fireEvent.click(within(scope).getByRole("button", { name: "Unpack wing.stl…" }));
+        await settle();
+        expect(actions.waitForUnpacking).toHaveBeenCalledWith([one], "Pack/wing.stl");
+        // The preview window gives way to the question.
+        expect(screen.getAllByRole("dialog")).toHaveLength(1);
+        expect(screen.getByRole("dialog", { name: "Unpack one item" })).toBeTruthy();
+        await submit("Unpack one");
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one], []);
+        expect(screen.getByText("Unpacked one")).toBeTruthy();
+        expect(undoButton()).toBeTruthy();
+      });
+
       it("unpacks several, without their tags when that is turned off", async () => {
         setLibraryResult({ assets: [...tree, one, two] });
         const view = render(<App />);

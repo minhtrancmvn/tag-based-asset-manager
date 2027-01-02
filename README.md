@@ -78,6 +78,8 @@ The search box matches item names and notes, in the open folder and below unless
 
 ### Remove a tag everywhere, or find what has none
 
+To get a single file or folder out of a ZIP file, point at it in the list of contents and choose the unpack button. It goes beside the ZIP file.
+
 A search can also find ZIP files by what is in them: while you search, choose **Look inside** above the list. The app reads only their lists of files, and remembers them until it is closed.
 
 Right-click a tag or a tag group in the sidebar to give it a color. The color of a group holds for all of its tags that have none of their own. Colors stay on this computer.

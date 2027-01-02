@@ -1711,7 +1711,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     return pasted === null ? "none" : { dropId: pasted };
   }, [client, runNativeOperation]);
   /** Null after an error, which is shown or answered with a fresh list. */
-  const waitForUnpacking = useCallback(async (zips: readonly Asset[]): Promise<string | null> => {
+  const waitForUnpacking = useCallback(async (zips: readonly Asset[], inside?: string): Promise<string | null> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || zips.length === 0) return null;
     beginOperation();
@@ -1719,7 +1719,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
     setError(null);
     try {
-      const waiting = await client.waitForUnpacking(libraryId, zips.map((zip) => zip.id));
+      const waiting = await client.waitForUnpacking(libraryId, zips.map((zip) => zip.id), ...(inside === undefined ? [] : [inside]));
       if (live()) return waiting;
       forgetDrop(waiting);
       return null;

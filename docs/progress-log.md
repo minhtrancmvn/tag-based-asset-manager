@@ -1639,3 +1639,9 @@ Checks on 2027-01-02: type check, 2,620 page tests (646 of App, 1,974 others), 1
 Design: `docs/design/search-in-zips.md`. Built on `feature/tag-colors` in the same free time. During a text search the app offers to look into the ZIP files in reach; from then on they are also found by the paths in them, until the app is closed.
 
 Checks on 2027-01-02: type check, 2,626 page tests (650 of App, 1,976 others), 1,188 Rust tests, clippy and format check pass. In the test app on this Mac with a throwaway library: four ZIP files, one of them damaged, found by a path inside in the list and as a card. Not tried: many ZIP files on a network drive, files only in the cloud, Windows.
+
+## Take one file or folder out of a ZIP file (2027-01-02)
+
+Design: `docs/design/unpack-part.md`. Built on `feature/tag-colors` in the same free time. The list of a ZIP's contents has a button on each item that unpacks only that one beside the ZIP, through the same checks and the same dialog as the whole ZIP.
+
+Checks on 2027-01-02: type check, 2,630 page tests (652 of App, 1,978 others), 1,190 Rust tests, clippy and format check pass. In the test app on this Mac with a throwaway library: one file taken out from the details panel, and Undo. The button was visible only under the pointer and left a gap; now it is always there. Not tried in the app: a folder, the preview window, a taken name (all three have tests), Windows.

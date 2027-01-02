@@ -11,8 +11,8 @@ import { useDialogKeys } from "./useDialogKeys";
 
 interface AddDroppedDialogProps {
   folderName: string;
-  /** The items are ZIP files of the library, to be unpacked beside themselves. `copies`: one of them has tags or notes. */
-  unpacking?: { copies: boolean };
+  /** The items are ZIP files of the library, to be unpacked beside themselves. `copies`: one of them has tags or notes. `part`: only one item of the ZIP is unpacked, so the ZIP can't go to the Trash. */
+  unpacking?: { copies: boolean; part?: boolean };
   availableTags: readonly string[];
   /** Looks at the items. Changes nothing. */
   onPreview: () => Promise<PreviewDropOutcome>;
@@ -53,7 +53,7 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
   const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const done = unpacking ? "unpacked" : "added";
-  const title = unpacking ? "Unpack ZIP files" : "Add to library";
+  const title = unpacking?.part ? "Unpack one item" : unpacking ? "Unpack ZIP files" : "Add to library";
   const running = step.kind === "reading" || step.kind === "adding";
   const finishing = step.kind === "adding" && step.progress?.finishing === true;
   const { dialogRef, onKeyDown } = useDialogKeys(false, stopOrClose);
@@ -127,7 +127,7 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
         {good.length > 0 && unpacking?.copies && <label className="duplicate-adds"><input type="checkbox" checked={copy} onChange={(event) => setCopy(event.target.checked)} /> <span>Copy tags and notes from the ZIP {good.length === 1 ? "file" : "files"}</span></label>}
         {good.length > 0 && <>
           <PagedList label={unpacking ? "Items to unpack" : "Items to add"} noun="items" items={good} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{details(item)}</em></li>} />
-          {unpacking && <label className="duplicate-adds"><input type="checkbox" checked={trashZips} onChange={(event) => setTrashZips(event.target.checked)} /> <span>Move the ZIP {good.length === 1 ? "file" : "files"} to Trash / Recycle Bin afterwards</span></label>}
+          {unpacking && !unpacking.part && <label className="duplicate-adds"><input type="checkbox" checked={trashZips} onChange={(event) => setTrashZips(event.target.checked)} /> <span>Move the ZIP {good.length === 1 ? "file" : "files"} to Trash / Recycle Bin afterwards</span></label>}
           <p className="dialog-hint">{unpacking && trashZips ? unpacking.copies && !copy ? "Tags and notes of the ZIP files go with them. Undo brings both back." : "Undo brings the ZIP files back." : unpacking ? good.length === 1 ? "The ZIP file stays where it is." : "The ZIP files stay where they are." : good.length === 1 ? "It is copied. The original stays where it is." : "They are copied. The originals stay where they are."}</p>
           <div className="add-tags">
             <label className="dialog-field">Tags for the new items <TagInput label="Tags for the new items" value={typed} onValueChange={setTyped} availableTags={availableTags} exclude={tags} onSubmit={take} placeholder="Type a tag and press Enter" disabled={false} /></label>
@@ -145,7 +145,7 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
           {running && <button ref={mainRef} className="secondary-button" type="button" onClick={stopOrClose} disabled={stopping || finishing}>{step.kind === "reading" ? "Cancel" : "Stop"}</button>}
           {step.kind === "ready" && good.length > 0 && <>
             <button className="secondary-button" type="button" onClick={onClose}>Cancel</button>
-            <button ref={mainRef} className="primary-button" type="button" onClick={() => void add()}>{unpacking ? `Unpack ${plural(good.length, "ZIP file")}` : `Add ${plural(good.length, "item")}`}</button>
+            <button ref={mainRef} className="primary-button" type="button" onClick={() => void add()}>{unpacking?.part ? `Unpack ${good[0]!.name}` : unpacking ? `Unpack ${plural(good.length, "ZIP file")}` : `Add ${plural(good.length, "item")}`}</button>
           </>}
           {(step.kind === "partly" || step.kind === "failed" || (step.kind === "ready" && good.length === 0)) && <button ref={mainRef} className="primary-button" type="button" onClick={onClose}>Close</button>}
         </div>

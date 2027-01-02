@@ -52,7 +52,7 @@ export interface LibraryClient {
   /** The ID of the files on the system's clipboard, or null when there are none. They wait like chosen ones. */
   pasteFiles: (libraryId: string) => Promise<string | null>;
   /** Lets ZIP files of one folder of the library wait to be unpacked there. The ID for `previewDrop` and `addDropped`. */
-  waitForUnpacking: (libraryId: string, assetIds: string[]) => Promise<string>;
+  waitForUnpacking: (libraryId: string, assetIds: string[], inside?: string) => Promise<string>;
   previewDrop: (libraryId: string, folderId: string, dropId: string, runId: string) => Promise<DropPreview>;
   /** Copies the items of a drop into a scanned folder. A rejection or a stop added nothing. */
   addDropped: (libraryId: string, folderId: string, dropId: string, unpack: boolean, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<DropOutcome>;
@@ -211,7 +211,7 @@ export const nativeClient: LibraryClient = {
   undoLibraryMove: (libraryId, undoId, runId, onProgress) => invoke<LibraryMoveOutcome>("undo_library_move", { libraryId, undoId, runId, onProgress: channelFor(onProgress) }),
   chooseFiles: (libraryId, kind) => invoke<string | null>("choose_files", { libraryId, kind }),
   pasteFiles: (libraryId) => invoke<string | null>("paste_files", { libraryId }),
-  waitForUnpacking: (libraryId, assetIds) => invoke<string>("wait_for_unpacking", { libraryId, assetIds }),
+  waitForUnpacking: (libraryId, assetIds, inside) => invoke<string>("wait_for_unpacking", { libraryId, assetIds, inside: inside ?? null }),
   previewDrop: (libraryId, folderId, dropId, runId) => invoke<DropPreview>("preview_drop", { libraryId, folderId, dropId, runId }),
   addDropped: (libraryId, folderId, dropId, unpack, runId, onProgress) => invoke<DropOutcome>("add_dropped", { libraryId, folderId, dropId, unpack, runId, onProgress: channelFor(onProgress) }),
   createFolder: (libraryId, parentId, name) => invoke<string>("create_folder", { libraryId, parentId, name }),

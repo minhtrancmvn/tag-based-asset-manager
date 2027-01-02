@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, PackageOpen } from "lucide-react";
 import { formatSize } from "../catalog";
 import { plural } from "../plural";
 import { openedAtFirst, zipTree, type ZipContents, type ZipNode } from "../zipContents";
@@ -9,7 +9,7 @@ import { AssetIcon } from "./AssetIcon";
 const PAGE = 200;
 
 /** The files and folders in a ZIP, without unpacking it. Names are text only and never used as a path. */
-export function ZipViewer({ contents, onShown, large = false }: { contents: ZipContents; onShown?: () => void; large?: boolean }) {
+export function ZipViewer({ contents, onUnpack, onShown, large = false }: { contents: ZipContents; onUnpack?: (path: string) => void; onShown?: () => void; large?: boolean }) {
   const onShownRef = useRef(onShown);
   onShownRef.current = onShown;
   useEffect(() => { onShownRef.current?.(); }, []);
@@ -25,13 +25,13 @@ export function ZipViewer({ contents, onShown, large = false }: { contents: ZipC
       <p className="document-note">{plural(root.files, "file")}, {formatSize(root.sizeBytes)} unpacked</p>
       {root.children!.length === 0
         ? <p>This ZIP file is empty.</p>
-        : <div className="document-scroll zip-tree" tabIndex={0} role="region" aria-label="Contents of the ZIP file"><Level nodes={root.children!} opened={opened} toggle={toggle} /></div>}
+        : <div className="document-scroll zip-tree" tabIndex={0} role="region" aria-label="Contents of the ZIP file"><Level nodes={root.children!} opened={opened} toggle={toggle} onUnpack={contents.protected ? undefined : onUnpack} /></div>}
       {contents.protected && <p className="document-note">Protected with a password, so the app can’t unpack it.</p>}
     </div>
   );
 }
 
-function Level({ nodes, opened, toggle }: { nodes: readonly ZipNode[]; opened: ReadonlySet<string>; toggle: (path: string) => void }) {
+function Level({ nodes, opened, toggle, onUnpack }: { nodes: readonly ZipNode[]; opened: ReadonlySet<string>; toggle: (path: string) => void; onUnpack?: (path: string) => void }) {
   const [shown, setShown] = useState(PAGE);
   const left = nodes.length - shown;
   return (
@@ -42,10 +42,12 @@ function Level({ nodes, opened, toggle }: { nodes: readonly ZipNode[]; opened: R
         return (
           // A damaged or unusual ZIP can hold one path twice.
           <li key={`${index}:${node.path}`}>
-            {node.children
+            <div className="zip-line">{node.children
               ? <button type="button" className="zip-row" aria-expanded={open} onClick={() => toggle(node.path)}><ChevronRight size={13} aria-hidden="true" className="zip-arrow" /><AssetIcon asset={{ kind: "folder", extension: null }} size={14} />{label}</button>
               : <span className="zip-row"><span className="zip-arrow" /><AssetIcon asset={{ kind: "file", extension: node.name.includes(".") ? node.name.split(".").pop()! : null }} size={14} />{label}</span>}
-            {open && <Level nodes={node.children!} opened={opened} toggle={toggle} />}
+              {onUnpack && <button type="button" className="icon-button zip-unpack" onClick={() => onUnpack(node.path)} aria-label={`Unpack ${node.name}…`} title="Unpack only this, beside the ZIP file"><PackageOpen size={14} aria-hidden="true" /></button>}
+            </div>
+            {open && <Level nodes={node.children!} opened={opened} toggle={toggle} onUnpack={onUnpack} />}
           </li>
         );
       })}

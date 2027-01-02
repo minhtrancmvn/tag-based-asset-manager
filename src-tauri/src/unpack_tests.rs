@@ -584,7 +584,29 @@ impl Setup {
     /// Lets ZIP files of the library wait, as the row menu does.
     fn wait(&self, drops: &DropState, ids: &[&str]) -> CommandResult<String> {
         let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
-        wait_for_unpacking_domain(&self.library.state, drops, "library", &ids)
+        wait_for_unpacking_domain(&self.library.state, drops, "library", &ids, None)
+    }
+
+    /// Takes one item out of a ZIP of the library, as the list of its contents does.
+    fn take_out(&self, drops: &DropState, zip: &str, inside: &str) -> (DroppedItem, DropOutcome) {
+        let state = &self.library.state;
+        let id = wait_for_unpacking_domain(
+            state,
+            drops,
+            "library",
+            &[zip.to_string()],
+            Some(inside.to_string()),
+        )
+        .unwrap();
+        let names = ("library", "path:F", id.as_str());
+        let DropPreview::Ready { mut items, .. } =
+            preview_drop_domain(state, drops, names, "run", &DISK).unwrap()
+        else {
+            panic!("cancelled");
+        };
+        let outcome =
+            add_dropped_domain(state, drops, names, true, "run", &DISK, &mut |_| {}).unwrap();
+        (items.remove(0), outcome)
     }
 
     fn library_zip(&self, path: &str, entries: &[Entry]) {
@@ -655,6 +677,85 @@ fn a_zip_of_the_library_is_unpacked_beside_itself() {
     for (name, content) in before {
         assert_eq!(after[&name], content, "{name}");
     }
+}
+
+#[test]
+fn one_item_comes_out_without_the_folders_around_it() {
+    let setup = setup();
+    let pack = [
+        entry("Pack/Dragon/body.stl", "body"),
+        entry("Pack/Dragon/parts/wing.stl", "wing"),
+        entry("Pack/Dragon 2/body.stl", "second"),
+        entry("Pack/read me.txt", "text"),
+    ];
+    setup.library_zip("F/pack.zip", &pack);
+    setup.library.snapshot();
+    let drops = DropState::default();
+    let root = &setup.library.root;
+    let (item, _) = setup.take_out(&drops, "path:F/pack.zip", "Pack/Dragon");
+    assert_eq!((item.name.as_str(), item.files), ("Dragon", 2));
+    assert_eq!(
+        fs::read_to_string(root.join("F/Dragon/parts/wing.stl")).unwrap(),
+        "wing"
+    );
+    assert!(!root.join("F/Pack").exists() && !root.join("F/Dragon 2").exists());
+
+    // One file, and never over a taken name.
+    let (item, _) = setup.take_out(&drops, "path:F/pack.zip", "Pack/Dragon 2/body.stl");
+    assert_eq!((item.name.as_str(), &item.new_name), ("body.stl", &None));
+    let (item, _) = setup.take_out(&drops, "path:F/pack.zip", "Pack/Dragon/body.stl");
+    assert_eq!(item.new_name.as_deref(), Some("body 2.stl"));
+    assert_eq!(
+        fs::read_to_string(root.join("F/body.stl")).unwrap(),
+        "second"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("F/body 2.stl")).unwrap(),
+        "body"
+    );
+    assert_eq!(fs::read(root.join("F/pack.zip")).unwrap(), zip_bytes(&pack));
+}
+
+#[test]
+fn only_a_path_of_the_zip_comes_out_and_only_of_a_good_zip() {
+    let setup = setup();
+    setup.library_zip("F/pack.zip", &[entry("Pack/a.stl", "a")]);
+    setup.library_zip(
+        "F/bad.zip",
+        &[entry("Pack/a.stl", "a"), entry("../b.stl", "b")],
+    );
+    setup.library.snapshot();
+    let before = everything(&setup.library.root);
+    let drops = DropState::default();
+    for inside in [
+        "",
+        "Pack/b.stl",
+        "Pac",
+        "pack/a.stl",
+        "../F/a.stl",
+        "/etc/hosts",
+        "Pack/a.stl/",
+    ] {
+        let (item, outcome) = setup.take_out(&drops, "path:F/pack.zip", inside);
+        assert_eq!(
+            item.problem.as_deref(),
+            Some("This item is no longer in it"),
+            "{inside}"
+        );
+        assert!(matches!(outcome, DropOutcome::Done { result } if result.added.is_empty()));
+    }
+    let (item, _) = setup.take_out(&drops, "path:F/bad.zip", "Pack/a.stl");
+    assert_eq!(item.problem.as_deref(), Some("A path in it leads outside"));
+    assert_eq!(everything(&setup.library.root), before);
+    let both = ["path:F/pack.zip".to_string(), "path:F/bad.zip".to_string()];
+    assert!(wait_for_unpacking_domain(
+        &setup.library.state,
+        &drops,
+        "library",
+        &both,
+        Some("Pack".into())
+    )
+    .is_err());
 }
 
 #[test]
