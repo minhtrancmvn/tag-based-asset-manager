@@ -8972,6 +8972,23 @@ describe("rename and move", () => {
       expect(actions.bulkEditTags.mock.calls[0]!.slice(1, 3)).toEqual([["toy"], []]);
     });
 
+    it("tags files by the name of their folder, or of the folders inside", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["place:in"] }) });
+      actions.changeTags.mockResolvedValue({ status: "done", result: { assets: [], error: null }, refreshed: false } as never);
+      render(<App />);
+      fireEvent.contextMenu(screen.getByRole("row", { name: /^Models/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Tag files by folder name…" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Tag files by their folder" }));
+      const group = dialog.getByRole<HTMLInputElement>("combobox", { name: "Tag group" });
+      expect([group.value, document.activeElement === group, dialog.getByRole("status").textContent]).toEqual(["", true, "3 files get a tag."]);
+      fireEvent.click(dialog.getByRole("checkbox", { name: "Use the 1 folder inside it instead" }));
+      expect([group.value, dialog.getByRole("status").textContent]).toEqual(["place", "1 file gets a tag."]);
+      fireEvent.click(dialog.getByRole("button", { name: "Add tags" }));
+      await settle();
+      expect(actions.changeTags.mock.calls[0]![0]).toEqual([{ asset: expect.objectContaining({ id: "path:Models/In/x.stl" }), addTags: ["place:in"], removeTags: [] }]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
     it("lists the items with no tag of a group, with any, and stops again", () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed"], "Other": ["status:queued", "red"], "Models": ["red"] }) });
       render(<App />);

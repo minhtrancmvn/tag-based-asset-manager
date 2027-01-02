@@ -643,4 +643,10 @@ The owner gave time for features and left the choice open. Not included: other p
 
 The owner gave time for features and left the choice open. Not included: sorting by two groups at once (folders inside folders); sorting items of several folders together; doing it by itself for new files.
 
+## TAGS-FROM-FOLDERS — Tag files by the name of their folder
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/tags-from-folders.md) and TAGS-FROM-FOLDERS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: new files that come into such a folder later get nothing by themselves; a tag from two levels of folders at once.
+
 ## Broader deferred capabilities
