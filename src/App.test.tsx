@@ -8685,6 +8685,8 @@ describe("rename and move", () => {
       await settle();
       expect(quick().getAttribute("aria-pressed")).toBe("true");
       expect(dialog.textContent).toContain("No longer in the list · 1 left");
+      // The list must not take the focus: the arrow keys belong to the window.
+      expect(dialog.contains(document.activeElement)).toBe(true);
       fireEvent.keyDown(dialog, { key: "ArrowRight" });
       await settle();
       expect(screen.getByRole("dialog", { name: "c.txt" })).toBeTruthy();

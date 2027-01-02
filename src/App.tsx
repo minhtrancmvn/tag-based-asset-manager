@@ -924,11 +924,12 @@ function App() {
     if (!afterTagging || tagPopover !== null || bulkTargets !== null || nameTagIds !== null || busy) return;
     setAfterTagging(null);
     const ids = new Set(afterTagging.ids);
-    if (filtered.some((asset) => ids.has(asset.id)) || !selectedIds.every((id) => ids.has(id))) return;
+    // The preview window keeps the focus and its file; it goes on by itself.
+    if (previewTargetId !== null || filtered.some((asset) => ids.has(asset.id)) || !selectedIds.every((id) => ids.has(id))) return;
     setSelectedIds(afterTagging.next === "" ? [] : [afterTagging.next]);
     setAnchorId(afterTagging.next || null);
     setRevealId(afterTagging.next);
-  }, [afterTagging, tagPopover, bulkTargets, nameTagIds, busy, filtered, selectedIds]);
+  }, [afterTagging, tagPopover, bulkTargets, nameTagIds, busy, filtered, selectedIds, previewTargetId]);
 
   // After the rows change (a refresh or an edit), keep the anchor row where it was on screen and put focus back
   // if the focused row's node went away. Keyed on `assets` identity only; filter and sort changes reset prevRender.
@@ -1705,7 +1706,12 @@ function App() {
 
   function closePreview(): void {
     setPreviewTargetId(null);
-    if (previewPlace?.gone) setRevealId((previewRows[previewPlace.index] ?? previewRows[previewPlace.index - 1])?.id ?? "");
+    if (previewPlace?.gone) {
+      const next = previewRows[previewPlace.index] ?? previewRows[previewPlace.index - 1];
+      setSelectedIds(next ? [next.id] : []);
+      setAnchorId(next?.id ?? null);
+      setRevealId(next?.id ?? "");
+    }
     else if (previewStepped.current && previewTarget) setRevealId(previewTarget.id);
     previewStepped.current = false;
   }
