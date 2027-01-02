@@ -1968,7 +1968,7 @@ describe("scanned library UI", () => {
 
   it("shows validation result paths and JSON export result", () => {
     const validation: import("./types").ValidationReport = { libraryId: library.id, assetsChecked: 12, validatedAt: "2026-10-05T10:00:00.000Z", issues: [{ message: "Malformed sidecar manifest", path: "Models/.asset-tags.json", details: "Unexpected token" }] };
-    const exportResult: import("./types").ExportResult = { path: "/Users/test/backup.json", assetCount: 12 };
+    const exportResult: import("./types").ExportResult = { path: "/Users/test/backup.json", assetCount: 12, notIncluded: [] };
     setLibraryResult({ validation, exportResult });
     render(<App />);
     expect(screen.getByText("1 validation issue")).toBeTruthy();
@@ -6338,15 +6338,16 @@ describe("backup import", () => {
   });
 
   describe("undo", () => {
-    const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: import("./types").BackupImportPreview }).preview;
+    const withLooks = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: import("./types").BackupImportPreview }).preview;
+    const golden = { ...withLooks, looks: { tagColors: {}, favoriteFolders: [] } };
     const written = [{ path: "Gear.stl", kind: "file" as const }, { path: "sub/c.stl", kind: "file" as const }];
     const back = (over: Partial<import("./types").UndoImportResult> = {}) => ({ status: "done" as const, result: { libraryId: "root1", undone: written, leftAlone: [], notUndone: [], error: null, settings: { searches: 0, categories: 0, left: false }, keptSearches: [], libraryState: null, ...over } });
     const line = () => document.querySelector(".move-notice")?.textContent;
     const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
     const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
 
-    async function importIt(over: Partial<import("./types").BackupImportResult> = {}) {
-      actions.previewBackupImport.mockResolvedValue({ status: "ready", preview: golden });
+    async function importIt(over: Partial<import("./types").BackupImportResult> = {}, preview: import("./types").BackupImportPreview = golden) {
+      actions.previewBackupImport.mockResolvedValue({ status: "ready", preview });
       actions.applyBackupImport.mockResolvedValue({ status: "applied", result: { libraryId: "root1", written, failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", settings: { searches: 0, categories: 0, left: false }, libraryState: null, ...over } });
       const view = render(<App />);
       await open();
@@ -6400,6 +6401,45 @@ describe("backup import", () => {
       expect(line()).toBe("Undone: imported a backup into 2 items");
       expect(undoButton()).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    describe("with tag colors and favorite folders", () => {
+      const tagged: Asset = { ...assets[0]!, tags: ["status:todo"] };
+      const looks = { tagColors: { "status:": "blue" }, favoriteFolders: ["Models", "Gone"] };
+      const color = () => document.querySelector('tr .tag[data-tag-color], tr [data-tag-color]')?.getAttribute("data-tag-color") ?? null;
+      const favorite = () => screen.queryByRole("navigation", { name: "Favorite folders" })?.textContent ?? "";
+
+      it("gives them after the rest and takes them back after the rest", async () => {
+        setLibraryResult({ assets: [tagged, assets[1]!] });
+        await importIt({}, { ...golden, looks });
+        expect(line()).toBe("Imported a backup: 2 items, 1 tag color, 1 favorite folder");
+        expect(color()).toBe("blue");
+        expect(favorite()).toContain("Models");
+        // A stopped undo leaves them for the next one.
+        actions.undoBackupImport.mockReset().mockResolvedValueOnce(back({ undone: [written[0]!], notUndone: [written[1]!], error: { message: "Stopped", path: null, details: null } }));
+        await press("Undo");
+        expect(color()).toBe("blue");
+        await press("Close");
+        actions.undoBackupImport.mockResolvedValueOnce(back({ undone: [written[1]!] }));
+        await press("Undo");
+        expect(line()).toBe("Undone: imported a backup: 1 item, 1 tag color, 1 favorite folder");
+        expect([color(), favorite().includes("Models")]).toEqual([null, false]);
+      });
+
+      it("undoes an import of only these without native code, and waits when the rest failed", async () => {
+        setLibraryResult({ assets: [tagged, assets[1]!] });
+        const view = await importIt({ written: [], undoId: null }, { ...golden, looks });
+        expect(line()).toBe("Imported a backup: 1 tag color, 1 favorite folder");
+        actions.undoBackupImport.mockReset();
+        await press("Undo");
+        expect(actions.undoBackupImport).not.toHaveBeenCalled();
+        expect(line()).toBe("Undone: imported a backup: 1 tag color, 1 favorite folder");
+        expect(color()).toBeNull();
+        view.unmount();
+        await importIt({ error: { message: "Writing stopped", path: null, details: null } }, { ...golden, looks });
+        expect(line()).toBe("Imported a backup into 2 items");
+        expect([color(), favorite().includes("Models")]).toEqual([null, false]);
+      });
     });
 
     it("says nothing after an import that wrote nothing", async () => {

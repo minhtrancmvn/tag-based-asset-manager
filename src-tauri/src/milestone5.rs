@@ -19,6 +19,8 @@ pub struct ValidationReport {
 pub struct ExportResult {
     pub path: String,
     pub asset_count: usize,
+    /// What could not be read and is not in the backup, in words.
+    pub not_included: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -797,9 +799,11 @@ struct MetadataBackup {
     assets: Vec<Asset>,
     issues: Vec<ScanIssue>,
     manifests: Vec<BackupManifest>,
-    /// Of this library only. Older versions of the app ignore both fields.
+    /// Of this library only, like the two after them. Older versions of the app ignore what they don't know.
     saved_searches: Vec<backup_settings::BackupSearch>,
     pinned_categories: Vec<String>,
+    #[serde(flatten)]
+    looks: backup_looks::BackupLooks,
 }
 
 fn backup_manifests(root: &Path, scan: &ScanResult) -> CommandResult<Vec<BackupManifest>> {
@@ -1004,6 +1008,7 @@ pub(super) fn write_backup_with_publish(
 pub(super) fn export_with_picker(
     state: &BackendState,
     library_id: &str,
+    looks: impl FnOnce() -> backup_looks::ExportedLooks,
     picker: impl FnOnce() -> CommandResult<Option<PathBuf>>,
 ) -> CommandResult<Option<ExportResult>> {
     let approved_root = {
@@ -1018,6 +1023,7 @@ pub(super) fn export_with_picker(
         return Ok(None);
     };
     let destination = approved_backup_destination(&selected)?;
+    let exported = looks();
     let inner = state
         .inner
         .lock()
@@ -1048,6 +1054,7 @@ pub(super) fn export_with_picker(
         manifests,
         saved_searches,
         pinned_categories,
+        looks: exported.looks,
     };
     let bytes = serde_json::to_vec_pretty(&backup)
         .map_err(|error| AppError::from(format!("Could not serialize metadata backup: {error}")))?;
@@ -1060,6 +1067,7 @@ pub(super) fn export_with_picker(
             .ok_or_else(|| AppError::from("Backup path is not Unicode"))?
             .into(),
         asset_count,
+        not_included: exported.not_included,
     }))
 }
 
@@ -1068,10 +1076,15 @@ pub async fn export_metadata(
     app: tauri::AppHandle,
     library_id: String,
     state: State<'_, BackendState>,
+    colors: State<'_, crate::tag_colors::TagColorStore>,
+    favorites: State<'_, crate::favorite_folders::FavoriteStore>,
 ) -> CommandResult<Option<ExportResult>> {
     let state = state.inner().clone();
+    let colors = colors.inner().clone();
+    let favorites = favorites.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        export_with_picker(&state, &library_id, || {
+        let looks = || backup_looks::ExportedLooks::of(&colors, &favorites, &library_id);
+        export_with_picker(&state, &library_id, looks, || {
             app.dialog()
                 .file()
                 .add_filter("JSON metadata backup", &["json"])

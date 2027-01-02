@@ -40,6 +40,28 @@ export function setTagColor(libraryId: string, key: string, color: TagColor | nu
   });
 }
 
+export const isTagColor = (color: string): color is TagColor => TAG_COLORS.some((known) => known === color);
+
+/** A color a tag or group gets, and the one it has until then; null is none. */
+export interface TagColorChange { tag: string; before: string | null; after: string | null }
+
+/** Changes several colors in one save. A tag that no longer has the color from before stays as it is and isn't counted. */
+export async function replaceTagColors(libraryId: string, changes: readonly TagColorChange[]): Promise<{ done: number; error: string | null }> {
+  let done = 0;
+  const error = await kept.change(libraryId, (now) => {
+    const next = new Map(Object.entries(now ?? NONE));
+    for (const { tag, before, after } of changes) {
+      if ((next.get(tag) ?? null) !== before) continue;
+      if (after === null) next.delete(tag);
+      else next.set(tag, after);
+      done += 1;
+    }
+    if (done === 0) return now;
+    return next.size === 0 ? null : Object.fromEntries(next);
+  });
+  return { done: error === null ? done : 0, error };
+}
+
 /** After a rename the new names have the old ones' colors, unless they have their own. The old ones keep theirs, for Undo. */
 export function followTagRename(libraryId: string, mapping: RenameMapping): Promise<string | null> {
   return kept.change(libraryId, (now) => {

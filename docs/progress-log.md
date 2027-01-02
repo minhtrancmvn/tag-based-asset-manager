@@ -1651,3 +1651,9 @@ Checks on 2027-01-02: type check, 2,630 page tests (652 of App, 1,978 others), 1
 Design: `docs/design/tagging.md`. Built on `feature/tag-colors` in the same free time. **Copy tags** and **Paste tags** in the right-click menu and with Shift+Cmd+C and V. Pasting only adds, has Undo, and doesn't touch the system's clipboard.
 
 Checks: type check, 654 App tests and 1,978 other page tests, 1,190 Rust tests, clippy and formatting pass. Tried in the app on one Mac with the keys, the row menu and Undo; see COPY-TAGS-01. Not run on Windows.
+
+## Tag colors and favorite folders in the backup (2027-01-02)
+
+Design: `docs/design/backup-looks.md`. Built on `feature/tag-colors` in the same free time. **Export JSON backup** also holds the tag colors and favorite folders of the library, and an import brings them back, with preview and Undo. Until now they were lost on a new computer.
+
+Checks: type check, 656 App tests and 1,987 other page tests, 1,193 Rust tests, clippy and formatting pass. In the app on one Mac: export, import with both modes, and Undo of each; the tag file stayed the same. Not run on Windows.

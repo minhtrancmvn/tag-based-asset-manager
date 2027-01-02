@@ -18,6 +18,20 @@ export function setFavorite(libraryId: string, folder: string, favorite: boolean
   });
 }
 
+/** Adds or removes several folders in one save. Counts only those that were not as wanted already. */
+async function changeFavorites(libraryId: string, next: (now: readonly string[]) => string[]): Promise<{ done: number; error: string | null }> {
+  let done = 0;
+  const error = await kept.change(libraryId, (now = []) => {
+    const folders = next(now);
+    done = Math.abs(folders.length - now.length);
+    return done === 0 ? now : orNone(folders);
+  });
+  return { done: error === null ? done : 0, error };
+}
+
+export const addFavorites = (libraryId: string, folders: readonly string[]) => changeFavorites(libraryId, (now) => [...new Set([...now, ...folders])].sort(compareText));
+export const removeFavorites = (libraryId: string, folders: readonly string[]) => changeFavorites(libraryId, (now) => now.filter((path) => !folders.includes(path)));
+
 /** Folders that the app just renamed or moved stay favorites. */
 export function followFavorites(libraryId: string, moves: readonly { from: string; to: string }[]): Promise<string | null> {
   return kept.change(libraryId, (now) => {

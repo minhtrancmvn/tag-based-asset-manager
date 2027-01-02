@@ -28,6 +28,9 @@ use uuid::Uuid;
 mod milestone5;
 pub use milestone5::*;
 
+#[path = "backup_looks.rs"]
+mod backup_looks;
+
 #[path = "backup_settings.rs"]
 mod backup_settings;
 

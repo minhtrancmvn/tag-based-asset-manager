@@ -220,6 +220,11 @@ fn restore_selected_leaves_settings_and_the_fields_of_a_lost_sidecar_out() {
     )
     .unwrap();
     let backup = library.export();
+    let mut with_looks: serde_json::Value =
+        serde_json::from_slice(&fs::read(&backup).unwrap()).unwrap();
+    with_looks["tagColors"] = json!({"red": "red"});
+    with_looks["favoriteFolders"] = json!(["sub"]);
+    fs::write(&backup, with_looks.to_string()).unwrap();
     library
         .state
         .mutate(|inner| {
@@ -230,6 +235,7 @@ fn restore_selected_leaves_settings_and_the_fields_of_a_lost_sidecar_out() {
     fs::remove_file(library.sidecar("sub")).unwrap();
     let preview = library.choose(&ImportState::default(), &backup, &["sub/c.stl"]);
     assert_eq!(preview.settings.new_searches, []);
+    assert_eq!(preview.looks, Default::default());
     library.restore(&backup, &["sub/c.stl"]);
     assert_eq!(library.state.current_state().unwrap().saved_searches, []);
     let manifest::ReadManifest::Valid { manifest, .. } = manifest::read(&library.root.join("sub"))

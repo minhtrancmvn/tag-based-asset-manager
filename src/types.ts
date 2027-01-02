@@ -132,6 +132,8 @@ export interface ValidationReport {
 export interface ExportResult {
   path: string;
   assetCount: number;
+  /** What could not be read and is not in the backup, in words. */
+  notIncluded: string[];
 }
 
 export interface TrashResult {
@@ -483,6 +485,9 @@ export interface BackupSettingsPreview {
 /** How many saved searches and pinned categories were imported or taken back; `left` if they still wait. */
 export interface BackupSettingsDone { searches: number; categories: number; left: boolean }
 
+/** Tag colors and favorite folders as a backup has them. */
+export interface BackupLooks { tagColors: Record<string, string>; favoriteFolders: string[] }
+
 export interface BackupImportPreview {
   libraryId: string;
   scanId: string;
@@ -498,6 +503,7 @@ export interface BackupImportPreview {
   /** Folders of the library that native could not read completely. Items that moved there are not recognized. */
   unreadFolders: string[];
   settings: BackupSettingsPreview;
+  looks: BackupLooks;
   /** Chosen items the backup has nothing for; empty for an import of the whole library. */
   notInBackup: string[];
 }

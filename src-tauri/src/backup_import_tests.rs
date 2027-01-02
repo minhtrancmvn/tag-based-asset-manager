@@ -5,6 +5,9 @@ use super::*;
 use serde_json::json;
 use tempfile::{tempdir, TempDir};
 
+#[path = "backup_looks_tests.rs"]
+mod looks_tests;
+
 #[path = "backup_settings_tests.rs"]
 mod settings_tests;
 
@@ -107,9 +110,11 @@ impl Library {
     fn export(&self) -> PathBuf {
         let folder = fs::canonicalize(self.temporary.path()).unwrap();
         let path = folder.join(format!("backup-{}.json", Uuid::new_v4()));
-        export_with_picker(&self.state, "library", || Ok(Some(path.clone())))
-            .unwrap()
-            .unwrap();
+        export_with_picker(&self.state, "library", Default::default, || {
+            Ok(Some(path.clone()))
+        })
+        .unwrap()
+        .unwrap();
         path
     }
 
@@ -382,6 +387,7 @@ fn backup_of(entries: &[(&str, Option<&str>, manifest::Entry)]) -> BackupFile {
         unreadable: Vec::new(),
         extras: BTreeMap::new(),
         settings: BackupSettings::default(),
+        looks: Default::default(),
     }
 }
 
@@ -1488,6 +1494,8 @@ fn backup_apply_preview_shape_matches_the_frontend() {
     preview.keep.preview_id = "keep-id".into();
     preview.replace.preview_id = "replace-id".into();
     preview.backup_root = "/models".into();
+    preview.looks.tag_colors = BTreeMap::from([("status:".into(), "blue".into())]);
+    preview.looks.favorite_folders = vec!["sub".into()];
     preview.exported_at = "2026-12-23T10:00:00.000Z".into();
     let outcome = ImportPreviewOutcome::Ready {
         preview: Box::new(preview),

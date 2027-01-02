@@ -423,4 +423,10 @@ The owner gave time for the backlog and left the choice open. Not included: seve
 
 **Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/tagging.md) and COPY-TAGS-01 in the [manual test plan](manual-test-plan.md).
 
+## BACKUP-LOOKS — Tag colors and favorite folders in the backup
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/backup-looks.md) and BACKUP-LOOKS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: the folder a library was left in, and the places in films.
+
 ## Broader deferred capabilities

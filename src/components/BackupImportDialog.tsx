@@ -1,13 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { X } from "lucide-react";
+import { hasLooks, looksChange, looksParts, type LooksChange, type LooksDone, type LooksPlan } from "../backupLooks";
 import { settingsParts } from "../importUndo";
 import { plural } from "../plural";
 import { describeFilters } from "../savedSearches";
 import { PagedList } from "./PagedList";
 import type { BackupImportApplyResult, BackupImportPreviewResult } from "../useLibrary";
 import type {
-  AppError, Asset, BackupEntryValues, BackupImportChangedItem, BackupImportItem, BackupImportPreview, BackupImportResult, BackupImportSkipReason, BackupSettingsPreview,
+  AppError, Asset, BackupEntryValues, BackupImportChangedItem, BackupImportItem, BackupImportPreview, BackupImportResult, BackupImportSkipReason, BackupLooks, BackupSettingsPreview,
 } from "../types";
+
+/** An import's answer, with what became of the tag colors and favorite folders. */
+export type BackupImportOutcome = Exclude<BackupImportApplyResult, { status: "applied" }> | { status: "applied"; result: BackupImportResult; looks: LooksDone };
 
 /** Presentation and choices of a backup import. Every effect arrives as a callback; the file's path never does. */
 export interface BackupImportDialogProps {
@@ -22,7 +26,9 @@ export interface BackupImportDialogProps {
   /** Opens the native file picker and compares the chosen backup with the library. Called once when the dialog opens. */
   onPreview: () => Promise<BackupImportPreviewResult>;
   onCancelPreview: () => Promise<void>;
-  onApply: (previewId: string) => Promise<BackupImportApplyResult>;
+  /** Compares the backup's tag colors and favorite folders with those of now. */
+  looksOf: (backup: BackupLooks) => LooksPlan;
+  onApply: (previewId: string, looks: LooksChange) => Promise<BackupImportOutcome>;
   onExport: () => Promise<boolean>;
   onClose: () => void;
 }
@@ -49,9 +55,9 @@ function scopeText(targets: readonly Asset[]): string {
 type Stage =
   | { kind: "reading" }
   | { kind: "problem"; during: "preview" | "import"; status: "discarded" | "unavailable" | "failed" }
-  | { kind: "review"; preview: BackupImportPreview; confirming: boolean }
+  | { kind: "review"; preview: BackupImportPreview; looks: LooksPlan; confirming: boolean }
   | { kind: "applying" }
-  | { kind: "result"; result: BackupImportResult };
+  | { kind: "result"; result: BackupImportResult; looks: LooksDone };
 
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled), summary, [tabindex='0']";
 
@@ -171,11 +177,53 @@ function SettingsSection({ settings, mode }: { settings: BackupSettingsPreview; 
   );
 }
 
+/** Tags are shown as written in `tag-colors.json`; a whole group ends with a colon. */
+const colorName = (tag: string) => tag.endsWith(":") ? `${tag.slice(0, -1)} (whole group)` : tag;
+
+function LooksSection({ looks, mode }: { looks: LooksPlan; mode: Mode }) {
+  const { newColors, differing, newFavorites, upToDate, unknownColors, absentFolders } = looks;
+  if (newColors.length + differing.length + newFavorites.length + upToDate + unknownColors.length + absentFolders.length === 0) return null;
+  const differingText = mode === "replace" ? "Tags whose color changes" : "Tags that keep their color, although the backup has another one";
+  return (
+    <div className="rename-subsection">
+      <h4>Tag colors and favorite folders</h4>
+      {newColors.length > 0 && (
+        <details className="import-list">
+          <summary>Tags that get a color ({newColors.length})</summary>
+          <PagedList label="Tags that get a color" noun="tags" items={newColors} render={({ tag, after }) => <li key={tag}><span className="rename-path">{colorName(tag)}</span><em className="import-values">{after}</em></li>} />
+        </details>
+      )}
+      {differing.length > 0 && (
+        <details className="import-list">
+          <summary>{differingText} ({differing.length})</summary>
+          <PagedList label={differingText} noun="tags" items={differing} render={({ tag, before, after }) => (
+            <li key={tag}><span className="rename-path">{colorName(tag)}</span><em className="import-values">{mode === "replace" ? `${before} becomes ${after}` : `${before}; backup: ${after}`}</em></li>
+          )} />
+        </details>
+      )}
+      {newFavorites.length > 0 && (
+        <details className="import-list">
+          <summary>Folders that become favorites ({newFavorites.length})</summary>
+          <PagedList label="Folders that become favorites" noun="folders" items={newFavorites} render={(folder) => <li key={folder}><span className="rename-path">{folder}</span></li>} />
+        </details>
+      )}
+      {absentFolders.length > 0 && (
+        <details className="import-list">
+          <summary>Favorites left out, not in this library ({absentFolders.length})</summary>
+          <PagedList label="Favorites left out" noun="folders" items={absentFolders} render={(folder) => <li key={folder}><span className="rename-path">{folder}</span></li>} />
+        </details>
+      )}
+      {unknownColors.length > 0 && <p className="rename-note">{plural(unknownColors.length, "tag")} left out: this version doesn't know the color.</p>}
+      {upToDate > 0 && <p className="rename-note">{upToDate} already the same.</p>}
+    </div>
+  );
+}
+
 function pathRow(item: BackupImportItem) {
   return <li key={item.path}><span className="rename-path">{item.path}</span></li>;
 }
 
-export function BackupImportDialog({ restore, progress, error, exportedTo, onPreview, onCancelPreview, onApply, onExport, onClose }: BackupImportDialogProps) {
+export function BackupImportDialog({ restore, progress, error, exportedTo, onPreview, onCancelPreview, looksOf, onApply, onExport, onClose }: BackupImportDialogProps) {
   const words = restore ? RESTORE : IMPORT;
   const titleId = useId();
   const modeName = useId();
@@ -206,7 +254,7 @@ export function BackupImportDialog({ restore, progress, error, exportedTo, onPre
     if (!mounted.current) return;
     switch (outcome.status) {
       case "ready":
-        setStage({ kind: "review", preview: outcome.preview, confirming: false });
+        setStage({ kind: "review", preview: outcome.preview, looks: looksOf(outcome.preview.looks), confirming: false });
         setAnnouncement("Backup compared with the library. Nothing is written yet.");
         break;
       case "closed": case "cancelled": case "stale":
@@ -217,14 +265,14 @@ export function BackupImportDialog({ restore, progress, error, exportedTo, onPre
     }
   }
 
-  async function runImport(previewId: string): Promise<void> {
+  async function runImport(previewId: string, looks: LooksChange): Promise<void> {
     setStage({ kind: "applying" });
     setAnnouncement(`${words.doing}.`);
-    const outcome = await onApply(previewId).catch((): BackupImportApplyResult => ({ status: "failed" }));
+    const outcome = await onApply(previewId, looks).catch((): BackupImportOutcome => ({ status: "failed" }));
     if (!mounted.current) return;
     if (outcome.status === "applied") {
-      setStage({ kind: "result", result: outcome.result });
-      setAnnouncement(`${words.verb} ${outcome.result.error ? "not finished" : "complete"}.`);
+      setStage({ kind: "result", result: outcome.result, looks: outcome.looks });
+      setAnnouncement(`${words.verb} ${outcome.result.error || outcome.looks.error ? "not finished" : "complete"}.`);
     } else if (outcome.status === "stale") onClose();
     else setStage({ kind: "problem", during: "import", status: outcome.status });
   }
@@ -326,17 +374,17 @@ export function BackupImportDialog({ restore, progress, error, exportedTo, onPre
         </>}
 
         {stage.kind === "review" && (stage.confirming
-          ? <Confirm words={words} preview={stage.preview} mode={mode} headingRef={headingRef}
-              onBack={() => setStage({ ...stage, confirming: false })} onConfirm={() => void runImport(stage.preview[mode].previewId)} />
-          : <Review words={words} preview={stage.preview} mode={mode} modeName={modeName} headingRef={headingRef} exportRef={exportRef} busy={exporting}
+          ? <Confirm words={words} preview={stage.preview} looks={stage.looks} mode={mode} headingRef={headingRef}
+              onBack={() => setStage({ ...stage, confirming: false })} onConfirm={() => void runImport(stage.preview[mode].previewId, looksChange(stage.looks, mode === "replace"))} />
+          : <Review words={words} preview={stage.preview} looks={stage.looks} mode={mode} modeName={modeName} headingRef={headingRef} exportRef={exportRef} busy={exporting}
               error={error} exportedTo={exported ? exportedTo : null} onMode={setMode} onExport={() => void runExport()} onClose={onClose}
               onImport={() => setStage({ ...stage, confirming: true })} />)}
 
         {stage.kind === "result" && <>
-          <Result words={words} result={stage.result} headingRef={headingRef} />
+          <Result words={words} result={stage.result} looks={stage.looks} headingRef={headingRef} />
           <div className="dialog-actions">
             <button className="secondary-button" type="button" onClick={onClose}>Close</button>
-            {stage.result.error && again}
+            {(stage.result.error || stage.looks.error) && again}
           </div>
         </>}
       </section>
@@ -349,6 +397,7 @@ type HeadingRef = RefObject<HTMLHeadingElement | null>;
 interface ReviewProps {
   words: Words;
   preview: BackupImportPreview;
+  looks: LooksPlan;
   mode: Mode;
   modeName: string;
   headingRef: HeadingRef;
@@ -362,10 +411,10 @@ interface ReviewProps {
   onClose: () => void;
 }
 
-function Review({ words, preview, mode, modeName, headingRef, exportRef, busy, error, exportedTo, onMode, onExport, onImport, onClose }: ReviewProps) {
+function Review({ words, preview, looks, mode, modeName, headingRef, exportRef, busy, error, exportedTo, onMode, onExport, onImport, onClose }: ReviewProps) {
   const chosen = preview[mode];
-  const nothing = preview.newItems.length === 0 && chosen.changed.length === 0 && !changesSettings(preview.settings, mode);
-  const onlyReplace = preview.replace.changed.length > 0 ? "some items" : preview.settings.differing.length > 0 ? "some saved searches" : null;
+  const nothing = preview.newItems.length === 0 && chosen.changed.length === 0 && !changesSettings(preview.settings, mode) && !hasLooks(looksChange(looks, mode === "replace"));
+  const onlyReplace = preview.replace.changed.length > 0 ? "some items" : preview.settings.differing.length > 0 ? "some saved searches" : looks.differing.length > 0 ? "some tag colors" : null;
   return <>
     <section className="rename-review">
       <p>Backup of <strong>{preview.backupName}</strong>, exported {exportDate(preview.exportedAt)}<span className="rename-native-detail">{preview.backupRoot}</span></p>
@@ -420,6 +469,7 @@ function Review({ words, preview, mode, modeName, headingRef, exportRef, busy, e
       )}
       {preview.skipped.length > 0 && <SkippedSection skipped={preview.skipped} />}
       <SettingsSection settings={preview.settings} mode={mode} />
+      <LooksSection looks={looks} mode={mode} />
     </section>
     {error && <div className="dialog-error rename-notice" role="alert"><ErrorText error={error} /></div>}
     {exportedTo && <p className="rename-note" role="status">Current metadata exported to {exportedTo}</p>}
@@ -431,21 +481,24 @@ function Review({ words, preview, mode, modeName, headingRef, exportRef, busy, e
   </>;
 }
 
-interface ConfirmProps { words: Words; preview: BackupImportPreview; mode: Mode; headingRef: HeadingRef; onBack: () => void; onConfirm: () => void }
+interface ConfirmProps { words: Words; preview: BackupImportPreview; looks: LooksPlan; mode: Mode; headingRef: HeadingRef; onBack: () => void; onConfirm: () => void }
 
-function Confirm({ words, preview, mode, headingRef, onBack, onConfirm }: ConfirmProps) {
+function Confirm({ words, preview, looks, mode, headingRef, onBack, onConfirm }: ConfirmProps) {
   const added = preview.newItems.length;
   const changed = preview[mode].changed.length;
   const { newSearches, newCategories, differing } = preview.settings;
   const replaced = mode === "replace" ? [
     ...(changed > 0 ? [`the tags and notes of ${plural(changed, "item")}`] : []),
     ...(differing.length > 0 ? [`the filters of ${plural(differing.length, "saved search", "saved searches")}`] : []),
+    ...(looks.differing.length > 0 ? [`the color of ${plural(looks.differing.length, "tag")}`] : []),
   ] : [];
   const replaces = replaced.length > 0;
   const adds = [
     ...(newSearches.length > 0 ? [`adds ${plural(newSearches.length, "saved search", "saved searches")}`] : []),
     ...(newCategories.length > 0 ? [`pins ${plural(newCategories.length, "category", "categories")}`] : []),
-  ].join(" and ");
+    ...(looks.newColors.length > 0 ? [`gives ${plural(looks.newColors.length, "tag")} a color`] : []),
+    ...(looks.newFavorites.length > 0 ? [`adds ${plural(looks.newFavorites.length, "favorite folder")}`] : []),
+  ].join(", ").replace(/, ([^,]*)$/, " and $1");
   return <>
     <section className="rename-confirm">
       <h3 ref={headingRef} tabIndex={-1}>{replaces ? `${words.replace}?` : `${words.verb}?`}</h3>
@@ -462,16 +515,17 @@ function Confirm({ words, preview, mode, headingRef, onBack, onConfirm }: Confir
   </>;
 }
 
-function Result({ words, result, headingRef }: { words: Words; result: BackupImportResult; headingRef: HeadingRef }) {
+function Result({ words, result, looks, headingRef }: { words: Words; result: BackupImportResult; looks: LooksDone; headingRef: HeadingRef }) {
   const left = [...result.failed, ...result.unattempted];
   const { searches, categories, left: settingsLeft } = result.settings;
-  const settings = settingsParts(searches, categories);
+  const settings = [...settingsParts(searches, categories), ...looksParts(looks.colors, looks.folders)];
   // An import of only searches or pins has no items to count.
   const imported = [...(result.written.length > 0 || settings.length === 0 ? [plural(result.written.length, "item")] : []), ...settings];
   return (
     <section className="rename-outcome">
-      <h3 ref={headingRef} tabIndex={-1}>{`${words.verb} ${result.error ? "not finished" : "complete"}`}</h3>
-      <p>{imported.join(", ")} {words.done}.{left.length > 0 && ` ${plural(left.length, "item")} not ${words.done}.`}{settingsLeft && " Saved searches and pinned categories not imported."}</p>
+      <h3 ref={headingRef} tabIndex={-1}>{`${words.verb} ${result.error || looks.error ? "not finished" : "complete"}`}</h3>
+      <p>{imported.join(", ")} {words.done}.{left.length > 0 && ` ${plural(left.length, "item")} not ${words.done}.`}{settingsLeft && " Saved searches and pinned categories not imported."}{looks.left && (looks.error !== null && looks.colors + looks.folders > 0 ? " Not all tag colors and favorite folders imported." : " Tag colors and favorite folders not imported.")}</p>
+      {looks.error && <div className="dialog-error rename-notice" role="alert"><span>{looks.error.replace(/[^.!?]$/, "$&.")}</span></div>}
       {result.error && (
         <div className="dialog-error rename-notice" role="alert">
           {result.failingSidecar && <span>Could not write <code>{result.failingSidecar}</code>.</span>}
