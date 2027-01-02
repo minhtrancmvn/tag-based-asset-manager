@@ -1,6 +1,6 @@
 # Tags from file names
 
-Status: written on 2027-01-02, waiting for the owner's approval. Nothing is built.
+Status: approved by the owner and built on 2027-01-02 on `feature/tags-from-names`. Not run on Windows. See NAME-TAGS-01 and NAME-TAGS-02 in the [manual test plan](../manual-test-plan.md).
 
 ## Problem
 
@@ -14,12 +14,14 @@ Model files often say in their name what they are: `dragon_pla_printed.stl`. The
   ```
   Tags from the names of 80 items
 
-  [x] material:pla        34 items   >
-  [x] status:printed      21 items   >
-  [-] category:dragon      6 items   >
-  [ ] size:100             3 items   >
+  [x] material:pla              34 items   >
+  [-] status:printed      15 of 21 items   >
+      6 unclear
+  [x] category:dragon            6 items   >
+  [ ] size:100                   3 items   >
+      only a number
 
-  52 items get tags. 28 items have no tag in their name that they don't have already.
+  52 items get tags. 28 items get none.
 
                                    Cancel   Add tags
   ```
@@ -37,6 +39,7 @@ Nothing is saved before **Add tags**, and nothing is ever tagged by itself.
 - **The part after the colon is compared**, so `material:pla` is found as `pla`. The word `material` is not needed. A plain tag such as `favorite` is compared as a whole.
 - **Tags of several words** match with any sign between them, or none: `desk clamp` is found in `desk-clamp_v2.stl`, `DeskClamp.stl` and `deskclamp.stl`.
 - **A plus sign at the end of a word belongs to it**, so `pla` and `pla+` stay two different tags.
+- **The longer of two tags in one group wins**: `desk_clamp.stl` gets `households:desk clamp`, and `households:desk` is not offered.
 - **The extension of a file is not looked at.** Otherwise a tag `stl` would match every model.
 - **Only the item's own name**, not the folders above it, and not its notes.
 - A tag that the item already has is not listed for it.
@@ -85,6 +88,7 @@ These are still shown and can be ticked. A tag with some of its items ticked sho
 
 - `src/nameTags.ts`: splits names, finds tags, decides what is ticked, and builds the changes. Pure, with its own tests.
 - `src/components/NameTagsDialog.tsx`: the dialog.
+- `src/useLibrary.ts`: `changeTags` can tell the caller which rows it saved, for Undo after a stop halfway.
 - `src/App.tsx`: the menu entry, the button in the bar, and saving with the existing Undo.
 - Docs: README, backlog, manual test plan, progress log, CLAUDE.md.
 - No native code, no new command, no new file, and no change to the tag files, the CSP or the capabilities.

@@ -80,6 +80,8 @@ The search box matches item names and notes, in the open folder and below unless
 
 Right-click a tag in the sidebar and choose **Remove tag … from all items…** to take it off every item of the library after a question. **Undo** below the list brings it back. Missing items and items with a metadata problem keep it, and saved searches stay as they are.
 
+To tag many files at once whose names already say it, such as `dragon_pla_printed.stl`, select them, right-click and choose **Tags from names…**. It finds tags that the library already uses and shows every match before anything is saved.
+
 Right-click a group, such as `status`, and choose **List items with no status tag** to find what you have not sorted yet, or **with any**. This can be saved as a search. From 12 tags on, **Find a tag** narrows the list down. While a filter is on, the number beside each tag says how many of the found items have it.
 
 ### Rename a tag or prefix group

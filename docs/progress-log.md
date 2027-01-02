@@ -1615,3 +1615,12 @@ Design: `docs/design/tagging.md`. Built on `feature/tagging-improvements`. The o
 - The numbers beside tags follow the active filter.
 
 Checks: Rust 1,182 + 2 tests pass (13 ignored), frontend 2,552 tests pass, clippy, format check and type check clean. TAGGING-01 to TAGGING-03, TAGGING-05 and TAGGING-06 pass in the real app on one Mac for what was run; dropping on a tag was not tried there. Nothing was tried in the app on Windows.
+
+## Tags from file names (2027-01-02)
+
+Design: `docs/design/tags-from-names.md`, approved by the owner. Built on `feature/tags-from-names`.
+
+- **Tags from names…** in the row menu and in the bar above the list finds tags of the library in the names of the selected items.
+- Every match is shown before anything is saved; unclear ones start unticked with the reason. One Undo takes everything back.
+
+Checks: Rust 1,182 + 2 tests pass (13 ignored), frontend 2,603 tests pass, clippy, format check and type check clean. NAME-TAGS-01 and NAME-TAGS-02 pass in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
