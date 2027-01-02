@@ -36,7 +36,7 @@ import { BulkNotesDialog } from "./components/BulkNotesDialog";
 import { NameTagsDialog } from "./components/NameTagsDialog";
 import { BulkTagDialog } from "./components/BulkTagDialog";
 import { RemoveTagDialog } from "./components/RemoveTagDialog";
-import { offeredTags, withRecentTags } from "./tagSuggestions";
+import { offeredTags, tagsInSearch, withRecentTags } from "./tagSuggestions";
 import { TagPopover, type TagPopoverPlace } from "./components/TagPopover";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
 import { addedLeftNotice, broughtBack, deleteNotice, joinAdded, remainingDeleteUndo, unpackedNotice, type DeleteUndo } from "./deleteUndo";
@@ -75,6 +75,7 @@ import { previewKind } from "./previewKinds";
 import { ThemeSettings } from "./components/ThemeSettings";
 import { AppUpdates } from "./components/AppUpdates";
 import { hasLooks, NO_LOOKS_DONE, planLooks, saveLooks, type LooksChange, type LooksDone } from "./backupLooks";
+import { TagMatches } from "./components/TagMatches";
 import { BackupImportDialog, type BackupImportOutcome } from "./components/BackupImportDialog";
 import { TagRenameDialog } from "./components/TagRenameDialog";
 import { UsageConsentDialog } from "./components/UsageConsentDialog";
@@ -793,6 +794,12 @@ function App() {
   const showTagFind = sidebarTagCounts.length >= TAG_FIND_FROM || tagFind !== "";
   const tagFound = (tag: string) => findingTags === "" || tag.toLowerCase().includes(findingTags);
   const nameText = queryNameText(query);
+  const typedTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const [tag, count] of tagCounts) { const key = tag.trim().toLowerCase(); if (isQueryTag(key)) counts.set(key, (counts.get(key) ?? 0) + count); }
+    const { tags, rest } = tagsInSearch(nameText, [...counts.keys()], [...queryTags.required, ...queryTags.excluded]);
+    return { rest, tags: tags.map((tag) => ({ tag, count: counts.get(tag)! })) };
+  }, [nameText, tagCounts, queryTags]);
   const searchWords = useMemo(() => queryWords(parseQuery(query)), [query]);
   // Sorted before it is filtered: sorting a big library takes far longer, and this way not with every key press.
   const candidates = filtering ? searchable : directChildren;
@@ -1348,6 +1355,17 @@ function App() {
     // Decide from the latest query, not this render's copy: two clicks can land before the next render.
     setQuery((current) => addRequiredTag(current, tag));
     setView("all");
+  }
+
+  /** Requires a tag in place of the typed text it matches. */
+  function searchTag(tag: string): void {
+    trackUsage({ name: "tag_filter_click" });
+    changeSearchText(typedTags.rest);
+    const next = addRequiredTag(latestQuery.current, tag);
+    latestQuery.current = next;
+    setQuery(next);
+    setView("all");
+    searchInputRef.current?.focus();
   }
 
   /** The search box edits only the text for names and notes; the query's tag tokens stay as they are. */
@@ -2565,6 +2583,7 @@ function App() {
                 <button type="button" className="quiet-button" data-tag-key={`rename-notice:${notice.key}`} disabled={busy} aria-label={`Review outcome and retry: ${from} to ${to}`} onClick={(event) => resumeRename(notice, event.currentTarget)}>Review outcome and retry</button>
               </div>;
             })}</section>}
+            {library && <TagMatches tags={typedTags.tags} onChoose={searchTag} />}
             {library && isDesktop && searchWords.length > 0 && !zipNoteHidden && <ZipSearchLine zips={zipsInReach} search={zipSearch} disabled={scanning} onHide={() => { zipSearch.stop(); setZipNoteHidden(true); }} />}
             {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected{selectedSize.files > 0 && <> · {formatSize(selectedSize.bytes)}</>}</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => { rememberNext(selectedAssets); setBulkTargets([...selectedAssets]); }}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || !selectedAssets.some(canEditTags)} onClick={() => beginNameTags(selectedAssets)}><Tags size={15} /> Tags from names…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length} onClick={() => beginBulkNotes(selectedAssets)}><NotebookPen size={15} /> Add notes…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || renameBlock(selectedAssets) !== null} title={renameBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("rename", selectedAssets)}><Pencil size={15} /> Rename…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked") || nestedBlock(selectedAssets) !== null} title={nestedBlock(selectedAssets) ?? undefined} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) openDelete(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
             {tagMenu && createPortal(<div ref={tagMenuRef} className="asset-context-menu tag-rename-menu" role="menu" aria-label={`Actions for ${tagMenu.exactSource !== null ? `tag ${tagMenu.exactSource}` : `prefix group ${tagMenu.prefixSource}:`}`} style={{ left: tagMenu.x, top: tagMenu.y }} onKeyDown={handleTagMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}>

@@ -1657,3 +1657,9 @@ Checks: type check, 654 App tests and 1,978 other page tests, 1,190 Rust tests, 
 Design: `docs/design/backup-looks.md`. Built on `feature/tag-colors` in the same free time. **Export JSON backup** also holds the tag colors and favorite folders of the library, and an import brings them back, with preview and Undo. Until now they were lost on a new computer.
 
 Checks: type check, 656 App tests and 1,987 other page tests, 1,193 Rust tests, clippy and formatting pass. In the app on one Mac: export, import with both modes, and Undo of each; the tag file stayed the same. Not run on Windows.
+
+## Tags that match the typed search (2027-01-02)
+
+Design: `docs/design/tagging.md`. Built on `feature/tag-colors` in the same free time. Text in the search box finds only names and notes, so typing a tag there found nothing. Matching tags are now offered above the list.
+
+Checks: type check, 657 App tests and 1,989 other page tests, 1,193 Rust tests, clippy and formatting pass. Tried in the app on one Mac; see SEARCH-TAGS-01. Not run on Windows.

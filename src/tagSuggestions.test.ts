@@ -1,6 +1,6 @@
 import type { Asset } from "./types";
 import { describe, expect, it } from "vitest";
-import { MAX_SUGGESTIONS, offeredTags, suggestTags, withRecentTags } from "./tagSuggestions";
+import { MAX_SUGGESTIONS, offeredTags, suggestTags, withRecentTags, tagsInSearch } from "./tagSuggestions";
 
 const tags = ["material:flexible", "style:flexi", "flexi", "category:reflex", "theme:fantasy"];
 
@@ -29,5 +29,20 @@ describe("offeredTags", () => {
   it("remembers the latest tags, each once", () => {
     expect(withRecentTags(["x", "y"], ["y", "z"])).toEqual(["y", "z", "x"]);
     expect(withRecentTags(Array.from({ length: 8 }, (_, index) => `t${index}`), ["new"])).toHaveLength(MAX_SUGGESTIONS);
+  });
+});
+
+describe("tagsInSearch", () => {
+  const tags = ["petg", "desk clamp", "status:printed", "status:to-print"];
+  it("takes the whole text first, then only its last word", () => {
+    expect(tagsInSearch("desk cl", tags, [])).toEqual({ tags: ["desk clamp"], rest: "" });
+    expect(tagsInSearch(" flexi dragon  PRIN ", tags, [])).toEqual({ tags: ["status:printed", "status:to-print"], rest: "flexi dragon" });
+    expect(tagsInSearch("status:pr", tags, [])).toEqual({ tags: ["status:printed"], rest: "" });
+  });
+  it("offers nothing for a single character, no match or a tag that is used", () => {
+    expect(tagsInSearch("p", tags, []).tags).toEqual([]);
+    expect(tagsInSearch("", tags, []).tags).toEqual([]);
+    expect(tagsInSearch("dragon p", tags, []).tags).toEqual([]);
+    expect(tagsInSearch("petg", tags, ["petg"]).tags).toEqual([]);
   });
 });

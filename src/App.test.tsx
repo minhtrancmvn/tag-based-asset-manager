@@ -8181,6 +8181,31 @@ describe("rename and move", () => {
 
     beforeEach(() => { actions.editTags.mockReset().mockResolvedValue(true); actions.bulkEditTags.mockReset().mockResolvedValue(true); });
 
+    it("offers tags that match the typed text and filters by one in its place", async () => {
+      setLibraryResult({ assets: withTags({ Models: ["petg", "status:printed"], "Gear.stl": ["petg", "pet toy"] }) });
+      render(<App />);
+      const box = screen.getByPlaceholderText<HTMLInputElement>("Search names and notes");
+      const offered = () => [...document.querySelectorAll(".tag-matches button")].map((button) => button.getAttribute("aria-label"));
+      const type = (value: string) => fireEvent.change(box, { target: { value } });
+      type("p");
+      expect(offered()).toEqual([]);
+      type("pet");
+      expect(offered()).toEqual(["Filter by tag pet toy, 1 item", "Filter by tag petg, 2 items"]);
+      type("gear pet");
+      fireEvent.click(screen.getByRole("button", { name: "Filter by tag petg, 2 items" }));
+      expect(box.value).toBe("gear");
+      expect(document.activeElement).toBe(box);
+      expect(tagNav("petg").getAttribute("aria-pressed")).toBe("true");
+      expect(assetRows().map((row) => row.textContent?.includes("Gear.stl"))).toEqual([true]);
+      // A tag that is a filter already is not offered again.
+      type("gear pet");
+      expect(offered()).toEqual(["Filter by tag pet toy, 1 item"]);
+      fireEvent.click(screen.getByRole("button", { name: "Filter by tag pet toy, 1 item" }));
+      expect(box.value).toBe("gear");
+      expect(assetRows()).toHaveLength(1);
+      await settle();
+    });
+
     it("counts how many of the found items have a tag while a filter is on, and all items otherwise", () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "material:pla"], "Other": ["status:printed"], "Models/a.stl": ["status:todo"] }) });
       render(<App />);
