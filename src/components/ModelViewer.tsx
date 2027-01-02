@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Rotate3d, RotateCcw, Ruler } from "lucide-react";
 import { formatModelSize, type ModelMesh } from "../modelMesh";
 import { measurement, turnedBox, VIEW_SIDES, type Point } from "../modelView";
+import { modelVolume, volumeText } from "../modelVolume";
 import type { ModelScene } from "../modelScene";
 import type { ViewLink } from "../viewLink";
 
@@ -77,6 +78,7 @@ export function ModelViewer({ mesh, label, large = false, link, onShown }: Model
   }, [mesh, link]);
 
   const ready = state === "ready";
+  const volume = useMemo(() => modelVolume(mesh), [mesh]);
   const unit = mesh.millimetres ? "" : " (assumed)";
   const measure = () => {
     sceneRef.current?.measure(points ? null : setPoints);
@@ -97,7 +99,7 @@ export function ModelViewer({ mesh, label, large = false, link, onShown }: Model
         {state === "lost" && <p className="model-viewer-status" role="alert">3D view stopped. Select the file again to reload it.</p>}
       </div>
       <div className="model-viewer-meta">
-        <span className="model-viewer-facts"><span>{formatModelSize(turnedBox(mesh, turns))}{unit}</span><span>{mesh.triangleCount.toLocaleString("en-US")} {mesh.triangleCount === 1 ? "triangle" : "triangles"}</span></span>
+        <span className="model-viewer-facts"><span>{formatModelSize(turnedBox(mesh, turns))}{unit}</span><span>{mesh.triangleCount.toLocaleString("en-US")} {mesh.triangleCount === 1 ? "triangle" : "triangles"}</span>{volume !== null && <span title="For a solid body. With walls and infill a print takes less, and supports come on top.">{volumeText(volume)}</span>}</span>
         <span className="model-viewer-tools">
           {large && <>
             <span className="model-viewer-sides" role="group" aria-label="Look from">{VIEW_SIDES.map(({ side, label: name }) => <button key={side} type="button" className="quiet-button model-reset" disabled={!ready} onClick={() => sceneRef.current?.lookFrom(side)}>{name}</button>)}</span>
