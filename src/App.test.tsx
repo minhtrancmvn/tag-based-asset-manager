@@ -119,6 +119,7 @@ const actions = {
   previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
   readZipNames: vi.fn<(libraryId: string, assetIds: string[]) => Promise<import("./zipSearch").ZipNames[]>>(async () => []),
   previewZip: vi.fn<(_: Asset) => Promise<import("./zipContents").ZipContents | null>>(async () => null),
+  fileSource: vi.fn<(_: Asset) => Promise<import("./types").FileSource | null>>(async () => null),
   previewZipItem: vi.fn<(_: Asset, inside: string) => Promise<import("./zipContents").ZipItem | null>>(async () => null),
   previewDocument: vi.fn<(_: Asset) => Promise<import("./documentPreview").DocumentPreview | null>>(),
   previewVideo: vi.fn<(_: Asset) => Promise<import("./videoSource").VideoSource | null>>(),
@@ -224,6 +225,7 @@ function setLibraryResult(overrides: Partial<{
     readZipNames: actions.readZipNames,
     previewZip: actions.previewZip,
     previewZipItem: actions.previewZipItem,
+    fileSource: actions.fileSource,
     previewVideo: actions.previewVideo,
     previewSubtitles: actions.previewSubtitles,
     previewInsideSubtitles: actions.previewInsideSubtitles,
@@ -1567,6 +1569,24 @@ describe("scanned library UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
     expect(openWebLink).toHaveBeenCalledWith("https://example.com/thing:1");
     await act(async () => {});
+  });
+
+  it("shows where a file was downloaded from and keeps the address in the notes", async () => {
+    const noted: Asset = { ...assets[0], metadataId: "m", metadataRevision: "r", notes: "Print slowly." };
+    setLibraryResult({ assets: [noted, assets[1]] });
+    actions.fileSource.mockResolvedValue({ page: "https://www.example.com/thing/1", file: null });
+    render(<App />);
+    fireEvent.click(assetRows().find((row) => row.textContent!.includes("Gear.stl"))!);
+    const link = await screen.findByRole("link", { name: "example.com" });
+    expect(link.title).toBe("https://www.example.com/thing/1");
+    fireEvent.click(screen.getByRole("button", { name: "Add to notes" }));
+    expect(actions.editNotes).toHaveBeenLastCalledWith(noted, "Print slowly.\nhttps://www.example.com/thing/1", "Print slowly.", expect.any(Function));
+    actions.fileSource.mockClear();
+    fireEvent.click(assetRows().find((row) => row.textContent!.includes("Models"))!);
+    await act(async () => {});
+    expect(actions.fileSource).not.toHaveBeenCalled();
+    expect(screen.queryByText("Downloaded from")).toBeNull();
+    actions.fileSource.mockResolvedValue(null);
   });
 
   it("edits notes with explicit Save and Cancel; empty Save clears optional notes", async () => {

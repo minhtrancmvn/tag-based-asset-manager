@@ -667,6 +667,8 @@ button.tag-chip:hover { filter: brightness(.96); }
 .note-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
 .note-link-question { position: static; margin-top: 8px; box-shadow: none; }
 .note-link-failed { margin: 6px 0 0; color: var(--ink); font-size: var(--fs-small); }
+.source-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.source-detail > .note-link-failed, .source-detail > div { flex: 1 0 100%; }
 .notes-edit-button { height: 24px; padding: 0 8px; border: 1px solid var(--control); border-radius: var(--radius-chip); background: var(--paper); color: var(--ink); font-size: var(--fs-small); font-weight: 500; }
 .notes-edit-button:hover:not(:disabled) { background: var(--row-hover); }
 .notes-edit-button:disabled { border-color: var(--line); background: var(--disabled-bg); color: var(--disabled-ink); }

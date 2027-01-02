@@ -469,4 +469,10 @@ The owner gave time for features and left the choice open. Not included: choosin
 
 The owner gave time for features and left the choice open. Not included: addresses without `http://` or `https://`, e-mail addresses, and links in the shortened notes of the list and the cards.
 
+## DOWNLOADED-FROM — Where a file was downloaded from
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/downloaded-from.md) and DOWNLOADED-FROM-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: searching or sorting by website, folders, and files that were downloaded by a program that leaves no note.
+
 ## Broader deferred capabilities

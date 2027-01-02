@@ -1,5 +1,5 @@
 import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
-import type {
+import type { FileSource,
   ChosenKind, DropOutcome, DropPreview, DropSignal, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, MoveFolder,
   AppError, AppTheme, Asset, AssetAction, BackupImportPreviewOutcome, BackupImportResult, BulkTagResult, BulkTagTarget, DuplicateProgress, DuplicatesOutcome, ExportResult, LibraryState, ProgramChoice,
   PreviewResult, ReconcileResult, RefreshOutcome, RenameApplyResult, RenamePreviewOutcome, RenamePreviewRequest, SavedCatalog, ScanProgress, ScanResult,
@@ -74,6 +74,8 @@ export interface LibraryClient {
   /** The mesh of a 3D model in a ZIP, in the layout of `previewModel`. */
   previewZipModel: (libraryId: string, assetId: string, inside: string, forCard?: boolean) => Promise<ArrayBuffer>;
   zipNames: (libraryId: string, assetIds: string[]) => Promise<ZipNames[]>;
+  /** Where a file was downloaded from, or null. Reads only what the system keeps beside the file. */
+  fileSource: (libraryId: string, assetId: string) => Promise<FileSource | null>;
   /** Prepares a video for playback from the app's private streaming address, or says why it can't play. */
   /** `readAll` allows reading a very large MKV file once; without it such a file answers `needsFullRead`. */
   prepareVideo: (libraryId: string, assetId: string, readAll?: boolean) => Promise<VideoSource>;
@@ -228,6 +230,7 @@ export const nativeClient: LibraryClient = {
   previewZipItem: (libraryId, assetId, inside, forCard = false) => invoke<PreviewResult>("preview_zip_item", { libraryId, assetId, inside, forCard }),
   previewZipModel: (libraryId, assetId, inside, forCard = false) => invoke<ArrayBuffer>("preview_zip_model", { libraryId, assetId, inside, forCard }),
   zipNames: (libraryId, assetIds) => invoke<ZipNames[]>("zip_names", { libraryId, assetIds }),
+  fileSource: (libraryId, assetId) => invoke<FileSource | null>("file_source", { libraryId, assetId }),
   prepareVideo: (libraryId, assetId, readAll = false) => prepareVideoWith("prepare_video", { libraryId, assetId, readAll }),
   loadSubtitles: (libraryId, assetId) => invoke<Subtitles>("load_subtitles", { libraryId, assetId }),
   loadInsideSubtitles: (libraryId, assetId, track, readAll) => invoke<InsideSubtitles>("load_inside_subtitles", { libraryId, assetId, track, readAll }),

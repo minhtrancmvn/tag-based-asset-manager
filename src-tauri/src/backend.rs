@@ -3342,7 +3342,11 @@ pub use drag_out::{__cmd__drag_out, __tauri_command_name_drag_out, drag_out};
 
 #[path = "copy_files.rs"]
 mod copy_files;
+
+#[path = "file_source.rs"]
+mod file_source;
 pub use copy_files::{__cmd__copy_files, __tauri_command_name_copy_files, copy_files};
+pub use file_source::{__cmd__file_source, __tauri_command_name_file_source, file_source};
 #[path = "paste_files.rs"]
 mod paste_files;
 pub use paste_files::{__cmd__paste_files, __tauri_command_name_paste_files, paste_files};

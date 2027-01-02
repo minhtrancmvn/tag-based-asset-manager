@@ -27,7 +27,7 @@ import { planNewTags, planNotesCopy } from "./unpackItems";
 import { remainingTagUndo, type TagChangeRequest, type TagUndo } from "./tagUndo";
 import type { RenameRequest } from "./batchRename";
 import type { RenameBlocker, RenameMappingError, RenameMigration } from "./tagRename";
-import type {
+import type { FileSource,
   AppError, AppTheme, Asset, AssetAction, AssetMoveResult, BackupImportPreview, BackupImportResult, BulkTagResult, ExportResult, LibraryState, PreviewResult, ProgramChoice, RenameApplyResult, RenameDiscardReason,
   AddedItem, ChosenKind, DropOutcome, DropPreview, DropResult, LibraryFoldersOutcome, LibraryMoveOutcome, LibraryMoveProgress, LibraryMoveResult, MoveFolder, ReconcileResult, DuplicateProgress, DuplicatesOutcome, RenameMapping, RenameMode, RenamePreview, RenamePreviewRequest, RenameTargetSummary, SavedSearch, ScanIssue, ScanProgress, ScanResult, SearchFilters, TagChange, UndoDeleteResult, UndoImportResult, UsageConsentResult, ValidationReport,
   RefreshOutcome, WatchArm, WatchDegradeReason, WatchSignal,
@@ -1880,6 +1880,13 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const previewZip = useCallback((asset: Asset): Promise<ZipContents | null> => (
     sharedPreview(zipCache, zipRequest, asset, (libraryId) => client.previewZip(libraryId, asset.id))
   ), [client, sharedPreview]);
+  /** Where a file was downloaded from. Null also when it can't be told right now. */
+  const fileSource = useCallback(async (asset: Asset): Promise<FileSource | null> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId) return null;
+    const source = await client.fileSource(libraryId, asset.id);
+    return stateRef.current.activeLibraryId === libraryId ? source : null;
+  }, [client]);
   /** One file of a ZIP. Not cached, and dropped like the previews above when it arrives too late. */
   const previewZipItem = useCallback(async (asset: Asset, inside: string): Promise<ZipItem | null> => {
     const libraryId = stateRef.current.activeLibraryId;
@@ -2241,7 +2248,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewZip, previewZipItem, readZipNames: client.zipNames, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewZip, previewZipItem, fileSource, readZipNames: client.zipNames, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

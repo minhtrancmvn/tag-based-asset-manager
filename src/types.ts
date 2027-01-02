@@ -554,3 +554,6 @@ export type DropSignal =
 
 /** What the system's window for choosing offers. */
 export type ChosenKind = "files" | "folders";
+
+/** Where the browser noted that it downloaded a file from; either may be missing. */
+export interface FileSource { page: string | null; file: string | null }

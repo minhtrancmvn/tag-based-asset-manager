@@ -204,6 +204,7 @@ pub fn run() {
             backend::open_with,
             backend::drag_out,
             backend::copy_files,
+            backend::file_source,
             backend::paste_files,
             backend::choose_program,
             backend::validate_metadata,
