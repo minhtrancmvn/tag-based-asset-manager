@@ -1331,3 +1331,9 @@ button.zip-row[aria-pressed="true"] { background: var(--active); font-weight: 60
 .related-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-left: -9px; }
 .related-actions .quiet-button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zip-found { border-radius: var(--radius-chip); background: var(--selection); color: var(--selection-ink); }
+/* As high as a row allows, so rows keep their height with pictures. */
+.name-content .row-picture { position: relative; display: grid; flex: 0 0 auto; place-items: center; width: 42px; height: 32px; margin: -2px 0 -2px -4px; border-radius: var(--radius-chip); color: var(--muted); }
+.row-picture .card-icon svg { color: var(--muted); }
+.row-picture .card-picture { border-radius: inherit; }
+.row-picture .card-folder-badge { display: none; }
+.column-menu .column-menu-pictures { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); }

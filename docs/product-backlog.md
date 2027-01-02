@@ -547,4 +547,10 @@ The owner gave time for features and left the choice open. Not included: joining
 
 The owner gave time for features and left the choice open. Not included: showing a found file's picture at once, and jumping from one match to the next.
 
+## LIST-PICTURES — Pictures beside the names in the list
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/list-pictures.md) and LIST-PICTURES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: collages for folders, other picture sizes, and a larger picture under the pointer.
+
 ## Broader deferred capabilities

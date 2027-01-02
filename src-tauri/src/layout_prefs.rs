@@ -72,6 +72,9 @@ pub struct LayoutPrefs {
     /// Search and filters also look below the open folder. Files saved before this existed mean yes.
     #[serde(default = "search_below_by_default")]
     search_below: bool,
+    /// The list shows pictures in place of icons. Off in files saved before this existed, because it reads each listed file.
+    #[serde(default)]
+    list_pictures: bool,
 }
 
 fn search_below_by_default() -> bool {
@@ -205,10 +208,12 @@ mod tests {
             old.as_object_mut().unwrap().remove("searchBelow"),
             Some(false.into())
         );
+        old.as_object_mut().unwrap().remove("listPictures");
         let file = serde_json::json!({ "version": 1, "layout": old });
         fs::write(folder.path().join(FILE), file.to_string()).unwrap();
         let mut expected = sample();
         expected.search_below = true;
+        expected.list_pictures = false;
         assert_eq!(LayoutStore::new(folder.path()).load(), Some(expected));
     }
 

@@ -8630,6 +8630,19 @@ describe("rename and move", () => {
       unmount();
     });
 
+    it("shows pictures beside the names once asked to, for files that have one", async () => {
+      setLibraryResult({ assets: [assets[1]!, { ...assets[0]!, tags: [] }] });
+      render(<App />);
+      await settle();
+      expect(document.querySelectorAll(".row-picture")).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: "Choose visible columns" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Pictures beside names" }));
+      // The folder keeps its icon in the same space, so the names stay in line.
+      expect(document.querySelectorAll(".row-picture")).toHaveLength(assetRows().length);
+      expect(document.querySelectorAll(".row-picture .card-icon")).toHaveLength(1);
+      expect(vi.mocked(useRememberedLayout).mock.lastCall![0].listPictures).toBe(true);
+    });
+
     it("gives a tag group a column and sorts by it", async () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["status:todo", "plain"], "Other": ["status:failed"] }) });
       const { unmount } = render(<App />);
