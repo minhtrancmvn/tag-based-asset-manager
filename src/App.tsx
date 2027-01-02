@@ -281,6 +281,14 @@ function keepWebMenuAway(event: MouseEvent<HTMLElement>): void {
   event.stopPropagation();
 }
 
+/** The web view's own menu offers Reload, which drops everything typed but not saved. It stays where it has something to offer. */
+function keepReloadAway(event: globalThis.MouseEvent): void {
+  if (event.defaultPrevented) return;
+  if (event.target instanceof Element && event.target.closest("input:not([type='checkbox']):not([type='radio']), textarea, video, img")) return;
+  if (window.getSelection()?.toString()) return;
+  event.preventDefault();
+}
+
 function App() {
   const [appVersion, setAppVersion] = useState("Loading version…");
   const {
@@ -2618,6 +2626,10 @@ function App() {
     const listener = (event: globalThis.MouseEvent) => handleSideButton.current(event);
     window.addEventListener("mouseup", listener);
     return () => window.removeEventListener("mouseup", listener);
+  }, []);
+  useEffect(() => {
+    window.addEventListener("contextmenu", keepReloadAway);
+    return () => window.removeEventListener("contextmenu", keepReloadAway);
   }, []);
   useEffect(() => {
     const listener = (event: globalThis.KeyboardEvent) => handleShortcut.current(event);

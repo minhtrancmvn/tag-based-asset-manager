@@ -6718,6 +6718,19 @@ describe("rename and move", () => {
     expect(rowNamed("x.stl").getAttribute("aria-selected")).toBe("true");
   });
 
+  it("keeps the web view's own menu with Reload away, except in a text field and for marked text", () => {
+    setLibraryResult({ assets: tree });
+    render(<App />);
+    // False means that the page took the event.
+    const opens = (target: Element) => fireEvent.contextMenu(target);
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(opens(title)).toBe(false);
+    expect(opens(screen.getByRole("textbox", { name: "Search names and notes" }))).toBe(true);
+    window.getSelection()!.selectAllChildren(title);
+    expect(opens(title)).toBe(true);
+    window.getSelection()!.removeAllRanges();
+  });
+
   it("offers a new folder named after the selected files", () => {
     setLibraryResult({ assets: [...tree, row("wing_left.stl"), row("wing_right.stl")] });
     render(<App />);
