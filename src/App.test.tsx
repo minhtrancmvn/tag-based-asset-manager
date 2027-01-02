@@ -9525,6 +9525,71 @@ describe("rename and move", () => {
     });
   });
 
+  describe("sort into folders", () => {
+    const tagged = (path: string, ...tags: string[]) => row(path, { tags, status: "ready", metadataState: "valid" });
+    const items = [row(".", { kind: "folder", name: "Workshop" }), dir("toys"), tagged("car.stl", "category:toys"), tagged("cup.stl", "category:home"), row("odd.stl")];
+    /** Native's part: each step changes the rows before it answers. */
+    function disk(view: { rerender: (ui: React.ReactElement) => void }) {
+      let rows = items;
+      const show = (next: Asset[]) => { rows = next; setLibraryResult({ assets: rows }); view.rerender(<App />); };
+      actions.createFolder.mockImplementation(async (_parent, name) => { show([...rows, dir(name)]); return { status: "done", folderId: `path:${name}` }; });
+      actions.moveAssets.mockImplementation(async (targets, folderId, onMoved) => {
+        const into = folderId === "path:." ? "" : `${folderId.slice(5)}/`;
+        const moves = targets.map((asset) => moved(asset.relativePath, into + asset.name));
+        const next = moves.reduce((all, move) => at(all, move.from, move.to), rows);
+        onMoved(moves);
+        show(next);
+        return result(moves);
+      });
+    }
+    const openIt = () => {
+      fireEvent.click(rowNamed("car.stl"));
+      for (const name of ["cup.stl", "odd.stl"]) fireEvent.click(rowNamed(name), { metaKey: true, ctrlKey: true });
+      fireEvent.click(menu("car.stl").getByRole("menuitem", { name: "Sort into folders by tag…" }));
+      return within(screen.getByRole("dialog", { name: "Sort 3 items into folders" }));
+    };
+
+    it("makes the folders it needs, moves the items and takes all of it back with one Undo", async () => {
+      setLibraryResult({ assets: items });
+      const view = render(<App />);
+      disk(view);
+      const dialog = openIt();
+      expect(dialog.getByRole("status").textContent).toBe("2 items into 2 folders.");
+      expect(dialog.getByText("odd.stl").parentElement!.textContent).toContain("no category: tag");
+      fireEvent.change(dialog.getByRole("textbox", { name: "Folder for category:home" }), { target: { value: "Household" } });
+      await submit("Move 2 items");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(actions.createFolder.mock.calls.map(([, name]) => name)).toEqual(["Household"]);
+      expect(actions.moveAssets.mock.calls.map(([rows, folderId]) => [rows.map((asset) => asset.name), folderId])).toEqual([[["cup.stl"], "path:Household"], [["car.stl"], "path:toys"]]);
+      expect(screen.getByText("Moved 2 items into 2 folders")).toBeTruthy();
+      await submit("Undo");
+      expect(actions.moveAssets.mock.calls.slice(2).flatMap(([rows, folderId]) => rows.map((asset) => [asset.relativePath, folderId])).sort()).toEqual([["Household/cup.stl", "path:."], ["toys/car.stl", "path:."]]);
+      expect(rowNamed("car.stl")).toBeTruthy();
+    });
+
+    it("stops at the first folder that can't be made and says what stayed", async () => {
+      setLibraryResult({ assets: items });
+      const view = render(<App />);
+      disk(view);
+      actions.createFolder.mockResolvedValueOnce({ status: "refused", error: { message: "The disk is full", path: null, details: null } });
+      const dialog = openIt();
+      await submit("Move 2 items");
+      expect(dialog.getByText(/The disk is full/)).toBeTruthy();
+      expect(actions.moveAssets).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.click(dialog.getByText("Close")); });
+      expect(rowNamed("cup.stl")).toBeTruthy();
+    });
+
+    it("is off when none of them has a tag of a group", () => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.click(rowNamed("Models"));
+      fireEvent.click(rowNamed("Gear.stl"), { metaKey: true, ctrlKey: true });
+      const entry = menu("Gear.stl").getByRole<HTMLButtonElement>("menuitem", { name: "Sort into folders by tag…" });
+      expect([entry.disabled, entry.title]).toEqual([true, "None of them has a tag of a group, such as category:toys"]);
+    });
+  });
+
   describe("new folder", () => {
     const button = () => screen.getByRole<HTMLButtonElement>("button", { name: "New folder" });
     /** Native's part: the row is there when the call resolves. */

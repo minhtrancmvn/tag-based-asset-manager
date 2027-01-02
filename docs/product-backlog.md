@@ -637,4 +637,10 @@ The owner gave time for features and left the choice open. Not included: changin
 
 The owner gave time for features and left the choice open. Not included: other plastics than PLA; an estimate with walls and infill, which is the work of a slicer.
 
+## SORT-TO-FOLDERS — Sort items into folders by a tag
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/sort-into-folders.md) and SORT-TO-FOLDERS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: sorting by two groups at once (folders inside folders); sorting items of several folders together; doing it by itself for new files.
+
 ## Broader deferred capabilities

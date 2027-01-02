@@ -590,6 +590,7 @@ On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own iden
 | PREVIEW-NOTES-01 | Write notes with a web address for a file, press Space on it, click the address and press Escape twice. Step to a file without notes | The notes stand above the preview. The first Escape answers the question about the address, the second closes the window. Without notes there is no gap |
 | OPEN-FOLDER-01 | Open a folder and select nothing. Click a file type, a tag and **Without a tag** in the details panel, then open an empty folder | The panel names the folder, its tags, its notes and what is inside. Each click filters the list. An empty folder shows the plain hint |
 | MODEL-VOLUME-01 | Select a closed model such as a cube of 20 mm, then one with a hole in its surface | The cube shows 8 cm³ and 9.92 g in solid PLA. The one with a hole shows neither |
+| SORT-TO-FOLDERS-01 | In one folder, select files with `category:toys`, `category:home`, both and none. Row menu, **Sort into folders by tag…**. Rename one folder in the list, press **Move**, then **Undo** | Each file is in the folder of its tag, with its tags. Files with two tags or none stay, and the window says why before anything moves. Undo brings every file back; the new folders stay, empty |
 
 | ID | Result on macOS |
 |----|-----------------|
