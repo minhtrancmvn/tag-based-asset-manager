@@ -271,6 +271,8 @@ A folder's card shows the first pictures in it, also from its subfolders when it
 
 The two magnifier buttons above the cards make them smaller or larger.
 
+Below the tags of a selected item, and in its preview window, dashed tags are suggestions for one click: tags of the library that stand in its name or its folders' names, the filament a sliced file names, and what the files beside it have.
+
 Canonical tags live in per-directory sidecars, never app-local catalog paths or database. Scan row IDs remain path-derived UI identifiers; `metadataId` is persistent manifest UUID. New folder tags use local `.` entry. Legacy parent-owned folder entries honored when no self-entry exists; both-present ownership conflicts block writes. See [`docs/metadata-format.md`](docs/metadata-format.md). Path-based checks protect against stable symlink escapes but are not a sandbox against a hostile process racing filesystem substitution between validation and native operations. Do not scan untrusted folders undergoing hostile concurrent mutation. Strong handle-relative traversal is a later hardening item. Removing registration stops future requests and discards its frontend results, but a scan already running can finish reading its previously approved root; it cannot restore removed registration.
 
 ## Search examples

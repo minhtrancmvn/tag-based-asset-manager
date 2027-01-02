@@ -10,6 +10,8 @@ import type { VideoSource } from "../videoSource";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
 import { keyTakesOff, type TagKeys } from "../tagKeys";
 import { useTagColorAttribute } from "../tagColors";
+import type { SuggestedTag } from "../suggestedTags";
+import { SuggestedTags } from "./SuggestedTags";
 import { TagEditor } from "./TagEditor";
 import { PreviewBody, type ShownPreview } from "./AssetPreview";
 
@@ -17,6 +19,7 @@ import { PreviewBody, type ShownPreview } from "./AssetPreview";
 export interface PreviewTagging {
   availableTags: string[];
   saving: boolean;
+  suggestions: readonly SuggestedTag[];
   onAdd: (tag: string) => Promise<boolean>;
   onRemove: (tag: string) => Promise<boolean>;
 }
@@ -114,6 +117,7 @@ function PreviewTags({ asset, keys, disabled, onKey, tagging, boxRef, onLeave, o
           onValueChange={setDraft}
         />
       </div> : others.map((tag) => <span key={tag} className="tag-chip" {...colorOf(tag)}>{tag}</span>)}
+      {tagging && <SuggestedTags suggestions={tagging.suggestions.filter(({ tag }) => !quick.some((key) => keys[key] === tag))} disabled={off} onAdd={(tag) => void change(() => tagging.onAdd(tag))} />}
       {failed && <p className="preview-tags-error" role="alert">The tags were not changed. The message above the list says why.</p>}
     </div>
   );

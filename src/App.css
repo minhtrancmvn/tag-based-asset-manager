@@ -464,6 +464,16 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
   font-size: var(--fs-small); font-weight: 500; white-space: nowrap; text-overflow: ellipsis;
 }
 .tag-chip:has(.tag-remove:not(:disabled)) { padding-right: 2px; }
+.suggested-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.inspector-tags + .suggested-tags { margin-top: 8px; }
+/* Dashed: the item doesn't have it yet. */
+.suggested-tag {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 24px; padding: 0 8px 0 6px; overflow: hidden;
+  border: 1px dashed var(--tag-dot, var(--control)); border-radius: var(--radius-chip); background: transparent; color: var(--muted); font-size: var(--fs-small); white-space: nowrap;
+}
+.suggested-tag:hover:not(:disabled) { border-style: solid; background: var(--tag-bg); color: var(--tag-ink); }
+.suggested-tag:disabled { color: var(--disabled-ink); }
+.suggested-tag svg { flex: 0 0 auto; }
 /* The colors of src/tagColors.ts, the same in every theme: one set on light sheets, one on dark ones. */
 [data-tag-color="red"] { --tag-bg: #F8CFCB; --tag-ink: #7D1B16; --tag-dot: #CB3F39; }
 [data-tag-color="orange"] { --tag-bg: #FAD7B5; --tag-ink: #6E3505; --tag-dot: #BB5E0C; }

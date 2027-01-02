@@ -8684,6 +8684,23 @@ describe("rename and move", () => {
       unmount();
     });
 
+    it("adds a suggested tag with one click, in the details panel and in the preview window", async () => {
+      const file = (name: string, tags: string[]) => ({ ...tree.find((asset) => asset.name === "Gear.stl")!, id: name, name, relativePath: name, extension: "txt", tags });
+      setLibraryResult({ assets: [file("petg clip.txt", []), file("other.txt", ["material:petg"])] });
+      render(<App />);
+      await settle();
+      const clip = screen.getByRole("row", { name: /^petg clip/ });
+      fireEvent.click(clip);
+      const offer = () => screen.getAllByRole("button", { name: "Add material:petg, in its name" });
+      fireEvent.click(offer()[0]!);
+      await settle();
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: "petg clip.txt" }), ["material:petg"], [], expect.any(Function));
+      fireEvent.keyDown(clip, { key: " " });
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add material:petg, in its name" }));
+      await settle();
+      expect(actions.editTags).toHaveBeenCalledTimes(2);
+    });
+
     it("makes the cards smaller and larger and remembers it", async () => {
       setLibraryResult({ assets });
       render(<App />);

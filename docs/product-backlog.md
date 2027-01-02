@@ -577,4 +577,10 @@ The owner gave time for features and left the choice open. Not included: the cho
 
 The owner gave time for features and left the choice open. Not included: sharper pictures for the largest cards on screens with fine pixels.
 
+## SUGGESTED-TAGS — Suggested tags
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/suggested-tags.md) and SUGGESTED-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: suggestions for several selected items at once; **Tags from names…** does that for names.
+
 ## Broader deferred capabilities

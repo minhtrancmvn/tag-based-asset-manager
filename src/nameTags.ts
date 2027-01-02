@@ -57,6 +57,9 @@ const groupOf = (tag: string) => tag.includes(":") ? tag.slice(0, tag.indexOf(":
 /** The words behind the colon without anything between them, so `desk clamp` is also `desk-clamp` and `DeskClamp`. */
 const keyOf = (tag: string) => wordsOf(tag.slice(tag.indexOf(":") + 1).normalize("NFC")).map((word) => word.text).join("");
 
+/** The same for two tags, or a tag and a word, that mean one thing: `material:pla` and `PLA`. */
+export const tagMeaning = keyOf;
+
 /** The names of the folders an item is in, the nearest first. */
 const foldersOf = (asset: Asset) => asset.relativePath.split("/").slice(0, -1).reverse().map((name) => name.normalize("NFC"));
 
