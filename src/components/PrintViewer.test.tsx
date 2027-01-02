@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Asset, PreviewResult } from "../types";
 import type { PrintFacts } from "../printFacts";
 import { AssetPreview } from "./AssetPreview";
@@ -25,7 +25,7 @@ describe("print file preview", () => {
     expect((await screen.findByAltText("Picture of the print in part.gcode")).getAttribute("src")).toBe(facts.picture);
     expect(screen.getByText("1 h 10 min")).toBeTruthy();
     expect(screen.getByText("PLA · 9.5 g")).toBeTruthy();
-    expect(onShown).toHaveBeenCalledExactlyOnceWith("print");
+    await waitFor(() => expect(onShown).toHaveBeenCalledExactlyOnceWith("print"));
     expect(load).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Show G-code" }));
     expect(await screen.findByText("G28")).toBeTruthy();

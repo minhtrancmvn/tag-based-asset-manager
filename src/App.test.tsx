@@ -9856,7 +9856,7 @@ describe("keys for the list and its folders", () => {
     expect(actions.deleteAssets).not.toHaveBeenCalled();
   });
 
-  it("goes to a folder, a file and a tag by typing a part of the name", () => {
+  it("goes to a folder, a file and a tag by typing a part of the name", async () => {
     setLibraryResult({ assets: [...rows.slice(0, -1), item("Part.iges", { tags: ["kind:part"] })] });
     render(<App />);
     const go = (text: string) => {
@@ -9871,8 +9871,12 @@ describe("keys for the list and its folders", () => {
     expect(shown()).toEqual(["Models/Old/Deep.txt"]);
     go("inner");
     expect([shown(), chosen(), focused()]).toEqual([["Models/Old", "Models/Inner.txt"], ["Models/Inner.txt"], "Models/Inner.txt"]);
+    const search = screen.getByRole("textbox", { name: "Search names and notes" });
+    search.focus();
     go("kind:");
     expect(shown()).toEqual(["Part.iges"]);
+    // The window gave the focus back to the search box; the list takes it from there.
+    await waitFor(() => expect(document.activeElement).not.toBe(search));
     press("ArrowDown");
     expect(focused()).toBe("Part.iges");
     press("k", { ctrlKey: true });

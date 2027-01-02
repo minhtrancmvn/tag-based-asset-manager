@@ -1392,8 +1392,8 @@ function App() {
     else navigateFolder(place.asset.relativePath);
     // After the folder it may have led to, so that the place itself comes first the next time.
     setRecentPlaces((recent) => withRecent(recent, place.key));
-    // The arrow keys go on in the list, not in what had the focus before.
-    if (place.kind !== "file") setRevealId("");
+    // The arrow keys go on in the list, not in what had the focus before and gets it back from the closing window.
+    if (place.kind !== "file") setTimeout(() => setRevealId(""));
   }
 
   /** After leaving a folder for one above it, the folder that was left is selected and has the focus, as in a file manager. */
