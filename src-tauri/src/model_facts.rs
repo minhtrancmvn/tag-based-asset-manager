@@ -6,11 +6,15 @@ use crate::model_mesh::{zip_entry_count, MAX_ZIP_ENTRIES};
 use crate::print_facts::{Notes, PrintFacts};
 use quick_xml::events::{BytesStart, Event};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 
 /// Of one part of a package, unpacked. Everything wanted from a model part comes before its shapes.
 const MAX_PART: u64 = 8 * 1024 * 1024;
 const MAX_PICTURE: u64 = 8 * 1024 * 1024;
+/// More than any slicer makes. Their pictures count together.
+const MAX_PLATES: usize = 64;
+const MAX_PLATE_PICTURES: usize = 12 * 1024 * 1024;
 const MAX_LINE: usize = 200;
 const MAX_DESCRIPTION: usize = 2_000;
 const MAX_XML_EVENTS: usize = 100_000;
@@ -31,6 +35,22 @@ pub struct ModelFacts {
     pub application: Option<String>,
     /// How a 3MF project is or was sliced. Its own picture is always empty.
     pub print: Option<PrintFacts>,
+    /// The plates of a slicer project, only when there are at least two.
+    pub plates: Vec<Plate>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plate {
+    pub number: u32,
+    pub name: Option<String>,
+    /// How many objects stand on it, when the project says so.
+    pub objects: Option<u32>,
+    /// Only for a plate that was sliced.
+    pub seconds: Option<u64>,
+    pub grams: Option<f64>,
+    /// A PNG or JPEG data address.
+    pub picture: Option<String>,
 }
 
 /// The types that the page shows with these facts alone, because nothing here can draw their shapes.
@@ -132,12 +152,77 @@ impl<R: Read + Seek> Package<R> {
         }
         facts.application = facts.application.map(|name| name.replacen('-', " ", 1));
         facts.print = self.print();
+        facts.plates = self.plates();
         let usual = ["Metadata/plate_1.png", "Metadata/thumbnail.png"];
         facts.picture = match &thumbnail {
             Some(linked) => self.picture(&[linked, usual[0], usual[1]]),
             None => self.picture(&usual),
         };
         facts
+    }
+
+    fn plates(&mut self) -> Vec<Plate> {
+        let mut plates: BTreeMap<u32, Plate> = BTreeMap::new();
+        for (part, number_key) in [
+            ("Metadata/model_settings.config", "plater_id"),
+            ("Metadata/slice_info.config", "index"),
+        ] {
+            let Some(part) = self.part(part, MAX_PART) else {
+                continue;
+            };
+            let mut current = None;
+            each_element(&part, |element, _| {
+                match element.local_name().as_ref() {
+                    "plate" => current = None,
+                    "assemble" => return false,
+                    "model_instance" => {
+                        if let Some(plate) = current.and_then(|number| plates.get_mut(&number)) {
+                            plate.objects = Some(plate.objects.unwrap_or(0) + 1);
+                        }
+                    }
+                    "metadata" => {
+                        let key = attribute(element, "key").unwrap_or_default();
+                        let value = attribute(element, "value").unwrap_or_default();
+                        if key == number_key {
+                            current = value.trim().parse().ok().filter(|number| {
+                                *number > 0
+                                    && (plates.len() < MAX_PLATES || plates.contains_key(number))
+                            });
+                            if let Some(number) = current {
+                                plates.entry(number).or_default().number = number;
+                            }
+                        }
+                        let Some(plate) = current.and_then(|number| plates.get_mut(&number)) else {
+                            return true;
+                        };
+                        let amount = || {
+                            let amount = value.trim().parse::<f64>().ok();
+                            amount.filter(|amount| amount.is_finite() && *amount > 0.0)
+                        };
+                        match key.as_str() {
+                            "plater_name" => plate.name = plain(&value, MAX_LINE),
+                            "prediction" => plate.seconds = amount().map(|all| all.round() as u64),
+                            "weight" => plate.grams = amount(),
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+                true
+            });
+        }
+        if plates.len() < 2 {
+            return Vec::new();
+        }
+        let mut room = MAX_PLATE_PICTURES;
+        let mut plates: Vec<Plate> = plates.into_values().collect();
+        for plate in &mut plates {
+            plate.picture = self
+                .picture(&[&format!("Metadata/plate_{}.png", plate.number)])
+                .filter(|picture| picture.len() <= room);
+            room -= plate.picture.as_ref().map_or(0, String::len);
+        }
+        plates
     }
 
     /// From what the slicer keeps in its project: the plates that were sliced, then the settings.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { creditNote, modelLines, type ModelFacts } from "../modelFacts";
+import { creditNote, modelLines, plateLine, type ModelFacts } from "../modelFacts";
 import type { Asset } from "../types";
 
 const LONG_TEXT = 180;
@@ -21,13 +21,21 @@ export function ModelFactsView({ facts, asset, picture = false, large = false, d
   const [whole, setWhole] = useState(false);
   const lines = modelLines(facts);
   const note = creditNote(facts);
-  const { description } = facts;
+  const { description, plates } = facts;
   const long = description !== null && (description.length > LONG_TEXT || description.split("\n").length > 3);
-  if (lines.length === 0 && !description && !(picture && facts.picture)) return picture ? <p>This file holds no picture and says nothing about itself.</p> : null;
+  if (lines.length === 0 && !description && plates.length === 0 && !(picture && facts.picture)) return picture ? <p>This file holds no picture and says nothing about itself.</p> : null;
   return (
     <div className={`print-viewer model-facts${large ? " print-viewer-large" : ""}`}>
       {picture && facts.picture && <img src={facts.picture} alt={`Picture stored in ${asset.name}`} />}
       {lines.length > 0 && <dl className="detail-list">{lines.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+      {plates.length > 0 && <section className="model-plates" aria-label="Plates">
+        <h4>{plates.length} plates</h4>
+        <ul>{plates.map((plate) => <li key={plate.number}>
+          {plate.picture ? <img src={plate.picture} alt="" loading="lazy" /> : <span className="model-plate-empty" aria-hidden="true" />}
+          <span className="model-plate-name" title={plate.name ?? undefined}>{plate.name ? `${plate.number} · ${plate.name}` : `Plate ${plate.number}`}</span>
+          <small>{plateLine(plate)}</small>
+        </li>)}</ul>
+      </section>}
       {description && <p className={long && !whole ? "model-description model-description-short" : "model-description"}>{description}</p>}
       {(long || note && onKeep) && <div className="model-facts-actions">
         {long && <button type="button" className="quiet-button" aria-expanded={whole} onClick={() => setWhole(!whole)}>{whole ? "Show less" : "Show more"}</button>}

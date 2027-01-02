@@ -607,4 +607,10 @@ The owner gave time for features and left the choice open. Not included: remembe
 
 The owner gave time for features and left the choice open. Not included: more than two files at once; showing what changed inside a model or picture.
 
+## PLATES — The plates of a sliced project
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/plates.md) and PLATES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: drawing one plate alone in the 3D view; the plates of PrusaSlicer, which keeps only one per file.
+
 ## Broader deferred capabilities

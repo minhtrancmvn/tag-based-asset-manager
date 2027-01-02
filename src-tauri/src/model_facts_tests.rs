@@ -88,6 +88,40 @@ fn reads_the_settings_of_a_prusaslicer_project() {
 }
 
 #[test]
+fn lists_the_plates_of_a_project() {
+    let settings = br#"<config><object id="1"><metadata key="name" value="Cube"/></object><plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="Body &amp; head"/><model_instance><metadata key="object_id" value="1"/></model_instance><model_instance><metadata key="object_id" value="2"/></model_instance></plate><plate><metadata key="plater_id" value="3"/><metadata key="plater_name" value=""/></plate><assemble/></config>"#;
+    let sliced = br#"<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="5000"/><metadata key="weight" value="20.5"/></plate></config>"#;
+    let facts = read(
+        "3mf",
+        package(&[
+            ("Metadata/model_settings.config", settings),
+            ("Metadata/slice_info.config", sliced),
+            ("Metadata/plate_1.png", PNG),
+            ("Metadata/plate_3.png", b"not a picture"),
+        ]),
+    )
+    .unwrap();
+    let [first, last] = &facts.plates[..] else {
+        panic!("{:?}", facts.plates)
+    };
+    assert_eq!(first.name.as_deref(), Some("Body & head"));
+    assert_eq!((first.objects, first.seconds), (Some(2), Some(5000)));
+    assert_eq!(first.grams, Some(20.5));
+    assert!(first.picture.is_some());
+    assert_eq!(
+        last,
+        &Plate {
+            number: 3,
+            ..Plate::default()
+        }
+    );
+
+    let one = br#"<config><plate><metadata key="plater_id" value="1"/></plate></config>"#;
+    let facts = read("3mf", package(&[("Metadata/model_settings.config", one)])).unwrap();
+    assert!(facts.plates.is_empty());
+}
+
+#[test]
 fn a_document_type_ends_the_reading() {
     let root = format!(
         r#"<!DOCTYPE m [<!ENTITY a "aaaa">]>{}"#,
@@ -198,6 +232,20 @@ fn the_page_reads_the_same_names() {
             materials: vec!["PLA".into()],
             ..PrintFacts::default()
         }),
+        plates: vec![
+            Plate {
+                number: 1,
+                name: Some("Body".into()),
+                objects: Some(2),
+                seconds: Some(3600),
+                grams: Some(12.5),
+                picture: Some("data:image/png;base64,iVBORw0KGgpyZXN0".into()),
+            },
+            Plate {
+                number: 2,
+                ..Plate::default()
+            },
+        ],
     };
     assert_eq!(serde_json::to_value(full).unwrap(), fixture["full"]);
     assert_eq!(

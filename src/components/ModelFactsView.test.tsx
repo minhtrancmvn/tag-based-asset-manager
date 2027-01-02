@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { creditNote, modelLines, type ModelFacts } from "../modelFacts";
+import { creditNote, modelLines, plateLine, type ModelFacts } from "../modelFacts";
 import type { Asset } from "../types";
 import { PreviewBody } from "./AssetPreview";
 import { ModelFactsView } from "./ModelFactsView";
@@ -22,12 +22,19 @@ describe("what a model file says about itself", () => {
 
   it("adds designer and license to the notes unless they are there", () => {
     const onKeep = vi.fn();
-    const { rerender, container } = render(<ModelFactsView facts={fixture.full} asset={asset("a.3mf")} onKeep={onKeep} />);
+    const { rerender } = render(<ModelFactsView facts={fixture.full} asset={asset("a.3mf")} onKeep={onKeep} />);
     fireEvent.click(screen.getByRole("button", { name: "Add designer to notes" }));
     expect(onKeep).toHaveBeenCalledWith("Flexi Dragon\nDesigner: Ann\nLicense: CC BY");
-    expect(container.querySelector("img")).toBeNull();
+    expect(screen.queryByAltText(/Picture stored/)).toBeNull();
     rerender(<ModelFactsView facts={fixture.full} asset={asset("a.3mf", "Old\n\nFlexi Dragon\nDesigner: Ann\nLicense: CC BY")} onKeep={onKeep} />);
     expect(screen.queryByRole("button", { name: "Add designer to notes" })).toBeNull();
+  });
+
+  it("shows the plates of a project", () => {
+    render(<ModelFactsView facts={{ ...fixture.empty, plates: fixture.full.plates }} asset={asset("a.3mf")} />);
+    expect(screen.getByRole("heading", { name: "2 plates" })).toBeTruthy();
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1 · Body1 h · 12.5 g", "Plate 2"]);
+    expect(plateLine({ ...fixture.full.plates[1], objects: 1 })).toBe("1 object");
   });
 
   it("opens a long description on request", () => {

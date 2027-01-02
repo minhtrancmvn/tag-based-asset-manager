@@ -24,7 +24,7 @@ export function printTime(seconds: number): string {
 }
 
 const rounded = (value: number, digits: number) => value.toLocaleString("en-US", { maximumFractionDigits: digits });
-const amount = (value: number) => rounded(value, value < 100 ? 1 : 0);
+export const amount = (value: number) => rounded(value, value < 100 ? 1 : 0);
 
 /** The lines to show, without those the file says nothing about. */
 export function printLines(facts: PrintFacts): { label: string; value: string }[] {
