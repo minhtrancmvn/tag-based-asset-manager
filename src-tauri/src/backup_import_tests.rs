@@ -1496,6 +1496,7 @@ fn backup_apply_preview_shape_matches_the_frontend() {
     preview.backup_root = "/models".into();
     preview.looks.tag_colors = BTreeMap::from([("status:".into(), "blue".into())]);
     preview.looks.favorite_folders = vec!["sub".into()];
+    preview.looks.single_groups = vec!["status:".into()];
     preview.exported_at = "2026-12-23T10:00:00.000Z".into();
     let outcome = ImportPreviewOutcome::Ready {
         preview: Box::new(preview),

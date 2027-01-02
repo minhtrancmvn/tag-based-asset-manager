@@ -486,7 +486,7 @@ export interface BackupSettingsPreview {
 export interface BackupSettingsDone { searches: number; categories: number; left: boolean }
 
 /** Tag colors and favorite folders as a backup has them. */
-export interface BackupLooks { tagColors: Record<string, string>; favoriteFolders: string[] }
+export interface BackupLooks { tagColors: Record<string, string>; favoriteFolders: string[]; singleGroups: string[] }
 
 export interface BackupImportPreview {
   libraryId: string;

@@ -16,7 +16,7 @@ const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.
 const done: BackupImportResult = {
   libraryId: "library", written: [{ path: "sub/c.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", settings: { searches: 0, categories: 0, left: false }, libraryState: null,
 };
-const noLooks = { tagColors: {}, favoriteFolders: [] };
+const noLooks = { tagColors: {}, favoriteFolders: [], singleGroups: [] };
 const noSettings = { newSearches: [], differing: [], newCategories: [], upToDate: 0, skipped: [] };
 const diskFull: AppError = { message: "Could not write metadata", path: "/models/sub/.asset-tags.json", details: "No space left on device" };
 
@@ -37,7 +37,7 @@ function setup(overrides: Partial<BackupImportDialogProps> = {}, preview: Partia
     restore: null, progress: 0, error: null, exportedTo: null,
     onPreview: vi.fn(async (): Promise<BackupImportPreviewResult> => ({ status: "ready", preview: { ...golden, looks: noLooks, ...preview } })),
     onCancelPreview: vi.fn(async () => {}),
-    looksOf: (backup) => planLooks(backup, { favorite: "red" }, ["Old"], (folder) => folder === "sub"),
+    looksOf: (backup) => planLooks(backup, { favorite: "red" }, ["Old"], ["size:"], (folder) => folder === "sub"),
     onApply: vi.fn(async (): Promise<BackupImportOutcome> => ({ status: "applied", result: done, looks: NO_LOOKS_DONE })),
     onExport: vi.fn(async () => true),
     onClose: vi.fn(),
@@ -304,7 +304,7 @@ describe("backup import dialog", () => {
   });
 
   describe("tag colors and favorite folders", () => {
-    const looks = { tagColors: { "status:": "blue", favorite: "green", later: "ultraviolet" }, favoriteFolders: ["sub", "Old", "Gone"] };
+    const looks = { tagColors: { "status:": "blue", favorite: "green", later: "ultraviolet" }, favoriteFolders: ["sub", "Old", "Gone"], singleGroups: ["status:", "size:"] };
     const only = { looks, settings: noSettings, newItems: [], skipped: [], replace: { ...golden.replace, changed: [], sidecarCount: 0 }, keep: { ...golden.keep, sidecarCount: 0 } };
     const importButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Import" });
 
@@ -312,15 +312,15 @@ describe("backup import dialog", () => {
       const { props } = setup({}, only);
       await reviewed();
       const text = dialog().textContent;
-      for (const part of ["Tags that get a color (1)", "status (whole group)", "Tags that keep their color, although the backup has another one (1)", "red; backup: green", "Folders that become favorites (1)", "Favorites left out, not in this library (1)", "Gone", "1 tag left out: this version doesn't know the color.", "1 already the same.", "Changes only this app's settings."]) expect(text).toContain(part);
+      for (const part of ["Tags that get a color (1)", "status (whole group)", "Tags that keep their color, although the backup has another one (1)", "red; backup: green", "Folders that become favorites (1)", "Favorites left out, not in this library (1)", "Gone", "1 tag left out: this version doesn't know the color.", "Groups that allow only one tag per item (1)", "2 already the same.", "Changes only this app's settings."]) expect(text).toContain(part);
       await user.click(importButton());
-      expect(dialog().textContent).toContain("Gives 1 tag a color and adds 1 favorite folder.");
+      expect(dialog().textContent).toContain("Gives 1 tag a color, adds 1 favorite folder and allows only one tag per item in 1 group.");
       await user.click(screen.getByRole("button", { name: "Confirm import" }));
-      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("keep-id", { colors: [{ tag: "status:", before: null, after: "blue" }], folders: ["sub"] });
+      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("keep-id", { colors: [{ tag: "status:", before: null, after: "blue" }], folders: ["sub"], groups: ["status:"] });
     });
 
     it("changes a color only with Replace", async () => {
-      const { props } = setup({}, { ...only, looks: { tagColors: { favorite: "green" }, favoriteFolders: [] } });
+      const { props } = setup({}, { ...only, looks: { tagColors: { favorite: "green" }, favoriteFolders: [], singleGroups: [] } });
       await reviewed();
       expect(dialog().textContent).toContain("Nothing to import in this mode. Replace would change some tag colors.");
       await user.click(screen.getByRole("radio", { name: /Replace/ }));
@@ -328,13 +328,13 @@ describe("backup import dialog", () => {
       await user.click(importButton());
       expect(dialog().textContent).toContain("This replaces the color of 1 tag with those in the backup.");
       await user.click(screen.getByRole("button", { name: "Replace and import" }));
-      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("replace-id", { colors: [{ tag: "favorite", before: "red", after: "green" }], folders: [] });
+      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("replace-id", { colors: [{ tag: "favorite", before: "red", after: "green" }], folders: [], groups: [] });
     });
 
     it.each<[LooksDone, string, string]>([
-      [{ colors: 2, folders: 1, left: false, error: null }, "Import complete", "2 tag colors, 1 favorite folder imported."],
-      [{ colors: 0, folders: 0, left: true, error: null }, "Import complete", "Tag colors and favorite folders not imported."],
-      [{ colors: 2, folders: 0, left: true, error: "The disk is full" }, "Import not finished", "2 tag colors imported. Not all tag colors and favorite folders imported.The disk is full."],
+      [{ colors: 2, folders: 1, groups: 1, left: false, error: null }, "Import complete", "2 tag colors, 1 favorite folder, 1 group with one tag per item imported."],
+      [{ colors: 0, folders: 0, groups: 0, left: true, error: null }, "Import complete", "Settings of tags and folders not imported."],
+      [{ colors: 2, folders: 0, groups: 0, left: true, error: "The disk is full" }, "Import not finished", "2 tag colors imported. Not all settings of tags and folders imported.The disk is full."],
     ])("tells the result %#", async (done_, heading, text) => {
       setup({ onApply: vi.fn(async (): Promise<BackupImportOutcome> => ({ status: "applied", result: { ...done, written: [] }, looks: done_ })) }, only);
       await reviewed();

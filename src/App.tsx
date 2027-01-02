@@ -2216,7 +2216,7 @@ function App() {
     // They come last, so importing the same file again continues with what is left.
     const waits = outcome.result.error !== null;
     const looks = waits || !hasLooks(change) ? { ...NO_LOOKS_DONE, left: hasLooks(change) } : await saveLooks(library.id, change);
-    const saved: LooksChange = { colors: looks.colors > 0 ? change.colors : [], folders: looks.folders > 0 ? change.folders : [] };
+    const saved: LooksChange = { colors: looks.colors > 0 ? change.colors : [], folders: looks.folders > 0 ? change.folders : [], groups: looks.groups > 0 ? change.groups : [] };
     setUndoNotice((notice) => importNotice(outcome.result, restoreTargets !== null, saved) ?? notice);
     return { ...outcome, looks };
   }
@@ -2688,7 +2688,7 @@ function App() {
         <BackupImportDialog
           key={library.id} progress={importProgress} error={error} exportedTo={exportResult?.path ?? null}
           restore={restoreTargets} onPreview={() => restoreTargets ? previewBackupImport(restoreTargets.map((asset) => asset.id)) : previewBackupImport()} onCancelPreview={cancelBackupImportPreview} onApply={importBackup}
-          looksOf={(backup) => planLooks(backup, tagColors, favorites, (folder) => foldersByPath.has(folder))}
+          looksOf={(backup) => planLooks(backup, tagColors, favorites, singleGroups, (folder) => foldersByPath.has(folder))}
           onExport={exportMetadata} onClose={closeBackupImport}
         />
       )}

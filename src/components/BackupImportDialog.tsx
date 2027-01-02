@@ -181,12 +181,12 @@ function SettingsSection({ settings, mode }: { settings: BackupSettingsPreview; 
 const colorName = (tag: string) => tag.endsWith(":") ? `${tag.slice(0, -1)} (whole group)` : tag;
 
 function LooksSection({ looks, mode }: { looks: LooksPlan; mode: Mode }) {
-  const { newColors, differing, newFavorites, upToDate, unknownColors, absentFolders } = looks;
-  if (newColors.length + differing.length + newFavorites.length + upToDate + unknownColors.length + absentFolders.length === 0) return null;
+  const { newColors, differing, newFavorites, newGroups, upToDate, unknownColors, absentFolders } = looks;
+  if (newColors.length + differing.length + newFavorites.length + newGroups.length + upToDate + unknownColors.length + absentFolders.length === 0) return null;
   const differingText = mode === "replace" ? "Tags whose color changes" : "Tags that keep their color, although the backup has another one";
   return (
     <div className="rename-subsection">
-      <h4>Tag colors and favorite folders</h4>
+      <h4>Settings of tags and folders</h4>
       {newColors.length > 0 && (
         <details className="import-list">
           <summary>Tags that get a color ({newColors.length})</summary>
@@ -205,6 +205,12 @@ function LooksSection({ looks, mode }: { looks: LooksPlan; mode: Mode }) {
         <details className="import-list">
           <summary>Folders that become favorites ({newFavorites.length})</summary>
           <PagedList label="Folders that become favorites" noun="folders" items={newFavorites} render={(folder) => <li key={folder}><span className="rename-path">{folder}</span></li>} />
+        </details>
+      )}
+      {newGroups.length > 0 && (
+        <details className="import-list">
+          <summary>Groups that allow only one tag per item ({newGroups.length})</summary>
+          <PagedList label="Groups that allow only one tag per item" noun="groups" items={newGroups} render={(group) => <li key={group}><span className="rename-path">{group.slice(0, -1)}</span></li>} />
         </details>
       )}
       {absentFolders.length > 0 && (
@@ -498,6 +504,7 @@ function Confirm({ words, preview, looks, mode, headingRef, onBack, onConfirm }:
     ...(newCategories.length > 0 ? [`pins ${plural(newCategories.length, "category", "categories")}`] : []),
     ...(looks.newColors.length > 0 ? [`gives ${plural(looks.newColors.length, "tag")} a color`] : []),
     ...(looks.newFavorites.length > 0 ? [`adds ${plural(looks.newFavorites.length, "favorite folder")}`] : []),
+    ...(looks.newGroups.length > 0 ? [`allows only one tag per item in ${plural(looks.newGroups.length, "group")}`] : []),
   ].join(", ").replace(/, ([^,]*)$/, " and $1");
   return <>
     <section className="rename-confirm">
@@ -518,13 +525,13 @@ function Confirm({ words, preview, looks, mode, headingRef, onBack, onConfirm }:
 function Result({ words, result, looks, headingRef }: { words: Words; result: BackupImportResult; looks: LooksDone; headingRef: HeadingRef }) {
   const left = [...result.failed, ...result.unattempted];
   const { searches, categories, left: settingsLeft } = result.settings;
-  const settings = [...settingsParts(searches, categories), ...looksParts(looks.colors, looks.folders)];
+  const settings = [...settingsParts(searches, categories), ...looksParts(looks)];
   // An import of only searches or pins has no items to count.
   const imported = [...(result.written.length > 0 || settings.length === 0 ? [plural(result.written.length, "item")] : []), ...settings];
   return (
     <section className="rename-outcome">
       <h3 ref={headingRef} tabIndex={-1}>{`${words.verb} ${result.error || looks.error ? "not finished" : "complete"}`}</h3>
-      <p>{imported.join(", ")} {words.done}.{left.length > 0 && ` ${plural(left.length, "item")} not ${words.done}.`}{settingsLeft && " Saved searches and pinned categories not imported."}{looks.left && (looks.error !== null && looks.colors + looks.folders > 0 ? " Not all tag colors and favorite folders imported." : " Tag colors and favorite folders not imported.")}</p>
+      <p>{imported.join(", ")} {words.done}.{left.length > 0 && ` ${plural(left.length, "item")} not ${words.done}.`}{settingsLeft && " Saved searches and pinned categories not imported."}{looks.left && (looks.error !== null && looks.colors + looks.folders + looks.groups > 0 ? " Not all settings of tags and folders imported." : " Settings of tags and folders not imported.")}</p>
       {looks.error && <div className="dialog-error rename-notice" role="alert"><span>{looks.error.replace(/[^.!?]$/, "$&.")}</span></div>}
       {result.error && (
         <div className="dialog-error rename-notice" role="alert">

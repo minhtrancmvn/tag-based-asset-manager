@@ -21,7 +21,7 @@ Some groups say one thing about an item: a model is `status:to-print` or `status
 - It doesn't hold where the app puts back or copies what was there: Undo, backup import, the tags of a ZIP for its unpacked item when none was entered, tags kept when duplicates are deleted, and renaming tags.
 - The tags are removed by the same save that adds the new one, so an item is never left without either.
 - A renamed group keeps the option. The old name keeps it too, so Undo needs nothing.
-- Kept for each library in `single-groups.json` in the app's data folder, like tag colors. A file that can't be read is an error and is never replaced. Another computer doesn't know the option.
+- Kept for each library in `single-groups.json` in the app's data folder, like tag colors. A file that can't be read is an error and is never replaced. Another computer doesn't know the option, unless it imports a JSON backup, which holds it ([backup-looks.md](backup-looks.md)).
 - No usage event.
 
 ## How it is built
@@ -30,4 +30,4 @@ Some groups say one thing about an item: a model is `status:to-print` or `status
 
 ## Left out
 
-The option in the JSON backup; a list of items that have two tags of such a group.
+A list of items that have two tags of such a group.

@@ -13,13 +13,13 @@ export interface ImportUndo {
   /** How many saved searches and pinned categories it still covers. */
   searches: number;
   categories: number;
-  /** The tag colors and favorite folders it still covers, if any. */
+  /** The tag colors, favorite folders and groups with one tag per item it still covers, if any. */
   looks?: LooksChange;
   /** It was a restore of chosen items. */
   restored: boolean;
 }
 
-type Covered = Pick<ImportUndo, "items" | "searches" | "categories"> & { colors: number; folders: number };
+type Covered = Pick<ImportUndo, "items" | "searches" | "categories"> & { colors: number; folders: number; groups: number };
 
 /** Saved searches and pinned categories in words, without those that are zero. */
 export const settingsParts = (searches: number, categories: number): string[] => [
@@ -27,21 +27,21 @@ export const settingsParts = (searches: number, categories: number): string[] =>
   ...(categories > 0 ? [plural(categories, "pinned category", "pinned categories")] : []),
 ];
 
-const describe = ({ items, searches, categories, colors, folders }: Covered, restored: boolean) => {
+const describe = ({ items, searches, categories, colors, folders, groups }: Covered, restored: boolean) => {
   const only = items.length === 1 ? items[0]! : null;
   const target = only === null ? `${items.length} items` : only.path === "." ? "the library folder" : only.path.slice(only.path.lastIndexOf("/") + 1);
   if (restored) return `restored ${target} from a backup`;
-  const settings = [...settingsParts(searches, categories), ...looksParts(colors, folders)];
+  const settings = [...settingsParts(searches, categories), ...looksParts({ colors, folders, groups })];
   if (settings.length > 0) return `imported a backup: ${[...(items.length > 0 ? [plural(items.length, "item")] : []), ...settings].join(", ")}`;
   return `imported a backup into ${target}`;
 };
 
-const coveredCount = ({ items, searches, categories, colors, folders }: Covered) => items.length + searches + categories + colors + folders;
+const coveredCount = ({ items, searches, categories, colors, folders, groups }: Covered) => items.length + searches + categories + colors + folders + groups;
 
 /** What to say, and to remember, after an import; null when it wrote nothing. */
 export function importNotice(result: BackupImportResult, restored = false, looks: LooksChange = NO_LOOKS): { text: string; undo: ImportUndo | null } | null {
   const own = { items: result.written, searches: result.settings.searches, categories: result.settings.categories };
-  const covered: Covered = { ...own, colors: looks.colors.length, folders: looks.folders.length };
+  const covered: Covered = { ...own, colors: looks.colors.length, folders: looks.folders.length, groups: looks.groups.length };
   if (coveredCount(covered) === 0) return null;
   const what = describe(covered, restored);
   const onlyLooks = own.items.length + own.searches + own.categories === 0;
@@ -52,8 +52,8 @@ export function importNotice(result: BackupImportResult, restored = false, looks
 }
 
 /** What to say once this much is taken back; null when nothing was. */
-export function importUndoneText({ undone, settings }: Pick<UndoImportResult, "undone" | "settings">, restored = false, looks = { colors: 0, folders: 0 }): string | null {
-  const covered: Covered = { items: undone, searches: settings.searches, categories: settings.categories, colors: looks.colors, folders: looks.folders };
+export function importUndoneText({ undone, settings }: Pick<UndoImportResult, "undone" | "settings">, restored = false, looks = { colors: 0, folders: 0, groups: 0 }): string | null {
+  const covered: Covered = { items: undone, searches: settings.searches, categories: settings.categories, colors: looks.colors, folders: looks.folders, groups: looks.groups };
   return coveredCount(covered) === 0 ? null : `Undone: ${describe(covered, restored)}`;
 }
 

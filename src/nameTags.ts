@@ -1,6 +1,6 @@
 import { canEditTags } from "./catalog";
 import { plural } from "./plural";
-import { singleGroupOf } from "./singleGroups";
+import { replacedTags } from "./singleGroups";
 import type { TagChangeRequest } from "./tagUndo";
 import type { Asset } from "./types";
 
@@ -87,7 +87,9 @@ export function findNameTags(assets: readonly Asset[], available: readonly strin
       const rivals = siblings.filter(([, other]) => !(place.start <= other.start && place.end >= other.end && place.key.length > other.key.length));
       const had = group === null ? undefined : has.find((other) => groupOf(other) === group);
       const same = tagsByKey.get(place.key)!.find((other) => other !== tag);
-      const doubt = had ? `${singleGroupOf(singles, tag) === null ? "has" : "would replace"} ${had}`
+      const replaced = replacedTags(singles, [asset], [tag]);
+      const doubt = replaced.length > 0 ? `would replace ${replaced.join(", ")}`
+        : had ? `has ${had}`
         : rivals[0] ? `name also has ${rivals[0][0]}`
         : same ? `could also be ${same}`
         : /^\p{N}+$/u.test(place.key) ? "only a number"

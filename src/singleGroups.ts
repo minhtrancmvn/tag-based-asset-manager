@@ -50,6 +50,20 @@ export function setSingleGroup(libraryId: string, group: string, single: boolean
   });
 }
 
+/** Turns it on or off for several groups in one save. Counts only those that were not as wanted already. */
+async function changeGroups(libraryId: string, next: (now: readonly string[]) => string[]): Promise<{ done: number; error: string | null }> {
+  let done = 0;
+  const error = await kept.change(libraryId, (now = []) => {
+    const groups = next(now);
+    done = Math.abs(groups.length - now.length);
+    return done === 0 ? now : groups.length === 0 ? null : groups;
+  });
+  return { done: error === null ? done : 0, error };
+}
+
+export const addSingleGroups = (libraryId: string, groups: readonly string[]) => changeGroups(libraryId, (now) => [...new Set([...now, ...groups])].sort());
+export const removeSingleGroups = (libraryId: string, groups: readonly string[]) => changeGroups(libraryId, (now) => now.filter((group) => !groups.includes(group)));
+
 /** A renamed group stays one of these. The old name does too, for Undo. */
 export async function followGroupRename(libraryId: string, mapping: RenameMapping): Promise<string | null> {
   if (mapping.mode !== "prefix") return null;

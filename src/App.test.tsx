@@ -6364,7 +6364,7 @@ describe("backup import", () => {
 
   describe("undo", () => {
     const withLooks = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: import("./types").BackupImportPreview }).preview;
-    const golden = { ...withLooks, looks: { tagColors: {}, favoriteFolders: [] } };
+    const golden = { ...withLooks, looks: { tagColors: {}, favoriteFolders: [], singleGroups: [] } };
     const written = [{ path: "Gear.stl", kind: "file" as const }, { path: "sub/c.stl", kind: "file" as const }];
     const back = (over: Partial<import("./types").UndoImportResult> = {}) => ({ status: "done" as const, result: { libraryId: "root1", undone: written, leftAlone: [], notUndone: [], error: null, settings: { searches: 0, categories: 0, left: false }, keptSearches: [], libraryState: null, ...over } });
     const line = () => document.querySelector(".move-notice")?.textContent;
@@ -6430,14 +6430,14 @@ describe("backup import", () => {
 
     describe("with tag colors and favorite folders", () => {
       const tagged: Asset = { ...assets[0]!, tags: ["status:todo"] };
-      const looks = { tagColors: { "status:": "blue" }, favoriteFolders: ["Models", "Gone"] };
+      const looks = { tagColors: { "status:": "blue" }, favoriteFolders: ["Models", "Gone"], singleGroups: ["status:"] };
       const color = () => document.querySelector('tr .tag[data-tag-color], tr [data-tag-color]')?.getAttribute("data-tag-color") ?? null;
       const favorite = () => screen.queryByRole("navigation", { name: "Favorite folders" })?.textContent ?? "";
 
       it("gives them after the rest and takes them back after the rest", async () => {
         setLibraryResult({ assets: [tagged, assets[1]!] });
         await importIt({}, { ...golden, looks });
-        expect(line()).toBe("Imported a backup: 2 items, 1 tag color, 1 favorite folder");
+        expect(line()).toBe("Imported a backup: 2 items, 1 tag color, 1 favorite folder, 1 group with one tag per item");
         expect(color()).toBe("blue");
         expect(favorite()).toContain("Models");
         // A stopped undo leaves them for the next one.
@@ -6447,18 +6447,18 @@ describe("backup import", () => {
         await press("Close");
         actions.undoBackupImport.mockResolvedValueOnce(back({ undone: [written[1]!] }));
         await press("Undo");
-        expect(line()).toBe("Undone: imported a backup: 1 item, 1 tag color, 1 favorite folder");
+        expect(line()).toBe("Undone: imported a backup: 1 item, 1 tag color, 1 favorite folder, 1 group with one tag per item");
         expect([color(), favorite().includes("Models")]).toEqual([null, false]);
       });
 
       it("undoes an import of only these without native code, and waits when the rest failed", async () => {
         setLibraryResult({ assets: [tagged, assets[1]!] });
         const view = await importIt({ written: [], undoId: null }, { ...golden, looks });
-        expect(line()).toBe("Imported a backup: 1 tag color, 1 favorite folder");
+        expect(line()).toBe("Imported a backup: 1 tag color, 1 favorite folder, 1 group with one tag per item");
         actions.undoBackupImport.mockReset();
         await press("Undo");
         expect(actions.undoBackupImport).not.toHaveBeenCalled();
-        expect(line()).toBe("Undone: imported a backup: 1 tag color, 1 favorite folder");
+        expect(line()).toBe("Undone: imported a backup: 1 tag color, 1 favorite folder, 1 group with one tag per item");
         expect(color()).toBeNull();
         view.unmount();
         await importIt({ error: { message: "Writing stopped", path: null, details: null } }, { ...golden, looks });

@@ -23,7 +23,7 @@ Tag colors and favorite folders are kept in the app's data on one computer. A JS
 ## What the user sees
 
 - **Export** looks the same. If something could not be read, the message has one more sentence.
-- **Preview** has one more part, "Tag colors and favorite folders", shown only if the backup has any: colors that are added, colors that change or stay, folders that become favorites, and what is left out.
+- **Preview** has one more part, "Settings of tags and folders", shown only if the backup has any: colors that are added, colors that change or stay, folders that become favorites, and what is left out.
 - **Import** is also available when only these change.
 - **The result and the line below the list** count them: "Imported a backup: 12 items, 3 tag colors, 1 favorite folder".
 - **Undo** takes them back too. A color that was changed since the import stays.
@@ -46,6 +46,10 @@ Tag colors and favorite folders are kept in the app's data on one computer. A JS
 - Each of the two is one save. If one can't be saved, the result says why, and everything before it stays.
 - Undo takes them back last as well, and only once everything else is back.
 - An import that changes only these writes nothing in native code, so its Undo needs no native part either.
+
+## Groups with one tag per item
+
+The option of [single-groups.md](single-groups.md) was added later the same day and follows the same rules as favorites: `"singleGroups": ["status:"]`, only ever added, never turned off by an import, taken back by Undo. Anything that isn't a group is ignored. The part of the preview is therefore called "Settings of tags and folders".
 
 ## Not included
 

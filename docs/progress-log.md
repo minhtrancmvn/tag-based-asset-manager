@@ -1693,3 +1693,5 @@ Checks: TypeScript, 659 App tests and 1,996 other page tests, 1,197 Rust tests, 
 Design: `docs/design/single-groups.md`. Built on `feature/tag-colors` in the same free time. A group such as `status` can allow one tag per item; adding another then replaces it in one step.
 
 Checks: TypeScript, 660 App tests and 2,001 other page tests, 1,200 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see SINGLE-GROUPS-01. Not run on Windows.
+
+The JSON backup holds the option too, as it holds tag colors and favorite folders. The same checks pass with it.

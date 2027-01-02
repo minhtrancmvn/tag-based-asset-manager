@@ -1078,12 +1078,14 @@ pub async fn export_metadata(
     state: State<'_, BackendState>,
     colors: State<'_, crate::tag_colors::TagColorStore>,
     favorites: State<'_, crate::favorite_folders::FavoriteStore>,
+    groups: State<'_, crate::single_groups::SingleGroupStore>,
 ) -> CommandResult<Option<ExportResult>> {
     let state = state.inner().clone();
     let colors = colors.inner().clone();
     let favorites = favorites.inner().clone();
+    let groups = groups.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let looks = || backup_looks::ExportedLooks::of(&colors, &favorites, &library_id);
+        let looks = || backup_looks::ExportedLooks::of(&colors, &favorites, &groups, &library_id);
         export_with_picker(&state, &library_id, looks, || {
             app.dialog()
                 .file()

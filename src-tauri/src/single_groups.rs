@@ -42,6 +42,11 @@ impl SingleGroupStore {
             .ok_or_else(|| UNREADABLE.into())
     }
 
+    /// The groups of one library, for a backup.
+    pub(crate) fn of_library(&self, library_id: &str) -> Result<Vec<String>, String> {
+        Ok(self.load()?.remove(library_id).unwrap_or_default())
+    }
+
     fn save(&self, groups: SingleGroups) -> Result<(), String> {
         self.load()?;
         let file = GroupsFile {

@@ -33,6 +33,8 @@ struct RawBackup {
     tag_colors: serde_json::Value,
     #[serde(default)]
     favorite_folders: serde_json::Value,
+    #[serde(default)]
+    single_groups: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -238,7 +240,7 @@ pub(super) fn read_backup(
         unreadable,
         extras,
         settings: BackupSettings::read(raw.saved_searches, raw.pinned_categories),
-        looks: BackupLooks::read(raw.tag_colors, raw.favorite_folders),
+        looks: BackupLooks::read(raw.tag_colors, raw.favorite_folders, raw.single_groups),
     })
 }
 
