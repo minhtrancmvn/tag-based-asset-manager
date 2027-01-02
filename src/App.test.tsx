@@ -7503,6 +7503,28 @@ describe("rename and move", () => {
       expect(actions.changeTags).toHaveBeenCalledOnce();
     });
 
+    it("takes several edits back one after the other, and names each before it does", async () => {
+      const { view, after } = await addTag();
+      const both = tagged("a.stl", ["old", "flexi", "pla"]);
+      const other = tagged("b.stl", []);
+      actions.editTags.mockImplementation(async (asset, _add, _remove, onChanged) => { show(view, [both, other]); onChanged?.([asset], [both]); return true; });
+      const box = within(rowNamed("a.stl")).getByRole("combobox", { name: "Add tag" });
+      fireEvent.change(box, { target: { value: "pla" } });
+      await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+      expect(screen.getByText("Added pla to a.stl")).toBeTruthy();
+      actions.changeTags.mockImplementationOnce(async () => { show(view, [after, other]); return done([after]); });
+      await pressZ();
+      expect(screen.getByText("Undone: added pla to a.stl")).toBeTruthy();
+      expect(screen.getByText("Before that: Added flexi to a.stl")).toBeTruthy();
+      expect(undoButton()!.title).toContain("Added flexi to a.stl");
+      actions.changeTags.mockImplementationOnce(async () => { const first = tagged("a.stl", ["old"]); show(view, [first, other]); return done([first]); });
+      await submit("Undo");
+      expect(actions.changeTags).toHaveBeenLastCalledWith([{ asset: after, addTags: [], removeTags: ["flexi"] }]);
+      expect(screen.getByText("Undone: added flexi to a.stl")).toBeTruthy();
+      expect(screen.queryByText(/^Before that/)).toBeNull();
+      expect(undoButton()).toBeNull();
+    });
+
     it("leaves a tag that an item had before a bulk edit", async () => {
       await bulkAdd();
       expect(screen.getByText("Added flexi to 2 items")).toBeTruthy();

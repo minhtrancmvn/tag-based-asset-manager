@@ -70,7 +70,8 @@ import { BatchRenameDialog } from "./components/BatchRenameDialog";
 import { RenameAssetDialog } from "./components/RenameAssetDialog";
 import { UndoMoveDialog, type UndoFailure } from "./components/UndoMoveDialog";
 import { isComplete } from "./components/MoveOutcome";
-import { moveNotice as noticeOf, planUndo, remainingUndo, type MoveUndo, type UndoNotice } from "./moveUndo";
+import { moveNotice as noticeOf, planUndo, remainingUndo, type MoveUndo } from "./moveUndo";
+import { useUndoHistory } from "./undoHistory";
 import { batchSubtitles, type RenameRequest } from "./batchRename";
 import { planRenameUndo, renameTagNotice, withoutLeftOut, type RenameChange, type RenameUndo } from "./renameUndo";
 import { importLeftOut, importNotice, importUndoneText, remainingImportUndo, type ImportUndo } from "./importUndo";
@@ -426,7 +427,7 @@ function App() {
   const [favoriteError, setFavoriteError] = useState<string | null>(null);
   const [clipboardText, setClipboardText] = useState<string | null>(null);
   const [copiedTags, setCopiedTags] = useState<string[]>([]);
-  const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
+  const { undoNotice, setUndoNotice, noteUndo, undone, tagsRenamed } = useUndoHistory();
   const [undoFailure, setUndoFailure] = useState<UndoFailure | null>(null);
   /** How far a running undo of a move to another library is. */
   const [movingBack, setMovingBack] = useState<{ percent: number; finishing: boolean; stopping: boolean } | null>(null);
@@ -1788,8 +1789,9 @@ function App() {
     const outcome = await changeNotes(changes, (before, after) => {
       const notice = notesNotice(before, after, notesAdded.current);
       if (!notice) return;
+      const joins = notesAdded.current !== null;
       notesAdded.current = notice.undo;
-      setUndoNotice(notice);
+      noteUndo(notice, joins);
     });
     if (outcome.status === "refused") return refusal(outcome.error).problem;
     // The dialog says it, so the error bar behind it doesn't have to.
@@ -1949,7 +1951,7 @@ function App() {
       const going = rows.filter((row) => unpacked.some((zip) => zip.id === row.id));
       if (going.length > 0) await deleteAssets(going, (moved, id) => { gone = moved; undoId = id; });
     }
-    if (notice) setUndoNotice(unpacked.length === 0 ? notice : gone.length === unpacked.length ? unpackedNotice(unpackedText, gone, undoId, notice.undo) : { ...notice, text: unpackedText });
+    if (notice) noteUndo(unpacked.length === 0 ? notice : gone.length === unpacked.length ? unpackedNotice(unpackedText, gone, undoId, notice.undo) : { ...notice, text: unpackedText });
     if (added.length > 0) {
       setFocusAddButton(false);
       showAdded(folder.relativePath === "." ? "" : folder.relativePath, added.map((item) => item.id), rows);
@@ -1993,7 +1995,11 @@ function App() {
 
   /** Says what a rename or move did. One that changed nothing leaves the notice of the one before it. */
   function noteMove(kind: "rename" | "move", targets: Asset[], subtitles: Asset[], result: AssetMoveResult): void {
-    if (library && result.moved.length + result.leftElsewhere.length > 0) setUndoNotice(noticeOf(kind, targets, subtitles, result, library.name));
+    if (library && result.moved.length + result.leftElsewhere.length > 0) {
+      const notice = noticeOf(kind, targets, subtitles, result, library.name);
+      if (notice) noteUndo(notice);
+      else setUndoNotice(null);
+    }
   }
 
   async function renameSelected(renames: RenameRequest[]): Promise<AssetMoveOutcome> {
@@ -2008,34 +2014,35 @@ function App() {
   function noteTags(before: Asset[], after: Asset[]): void {
     const done = tagNotice(before, after);
     if (!done) return;
-    setUndoNotice(done);
+    noteUndo(done);
     setRecentTags((tags) => withRecentTags(tags, [...new Set(done.undo.items.flatMap((item) => item.added))]));
   }
 
   /** Says what a notes edit did. One that changed nothing leaves the line as it is. */
   function noteNotes(before: Asset, after: Asset): void {
-    setUndoNotice((notice) => notesNotice([before], [after]) ?? notice);
+    noteUndo(notesNotice([before], [after]));
   }
 
   /** Says what a tag rename did. One that finishes an unfinished rename adds to its undo. */
   function noteTagRename(change: RenameChange): void {
     const key = renameNoticeKey(change.mapping);
     const finishes = renameNotices.some((unfinished) => unfinished.key === key);
-    setUndoNotice((notice) => renameTagNotice(change, finishes, notice?.undo) ?? notice);
+    noteUndo((notice) => renameTagNotice(change, finishes, notice?.undo), finishes);
     if (library) void Promise.all([followTagRename(library.id, change.mapping), followGroupRename(library.id, change.mapping), followKeyRename(library.id, change.mapping), followColumnRename(library.id, change.mapping)]).then((errors) => setTagColorError(errors.find((error) => error !== null) ?? null));
   }
 
   /** Says what a Delete moved, also one that stopped halfway. */
   function noteDelete(moved: Asset[], subtitles: Asset[], undoId: string | null, added: TagUndo | null = null): void {
-    setUndoNotice((notice) => deleteNotice(moved, subtitles, undoId, added) ?? notice);
+    noteUndo(deleteNotice(moved, subtitles, undoId, added), added !== null);
   }
 
   /** Remembers the tags staying copies got. If the Delete then moves something, its own line takes them over. */
   function noteAdded(before: Asset[], after: Asset[]): void {
     const notice = tagNotice(before, after);
     if (!notice) return;
+    const joins = addedBefore.current !== null;
     addedBefore.current = joinAdded(addedBefore.current, notice.undo);
-    setUndoNotice(notice);
+    noteUndo(notice, joins);
   }
 
   /** Why Undo is off right now; what only shows on the disk or in the rows is said once it is tried. */
@@ -2071,7 +2078,8 @@ function App() {
     await deleteAssets(targets, (gone) => { moved = gone; });
     if (moved.length === 0) return;
     const rest = remainingAddUndo(undo, moved);
-    setUndoNotice((notice) => rest ? notice && { ...notice, undo: rest } : { text: undo.doneText, undo: null });
+    if (rest) setUndoNotice((notice) => notice && { ...notice, undo: rest });
+    else undone(undo.doneText);
     const gone = new Set(moved.map((asset) => asset.id));
     setSelectedIds((ids) => ids.filter((id) => !gone.has(id)));
     setAnchorId((id) => id !== null && gone.has(id) ? null : id);
@@ -2089,9 +2097,11 @@ function App() {
     // The deleted copies are back without their tags, so the staying ones keep what they got.
     const kept = !rest && !tags ? undo.added?.items.map(({ id }) => ({ id, relativePath: id.slice("path:".length), reason: "The tags stay, because not every item got its own back." })) ?? [] : [];
     const tagsLeft = [...tags?.leftOut ?? [], ...kept];
-    setUndoNotice((notice) => rest ? notice && { ...notice, undo: rest }
-      : tags?.left ? addedLeftNotice(undo, tags.left)
-      : { text: tagsLeft.length > 0 ? broughtBack(undo) : undo.doneText, undo: undo.then ?? null });
+    const doneText = tagsLeft.length > 0 ? broughtBack(undo) : undo.doneText;
+    if (rest) setUndoNotice((notice) => notice && { ...notice, undo: rest });
+    else if (tags?.left) setUndoNotice(addedLeftNotice(undo, tags.left));
+    else if (undo.then) setUndoNotice({ text: doneText, undo: undo.then });
+    else undone(doneText);
     if (result.error || rest || result.withoutTags.length > 0 || tagsLeft.length > 0) setUndoFailure({ kind: "delete", targets: undo.items, result, tagsLeft });
     const back = new Set(result.restored);
     selectReturned(undo.items.filter((item) => back.has(item.id) && isListed(item.relativePath, currentFolder)).map((item) => item.id));
@@ -2124,7 +2134,7 @@ function App() {
         return;
       }
     }
-    setUndoNotice({ text: undo.doneText, undo: null });
+    undone(undo.doneText);
   }
 
   /** Takes the tag colors and favorite folders of an import back, once everything else is. */
@@ -2139,7 +2149,7 @@ function App() {
     dismissError();
     if (undo.undoId === null) {
       const looks = await undoLooks(undo);
-      if (!looks.left) setUndoNotice({ text: importUndoneText({ undone: [], settings: { searches: 0, categories: 0, left: false } }, false, looks) ?? "Nothing to undo: changed since the import", undo: null });
+      if (!looks.left) undone(importUndoneText({ undone: [], settings: { searches: 0, categories: 0, left: false } }, false, looks) ?? "Nothing to undo: changed since the import");
       return;
     }
     const outcome = await undoBackupImport(undo.undoId);
@@ -2152,7 +2162,7 @@ function App() {
     // With everything changed since, nothing was undone, and the offer stays.
     if (rest) setUndoNotice((notice) => notice && { ...notice, undo: rest });
     else if (looks.left) setUndoNotice((notice) => notice && { ...notice, undo: { ...undo, undoId: null, items: [], searches: 0, categories: 0 } });
-    else if (doneText !== null) setUndoNotice({ text: doneText, undo: null });
+    else if (doneText !== null) undone(doneText);
     if (result.error || result.leftAlone.length > 0 || result.keptSearches.length > 0) setUndoFailure({ kind: "import", undo, result, leftOut: importLeftOut(result, undo.restored) });
   }
 
@@ -2176,7 +2186,7 @@ function App() {
         return;
       }
     }
-    setUndoNotice({ text: undo.doneText, undo: null });
+    undone(undo.doneText);
   }
 
   async function undoRename(undo: RenameUndo): Promise<void> {
@@ -2189,7 +2199,8 @@ function App() {
     if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
     if (outcome.status !== "done") return;
     const { tags, keptSearches, error, rest } = outcome;
-    setUndoNotice((notice) => rest ? notice && { ...notice, undo: rest } : { text: `Undone: ${doable.what}`, undo: null });
+    if (rest) setUndoNotice((notice) => notice && { ...notice, undo: rest });
+    else undone(`Undone: ${doable.what}`);
     if (error || leftOut.length > 0 || keptSearches.length > 0) setUndoFailure({ kind: "tag-rename", targets: changes.map(({ asset }) => asset), tags, leftOut, keptSearches, error });
     // Nothing is half renamed any more, so there is nothing left to finish.
     const key = renameNoticeKey(undo.mapping);
@@ -2213,7 +2224,7 @@ function App() {
     if (outcome.status !== "done") return;
     const { result } = outcome;
     const rest = remainingLibraryUndo(undo, result);
-    if (isLibraryMoveComplete(result)) setUndoNotice({ text: undo.doneText, undo: null });
+    if (isLibraryMoveComplete(result)) undone(undo.doneText);
     else {
       setUndoNotice((notice) => rest && notice ? { ...notice, undo: rest } : null);
       setUndoFailure({ kind: "library-move", items: undo.items, result });
@@ -2231,7 +2242,7 @@ function App() {
     if (outcome.status === "refused") setUndoFailure(refusal(outcome.error));
     if (outcome.status !== "done") return;
     const { result } = outcome;
-    if (isComplete(result)) setUndoNotice({ text: undo.doneText, undo: null });
+    if (isComplete(result)) undone(undo.doneText);
     else {
       const rest = remainingUndo(undo, result);
       setUndoNotice((notice) => rest && notice ? { ...notice, undo: rest } : null);
@@ -2314,7 +2325,7 @@ function App() {
     const waits = outcome.result.error !== null;
     const looks = waits || !hasLooks(change) ? { ...NO_LOOKS_DONE, left: hasLooks(change) } : await saveLooks(library.id, change);
     const saved: LooksChange = { colors: looks.colors > 0 ? change.colors : [], folders: looks.folders > 0 ? change.folders : [], groups: looks.groups > 0 ? change.groups : [] };
-    setUndoNotice((notice) => importNotice(outcome.result, restoreTargets !== null, saved) ?? notice);
+    noteUndo(importNotice(outcome.result, restoreTargets !== null, saved));
     return { ...outcome, looks };
   }
 
@@ -2767,7 +2778,7 @@ function App() {
             {scanning && <div className="scan-progress" role="status"><span className="progress-spinner" /><span>Scanning library…</span>{earlierRows && assets.length > 0 && <span className="scan-earlier-rows">{earlierRows.kind === "saved" ? `Showing the catalog saved ${earlierRows.scannedAt ? formatDate(earlierRows.scannedAt) : "earlier"}; changes appear when the scan finishes` : "Showing the earlier results until the scan finishes"}</span>}<strong>{progress.toLocaleString()} entries visited</strong><button type="button" className="scan-cancel-button" onClick={() => void cancelScan()} aria-label="Stop scanning" title="Stop scanning"><X size={14} /> Stop</button></div>}
             <div className="table-scroll" tabIndex={-1} ref={tableScrollRef} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onInput={() => setRefreshBlocked(getRefreshBlocked())}>{layout === "cards" ? <CardGrid restoreFocus={cardFocus} assets={filtered} libraryId={library?.id ?? null} showFolders={showsBelow} searchWords={searchWords} insideOf={insideOf} selectedIds={selectedIds} folderTree={folderTree} thumbnails={thumbnails} scrollRef={tableScrollRef} scrollTop={scrollTop} viewportHeight={tableHeight} onSelect={(event, asset) => { setContextTarget(null); selectRow(event, asset.id); }} onOpen={openAsset} onContextMenu={openContextMenu} onChoose={chooseCard} onExtend={extendSelection} onEditTags={busy || !isDesktop ? null : openTags} /> : <table ref={tableRef} tabIndex={-1} className="asset-table" aria-rowcount={filtered.length + 1}><thead><tr><th className="selection-header" scope="col"><span className="sr-only">Selection</span></th>{column("name", "Name", columnWidths.name)}{column("tags", "Tags", columnWidths.tags)}{groupColumns.map(groupColumn)}{column("type", "Type", columnWidths.type)}{visibleColumns.path && column("path", "Path", columnWidths.path)}{visibleColumns.modified && column("modified", "Modified", columnWidths.modified)}{visibleColumns.size && column("size", "Size", columnWidths.size)}{visibleColumns.status && column("status", "Status", columnWidths.status)}</tr></thead>
                 <tbody>{windowStart > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: windowStart * rowHeight }} /></tr>}{mountedAssets.map((asset, index) => <tr key={asset.id} data-asset-id={asset.id} aria-rowindex={windowStart + index + 2} className={selectedIdSet.has(asset.id) ? "selected-row" : ""} tabIndex={0} onKeyDown={(event) => handleRowKeyDown(event, asset, windowStart + index)} onDoubleClick={(event) => openAsset(event, asset)} onContextMenu={(event) => openContextMenu(event, asset)} onClick={(event) => { setContextTarget(null); selectRow(event, asset.id); }} aria-selected={selectedIdSet.has(asset.id)} title={asset.relativePath}><td className="row-marker"><span /></td><td className="name-cell" style={{ width: columnWidths.name, maxWidth: columnWidths.name }}><div className="name-content"><AssetIcon asset={asset} /><span className={asset.kind === "folder" ? "folder-name" : ""}>{asset.name}</span>{notesLine(asset)}{showsBelow && !visibleColumns.path && <span className="name-folder">{parentFolder(asset.relativePath) || "Library folder"}</span>}</div></td><td className="tags-cell" style={{ width: columnWidths.tags, maxWidth: columnWidths.tags }}><TagEditor tags={asset.tags} availableTags={availableTags} compact onFilter={addFilter} disabled={asset.metadataState === "blocked" || asset.status === "missing" || !asset.metadataRevision || busy} busy={editingAssetId === asset.id} onAdd={(tag) => addTag(asset, tag)} onRemove={(tag) => editTags(asset, [], [tag], noteTags)} value={tagDrafts[asset.id] ?? ""} onValueChange={(value) => setTagDraft(asset.id, value)} /></td>{groupColumns.map((group) => <td key={group} className="group-cell" style={{ width: GROUP_COLUMN_WIDTH, maxWidth: GROUP_COLUMN_WIDTH }}>{groupValues(asset, group).join(", ")}</td>)}<td className="type-cell" style={{ width: columnWidths.type, maxWidth: columnWidths.type }}>{asset.kind === "folder" ? "Folder" : asset.extension?.toUpperCase() ?? "File"}</td>{visibleColumns.path && <td className="path-cell" style={{ width: columnWidths.path, maxWidth: columnWidths.path }} title={asset.relativePath}>{asset.relativePath}</td>}{visibleColumns.modified && <td className="date-cell" style={{ width: columnWidths.modified, maxWidth: columnWidths.modified }}>{formatDate(asset.modifiedAt)}</td>}{visibleColumns.size && <td className="size-cell" style={{ width: columnWidths.size, maxWidth: columnWidths.size }}>{asset.kind === "folder" ? "—" : formatSize(asset.sizeBytes)}</td>}{visibleColumns.status && <td style={{ width: columnWidths.status, maxWidth: columnWidths.status }}><Status asset={asset} /></td>}</tr>)}{windowEnd < filtered.length && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={columnCount} style={{ height: (filtered.length - windowEnd) * rowHeight }} /></tr>}</tbody></table>}{filtered.length === 0 && <div className="empty-results">{noLibrary || !hasLibraryChildren ? <FolderOpen size={22} /> : <Search size={22} />}{!scanning && <strong>{emptyHeadline}</strong>}<span>{noLibrary ? (isDesktop ? "Register a folder to scan its files." : "No sample or local data is available in this browser view.") : error ? "Review the scan error above, then retry the scan." : scanning ? "Catalog rows will appear after scanning finishes." : scanStopped ? "Choose another library folder or Rescan to start again. Partial results were discarded." : !hasLibraryChildren ? "No files or folders at this level." : "Try another name, tag, or browse view."}</span>{library && (query || view !== "all") && <button type="button" onClick={() => { setQuery(""); setView("all"); }}>Clear filters</button>}</div>}</div>
-            <footer className="table-footer"><span>Showing <strong>{filtered.length}</strong> of {(showsBelow ? searchable : directChildren).length} items in this folder{showsBelow ? " and below" : ""}</span><span className="copy-notice" aria-live="polite" title={clipboardText ?? undefined}>{clipboardText}</span>{clipboardText && <span className="move-notice-actions"><button className="icon-button" type="button" aria-label="Close the clipboard message" onClick={() => setClipboardText(null)}><X size={14} /></button></span>}<span className="move-notice" aria-live="polite" title={undoNotice?.text}>{movingBack ? movingBack.finishing ? "Finishing…" : movingBack.stopping ? "Stopping…" : "Moving back…" : undoNotice?.text}</span>{movingBack ? <span className="move-notice-actions"><progress aria-label="Undo progress" max={100} value={movingBack.percent} /><button className="quiet-button" type="button" onClick={() => { setMovingBack((current) => current && { ...current, stopping: true }); stopLibraryMove(); }} disabled={movingBack.stopping || movingBack.finishing}>Stop</button></span> : undoNotice ? <span className="move-notice-actions">{undoNotice.undo && <button className="quiet-button" type="button" onClick={() => void undoLatest()} disabled={undoBlock() !== null} title={undoBlock() ?? "Undo (⌘Z or Ctrl+Z)"}><Undo2 size={14} aria-hidden="true" /> Undo</button>}<button className="icon-button" type="button" aria-label="Close this message" onClick={() => setUndoNotice(null)}><X size={14} /></button></span> : !clipboardText && <span className="select-hint"><span className="keyboard-hint">⌘ / Ctrl</span> or <span className="keyboard-hint">Shift</span> to select multiple</span>}</footer>
+            <footer className="table-footer"><span>Showing <strong>{filtered.length}</strong> of {(showsBelow ? searchable : directChildren).length} items in this folder{showsBelow ? " and below" : ""}</span><span className="copy-notice" aria-live="polite" title={clipboardText ?? undefined}>{clipboardText}</span>{clipboardText && <span className="move-notice-actions"><button className="icon-button" type="button" aria-label="Close the clipboard message" onClick={() => setClipboardText(null)}><X size={14} /></button></span>}<span className="move-notice" aria-live="polite" title={undoNotice?.text}>{movingBack ? movingBack.finishing ? "Finishing…" : movingBack.stopping ? "Stopping…" : "Moving back…" : undoNotice?.text}</span>{!movingBack && undoNotice?.next && undoNotice.undo && <span className="move-notice earlier-notice" title={undoNotice.next}>Before that: {undoNotice.next}</span>}{movingBack ? <span className="move-notice-actions"><progress aria-label="Undo progress" max={100} value={movingBack.percent} /><button className="quiet-button" type="button" onClick={() => { setMovingBack((current) => current && { ...current, stopping: true }); stopLibraryMove(); }} disabled={movingBack.stopping || movingBack.finishing}>Stop</button></span> : undoNotice ? <span className="move-notice-actions">{undoNotice.undo && <button className="quiet-button" type="button" onClick={() => void undoLatest()} disabled={undoBlock() !== null} title={undoBlock() ?? (undoNotice.next ? `Undo “${undoNotice.next}” (⌘Z or Ctrl+Z)` : "Undo (⌘Z or Ctrl+Z)")}><Undo2 size={14} aria-hidden="true" /> Undo</button>}<button className="icon-button" type="button" aria-label="Close this message" onClick={() => setUndoNotice(null)}><X size={14} /></button></span> : !clipboardText && <span className="select-hint"><span className="keyboard-hint">⌘ / Ctrl</span> or <span className="keyboard-hint">Shift</span> to select multiple</span>}</footer>
           </section>
         </div>
       </main>
@@ -2800,7 +2811,7 @@ function App() {
           onApply={async (previewId) => {
             const outcome = await applyTagRename(previewId, { read: () => latestQuery.current, write: setQuery }, noteTagRename);
             // The tags have another name now, or may have after a failure, so an earlier edit can't be taken back by name.
-            if (outcome.status === "failed" || (outcome.status === "applied" && outcome.result.committed.length > 0)) setUndoNotice((notice) => notice?.undo?.kind === "tags" || (outcome.status === "failed" && notice?.undo?.kind === "tag-rename") ? null : notice);
+            if (outcome.status === "failed" || (outcome.status === "applied" && outcome.result.committed.length > 0)) tagsRenamed(outcome.status === "failed");
             return outcome;
           }}
           onClose={closeTagRename} onOutcome={recordRenameOutcome}
@@ -2844,7 +2855,7 @@ function App() {
         if (outcome.status !== "done") return outcome;
         const { result } = outcome;
         // One that moved nothing leaves the notice of the action before it.
-        setUndoNotice((notice) => libraryMoveNotice(subtitles, result, name) ?? notice);
+        noteUndo(libraryMoveNotice(subtitles, result, name));
         if (result.moved.length > 0) {
           const gone = new Set(result.moved.map((item) => item.assetId));
           setSelectedIds((ids) => ids.filter((id) => !gone.has(id)));

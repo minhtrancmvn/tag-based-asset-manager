@@ -37,7 +37,7 @@ export function shortcutGroups(mac: boolean): { title: string; shortcuts: Shortc
       { keys: [[mod, "C"]], does: "Copy files" },
       { keys: [[mod, "V"]], does: "Paste files into the open folder" },
       { keys: mac ? [["⌘", "⌫"], ["⌦"]] : [["Delete"]], does: mac ? "Move to the Trash, after a question" : "Move to the Recycle Bin, after a question" },
-      { keys: [[mod, "Z"]], does: "Undo the change named below the list" },
+      { keys: [[mod, "Z"]], does: "Undo the change named below the list, then the tag and notes edits before it" },
     ] },
     { title: "Everywhere", shortcuts: [
       { keys: [[mod, "F"]], does: "Search names and notes, or inside an open PDF" },

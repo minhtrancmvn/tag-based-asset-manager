@@ -18,7 +18,7 @@ A wrong tag on one item is quick to fix. A wrong bulk edit is not: after adding 
 | Question | Decision | Reason |
 |---|---|---|
 | One undo or two | One. The latest action counts, whether it was a rename, a move or a tag edit | There is one line below the list and one shortcut. The price: after moving a file and then tagging it, the move can no longer be undone with one press |
-| How many steps | Only the latest edit | The same rule as for moves. Three tags typed one after the other are three edits, and Undo takes back the last one |
+| How many steps | Only the latest edit (several since [undo-steps.md](undo-steps.md)) | The same rule as for moves. Three tags typed one after the other are three edits, and Undo takes back the last one |
 | What Undo restores | The difference the edit made, item by item, not the whole old list of tags | Tags that arrived from another computer in between are not lost |
 | Confirmation | None | The line names the action, and an undone edit can be made again |
 | One item can't be changed | None is changed, and the app names the item | The same rule as for moves |

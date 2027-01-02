@@ -517,4 +517,10 @@ The owner gave time for features and left the choice open. Not included: tags th
 
 The owner gave time for features and left the choice open. Not included: changing the order of the columns, and remembering the sort order by such a column after a restart.
 
+## UNDO-STEPS — Several steps of Undo for tags and notes
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/undo-steps.md) and UNDO-STEPS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: Redo, steps below a rename, move or Delete that is itself below a newer change, and a history that outlives the app.
+
 ## Broader deferred capabilities
