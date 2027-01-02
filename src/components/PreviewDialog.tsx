@@ -13,6 +13,7 @@ import { useTagColorAttribute } from "../tagColors";
 import type { SuggestedTag } from "../suggestedTags";
 import { SuggestedTags } from "./SuggestedTags";
 import { TagEditor } from "./TagEditor";
+import { NotesText } from "./NotesText";
 import { PreviewBody, type ShownPreview } from "./AssetPreview";
 
 /** What the tag field of the window needs. */
@@ -166,6 +167,8 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
       if (event.key !== "Escape") return;
       // The tag field first closes its list, then gives up the typed text.
       if (event.target instanceof Element && event.target.matches(".tag-add-input")) return;
+      // The question whether a link may open answers it with no.
+      if (event.target instanceof Element && event.target.closest(".note-link-question")) return;
       event.preventDefault();
       event.stopPropagation();
       close.current();
@@ -196,7 +199,7 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
       return;
     }
     if (event.key !== "Tab" || !dialogRef.current) return;
-    const controls = [...dialogRef.current.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), canvas[tabindex]")];
+    const controls = [...dialogRef.current.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), canvas[tabindex], [role=\"link\"][tabindex]")];
     if (!controls.length) return;
     const first = controls[0];
     const last = controls[controls.length - 1];
@@ -217,6 +220,7 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
           <button className="icon-button" type="button" aria-label="Close preview" title="Close (Space or Esc)" onClick={onClose}><X size={17} /></button>
         </div>
         <PreviewTags asset={asset} keys={tagKeys} disabled={disabled} onKey={onTagKey} tagging={tagging} boxRef={tagsRef} onLeave={() => dialogRef.current?.focus()} onNext={onStep && place && place.index < place.total - (place.gone ? 0 : 1) ? () => onStep(1) : undefined} />
+        {asset.notes?.trim() && <div className="preview-notes" key={`notes ${asset.id}`} role="group" aria-label="Notes" tabIndex={0}><NotesText notes={asset.notes.trim()} /></div>}
         <div className="preview-dialog-body">
           <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadModelFacts={loadModelFacts} loadPrint={loadPrint} loadZip={loadZip} loadZipItem={loadZipItem} onUnpackPart={onUnpackPart} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
         </div>

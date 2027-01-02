@@ -587,6 +587,7 @@ On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own iden
 | COMPARE-01 | Select two 3D models of different size and press **Compare…** in the bar or the row menu. Turn one of them, use **Reset view**, then compare two pictures, two PDFs and a model with a picture | Both previews stand side by side. Models have the same scale and turn together. The newer one, the larger one and tags that only one has are marked. **Show in its folder** and **Delete…** act on that file |
 | PLATES-01 | Select a Bambu Studio or OrcaSlicer project with several plates, then one with a single plate | Below the facts stand the plates with picture, number, name, and print time and weight when sliced, else the number of objects. A project with one plate shows no such list |
 | EMPTY-FOLDERS-01 | Make an empty folder, one that holds only empty folders, and one with a tag. Choose **Find empty folders**, delete the chosen ones and undo it | All three are listed, the one with empty folders in it once. The tagged one is not chosen. Delete asks as usual, and Undo brings all back |
+| PREVIEW-NOTES-01 | Write notes with a web address for a file, press Space on it, click the address and press Escape twice. Step to a file without notes | The notes stand above the preview. The first Escape answers the question about the address, the second closes the window. Without notes there is no gap |
 
 | ID | Result on macOS |
 |----|-----------------|

@@ -619,4 +619,10 @@ The owner gave time for features and left the choice open. Not included: drawing
 
 The owner gave time for features and left the choice open. Not included: deleting without a question; folders that hold nothing but links.
 
+## PREVIEW-NOTES — Notes in the preview window
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/preview-notes.md) and PREVIEW-NOTES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: writing notes in the preview window; they are still written in the details panel.
+
 ## Broader deferred capabilities
