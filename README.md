@@ -283,6 +283,8 @@ Select two files and choose **Compare…** to see them side by side: 3D models a
 
 A Bambu Studio or OrcaSlicer project with several plates lists them with their picture, name, print time and weight.
 
+**Find empty folders** lists folders without a single file, to move those you no longer need to the Trash.
+
 Canonical tags live in per-directory sidecars, never app-local catalog paths or database. Scan row IDs remain path-derived UI identifiers; `metadataId` is persistent manifest UUID. New folder tags use local `.` entry. Legacy parent-owned folder entries honored when no self-entry exists; both-present ownership conflicts block writes. See [`docs/metadata-format.md`](docs/metadata-format.md). Path-based checks protect against stable symlink escapes but are not a sandbox against a hostile process racing filesystem substitution between validation and native operations. Do not scan untrusted folders undergoing hostile concurrent mutation. Strong handle-relative traversal is a later hardening item. Removing registration stops future requests and discards its frontend results, but a scan already running can finish reading its previously approved root; it cannot restore removed registration.
 
 ## Search examples

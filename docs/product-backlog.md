@@ -613,4 +613,10 @@ The owner gave time for features and left the choice open. Not included: more th
 
 The owner gave time for features and left the choice open. Not included: drawing one plate alone in the 3D view; the plates of PrusaSlicer, which keeps only one per file.
 
+## EMPTY-FOLDERS — Find empty folders
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/empty-folders.md) and EMPTY-FOLDERS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: deleting without a question; folders that hold nothing but links.
+
 ## Broader deferred capabilities

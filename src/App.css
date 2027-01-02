@@ -974,7 +974,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .duplicates-scope { display: grid; margin: 0; padding: 0; border: 0; gap: 8px; font-size: var(--fs-body); }
 .duplicates-scope legend { padding: 0; margin-bottom: 8px; font-weight: 500; }
 .duplicates-scope label { display: flex; align-items: flex-start; gap: 9px; overflow-wrap: anywhere; }
-.duplicates-scope input, .duplicate-copy input, .duplicate-adds input { flex: 0 0 auto; width: 15px; height: 15px; margin: 3px 0 0; accent-color: var(--accent); }
+.duplicates-scope input, .duplicate-copy input, .empty-list input, .duplicate-adds input { flex: 0 0 auto; width: 15px; height: 15px; margin: 3px 0 0; accent-color: var(--accent); }
 .duplicates-progress { display: grid; gap: 8px; font-size: var(--fs-body); }
 .duplicates-progress progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .duplicates-progress small { color: var(--muted); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
@@ -1147,6 +1147,10 @@ button.tag-chip:hover { filter: brightness(.96); }
 .preview-tag-key:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .preview-tag-key kbd, .tag-nav-key { flex: 0 0 auto; min-width: 16px; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: inherit; font: inherit; font-size: var(--fs-micro); line-height: 15px; text-align: center; }
 .tag-nav-key { color: var(--muted); }
+.preview-dialog:has(> .preview-notes) { grid-template-rows: auto auto minmax(0, 1fr); }
+.preview-dialog:has(> .preview-tags):has(> .preview-notes) { grid-template-rows: auto auto auto minmax(0, 1fr); }
+.preview-notes { max-height: 88px; overflow: auto; }
+.preview-notes:has(.note-link-question) { max-height: none; }
 .preview-dialog:focus { outline: none; }
 .preview-dialog .workflow-dialog-heading > div { min-width: 0; }
 .preview-dialog .dialog-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1377,6 +1381,14 @@ button.zip-row[aria-pressed="true"] { background: var(--active); font-weight: 60
 /* The disabled ink is close to that of a resting icon, and at the ends of a way the difference matters. */
 .toolbar-title .icon-button:disabled, .preview-steps .icon-button:disabled { opacity: 0.4; }
 .similar-dialog { width: min(100%, 620px); }
+.empty-dialog { width: min(100%, 560px); }
+.empty-choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--fs-body); }
+.empty-list { max-height: min(48vh, 420px); margin: 0; padding: 0; overflow: auto; border-top: 1px solid var(--line); list-style: none; }
+.empty-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.empty-list label { display: flex; flex: 1 1 auto; min-width: 0; align-items: flex-start; gap: 9px; }
+.empty-list label > span { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; font-size: var(--fs-body); }
+.empty-list small { color: var(--muted); font-size: var(--fs-small); }
+.empty-list .quiet-button { flex: 0 0 auto; }
 .similar-list { display: grid; max-height: min(52vh, 460px); margin: 0; padding: 0; overflow: auto; list-style: none; }
 .similar-list > li { display: grid; padding: 12px 2px; gap: 8px; border-top: 1px solid var(--line); }
 .similar-list > li:first-child { border-top: 0; }

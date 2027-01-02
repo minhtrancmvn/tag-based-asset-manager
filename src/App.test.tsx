@@ -7250,6 +7250,21 @@ describe("rename and move", () => {
     });
   });
 
+  it("deletes chosen empty folders through the usual question and closes the list", async () => {
+    const rows = [row("old", { kind: "folder", extension: null }), row("kept", { kind: "folder", extension: null, tags: ["status:todo"] }), row("a.stl")];
+    setLibraryResult({ assets: rows });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Find empty folders" }));
+    const list = screen.getByRole("dialog", { name: "Empty folders" });
+    expect(within(list).getAllByRole("checkbox").map((box) => (box as HTMLInputElement).checked)).toEqual([false, true]);
+    fireEvent.click(within(list).getByRole("button", { name: "Delete 1 folder…" }));
+    actions.deleteAssets.mockResolvedValueOnce(true);
+    await submit("Review delete");
+    await submit("Delete item");
+    expect(actions.deleteAssets.mock.calls[0]![0]).toEqual([rows[0]]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   describe("find duplicates", () => {
     const before = [row("a.stl", { sizeBytes: 100 }), row("b.stl", { sizeBytes: 100 }), row("c.stl", { sizeBytes: 100 }), row("d.stl", { sizeBytes: 9 })];
     const finder = () => screen.queryByRole("dialog", { name: "Find duplicates" });

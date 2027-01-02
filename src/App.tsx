@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Columns2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, Circle, CircleAlert, CircleCheck, CircleMinus, ClipboardPaste, Columns3, Combine, Copy, CopyPlus, CornerDownRight, Download, ExternalLink, Files, FolderInput, FolderOpen, FolderMinus, FolderPlus, FolderSearch, Image as ImageIcon, Keyboard, LayoutGrid, LayoutList, List, NotebookPen, PackageOpen, PanelRightClose, PanelRightOpen, Pencil, Pin, PinOff, Plus, RotateCw, Search, ShieldCheck, Star, Tag, Tags, Trash2, Undo2, Upload, Wrench, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Columns2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, Circle, CircleAlert, CircleCheck, CircleMinus, ClipboardPaste, Columns3, Combine, Copy, CopyPlus, CornerDownRight, Download, ExternalLink, Files, FolderInput, FolderOpen, FolderMinus, FolderPlus, FolderSearch, FolderX, Image as ImageIcon, Keyboard, LayoutGrid, LayoutList, List, NotebookPen, PackageOpen, PanelRightClose, PanelRightOpen, Pencil, Pin, PinOff, Plus, RotateCw, Search, ShieldCheck, Star, Tag, Tags, Trash2, Undo2, Upload, Wrench, X, ZoomIn, ZoomOut } from "lucide-react";
 import { CARD_WIDTHS, DEFAULT_CARD_SIZE } from "./cardGrid";
 import { addExcludedTag, addRequiredTag, canEditTags, compareText, formatDate, formatSize, isGroupQueryTag, isQueryTag, matchesAsset, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, searchExcerpt, sortAssets, tagGroup, tagMeets, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
@@ -61,6 +61,8 @@ import { SavedSearchDialog } from "./components/SavedSearchDialog";
 import { addedLeftNotice, broughtBack, deleteNotice, joinAdded, remainingDeleteUndo, unpackedNotice, type DeleteUndo } from "./deleteUndo";
 import { additionChanges, additionText, type TagAddition } from "./duplicates";
 import { DeleteAssetsDialog } from "./components/DeleteAssetsDialog";
+import { EmptyFoldersDialog } from "./components/EmptyFoldersDialog";
+import { emptyFolders } from "./emptyFolders";
 import { DuplicatesDialog } from "./components/DuplicatesDialog";
 import { NotesLine } from "./components/NotesLine";
 import { NotesText } from "./components/NotesText";
@@ -434,6 +436,7 @@ function App() {
   latestQuery.current = query;
   const [deleteTargets, setDeleteTargets] = useState<{ assets: Asset[]; subtitles: VideoSubtitles; /** Set for duplicates: the copies that stay, and the tags they get. */ staying?: { keep: string[]; additions: TagAddition[] } } | null>(null);
   /** The dialog for all duplicates, or for the copies of one file. */
+  const [emptyOpen, setEmptyOpen] = useState(false);
   const [duplicatesOpen, setDuplicatesOpen] = useState<{ chosenFile: Asset | null } | null>(null);
   /** Tags the open Delete dialog has added so far, also in a try that then failed. */
   const addedBefore = useRef<TagUndo | null>(null);
@@ -510,6 +513,7 @@ function App() {
     if (savedSearchDialogOpen || savingSearch) return "Saved search dialog open. Close dialog before updating.";
     if (deleteTargets !== null || deleting) return "Delete confirmation open. Confirm or cancel delete before updating.";
     if (similarOpen) return "Similar tags open. Close them before updating.";
+    if (emptyOpen) return "Empty folders open. Close them before updating.";
     if (duplicatesOpen) return "Find duplicates open. Close it before updating.";
     if (dropped !== null) return dropped.zips ? "Unpack ZIP files open. Finish or cancel it before updating." : "Add to library open. Finish or cancel it before updating.";
     if (relocation !== null || moving) return "Rename or move open. Finish or cancel it before updating.";
@@ -527,7 +531,7 @@ function App() {
     if (tagRenameRequest !== null) return "Tag rename dialog open. Finish or cancel the rename before updating.";
     if (renameNotices.length > 0) return "Tag rename not finished. Retry it or resolve the rename notice before updating.";
     return null;
-  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, tagPopover, notesTargetIds, nameTagIds, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, duplicatesOpen, similarOpen, relocation, dropped, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
+  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, tagPopover, notesTargetIds, nameTagIds, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, duplicatesOpen, emptyOpen, similarOpen, relocation, dropped, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
 
   const getUpdateBlockedReason = useCallback(() => {
     if (updateBlockedReason) return updateBlockedReason;
@@ -540,7 +544,7 @@ function App() {
 
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
-  const otherDialogOpen = goToOpen || comparedIds !== null || tagPopover !== null || similarOpen || tagRemoval !== null || notesTargetIds !== null || nameTagIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
+  const otherDialogOpen = goToOpen || comparedIds !== null || tagPopover !== null || similarOpen || tagRemoval !== null || notesTargetIds !== null || nameTagIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || emptyOpen || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null && !shortcutsOpen;
 
@@ -629,6 +633,7 @@ function App() {
     setRemoval(null);
     setDeleteTargets(null);
     setDuplicatesOpen(null);
+    setEmptyOpen(false);
     setRelocation(null);
     setNewFolderIn(null);
     setUndoNotice(null);
@@ -867,6 +872,7 @@ function App() {
   }, [searchable]);
   const distinctIssueCount = metadataIssueCount + searchableIssues.filter((issue) => !blockedPaths.has(issue.path)).length;
   // From the whole library: a tag used in another folder must be offered here too, or it gets typed differently.
+  const foldersWithoutFiles = useMemo(() => emptyOpen ? emptyFolders(assets, issues) : [], [emptyOpen, assets, issues]);
   const similarPairs = useMemo(() => similarOpen ? similarTags(assets).filter((pair) => !notSimilar.has(pair.key)) : [], [similarOpen, assets, notSimilar]);
   const availableTags = useMemo(() => offeredTags(assets, recentTags), [assets, recentTags]);
   const findingTags = tagFind.trim().toLowerCase();
@@ -2835,6 +2841,7 @@ function App() {
           <div className="sidebar-bottom">
             <button className="sidebar-action" type="button" disabled={!library || busy || !isDesktop} onClick={() => void validateMetadata()} title={!isDesktop ? "Open in desktop app to validate metadata" : "Validate metadata: check every tag file of this library"}><ShieldCheck size={15} /> Validate metadata</button>
             <button className="sidebar-action" type="button" disabled={!library || busy || !isDesktop || assets.length === 0} onClick={() => setDuplicatesOpen({ chosenFile: null })} title={!isDesktop ? "Open in desktop app to find duplicates" : "Find duplicates: files with the same content"}><Files size={15} /> Find duplicates</button>
+            <button className="sidebar-action" type="button" disabled={!library || busy || !isDesktop || assets.length === 0} onClick={() => setEmptyOpen(true)} title="Find empty folders: folders without a single file"><FolderX size={15} /> Find empty folders</button>
             {library && <button className="sidebar-action" type="button" disabled={busy} onClick={() => void exportMetadata()} title="Export JSON backup: this library's tags and notes in one file"><Download size={15} /> Export JSON backup</button>}
             {library && <button ref={importButtonRef} className="sidebar-action" type="button" disabled={busy || !isDesktop} onClick={() => { dismissError(); setBackupImportOpen(true); }} title="Import JSON backup: load tags and notes from one into this library"><Upload size={15} /> Import JSON backup</button>}
             {validation && validation.libraryId === library?.id && <section className={`validation-panel ${validation.issues.length ? "validation-issues" : "validation-clean"}`} aria-label="Metadata validation results"><div className="validation-heading"><strong>{validation.issues.length ? `${validation.issues.length} validation issue${validation.issues.length === 1 ? "" : "s"}` : "Metadata validation passed"}</strong><span>{validation.assetsChecked} checked · {formatDate(validation.validatedAt)}</span></div>{validation.issues.length ? <details><summary>Review validation issues</summary><ul>{validation.issues.map((item, index) => <li key={`${item.path}-${index}`}><strong>{item.message}</strong><code title={item.path}>{item.path}</code>{item.details && <details><summary>Technical details</summary><pre>{item.details}</pre></details>}</li>)}</ul></details> : <p>No metadata integrity problems found.</p>}</section>}
@@ -2999,12 +3006,13 @@ function App() {
         return outcome;
       }} />}
       {similarOpen && library && <SimilarTagsDialog pairs={similarPairs} onMerge={mergeSimilar} onHide={(pair) => setNotSimilar((now) => new Set([...now, pair.key]))} onClose={() => { pendingTagFocus.current = "similar-tags"; setSimilarOpen(false); }} />}
+      {emptyOpen && library && <EmptyFoldersDialog folders={foldersWithoutFiles} covered={deleteTargets !== null} onShow={(folder) => { setEmptyOpen(false); showInFolder(folder); }} onDelete={openDelete} onClose={() => setEmptyOpen(false)} />}
       {duplicatesOpen && library && <DuplicatesDialog
         key={library.id} assetsById={assetsById} chosenFile={duplicatesOpen.chosenFile} folder={foldersByPath.get(currentFolder) ?? null} onNetwork={liveReason === "volume-non-local"} covered={deleteTargets !== null} thumbnails={thumbnails}
         onSearch={findDuplicates} onStop={cancelFindDuplicates} onShow={(asset) => { setDuplicatesOpen(null); showInFolder(asset); }}
         onDelete={(targets, keep, additions) => { addedBefore.current = null; setDeleteTargets({ assets: targets, subtitles: subtitlesOf(targets, assets, subtitleStays), staying: { keep, additions } }); }} onClose={() => setDuplicatesOpen(null)}
       />}
-      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets.assets} subtitles={deleteTargets.subtitles} subtitlesToo={!deleteTargets.staying} addedText={additionText(additionChanges(deleteTargets.staying?.additions ?? [], assetsById))} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets, along) => { const { staying } = deleteTargets; const outcome = await deleteAssets([...assets, ...along], (moved, undoId) => noteDelete(moved, along, undoId, staying ? addedBefore.current : null), ...(staying ? [{ keep: staying.keep, changes: additionChanges(staying.additions, assetsById), onAdded: noteAdded }] : [])); if (outcome === true || isStaleRefreshed(outcome)) setDuplicatesOpen(null); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
+      {deleteTargets && <DeleteAssetsDialog assets={deleteTargets.assets} subtitles={deleteTargets.subtitles} subtitlesToo={!deleteTargets.staying} addedText={additionText(additionChanges(deleteTargets.staying?.additions ?? [], assetsById))} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets, along) => { const { staying } = deleteTargets; const outcome = await deleteAssets([...assets, ...along], (moved, undoId) => noteDelete(moved, along, undoId, staying ? addedBefore.current : null), ...(staying ? [{ keep: staying.keep, changes: additionChanges(staying.additions, assetsById), onAdded: noteAdded }] : [])); if (outcome === true || isStaleRefreshed(outcome)) { setDuplicatesOpen(null); setEmptyOpen(false); } if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
     </div>
     </SingleGroupsContext>
     </SearchWordsContext></TagColorsContext>
