@@ -1245,6 +1245,7 @@ button.zip-row[aria-pressed="true"] { background: var(--active); font-weight: 60
 .view-toggle-button:hover { color: var(--ink); }
 .view-toggle-button[aria-pressed="true"] { background: var(--active); color: var(--ink); }
 .view-toggle-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.card-size { display: inline-flex; align-items: center; }
 .card-sort { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; }
 
 .card-grid { position: relative; width: 100%; }

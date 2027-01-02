@@ -8684,6 +8684,24 @@ describe("rename and move", () => {
       unmount();
     });
 
+    it("makes the cards smaller and larger and remembers it", async () => {
+      setLibraryResult({ assets });
+      render(<App />);
+      await settle();
+      expect(screen.queryByRole("group", { name: "Card size" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+      const width = () => Number.parseInt(screen.getAllByRole("option")[0]!.style.width, 10);
+      const usual = width();
+      fireEvent.click(screen.getByRole("button", { name: "Larger cards" }));
+      expect(width()).toBeGreaterThan(usual);
+      fireEvent.click(screen.getByRole("button", { name: "Larger cards" }));
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Larger cards" }).disabled).toBe(true);
+      expect(vi.mocked(useRememberedLayout).mock.lastCall![0].cardSize).toBe(3);
+      for (let times = 0; times < 3; ++times) fireEvent.click(screen.getByRole("button", { name: "Smaller cards" }));
+      expect(width()).toBeLessThan(usual);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Smaller cards" }).disabled).toBe(true);
+    });
+
     it("shows pictures beside the names once asked to, for files that have one", async () => {
       setLibraryResult({ assets: [assets[1]!, { ...assets[0]!, tags: [] }] });
       render(<App />);

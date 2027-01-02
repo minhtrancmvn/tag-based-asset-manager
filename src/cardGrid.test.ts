@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CARD_MIN_WIDTH, CARD_TEXT_HEIGHT, GRID_GAP, GRID_PADDING, gridMetrics, gridWindow, nextCardIndex, scrollTopToReveal } from "./cardGrid";
+import { CARD_MIN_WIDTH, keepTopCard, CARD_TEXT_HEIGHT, GRID_GAP, GRID_PADDING, gridMetrics, gridWindow, nextCardIndex, scrollTopToReveal } from "./cardGrid";
 
 describe("gridMetrics", () => {
   it("fits as many narrowest-width cards as the width allows, and widens them to fill the row", () => {
@@ -106,5 +106,21 @@ describe("nextCardIndex", () => {
     expect(nextCardIndex(5, "PageDown", 3, 10, 4)).toBe(9);
     expect(nextCardIndex(9, "PageDown", 3, 10, 4)).toBe(9);
     expect(nextCardIndex(0, "ArrowDown", 3, 0)).toBeNull();
+  });
+});
+
+describe("card sizes", () => {
+  it("fits fewer cards the larger they are, and the usual size is the old one", () => {
+    expect([0, 1, 2, 3].map((size) => gridMetrics(1000, size).columns)).toEqual([6, 4, 3, 2]);
+    expect(gridMetrics(1000, 1)).toEqual(gridMetrics(1000));
+    expect([gridMetrics(600, 3).columns, gridMetrics(400, 3).columns]).toEqual([2, 1]);
+    expect(gridMetrics(1000, 9)).toEqual(gridMetrics(1000));
+  });
+  it("keeps the card on top when the size changes", () => {
+    const [small, large] = [gridMetrics(1000, 0), gridMetrics(1000, 3)];
+    expect(keepTopCard(0, small, large)).toBe(0);
+    // Ten rows of six cards are gone by: card 60 is in the 31st row of two.
+    expect(keepTopCard(GRID_PADDING + 10 * small.rowStride, small, large)).toBe(GRID_PADDING + 30 * large.rowStride);
+    expect(keepTopCard(GRID_PADDING + 30 * large.rowStride, large, small)).toBe(GRID_PADDING + 10 * small.rowStride);
   });
 });

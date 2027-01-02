@@ -15,6 +15,8 @@ export interface LayoutPrefs {
   searchBelow: boolean;
   /** The list shows a small picture of each file in place of its icon. */
   listPictures: boolean;
+  /** How large cards are, as a place in `CARD_WIDTHS`. */
+  cardSize: number;
 }
 
 /** Wait after the last change, so dragging a column writes once. */
@@ -24,7 +26,7 @@ export const LAYOUT_SAVE_DELAY_MS = 300;
 function layoutKey(prefs: LayoutPrefs): string {
   const { visibleColumns: columns } = prefs;
   return JSON.stringify([
-    prefs.layout, prefs.sortKey, prefs.sortDirection, prefs.sidebarOpen, prefs.inspectorOpen, prefs.searchBelow, prefs.listPictures,
+    prefs.layout, prefs.sortKey, prefs.sortDirection, prefs.sidebarOpen, prefs.inspectorOpen, prefs.searchBelow, prefs.listPictures, prefs.cardSize,
     columns.path, columns.modified, columns.size, columns.status, Object.entries(prefs.columnWidths).sort(([a], [b]) => a.localeCompare(b)),
   ]);
 }

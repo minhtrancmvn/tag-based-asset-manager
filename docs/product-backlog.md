@@ -571,4 +571,10 @@ The owner gave time for features and left the choice open. Not included: notes i
 
 The owner gave time for features and left the choice open. Not included: the chosen pictures in the JSON backup, and choosing one for a folder further up.
 
+## CARD-SIZE — Card size
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/card-size.md) and CARD-SIZE-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: sharper pictures for the largest cards on screens with fine pixels.
+
 ## Broader deferred capabilities
