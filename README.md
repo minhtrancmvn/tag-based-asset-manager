@@ -295,6 +295,8 @@ Closed 3D models show their volume and what they weigh in solid PLA.
 
 **Tag files by folder name…** in the row menu of folders gives all files in `Toys` the tag `category:toys`, and the same for every other chosen folder. You choose the group and can change each name first. Files that already have a tag of that group keep it.
 
+Does a model's card show it from behind, or lying on its face? Turn it in the preview window and press **Use on card**: its card, its picture in the list and the card of its folder then show it from there.
+
 Canonical tags live in per-directory sidecars, never app-local catalog paths or database. Scan row IDs remain path-derived UI identifiers; `metadataId` is persistent manifest UUID. New folder tags use local `.` entry. Legacy parent-owned folder entries honored when no self-entry exists; both-present ownership conflicts block writes. See [`docs/metadata-format.md`](docs/metadata-format.md). Path-based checks protect against stable symlink escapes but are not a sandbox against a hostile process racing filesystem substitution between validation and native operations. Do not scan untrusted folders undergoing hostile concurrent mutation. Strong handle-relative traversal is a later hardening item. Removing registration stops future requests and discards its frontend results, but a scan already running can finish reading its previously approved root; it cannot restore removed registration.
 
 ## Search examples

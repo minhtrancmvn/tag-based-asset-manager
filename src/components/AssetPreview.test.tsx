@@ -7,7 +7,7 @@ import { createModelScene } from "../modelScene";
 import type { Asset, PreviewResult } from "../types";
 
 // jsdom has no WebGL; the viewer draws through this stand-in.
-vi.mock("../modelScene", () => ({ createModelScene: vi.fn(() => ({ reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
+vi.mock("../modelScene", () => ({ createModelScene: vi.fn(() => ({ reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), direction: vi.fn((): [number, number, number] => [0, 0, 1]), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
 // jsdom has no canvas; PDF pages are drawn by this stand-in.
 vi.mock("../pdfPages", () => {
   class PdfPasswordError extends Error {}
@@ -126,7 +126,7 @@ describe("AssetPreview for models", () => {
   });
 
   it("resets the view and releases the 3D view when it goes away", async () => {
-    const scene = { reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
+    const scene = { reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), direction: vi.fn((): [number, number, number] => [0, 0, 1]), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
     vi.mocked(createModelScene).mockReturnValueOnce(scene);
     const { unmount } = render(<AssetPreview asset={model} libraryId="lib" disabled={false} load={vi.fn()} loadModel={vi.fn().mockResolvedValue(mesh)} />);
     await waitFor(() => expect((screen.getByRole("button", { name: "Reset view" }) as HTMLButtonElement).disabled).toBe(false));
@@ -137,7 +137,7 @@ describe("AssetPreview for models", () => {
   });
 
   it("looks from a side, turns and measures in the large view only", async () => {
-    const scene = { reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
+    const scene = { reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), direction: vi.fn((): [number, number, number] => [0, 0, 1]), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
     vi.mocked(createModelScene).mockReturnValue(scene);
     const props = { asset: model, libraryId: "lib", disabled: false, load: vi.fn(), loadModel: vi.fn().mockResolvedValue(mesh) };
     const { unmount } = render(<PreviewBody {...props} />);
@@ -159,6 +159,18 @@ describe("AssetPreview for models", () => {
     fireEvent.click(screen.getByRole("button", { name: "Measure" }));
     expect(scene.measure).toHaveBeenLastCalledWith(null);
     expect(screen.queryByText(/50 mm/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use on card" })).toBeNull();
+    cleanup();
+    // The card gets the turned model from where the view looks at it.
+    const onUseOnCard = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce("The picture could not be kept.");
+    render(<PreviewBody {...props} large onUseOnCard={onUseOnCard} />);
+    await waitFor(() => expect((screen.getByRole("button", { name: "Turn" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Turn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use on card" }));
+    expect(await screen.findByText("The card shows it from here now.")).toBeTruthy();
+    expect(onUseOnCard).toHaveBeenCalledWith(model, mesh, [0, 0, 1, 1]);
+    fireEvent.click(screen.getByRole("button", { name: "Use on card" }));
+    expect(await screen.findByText("The picture could not be kept.")).toBeTruthy();
     vi.mocked(createModelScene).mockReset();
     vi.mocked(createModelScene).mockImplementation(() => scene);
   });

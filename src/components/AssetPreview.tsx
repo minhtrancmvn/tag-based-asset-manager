@@ -13,6 +13,7 @@ import { toAppError } from "../native";
 import { filmOf } from "../watchPlace";
 import { formatSize, missingWords } from "../catalog";
 import { SearchWordsContext } from "../searchWords";
+import type { ThumbnailApi } from "../thumbnailApi";
 import { ModelViewer } from "./ModelViewer";
 import { PdfViewer } from "./PdfViewer";
 import { DocumentViewer } from "./DocumentViewer";
@@ -59,6 +60,8 @@ interface PreviewBodyProps {
   large?: boolean;
   /** Turns a 3D model together with others. */
   viewLink?: ViewLink;
+  /** Draws the card of a model from another side. */
+  onUseOnCard?: ThumbnailApi["useView"];
 }
 
 interface AssetPreviewProps extends PreviewBodyProps {
@@ -87,7 +90,7 @@ export function PreviewBody(props: PreviewBodyProps) {
           render={(found) => <ModelFactsView key={asset.id} facts={found} asset={asset} picture={picture && found.picture !== null} large={large} disabled={disabled} onKeep={props.onKeepNote} />} />
       : undefined;
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadModel} loading="Loading model…"
-      render={(mesh) => <><ModelViewer mesh={mesh} label={asset.name} large={large} link={props.viewLink} onShown={() => onShown?.("model")} />{facts?.(false)}</>}
+      render={(mesh) => <><ModelViewer mesh={mesh} label={asset.name} large={large} link={props.viewLink} onUseOnCard={props.onUseOnCard && ((view) => props.onUseOnCard!(asset, mesh, view))} onShown={() => onShown?.("model")} />{facts?.(false)}</>}
       failed={facts && ((message) => <div className="model-failed"><p role="alert">{message}</p>{facts(true)}</div>)} />;
   }
   if (props.loadModelFacts && kind === "design") {

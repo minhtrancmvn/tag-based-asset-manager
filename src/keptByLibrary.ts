@@ -59,6 +59,10 @@ export function keptByLibrary<V>({ load, save, argument, failed }: KeptFile) {
       const kept = Object.entries(now).filter(([id]) => libraryIds.includes(id));
       return kept.length < Object.keys(now).length ? Object.fromEntries(kept) : now;
     }),
+    /** What one library has now, outside of React. */
+    get: (libraryId: string): V | undefined => current[libraryId],
+    /** Calls `listener` after each change, until the returned function is called. */
+    subscribe,
     useLibrary: (libraryId: string | null): V | undefined => useSyncExternalStore(subscribe, () => libraryId === null ? undefined : current[libraryId]),
   };
 }

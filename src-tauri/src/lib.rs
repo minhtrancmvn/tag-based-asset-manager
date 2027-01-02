@@ -1,6 +1,7 @@
 mod app_data_file;
 mod app_updates;
 mod backend;
+mod card_views;
 mod catalog_cache;
 mod document_preview;
 mod drop_in;
@@ -123,6 +124,7 @@ pub fn run() {
             app.manage(tag_colors::TagColorStore::new(&data_dir));
             app.manage(single_groups::SingleGroupStore::new(&data_dir));
             app.manage(folder_pictures::FolderPictureStore::new(&data_dir));
+            app.manage(card_views::CardViewStore::new(&data_dir));
             app.manage(group_columns::GroupColumnStore::new(&data_dir));
             app.manage(tag_keys::TagKeyStore::new(&data_dir));
             app.manage(program_prefs::ProgramStore::new(&data_dir));
@@ -154,6 +156,8 @@ pub fn run() {
             single_groups::save_single_groups,
             folder_pictures::load_folder_pictures,
             folder_pictures::save_folder_pictures,
+            card_views::load_card_views,
+            card_views::save_card_views,
             group_columns::load_group_columns,
             group_columns::save_group_columns,
             tag_keys::load_tag_keys,

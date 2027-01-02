@@ -25,7 +25,7 @@ import type { Asset, LibraryState, LibrarySummary, RenameApplyResult, RenameMapp
 
 vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
 // jsdom has no WebGL; the viewer draws through this stand-in.
-vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
+vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), direction: vi.fn((): [number, number, number] => [0, 0, 1]), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
 vi.mock("./pdfPages", () => {
   class PdfPasswordError extends Error {}
   return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, text: vi.fn(async () => []), textLayer: vi.fn(async () => ({ elements: [] })), links: vi.fn(async () => []), render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
@@ -67,7 +67,7 @@ const thumbnailApi = {
   get: vi.fn<(key: string) => import("./thumbnails").ThumbnailState>(() => idleThumbnail),
   subscribe: vi.fn<(key: string, listener: () => void) => () => void>(() => () => {}),
   request: vi.fn<(asset: Asset) => () => void>(() => () => {}),
-  live: vi.fn<() => boolean>(() => true),
+  useView: vi.fn<import("./thumbnailApi").ThumbnailApi["useView"]>(async () => null), live: vi.fn<() => boolean>(() => true),
 };
 const actions = {
   setTheme: vi.fn<(_: import("./themes").AppTheme) => Promise<boolean>>(),

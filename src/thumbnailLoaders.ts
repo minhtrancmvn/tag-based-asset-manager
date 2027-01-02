@@ -2,7 +2,8 @@ import type { LibraryClient } from "./native";
 import type { Asset, PreviewResult } from "./types";
 import { zipCovers, zipItemKind } from "./zipContents";
 import { modelHasFacts } from "./modelFacts";
-import { decodeModelMesh } from "./modelMesh";
+import type { CardView } from "./cardViews";
+import { decodeModelMesh, type ModelMesh } from "./modelMesh";
 import { THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH, type ThumbnailKind } from "./thumbnails";
 
 /** What the loaders need from the native client. */
@@ -31,14 +32,14 @@ const MODEL_COLOR = "#9aa1a8";
  * Draws one asset's thumbnail as a data URL (the content security policy allows `data:` images, not `blob:`), or
  * returns null when it can't be drawn. Every read goes through the same checked native preview commands the details
  * panel uses; the result is a small picture, never the file. `onUnfinished` is called when another try could give a
- * better picture, so this one shouldn't be kept.
+ * better picture, so this one shouldn't be kept. `view` is from where a model is looked at.
  */
-export async function loadThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset, kind: ThumbnailKind, onUnfinished: () => void = () => {}): Promise<string | null> {
+export async function loadThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset, kind: ThumbnailKind, onUnfinished: () => void = () => {}, view: CardView | null = null): Promise<string | null> {
   switch (kind) {
     case "image": return imagePicture(await client.previewAsset(libraryId, asset.id));
     case "pdf": return pdfThumbnail(client, libraryId, asset);
     case "video": return videoThumbnail(client, libraryId, asset, onUnfinished);
-    case "model": return modelThumbnail(client, libraryId, asset);
+    case "model": return modelThumbnail(client, libraryId, asset, view);
     case "design": return storedPicture((await client.previewModelFacts(libraryId, asset.id)).picture);
     case "print": return printPicture(client, libraryId, asset);
     case "zip": return zipThumbnail(client, libraryId, asset);
@@ -266,7 +267,7 @@ async function zipThumbnail(client: ThumbnailClient, libraryId: string, asset: A
   for (const inside of zipCovers(names?.paths ?? []).slice(0, ZIP_TRIES)) {
     try {
       const picture = zipItemKind(inside) === "model"
-        ? await modelPicture(await client.previewZipModel(libraryId, asset.id, inside, true))
+        ? await modelPicture(decodeModelMesh(await client.previewZipModel(libraryId, asset.id, inside, true)))
         : await imagePicture(await client.previewZipItem(libraryId, asset.id, inside, true));
       if (picture) return picture;
     } catch {
@@ -287,9 +288,9 @@ async function storedPicture(picture: string | null): Promise<string | null> {
 }
 
 /** A 3MF that only holds a sliced print has no shapes, and one can be too large to draw; its own picture shows those. */
-async function modelThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
+async function modelThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset, view: CardView | null): Promise<string | null> {
   try {
-    return await modelPicture(await client.previewModelThumbnail(libraryId, asset.id));
+    return await modelPicture(decodeModelMesh(await client.previewModelThumbnail(libraryId, asset.id)), view);
   } catch (error) {
     const picture = modelHasFacts(asset.extension) ? (await client.previewModelFacts(libraryId, asset.id)).picture : null;
     if (!picture) throw error;
@@ -297,9 +298,9 @@ async function modelThumbnail(client: ThumbnailClient, libraryId: string, asset:
   }
 }
 
-async function modelPicture(bytes: ArrayBuffer): Promise<string | null> {
-  const mesh = decodeModelMesh(bytes);
+/** The picture of a model for its card. */
+export async function modelPicture(mesh: ModelMesh, view: CardView | null = null): Promise<string> {
   // three.js loads on the first model thumbnail, like the viewer.
   const { renderModelThumbnail } = await import("./modelScene");
-  return renderModelThumbnail(mesh, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, MODEL_COLOR);
+  return renderModelThumbnail(mesh, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, MODEL_COLOR, view);
 }

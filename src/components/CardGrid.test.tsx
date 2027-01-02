@@ -33,7 +33,7 @@ function fakeThumbnails(states: Record<string, ThumbnailState> = {}) {
       listeners.set(key, set);
       return () => set.delete(listener);
     },
-    live: () => true,
+    live: () => true as const, useView: async () => null,
     request: (item) => {
       requested.push(item.id);
       return () => { released.push(item.id); };

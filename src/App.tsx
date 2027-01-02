@@ -22,6 +22,7 @@ import { OpenFolderPanel } from "./components/OpenFolderPanel";
 import { FolderContents } from "./components/FolderContents";
 import { folderSizeText, totalSize } from "./totalSize";
 import { keepFoldersOf, lastFolder, rememberFolder } from "./lastFolders";
+import { followCardViews, keepCardViewsOf } from "./cardViews";
 import { followFolderPictures, keepFolderPicturesOf, picturesByFolder, setFolderPicture, useFolderPictures } from "./folderPictures";
 import { compareBlock } from "./compareFiles";
 import { followFavorites, keepFavoritesOf, setFavorite, useFavorites } from "./favoriteFolders";
@@ -666,7 +667,7 @@ function App() {
     return () => { current = false; };
   }, [library?.id]);
   const libraryIds = state.libraries.map((item) => item.id).join("\n");
-  useEffect(() => { if (isDesktop && !loading && libraryIds !== "") { keepFoldersOf(libraryIds.split("\n")); void keepFavoritesOf(libraryIds.split("\n")); void keepFolderPicturesOf(libraryIds.split("\n")); void keepTagColorsOf(libraryIds.split("\n")); void keepSingleGroupsOf(libraryIds.split("\n")); void keepTagKeysOf(libraryIds.split("\n")); void keepGroupColumnsOf(libraryIds.split("\n")); } }, [isDesktop, loading, libraryIds]);
+  useEffect(() => { if (isDesktop && !loading && libraryIds !== "") { keepFoldersOf(libraryIds.split("\n")); void keepFavoritesOf(libraryIds.split("\n")); void keepFolderPicturesOf(libraryIds.split("\n")); void keepCardViewsOf(libraryIds.split("\n")); void keepTagColorsOf(libraryIds.split("\n")); void keepSingleGroupsOf(libraryIds.split("\n")); void keepTagKeysOf(libraryIds.split("\n")); void keepGroupColumnsOf(libraryIds.split("\n")); } }, [isDesktop, loading, libraryIds]);
 
   useEffect(() => { setClipboardText(null); }, [library?.id, currentFolder, undoNotice]);
 
@@ -2120,6 +2121,7 @@ function App() {
     if (library && folder !== currentFolder) rememberFolder(library.id, folder);
     if (library) void followFavorites(library.id, moves).then(setFavoriteError);
     if (library) void followFolderPictures(library.id, moves).then((failed) => { if (failed) setFavoriteError(failed); });
+    if (library) void followCardViews(library.id, moves).then((failed) => { if (failed) setFavoriteError(failed); });
     setFolderHistory((history) => followHistory(history, (path) => followMoves(path, moves)));
     folderFilters.current = new Map([...folderFilters.current].map(([path, filters]) => [followMoves(path, moves), filters]));
     setSelectedIds((ids) => ids.map(followId));
@@ -3060,7 +3062,7 @@ function App() {
         />
       )}
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
-      {previewTarget && library && <PreviewDialog key={library.id} tagKeys={tagKeys} onTagKey={canEditTags(previewTarget) ? (key) => pressTagKey(key, [previewTarget]) : undefined} tagging={isDesktop && canEditTags(previewTarget) ? { availableTags, saving: editingAssetId !== null, onAdd: (tag) => addTag(previewTarget, tag), onRemove: (tag) => editTags(previewTarget, [], [tag], noteTags), suggestions: suggestionsFor?.id === previewTarget.id ? suggestions : [] } : undefined} place={previewPlace} onStep={stepPreview} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadModelFacts={loadModelFacts} loadPrint={loadPrint} loadZip={previewZip} loadZipItem={previewZipItem} onUnpackPart={unpackPart} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={closePreview} />}
+      {previewTarget && library && <PreviewDialog key={library.id} onUseOnCard={thumbnails.useView} tagKeys={tagKeys} onTagKey={canEditTags(previewTarget) ? (key) => pressTagKey(key, [previewTarget]) : undefined} tagging={isDesktop && canEditTags(previewTarget) ? { availableTags, saving: editingAssetId !== null, onAdd: (tag) => addTag(previewTarget, tag), onRemove: (tag) => editTags(previewTarget, [], [tag], noteTags), suggestions: suggestionsFor?.id === previewTarget.id ? suggestions : [] } : undefined} place={previewPlace} onStep={stepPreview} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadModelFacts={loadModelFacts} loadPrint={loadPrint} loadZip={previewZip} loadZipItem={previewZipItem} onUnpackPart={unpackPart} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={closePreview} />}
       {compared.length === 2 && library && <CompareDialog assets={[compared[0]!, compared[1]!]} libraryId={library.id} disabled={!isDesktop || busy} loaders={{ load: previewAsset, loadModel: previewModel, loadPdf: previewPdf, loadDocument: previewDocument, loadModelFacts: previewModelFacts, loadPrint: previewPrint, loadZip: previewZip, loadZipItem: previewZipItem, loadVideo: previewVideo, loadSubtitles: previewSubtitles, loadInsideSubtitles: previewInsideSubtitles }} formatSize={formatSize} onShow={(asset) => { setComparedIds(null); showInFolder(asset); }} onDelete={(asset) => { setComparedIds(null); requestDelete(asset, false); }} onClose={() => setComparedIds(null)} />}
       {goToOpen && library && <GoToDialog assets={assets} tags={availableTags} searches={librarySavedSearches} favorites={favorites} recent={recentElsewhere} onGo={goTo} onClose={() => setGoToOpen(false)} />}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}

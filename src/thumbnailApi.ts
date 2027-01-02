@@ -1,6 +1,8 @@
 import type { DrawnFile, LibraryClient } from "./native";
 import type { Asset } from "./types";
-import { loadThumbnail, type ThumbnailClient } from "./thumbnailLoaders";
+import { cardViewOf, setCardView, type CardView } from "./cardViews";
+import type { ModelMesh } from "./modelMesh";
+import { loadThumbnail, modelPicture, type ThumbnailClient } from "./thumbnailLoaders";
 import { thumbnailKind, thumbnailLane, type ThumbnailState, type ThumbnailStore } from "./thumbnails";
 
 /** What a card needs to show a thumbnail. Created once by `useLibrary`; its identity never changes. */
@@ -16,6 +18,8 @@ export interface ThumbnailApi {
    * again once it is true.
    */
   live: () => boolean;
+  /** Draws the card of this model from `view`, null for the usual one, and keeps that. Answers why it could not, or null. */
+  useView: (asset: Asset, mesh: ModelMesh, view: CardView | null) => Promise<string | null>;
 }
 
 export interface ThumbnailApiOptions {
@@ -35,13 +39,26 @@ export function createThumbnailApi({ store, client, activeLibraryId, live = () =
   const keyFor = (asset: Asset): string | null => {
     const libraryId = activeLibraryId();
     if (!client.isDesktop || !libraryId || thumbnailKind(asset) === null) return null;
-    return [libraryId, asset.id, asset.modifiedAt ?? "", String(asset.sizeBytes ?? "")].join("\u0000");
+    // Another view is another picture.
+    return [libraryId, asset.id, asset.modifiedAt ?? "", String(asset.sizeBytes ?? ""), ...cardViewOf(libraryId, asset.relativePath) ?? []].join("\u0000");
   };
   return {
     keyFor,
     get: (key) => store.get(key),
     subscribe: (key, listener) => store.subscribe(key, listener),
     live,
+    useView: async (asset, mesh, view) => {
+      const libraryId = activeLibraryId();
+      const file = drawnFile(asset);
+      if (!libraryId || !file) return "The card of this file can't be changed.";
+      try {
+        // First the picture: native keeps one for each file, and the new view would otherwise show the old one.
+        const kept = await client.saveThumbnail(libraryId, file, await modelPicture(mesh, view));
+        return kept ? await setCardView(libraryId, asset.relativePath, view) : "The picture could not be kept.";
+      } catch (error) {
+        return error instanceof Error ? error.message : typeof error === "object" && error && "message" in error ? String(error.message) : "The picture could not be drawn.";
+      }
+    },
     request: (asset) => {
       const key = keyFor(asset);
       const libraryId = activeLibraryId();
@@ -55,7 +72,7 @@ export function createThumbnailApi({ store, client, activeLibraryId, live = () =
         mayLoad: live,
         load: async () => {
           let finished = true;
-          const picture = await loadThumbnail(client, libraryId, asset, kind, () => { finished = false; });
+          const picture = await loadThumbnail(client, libraryId, asset, kind, () => { finished = false; }, cardViewOf(libraryId, asset.relativePath));
           // Best effort, and nobody waits for it: a picture that isn't kept is drawn again next time.
           if (picture && file && finished) client.saveThumbnail(libraryId, file, picture).catch(() => {});
           return picture;

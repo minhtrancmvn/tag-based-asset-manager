@@ -592,6 +592,7 @@ On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own iden
 | MODEL-VOLUME-01 | Select a closed model such as a cube of 20 mm, then one with a hole in its surface | The cube shows 8 cm³ and 9.92 g in solid PLA. The one with a hole shows neither |
 | SORT-TO-FOLDERS-01 | In one folder, select files with `category:toys`, `category:home`, both and none. Row menu, **Sort into folders by tag…**. Rename one folder in the list, press **Move**, then **Undo** | Each file is in the folder of its tag, with its tags. Files with two tags or none stay, and the window says why before anything moves. Undo brings every file back; the new folders stay, empty |
 | TAGS-FROM-FOLDERS-01 | Select two or three folders with files, one of which already has a tag of the group. Row menu, **Tag files by folder name…**. Choose a group, change one name, empty another, press **Add tags**, then **Undo** | Files get the tag of their folder. Files that have a tag of the group keep theirs, and the emptied folder's files get none. Undo takes exactly these tags away again |
+| CARD-VIEW-01 | In the preview window of a model press **Turn** or rotate it, then **Use on card**. Close it, look at the card, the list with pictures and the card of its folder. Rename the model and start the app again. Then **Reset view** and **Use on card** | All of them show the model from the chosen side, also after the rename and the restart. At the end they show the usual view again |
 
 | ID | Result on macOS |
 |----|-----------------|

@@ -649,4 +649,10 @@ The owner gave time for features and left the choice open. Not included: sorting
 
 The owner gave time for features and left the choice open. Not included: new files that come into such a folder later get nothing by themselves; a tag from two levels of folders at once.
 
+## CARD-VIEW — Choose from where a card shows a model
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/card-view.md) and CARD-VIEW-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: models inside ZIP files; zoom and the middle of the view; the same view for several models at once; not in the JSON backup.
+
 ## Broader deferred capabilities

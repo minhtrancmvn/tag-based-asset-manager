@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Rotate3d, RotateCcw, Ruler } from "lucide-react";
+import { Image as ImageIcon, Rotate3d, RotateCcw, Ruler } from "lucide-react";
 import { formatModelSize, type ModelMesh } from "../modelMesh";
 import { measurement, turnedBox, VIEW_SIDES, type Point } from "../modelView";
 import { modelVolume, volumeText } from "../modelVolume";
+import { cardView, type CardView } from "../cardViews";
 import type { ModelScene } from "../modelScene";
 import type { ViewLink } from "../viewLink";
 
@@ -13,6 +14,8 @@ interface ModelViewerProps {
   large?: boolean;
   /** Turns together with the other views of this link, at the same scale. */
   link?: ViewLink;
+  /** Shows the model on its card from this view; null is the usual one. Answers why it could not, or null. */
+  onUseOnCard?: (view: CardView | null) => Promise<string | null>;
   /** Called once the model is first drawn. */
   onShown?: () => void;
 }
@@ -25,7 +28,7 @@ function themeColor(name: string, fallback: string): string {
 }
 
 /** Interactive view of one mesh. three.js loads with the first viewer, so the app's start-up bundle stays small. */
-export function ModelViewer({ mesh, label, large = false, link, onShown }: ModelViewerProps) {
+export function ModelViewer({ mesh, label, large = false, link, onUseOnCard, onShown }: ModelViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<ModelScene | null>(null);
@@ -77,7 +80,19 @@ export function ModelViewer({ mesh, label, large = false, link, onShown }: Model
     };
   }, [mesh, link]);
 
+  const [cardNote, setCardNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (cardNote === null) return undefined;
+    const timer = setTimeout(() => setCardNote(null), 4000);
+    return () => clearTimeout(timer);
+  }, [cardNote]);
   const ready = state === "ready";
+  const useOnCard = async () => {
+    const direction = sceneRef.current?.direction();
+    if (!direction || !onUseOnCard) return;
+    const view = cardView(direction, turns);
+    setCardNote(await onUseOnCard(view) ?? (view ? "The card shows it from here now." : "The card shows the usual view again."));
+  };
   const volume = useMemo(() => modelVolume(mesh), [mesh]);
   const unit = mesh.millimetres ? "" : " (assumed)";
   const measure = () => {
@@ -96,6 +111,7 @@ export function ModelViewer({ mesh, label, large = false, link, onShown }: Model
         {state === "loading" && <p className="model-viewer-status" role="status">Loading 3D view…</p>}
         {state === "failed" && <p className="model-viewer-status" role="alert">3D view isn't available on this computer.</p>}
         {ready && points && <p className="model-viewer-status model-measured" role="status">{points.length === 2 ? `${measurement(points[0], points[1])}${unit}` : points.length === 1 ? "Click the second point." : "Click two points on the model."}</p>}
+        {ready && !points && cardNote && <p className="model-viewer-status model-measured" role="status">{cardNote}</p>}
         {state === "lost" && <p className="model-viewer-status" role="alert">3D view stopped. Select the file again to reload it.</p>}
       </div>
       <div className="model-viewer-meta">
@@ -105,6 +121,7 @@ export function ModelViewer({ mesh, label, large = false, link, onShown }: Model
             <span className="model-viewer-sides" role="group" aria-label="Look from">{VIEW_SIDES.map(({ side, label: name }) => <button key={side} type="button" className="quiet-button model-reset" disabled={!ready} onClick={() => sceneRef.current?.lookFrom(side)}>{name}</button>)}</span>
             <button type="button" className="quiet-button model-reset" disabled={!ready} title="Turn the model a quarter, when it lies on its back" onClick={turn}><Rotate3d size={13} /> Turn</button>
             <button type="button" className="quiet-button model-reset" disabled={!ready} aria-pressed={points !== null} title="Measure between two points" onClick={measure}><Ruler size={13} /> Measure</button>
+            {onUseOnCard && <button type="button" className="quiet-button model-reset" disabled={!ready} title="Show the model on its card and in the list from here. After Reset view it shows the usual view again" onClick={() => void useOnCard()}><ImageIcon size={13} /> Use on card</button>}
           </>}
           <button type="button" className="quiet-button model-reset" disabled={!ready} onClick={() => sceneRef.current?.resetView()}><RotateCcw size={13} /> Reset view</button>
         </span>

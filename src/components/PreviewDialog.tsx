@@ -11,6 +11,7 @@ import type { InsideSubtitles, Subtitles } from "../subtitles";
 import { keyTakesOff, type TagKeys } from "../tagKeys";
 import { useTagColorAttribute } from "../tagColors";
 import type { SuggestedTag } from "../suggestedTags";
+import type { ThumbnailApi } from "../thumbnailApi";
 import { SuggestedTags } from "./SuggestedTags";
 import { TagEditor } from "./TagEditor";
 import { NotesText } from "./NotesText";
@@ -52,6 +53,8 @@ interface PreviewDialogProps {
   onStep?: (by: -1 | 1) => void;
   onClose: () => void;
   onShown?: (kind: ShownPreview) => void;
+  /** Draws the card of a model from another side. */
+  onUseOnCard?: ThumbnailApi["useView"];
 }
 
 interface PreviewTagsProps {
@@ -133,7 +136,7 @@ const usesArrows = (target: EventTarget | null) => target instanceof HTMLElement
  * it before, or to the file's row when that node was replaced while the window was open. After a step to another file
  * the app brings that one into view instead.
  */
-export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadModelFacts, loadPrint, loadZip, loadZipItem, onUnpackPart, loadVideo, loadSubtitles, loadInsideSubtitles, place, tagKeys = {}, onTagKey, tagging, onStep, onClose, onShown }: PreviewDialogProps) {
+export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadModelFacts, loadPrint, loadZip, loadZipItem, onUnpackPart, loadVideo, loadSubtitles, loadInsideSubtitles, place, tagKeys = {}, onTagKey, tagging, onStep, onClose, onUseOnCard, onShown }: PreviewDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -222,7 +225,7 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
         <PreviewTags asset={asset} keys={tagKeys} disabled={disabled} onKey={onTagKey} tagging={tagging} boxRef={tagsRef} onLeave={() => dialogRef.current?.focus()} onNext={onStep && place && place.index < place.total - (place.gone ? 0 : 1) ? () => onStep(1) : undefined} />
         {asset.notes?.trim() && <div className="preview-notes" key={`notes ${asset.id}`} role="group" aria-label="Notes" tabIndex={0}><NotesText notes={asset.notes.trim()} /></div>}
         <div className="preview-dialog-body">
-          <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadModelFacts={loadModelFacts} loadPrint={loadPrint} loadZip={loadZip} loadZipItem={loadZipItem} onUnpackPart={onUnpackPart} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
+          <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadModelFacts={loadModelFacts} loadPrint={loadPrint} loadZip={loadZip} loadZipItem={loadZipItem} onUnpackPart={onUnpackPart} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onUseOnCard={onUseOnCard} onShown={onShown} large />
         </div>
       </section>
     </div>

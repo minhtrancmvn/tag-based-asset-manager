@@ -4,6 +4,7 @@ import {
   Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { USUAL_DIRECTION, type CardView } from "./cardViews";
 import type { ModelMesh } from "./modelMesh";
 import { turnedBox, type Point, type ViewSide } from "./modelView";
 import type { LinkedView, View } from "./viewLink";
@@ -15,6 +16,8 @@ export interface ModelScene extends LinkedView {
   lookFrom: (side: ViewSide) => void;
   /** Stands the model up after this many quarter turns from how it is in the file. */
   turnTo: (turns: number) => void;
+  /** From where the view looks at its middle now. */
+  direction: () => Point;
   /** Called whenever the user moved the view, not after `show`. */
   onView: (view: View) => void;
   /** Clicks on the model set points to measure between, and `onPoints` gets them, until it is called with null. */
@@ -104,7 +107,7 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
   // The bounding sphere is larger than most models' outline, so the view starts a little inside it.
   const reach = radius / Math.sin((camera.fov * Math.PI) / 360) * 0.9;
   let distance = reach;
-  const home = new Vector3(0.75, 0.55, 1);
+  const home = new Vector3(...USUAL_DIRECTION);
 
   const controls = new OrbitControls(camera, canvas);
   controls.screenSpacePanning = true;
@@ -185,6 +188,7 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
       following = false;
     },
     onView: () => {},
+    direction: () => camera.position.clone().sub(controls.target).toArray(),
     resetView,
     // Straight from above or below the view would have no "up", so it is off by next to nothing.
     lookFrom: (side) => look({ front: new Vector3(0, 0, 1), side: new Vector3(1, 0, 0), top: new Vector3(0, 1, 1e-4), bottom: new Vector3(0, -1, 1e-4) }[side]),
@@ -258,14 +262,17 @@ function sharedThumbnailRenderer(width: number, height: number): WebGLRenderer {
 
 /**
  * Draws `mesh` once, from the same three-quarter view the 3D viewer opens with, on a transparent ground with no bed
- * grid, and returns it as a PNG data URL. Throws when WebGL is unavailable.
+ * grid, and returns it as a PNG data URL; or from `view`, where the user chose one. Throws when WebGL is unavailable.
  */
-export function renderModelThumbnail(mesh: ModelMesh, width: number, height: number, color: string): string {
+export function renderModelThumbnail(mesh: ModelMesh, width: number, height: number, color: string, view: CardView | null = null): string {
   const renderer = sharedThumbnailRenderer(width, height);
   const { model, release } = modelObject(mesh, color);
   try {
     const [sizeX, sizeY, sizeZ] = [0, 1, 2].map((axis) => mesh.max[axis] - mesh.min[axis]);
-    model.position.set(-(mesh.min[0] + sizeX / 2), -(mesh.min[1] + sizeY / 2), -mesh.min[2]);
+    const [lookX, lookY, lookZ, turns] = view ?? [...USUAL_DIRECTION, 0];
+    const { min, max } = turnedBox(mesh, turns);
+    model.rotation.x = turns * Math.PI / 2;
+    model.position.set(-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -min[2]);
     const upright = new Group();
     upright.rotation.x = -Math.PI / 2;
     upright.add(model);
@@ -278,11 +285,11 @@ export function renderModelThumbnail(mesh: ModelMesh, width: number, height: num
     headlight.position.set(0.4, 0.6, 1);
     camera.add(headlight);
     scene.add(camera);
-    const target = new Vector3(0, sizeZ / 2, 0);
+    const target = new Vector3(0, (max[2] - min[2]) / 2, 0);
     const radius = Math.hypot(sizeX, sizeY, sizeZ) / 2 || span;
     // A little outside the viewer's start so the model stays whole when a folder collage crops the frame.
     const distance = radius / Math.sin((camera.fov * Math.PI) / 360) * 1.05;
-    camera.position.set(0.75, 0.55, 1).normalize().multiplyScalar(distance).add(target);
+    camera.position.set(lookX, lookY, lookZ).normalize().multiplyScalar(distance).add(target);
     camera.lookAt(target);
     renderer.render(scene, camera);
     return renderer.domElement.toDataURL("image/png");

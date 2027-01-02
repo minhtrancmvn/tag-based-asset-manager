@@ -25,7 +25,7 @@ function pictures(ready: Record<string, string> = {}) {
   const idle = { status: "idle" } as const;
   const states = new Map(Object.entries(ready).map(([id, url]) => [id, { status: "ready", url } as const]));
   const api: ThumbnailApi = {
-    keyFor: (asset) => (thumbnailKind(asset) ? asset.id : null), get: (key) => states.get(key) ?? idle, subscribe: () => () => {}, live: () => true,
+    keyFor: (asset) => (thumbnailKind(asset) ? asset.id : null), get: (key) => states.get(key) ?? idle, subscribe: () => () => {}, live: () => true as const, useView: async () => null,
     request: vi.fn((asset: Asset) => { asked.push(asset.id); return () => { asked.splice(asked.indexOf(asset.id), 1); }; }),
   };
   return { api, asked };
