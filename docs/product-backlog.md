@@ -475,4 +475,10 @@ The owner gave time for features and left the choice open. Not included: address
 
 The owner gave time for features and left the choice open. Not included: searching or sorting by website, folders, and files that were downloaded by a program that leaves no note.
 
+## PRINT-FILES — What a print file says about the print
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/print-files.md) and PRINT-FILES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: sliced 3MF projects (`.gcode.3mf`), resin printer files, the path of the nozzle, and searching by print time or filament.
+
 ## Broader deferred capabilities

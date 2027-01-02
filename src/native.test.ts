@@ -176,6 +176,7 @@ describe("native DTO bridge", () => {
     await nativeClient.previewZipItem("root1", "path:Pack.zip", "a/b.png");
     await nativeClient.previewZipModel("root1", "path:Pack.zip", "a/b.stl", true);
     await nativeClient.zipNames("root1", ["path:Pack.zip"]);
+    await nativeClient.previewPrint("root1", "path:Part.gcode");
     await nativeClient.fileSource("root1", "path:Pack.zip");
     expect(mocks.invoke.mock.calls).toEqual([
       ["preview_pdf", { libraryId: "root1", assetId: "path:Spec.pdf" }],
@@ -184,6 +185,7 @@ describe("native DTO bridge", () => {
       ["preview_zip_item", { libraryId: "root1", assetId: "path:Pack.zip", inside: "a/b.png", forCard: false }],
       ["preview_zip_model", { libraryId: "root1", assetId: "path:Pack.zip", inside: "a/b.stl", forCard: true }],
       ["zip_names", { libraryId: "root1", assetIds: ["path:Pack.zip"] }],
+      ["preview_print", { libraryId: "root1", assetId: "path:Part.gcode" }],
       ["file_source", { libraryId: "root1", assetId: "path:Pack.zip" }],
     ]);
   });

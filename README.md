@@ -239,6 +239,8 @@ A web address in the notes of an item is a link in the details panel. A click sh
 
 For a downloaded file, the details panel says **Downloaded from** with the website, as far as the browser noted it on this computer. **Add to notes** keeps the address with the item's tags, because that note of the browser can get lost when the file is copied or synced. Files unpacked from a downloaded ZIP file name the same website.
 
+For print files (`.gcode`, `.gco`, `.g` and `.bgcode`), the preview shows what the slicer noted in them: print time, filament with weight and length, layers, nozzle, printer and slicer, and its picture of the print, which is on the card too. **Show G-code** shows the beginning of the file itself. PrusaSlicer, OrcaSlicer, Bambu Studio, Cura and Simplify3D write such notes.
+
 Canonical tags live in per-directory sidecars, never app-local catalog paths or database. Scan row IDs remain path-derived UI identifiers; `metadataId` is persistent manifest UUID. New folder tags use local `.` entry. Legacy parent-owned folder entries honored when no self-entry exists; both-present ownership conflicts block writes. See [`docs/metadata-format.md`](docs/metadata-format.md). Path-based checks protect against stable symlink escapes but are not a sandbox against a hostile process racing filesystem substitution between validation and native operations. Do not scan untrusted folders undergoing hostile concurrent mutation. Strong handle-relative traversal is a later hardening item. Removing registration stops future requests and discards its frontend results, but a scan already running can finish reading its previously approved root; it cannot restore removed registration.
 
 ## Search examples

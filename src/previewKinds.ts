@@ -7,7 +7,9 @@ import type { Asset } from "./types";
 export const PREVIEW_EXTENSIONS = {
   /** SVG is shown as a picture only: it is loaded as an image, so no script in it runs. TIFF arrives as PNG; HEIC shows on macOS only. */
   image: ["avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"],
-  text: ["cfg", "csv", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
+  /** Files for a 3D printer: what the slicer noted in them. The text ones are in `text` too, for their contents. */
+  print: ["bgcode", "g", "gco", "gcode"],
+  text: ["cfg", "csv", "g", "gco", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
   model: ["3mf", "obj", "step", "stl", "stp"],
   pdf: ["pdf"],
   /** Word, Excel and PowerPoint, read as text, with the pictures in docx and pptx files. */
@@ -24,7 +26,7 @@ export type PreviewKind = keyof typeof PREVIEW_EXTENSIONS;
 export function previewKind(asset: Pick<Asset, "kind" | "status" | "extension" | "name">): PreviewKind | null {
   if (asset.kind !== "file" || asset.status === "missing") return null;
   const extension = (asset.extension ?? asset.name.split(".").pop() ?? "").toLowerCase();
-  for (const kind of ["model", "pdf", "document", "video", "archive", "image", "text"] as const) {
+  for (const kind of ["model", "pdf", "document", "video", "archive", "print", "image", "text"] as const) {
     if ((PREVIEW_EXTENSIONS[kind] as readonly string[]).includes(extension)) return kind;
   }
   return null;

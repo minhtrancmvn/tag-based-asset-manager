@@ -5,7 +5,7 @@ import { decodeModelMesh } from "./modelMesh";
 import { THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH, type ThumbnailKind } from "./thumbnails";
 
 /** What the loaders need from the native client. */
-export type ThumbnailClient = Pick<LibraryClient, "previewAsset" | "previewPdf" | "previewModelThumbnail" | "prepareVideoThumbnail" | "zipNames" | "previewZipItem" | "previewZipModel">;
+export type ThumbnailClient = Pick<LibraryClient, "previewAsset" | "previewPdf" | "previewModelThumbnail" | "prepareVideoThumbnail" | "zipNames" | "previewZipItem" | "previewZipModel" | "previewPrint">;
 
 /** JPEG quality for photographs and frames; PDF pages and models keep a flat look, so PNG keeps them crisp and small. */
 const JPEG_QUALITY = 0.82;
@@ -38,6 +38,7 @@ export async function loadThumbnail(client: ThumbnailClient, libraryId: string, 
     case "pdf": return pdfThumbnail(client, libraryId, asset);
     case "video": return videoThumbnail(client, libraryId, asset, onUnfinished);
     case "model": return modelPicture(await client.previewModelThumbnail(libraryId, asset.id));
+    case "print": return printPicture(client, libraryId, asset);
     case "zip": return zipThumbnail(client, libraryId, asset);
   }
 }
@@ -271,6 +272,12 @@ async function zipThumbnail(client: ThumbnailClient, libraryId: string, asset: A
     }
   }
   return null;
+}
+
+/** The slicer's picture of the print, whole: its ground is usually clear, and it is often square. */
+async function printPicture(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
+  const { picture } = await client.previewPrint(libraryId, asset.id);
+  return picture ? imagePicture({ kind: "image", content: picture, mimeType: null, truncated: false, message: null }) : null;
 }
 
 async function modelPicture(bytes: ArrayBuffer): Promise<string | null> {

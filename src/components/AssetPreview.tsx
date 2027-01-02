@@ -3,20 +3,22 @@ import { Maximize2 } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
+import type { PrintFacts } from "../printFacts";
 import type { ZipContents, ZipItem } from "../zipContents";
 import type { VideoSource } from "../videoSource";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
-import { previewKind } from "../previewKinds";
+import { PREVIEW_EXTENSIONS, previewKind } from "../previewKinds";
 import { toAppError } from "../native";
 import { filmOf } from "../watchPlace";
 import { formatSize } from "../catalog";
 import { ModelViewer } from "./ModelViewer";
 import { PdfViewer } from "./PdfViewer";
 import { DocumentViewer } from "./DocumentViewer";
+import { PrintViewer } from "./PrintViewer";
 import { ZipViewer } from "./ZipViewer";
 import { VideoPlayer } from "./VideoPlayer";
 
-export type ShownPreview = "image" | "text" | "model" | "pdf" | "document" | "archive" | "video";
+export type ShownPreview = "image" | "text" | "model" | "pdf" | "document" | "print" | "archive" | "video";
 
 interface PreviewBodyProps {
   asset: Asset;
@@ -29,6 +31,8 @@ interface PreviewBodyProps {
   loadPdf?: (asset: Asset) => Promise<ArrayBuffer | null>;
   /** Reads the text of a Word, Excel or PowerPoint file. Without it, those files fall back to `load`. */
   loadDocument?: (asset: Asset) => Promise<DocumentPreview | null>;
+  /** Reads what a slicer noted in a print file. Without it, those files fall back to `load`. */
+  loadPrint?: (asset: Asset) => Promise<PrintFacts | null>;
   /** Lists what is in a ZIP file. Without it, those files fall back to `load`. */
   loadZip?: (asset: Asset) => Promise<ZipContents | null>;
   /** Reads a picture, text file or 3D model in a ZIP by its path in the list. Without it, the list is only a list. */
@@ -77,6 +81,11 @@ export function PreviewBody(props: PreviewBodyProps) {
   if (props.loadDocument && kind === "document") {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadDocument} loading="Loading document…"
       render={(preview) => <DocumentViewer preview={preview} large={large} onShown={() => onShown?.("document")} />} />;
+  }
+  if (props.loadPrint && kind === "print") {
+    const readable = (PREVIEW_EXTENSIONS.text as readonly string[]).includes((asset.extension ?? "").toLowerCase());
+    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadPrint} loading="Reading print file…"
+      render={(facts) => <PrintViewer key={asset.id} facts={facts} label={asset.name} large={large} text={readable ? () => <FilePreviewBody {...props} onShown={undefined} /> : undefined} onShown={() => onShown?.("print")} />} />;
   }
   if (props.loadZip && kind === "archive") {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadZip} loading="Reading ZIP file…"

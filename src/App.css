@@ -665,9 +665,9 @@ button.tag-chip:hover { filter: brightness(.96); }
 .note-link { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .note-link:hover { text-decoration-thickness: 2px; }
 .note-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
-.note-link-question { position: static; margin-top: 8px; box-shadow: none; }
+.pdf-link-question.note-link-question { position: static; margin-top: 8px; box-shadow: none; }
 .note-link-failed { margin: 6px 0 0; color: var(--ink); font-size: var(--fs-small); }
-.source-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.detail-list dd.source-detail { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; max-width: none; text-align: left; }
 .source-detail > .note-link-failed, .source-detail > div { flex: 1 0 100%; }
 .notes-edit-button { height: 24px; padding: 0 8px; border: 1px solid var(--control); border-radius: var(--radius-chip); background: var(--paper); color: var(--ink); font-size: var(--fs-small); font-weight: 500; }
 .notes-edit-button:hover:not(:disabled) { background: var(--row-hover); }
@@ -1148,6 +1148,10 @@ h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
 .document-table { border-collapse: collapse; font-size: var(--fs-micro); }
 .document-table td { max-width: 220px; padding: 3px 8px; overflow: hidden; border: 1px solid var(--line); color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
 .asset-preview .document-note, .document-note { margin: 0; color: var(--muted); font-size: var(--fs-micro); }
+.print-viewer { display: grid; gap: 8px; min-width: 0; }
+.print-viewer .detail-list > div:first-child { padding-top: 0; }
+.print-text-button { justify-self: start; }
+.print-viewer-large .detail-list dd { max-width: none; }
 .zip-tree ul { margin: 0; padding: 0; list-style: none; }
 .zip-tree ul ul { padding-left: 14px; }
 .zip-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 4px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--ink); font: inherit; text-align: left; }

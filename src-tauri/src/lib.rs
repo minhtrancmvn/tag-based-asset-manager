@@ -17,6 +17,7 @@ mod model_mesh;
 mod mp4_boxes;
 mod mp4_subtitles;
 mod player_prefs;
+mod print_facts;
 mod program_prefs;
 mod reconcile;
 mod reconcile_apply;
@@ -182,6 +183,7 @@ pub fn run() {
             backend::preview_model_thumbnail,
             backend::preview_document,
             backend::preview_zip,
+            backend::preview_print,
             backend::zip_names,
             backend::preview_zip_item,
             backend::preview_zip_model,

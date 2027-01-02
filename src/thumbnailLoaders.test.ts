@@ -11,6 +11,7 @@ function client(overrides: Partial<ThumbnailClient> = {}): ThumbnailClient {
     previewPdf: vi.fn(),
     previewModelThumbnail: vi.fn(),
     zipNames: vi.fn(),
+    previewPrint: vi.fn(),
     previewZipItem: vi.fn(async () => ({ kind: "unsupported" as const, content: null, mimeType: null, truncated: false, message: "no" })),
     previewZipModel: vi.fn(),
     prepareVideoThumbnail: vi.fn(async () => ({ kind: "unsupported" as const, message: "can't play" })),

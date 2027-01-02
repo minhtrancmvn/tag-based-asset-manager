@@ -3090,6 +3090,23 @@ pub async fn preview_zip(
     .map_err(|error| AppError::from(format!("ZIP preview task failed: {error}")))?
 }
 
+/// Reads what a slicer wrote into a print file (`print_facts`). Only a few MiB at both ends, so a newer request needs
+/// not stop it.
+#[tauri::command]
+pub async fn preview_print(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<crate::print_facts::PrintFacts> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let downloads = &asset_operations::reading_downloads;
+        asset_operations::preview_print_domain(&state, &library_id, &asset_id, downloads)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Print file preview task failed: {error}")))?
+}
+
 /// Latest request for a file in a ZIP, of both commands below.
 static LATEST_ZIP_ITEM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

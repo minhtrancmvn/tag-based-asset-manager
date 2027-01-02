@@ -50,7 +50,9 @@ export function collageFor(asset: Asset, children: readonly Asset[] | undefined)
   if (asset.kind !== "folder" || !children || children.length === 0) return [];
   // Many ZIP files have nothing to show, which would leave an empty place.
   const candidates = children.filter((child) => ![null, "zip"].includes(thumbnailKind(child)));
-  candidates.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  // Not every print file has a picture either; they come last.
+  const late = (child: Asset) => Number(thumbnailKind(child) === "print");
+  candidates.sort((a, b) => late(a) - late(b) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   return candidates.slice(0, FOLDER_COLLAGE_SIZE);
 }
 

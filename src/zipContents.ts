@@ -1,6 +1,6 @@
 import { compareText } from "./catalog";
 import type { ModelMesh } from "./modelMesh";
-import { previewKind } from "./previewKinds";
+import { PREVIEW_EXTENSIONS, previewKind } from "./previewKinds";
 import type { PreviewResult } from "./types";
 
 /** What is in a ZIP file, as `preview_zip` returns it (src-tauri/src/zip_contents.rs). */
@@ -36,6 +36,7 @@ export type ZipItem = { kind: "model"; mesh: ModelMesh } | { kind: "file"; previ
 export function zipItemKind(path: string): "model" | "image" | "text" | null {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const kind = name.includes(".") ? previewKind({ kind: "file", status: "ready", extension: null, name }) : null;
+  if (kind === "print") return (PREVIEW_EXTENSIONS.text as readonly string[]).includes(name.slice(name.lastIndexOf(".") + 1).toLowerCase()) ? "text" : null;
   return kind === "model" || kind === "image" || kind === "text" ? kind : null;
 }
 
