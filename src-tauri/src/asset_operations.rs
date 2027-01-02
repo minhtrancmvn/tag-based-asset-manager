@@ -1585,6 +1585,7 @@ fn is_text_candidate(path: &Path) -> bool {
                 | "gcode"
                 | "gco"
                 | "g"
+                | "scad"
         )
     )
 }

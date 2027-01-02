@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findPlaces, knownPlaces, MAX_PLACES, startPlaces } from "./goTo";
+import { findPlaces, knownPlaces, MAX_PLACES, MAX_RECENT, startPlaces, withRecent } from "./goTo";
 import type { Asset, SavedSearch } from "./types";
 
 const at = (relativePath: string, over: Partial<Asset> = {}) => ({ id: `path:${relativePath}`, name: relativePath.split("/").pop(), relativePath, kind: relativePath.includes(".") ? "file" : "folder", status: "ready", ...over }) as Asset;
@@ -27,6 +27,13 @@ describe("the Go to window", () => {
 
   it("starts with favorite folders that are still there, and saved searches", () => {
     expect(startPlaces(known, ["Gone", "Models/Dragon"]).map(({ key }) => key)).toEqual(["path:Models/Dragon", "search:s1"]);
+  });
+
+  it("starts with what was opened before, each place once", () => {
+    const keys = startPlaces(known, ["Models/Dragon"], ["tag:pla", "path:Gone.stl", "search:s1", "path:Snapdragon.stl"]).map(({ key }) => key);
+    expect(keys).toEqual(["tag:pla", "search:s1", "path:Snapdragon.stl", "path:Models/Dragon"]);
+    expect(withRecent(["a", "b", "c"], "c")).toEqual(["c", "a", "b"]);
+    expect(withRecent(Array.from({ length: MAX_RECENT }, (_, index) => `${index}`), "new")).toHaveLength(MAX_RECENT);
   });
 
   it("stays quick with a hundred thousand items", () => {

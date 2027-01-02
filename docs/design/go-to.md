@@ -15,7 +15,7 @@ Getting to a folder three levels down takes three double-clicks and some scrolli
 - A tag lists everything in the library that has it.
 - A saved search is loaded.
 
-Before anything is typed, the favorite folders and the saved searches are there.
+Before anything is typed, the last eight places are there, the latest first: folders that were opened, files opened with their program, and what was chosen in this window. Below them come the favorite folders and the saved searches.
 
 ## Decisions
 
@@ -26,4 +26,6 @@ Before anything is typed, the favorite folders and the saved searches are there.
 | Notes and the contents of ZIP files | Not looked through | That is what the search is for. This window is about names |
 | How many | 50 | Who doesn't see it types one more letter |
 | Missing items | Left out | There is nothing to open |
+| The last places | Kept until the app closes or the library changes, never on the drive | They help within one sitting, and a list of opened files is nothing to leave behind |
+| Files only looked at in the preview | Not among the last places | Stepping through a folder with the arrow keys would push everything else out |
 | Typing errors | Not guessed | The list would hold things nobody asked for |

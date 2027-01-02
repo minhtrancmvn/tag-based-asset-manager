@@ -39,7 +39,7 @@ import { followKeyRename, keepTagKeysOf, keyOfTag, keyTakesOff, setTagKey, useTa
 import { ZipSearchLine } from "./components/ZipSearchLine";
 import { useZipSearch } from "./zipSearch";
 import { GoToDialog } from "./components/GoToDialog";
-import type { GoToPlace } from "./goTo";
+import { withRecent, type GoToPlace } from "./goTo";
 import { SelectionTags } from "./components/SelectionTags";
 import { RelatedFilesList } from "./components/RelatedFilesList";
 import { relatedTo, relateFiles } from "./relatedFiles";
@@ -482,6 +482,8 @@ function App() {
   const previewSpot = useRef(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [goToOpen, setGoToOpen] = useState(false);
+  /** What was opened in this session, for the Go to window. */
+  const [recentPlaces, setRecentPlaces] = useState<string[]>([]);
   /** Letters typed in the list to jump to a name, and when the last one came. */
   const typedName = useRef({ text: "", at: 0 });
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -648,6 +650,7 @@ function App() {
     setPreviewTargetId(null);
     setTagDrafts({});
     setTagPopover(null);
+    setRecentPlaces([]);
     ++reconnectRequest.current;
   }, [library?.id]);
 
@@ -1152,6 +1155,7 @@ function App() {
     const row = [...(tableScrollRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === rowId);
     (row ?? importButtonRef.current)?.focus({ preventScroll: true });
   });
+  const recentElsewhere = useMemo(() => recentPlaces.filter((key) => key !== `path:${currentFolder}`), [recentPlaces, currentFolder]);
   const librarySavedSearches = useMemo(() => (savedSearches ?? []).filter((search) => search.libraryId === library?.id), [savedSearches, library?.id]);
   /** What each saved search would list in the open folder now. */
   const savedSearchCounts = useMemo(() => new Map(librarySavedSearches.map(({ id, filters }) => [id, countMatches(filters, searchable, directChildren, insideOf)])), [librarySavedSearches, searchable, directChildren, insideOf]);
@@ -1284,6 +1288,7 @@ function App() {
     setCurrentFolder(path);
     folderChosen.current = true;
     if (library) rememberFolder(library.id, path);
+    if (path) setRecentPlaces((recent) => withRecent(recent, `path:${path}`));
     setSelectedIds([]);
     setAnchorId(null);
     setBulkTargets(null);
@@ -1328,6 +1333,8 @@ function App() {
     else if (place.kind === "search") loadSavedSearch(place.search);
     else if (place.asset.relativePath === currentFolder) applyFilters(CLEARED_FILTERS);
     else navigateFolder(place.asset.relativePath);
+    // After the folder it may have led to, so that the place itself comes first the next time.
+    setRecentPlaces((recent) => withRecent(recent, place.key));
     // The arrow keys go on in the list, not in what had the focus before.
     if (place.kind !== "file") setRevealId("");
   }
@@ -1619,6 +1626,7 @@ function App() {
 
   async function runAction(asset: Asset, action: "open" | "reveal" | "copyFullPath" | "copyRelativePath"): Promise<void> {
     setContextTarget(null);
+    if (action === "open") setRecentPlaces((recent) => withRecent(recent, asset.id));
     await performAction(asset, action);
   }
 
@@ -2095,6 +2103,7 @@ function App() {
     folderFilters.current = new Map([...folderFilters.current].map(([path, filters]) => [followMoves(path, moves), filters]));
     setSelectedIds((ids) => ids.map(followId));
     setAnchorId((id) => id === null ? null : followId(id));
+    setRecentPlaces((recent) => recent.map(followId));
   }
 
   /** The row that takes the focus once `leaving` have left the list; empty for the list itself. */
@@ -3031,7 +3040,7 @@ function App() {
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
       {previewTarget && library && <PreviewDialog key={library.id} tagKeys={tagKeys} onTagKey={canEditTags(previewTarget) ? (key) => pressTagKey(key, [previewTarget]) : undefined} tagging={isDesktop && canEditTags(previewTarget) ? { availableTags, saving: editingAssetId !== null, onAdd: (tag) => addTag(previewTarget, tag), onRemove: (tag) => editTags(previewTarget, [], [tag], noteTags), suggestions: suggestionsFor?.id === previewTarget.id ? suggestions : [] } : undefined} place={previewPlace} onStep={stepPreview} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadModelFacts={loadModelFacts} loadPrint={loadPrint} loadZip={previewZip} loadZipItem={previewZipItem} onUnpackPart={unpackPart} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={closePreview} />}
       {compared.length === 2 && library && <CompareDialog assets={[compared[0]!, compared[1]!]} libraryId={library.id} disabled={!isDesktop || busy} loaders={{ load: previewAsset, loadModel: previewModel, loadPdf: previewPdf, loadDocument: previewDocument, loadModelFacts: previewModelFacts, loadPrint: previewPrint, loadZip: previewZip, loadZipItem: previewZipItem, loadVideo: previewVideo, loadSubtitles: previewSubtitles, loadInsideSubtitles: previewInsideSubtitles }} formatSize={formatSize} onShow={(asset) => { setComparedIds(null); showInFolder(asset); }} onDelete={(asset) => { setComparedIds(null); requestDelete(asset, false); }} onClose={() => setComparedIds(null)} />}
-      {goToOpen && library && <GoToDialog assets={assets} tags={availableTags} searches={librarySavedSearches} favorites={favorites} onGo={goTo} onClose={() => setGoToOpen(false)} />}
+      {goToOpen && library && <GoToDialog assets={assets} tags={availableTags} searches={librarySavedSearches} favorites={favorites} recent={recentElsewhere} onGo={goTo} onClose={() => setGoToOpen(false)} />}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null && !shortcutsOpen} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onDropTag={(targets, tag) => void addTagsTo(targets, [tag])} onLeave={(targets) => void dragOut(targets)} />}
       {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} blocked={busy ? "Wait until the current action is done" : otherDialogOpen || usageDialog !== null || previewTargetId !== null || shortcutsOpen ? "Close the open window first" : null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} onRefused={forgetDrop} onDrop={(dropId, folder) => { setContextTarget(null); dismissError(); setDropped({ dropId, folder }); }} />}

@@ -10,12 +10,14 @@ interface GoToDialogProps {
   tags: readonly string[];
   searches: readonly SavedSearch[];
   favorites: readonly string[];
+  /** Keys of the places opened before, the latest first. */
+  recent: readonly string[];
   onGo: (place: GoToPlace) => void;
   onClose: () => void;
 }
 
 /** Opens a folder, file, tag or saved search by typing a part of its name. */
-export function GoToDialog({ assets, tags, searches, favorites, onGo, onClose }: GoToDialogProps) {
+export function GoToDialog({ assets, tags, searches, favorites, recent, onGo, onClose }: GoToDialogProps) {
   const listId = useId();
   const { dialogRef, onKeyDown } = useDialogKeys(false, onClose);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -24,7 +26,7 @@ export function GoToDialog({ assets, tags, searches, favorites, onGo, onClose }:
   const [active, setActive] = useState(0);
   const known = useMemo(() => knownPlaces(assets, tags, searches), [assets, tags, searches]);
   const typed = useDeferredValue(text);
-  const places = useMemo(() => typed.trim() === "" ? startPlaces(known, favorites) : findPlaces(known, typed), [known, favorites, typed]);
+  const places = useMemo(() => typed.trim() === "" ? startPlaces(known, favorites, recent) : findPlaces(known, typed), [known, favorites, recent, typed]);
   const index = Math.min(active, places.length - 1);
 
   useEffect(() => { inputRef.current?.focus(); }, []);
@@ -61,7 +63,7 @@ export function GoToDialog({ assets, tags, searches, favorites, onGo, onClose }:
             </li>
           ))}
         </ul>
-        {places.length === 0 && <p className="go-to-empty" role="status">{text.trim() === "" ? "Type a part of the name. Your favorite folders and saved searches show here first." : "Nothing in this library has that name."}</p>}
+        {places.length === 0 && <p className="go-to-empty" role="status">{text.trim() === "" ? "Type a part of the name. What you opened before, your favorite folders and saved searches show here first." : "Nothing in this library has that name."}</p>}
       </section>
     </div>
   );

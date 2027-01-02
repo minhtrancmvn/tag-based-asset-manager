@@ -49,8 +49,21 @@ export function findPlaces(known: readonly Known[], text: string, limit = MAX_PL
     .map(({ place }) => place);
 }
 
-/** Before anything is typed: the favorite folders and the saved searches. */
-export function startPlaces(known: readonly Known[], favorites: readonly string[]): GoToPlace[] {
+/** So many places are remembered for the next time the window opens. */
+export const MAX_RECENT = 8;
+
+/** The places opened before, the latest first. */
+export const withRecent = (recent: readonly string[], key: string): string[] => [key, ...recent.filter((other) => other !== key)].slice(0, MAX_RECENT);
+
+/** Before anything is typed: where the user was before (`recent` holds keys), then the favorite folders and the saved searches. */
+export function startPlaces(known: readonly Known[], favorites: readonly string[], recent: readonly string[] = []): GoToPlace[] {
+  const byKey = new Map(recent.length > 0 ? known.map(({ place }) => [place.key, place] as const) : []);
+  const before = recent.flatMap((key) => byKey.get(key) ?? []);
+  const others = placesKept(known, favorites).filter((place) => !recent.includes(place.key));
+  return [...before, ...others].slice(0, MAX_PLACES);
+}
+
+function placesKept(known: readonly Known[], favorites: readonly string[]): GoToPlace[] {
   const folders = new Map(known.flatMap(({ place }) => place.kind === "folder" ? [[place.asset.relativePath, place] as const] : []));
-  return [...favorites.flatMap((path) => folders.get(path) ?? []), ...known.flatMap(({ place }) => place.kind === "search" ? [place] : [])].slice(0, MAX_PLACES);
+  return [...favorites.flatMap((path) => folders.get(path) ?? []), ...known.flatMap(({ place }) => place.kind === "search" ? [place] : [])];
 }

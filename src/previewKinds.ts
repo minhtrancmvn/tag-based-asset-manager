@@ -9,7 +9,7 @@ export const PREVIEW_EXTENSIONS = {
   image: ["avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"],
   /** Files for a 3D printer: what the slicer noted in them. The text ones are in `text` too, for their contents. */
   print: ["bgcode", "g", "gco", "gcode"],
-  text: ["cfg", "csv", "g", "gco", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
+  text: ["cfg", "csv", "g", "gco", "gcode", "ini", "json", "log", "md", "mtl", "scad", "toml", "txt", "xml", "yaml", "yml"],
   model: ["3mf", "glb", "obj", "ply", "step", "stl", "stp"],
   /** Drawings whose shapes nothing here can draw: the picture stored in them and what they say. */
   design: ["blend", "fcstd"],

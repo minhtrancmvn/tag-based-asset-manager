@@ -239,7 +239,7 @@ A web address in the notes of an item is a link in the details panel. A click sh
 
 For a downloaded file, the details panel says **Downloaded from** with the website, as far as the browser noted it on this computer. **Add to notes** keeps the address with the item's tags, because that note of the browser can get lost when the file is copied or synced. Files unpacked from a downloaded ZIP file name the same website.
 
-For print files (`.gcode`, `.gco`, `.g` and `.bgcode`), the preview shows what the slicer noted in them: print time, filament with weight and length, layers, nozzle, printer and slicer, and its picture of the print, which is on the card too. **Show G-code** shows the beginning of the file itself. PrusaSlicer, OrcaSlicer, Bambu Studio, Cura and Simplify3D write such notes.
+For print files (`.gcode`, `.gco`, `.g` and `.bgcode`), the preview shows what the slicer noted in them: print time, filament with weight and length, layers, nozzle, printer and slicer, and its picture of the print, which is on the card too. **Show G-code** shows the beginning of the file itself. PrusaSlicer, OrcaSlicer, Bambu Studio, Cura and Simplify3D write such notes. OpenSCAD files (`.scad`) are shown as text.
 
 For tags you use all the time, right-click the tag in the sidebar and choose a **Key** from 1 to 9. That key then adds the tag to the selected items, or takes it off when all of them have it. It works in the preview window too, which shows the file's tags: open the first untagged file with Space, press a key, go on with the right arrow.
 
@@ -255,7 +255,7 @@ A tag group such as `status:` or `material:` can have a column of its own in the
 
 Undo has several steps for tags and notes. After one is taken back, the line below the list names the edit before it, and **Undo** or Cmd/Ctrl+Z takes that back too, up to 20 edits. A rename, move or Delete can only be undone while it is the latest change.
 
-**Cmd+K** or **Ctrl+K**, or **Go to…** in the sidebar, opens any folder, file, tag or saved search by a part of its name. Words can also be from the folders above, such as `dragon wing`. Before you type, it lists your favorite folders and saved searches.
+**Cmd+K** or **Ctrl+K**, or **Go to…** in the sidebar, opens any folder, file, tag or saved search by a part of its name. Words can also be from the folders above, such as `dragon wing`. Before you type, it lists what you opened last. Before you type, it lists your favorite folders and saved searches.
 
 With several items selected, the details panel lists all their tags. A tag that only some of them have shows how many; **+** adds it to the others and **×** takes it off. The box below adds a new tag to all of them. Changes are made at once, and **Undo** takes them back.
 

@@ -9859,6 +9859,8 @@ describe("keys for the list and its folders", () => {
     press("ArrowDown");
     expect(focused()).toBe("Part.iges");
     press("k", { ctrlKey: true });
+    // What was opened before comes first, except the folder that is open.
+    expect(screen.getAllByRole("option").map((option) => option.querySelector("span")!.textContent)).toEqual(["kind:part", "Inner.txt", "Models", "Old"]);
     press("Escape");
     expect([screen.queryByRole("dialog"), focused()]).toEqual([null, "Part.iges"]);
   });

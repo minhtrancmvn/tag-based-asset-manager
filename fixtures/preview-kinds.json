@@ -6,6 +6,6 @@
   "model": ["3mf", "glb", "obj", "ply", "step", "stl", "stp"],
   "pdf": ["pdf"],
   "print": ["bgcode", "g", "gco", "gcode"],
-  "text": ["cfg", "csv", "g", "gco", "gcode", "ini", "json", "log", "md", "mtl", "toml", "txt", "xml", "yaml", "yml"],
+  "text": ["cfg", "csv", "g", "gco", "gcode", "ini", "json", "log", "md", "mtl", "scad", "toml", "txt", "xml", "yaml", "yml"],
   "video": ["3gp", "avi", "flv", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "webm", "wmv"]
 }
