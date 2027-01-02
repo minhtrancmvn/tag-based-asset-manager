@@ -437,6 +437,8 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .name-content .name-folder { flex: 0 1 auto; min-width: 40px; color: var(--muted); font-size: var(--fs-small); }
 .folder-name { font-weight: 600; }
 .icon-folder { color: var(--accent) !important; fill: color-mix(in srgb, var(--accent) 22%, transparent); }
+.asset-table .group-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-small); }
+.group-column-sort span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asset-table .type-cell, .asset-table .date-cell, .asset-table .size-cell { color: var(--muted); font-size: var(--fs-small); }
 .asset-table .size-cell, .asset-table .date-cell { font-variant-numeric: tabular-nums; }
 .asset-table .size-cell { text-align: right; }

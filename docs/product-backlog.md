@@ -511,4 +511,10 @@ The owner gave time for features and left the choice open. Not included: colors 
 
 The owner gave time for features and left the choice open. Not included: tags that a folder passes on to its files by itself.
 
+## GROUP-COLUMNS — A tag group as a column
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/group-columns.md) and GROUP-COLUMNS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: changing the order of the columns, and remembering the sort order by such a column after a restart.
+
 ## Broader deferred capabilities

@@ -12,10 +12,9 @@ use tauri::State;
 
 const VERSION: u32 = 1;
 const FILE: &str = "single-groups.json";
-const UNREADABLE: &str = "The single-tag groups could not be read";
 
 /// Library ID to the groups, each in lower case and written `status:`.
-type SingleGroups = BTreeMap<String, Vec<String>>;
+pub(crate) type SingleGroups = BTreeMap<String, Vec<String>>;
 
 #[derive(Serialize, Deserialize)]
 struct GroupsFile {
@@ -24,22 +23,35 @@ struct GroupsFile {
 }
 
 #[derive(Clone)]
-pub struct SingleGroupStore(AppDataFile);
+pub struct SingleGroupStore {
+    file: AppDataFile,
+    /// How messages call what is in it.
+    what: &'static str,
+}
 
 impl SingleGroupStore {
     pub fn new(app_data: &Path) -> Self {
-        Self(AppDataFile::new(app_data, FILE))
+        Self::named(app_data, FILE, "single-tag groups")
     }
 
-    fn load(&self) -> Result<SingleGroups, String> {
-        let Some(bytes) = self.0.read_existing().map_err(|()| UNREADABLE)? else {
+    /// Another file of the same kind (`group_columns.rs`).
+    pub(crate) fn named(app_data: &Path, file: &str, what: &'static str) -> Self {
+        Self {
+            file: AppDataFile::new(app_data, file),
+            what,
+        }
+    }
+
+    pub(crate) fn load(&self) -> Result<SingleGroups, String> {
+        let unreadable = || format!("The {} could not be read", self.what);
+        let Some(bytes) = self.file.read_existing().map_err(|()| unreadable())? else {
             return Ok(SingleGroups::new());
         };
         serde_json::from_slice::<GroupsFile>(&bytes)
             .ok()
             .filter(|file| file.version == VERSION)
             .map(|file| file.groups)
-            .ok_or_else(|| UNREADABLE.into())
+            .ok_or_else(unreadable)
     }
 
     /// The groups of one library, for a backup.
@@ -47,7 +59,7 @@ impl SingleGroupStore {
         Ok(self.load()?.remove(library_id).unwrap_or_default())
     }
 
-    fn save(&self, groups: SingleGroups) -> Result<(), String> {
+    pub(crate) fn save(&self, groups: SingleGroups) -> Result<(), String> {
         self.load()?;
         let file = GroupsFile {
             version: VERSION,
@@ -55,11 +67,11 @@ impl SingleGroupStore {
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|error| error.to_string())?;
         if bytes.len() as u64 > MAX_BYTES {
-            return Err("There are too many single-tag groups".into());
+            return Err(format!("There are too many {}", self.what));
         }
-        self.0
+        self.file
             .save(&bytes)
-            .map_err(|error| format!("The single-tag groups could not be saved: {error}"))
+            .map_err(|error| format!("The {} could not be saved: {error}", self.what))
     }
 }
 

@@ -8587,6 +8587,34 @@ describe("rename and move", () => {
       unmount();
     });
 
+    it("gives a tag group a column and sorts by it", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:todo", "plain"], "Other": ["status:failed"] }) });
+      const { unmount } = render(<App />);
+      await settle();
+      const choose = async (name: string) => {
+        fireEvent.contextMenu(screen.getByRole("button", { name: /^status group/ }));
+        // The web view's own menu stays away from the app's menu: macOS asks for it after Shift+F10.
+        expect(fireEvent.contextMenu(screen.getByRole("menuitemcheckbox", { name }))).toBe(false);
+        fireEvent.click(screen.getByRole("menuitemcheckbox", { name }));
+        await settle();
+      };
+      const heading = () => screen.queryByRole("columnheader", { name: "status" });
+      const names = () => assetRows().map((row) => row.dataset.assetId);
+      expect(heading()).toBeNull();
+      await choose("Show as column");
+      expect([...document.querySelectorAll(".group-cell")].map((cell) => cell.textContent).sort()).toEqual(["", "failed", "todo"]);
+      expect(names()).toEqual(["path:Models", "path:Other", "path:Gear.stl"]);
+      fireEvent.click(within(heading()!).getByRole("button"));
+      expect(heading()!.getAttribute("aria-sort")).toBe("ascending");
+      expect(screen.getByRole("columnheader", { name: "Name" }).getAttribute("aria-sort")).toBe("none");
+      // The folder without a value is last of the folders.
+      expect(names()).toEqual(["path:Other", "path:Models", "path:Gear.stl"]);
+      await choose("Hide column");
+      expect(heading()).toBeNull();
+      expect(names()).toEqual(["path:Models", "path:Other", "path:Gear.stl"]);
+      unmount();
+    });
+
     it("replaces the other tag of a group that allows one tag per item", async () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["status:todo", "plain"], "Other": ["status:failed"] }) });
       render(<App />);
