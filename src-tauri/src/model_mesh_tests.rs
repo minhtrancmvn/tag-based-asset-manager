@@ -510,6 +510,7 @@ fn encode_writes_the_header_then_aligned_arrays() {
         positions: vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
         indices: vec![0, 1, 2],
         millimetres: true,
+        colors: Vec::new(),
     };
     let bytes = encode(&mesh);
     assert_eq!(&bytes[..4], b"TAMM");
@@ -532,6 +533,7 @@ fn check_encoded_accepts_only_a_complete_mesh_within_the_limits() {
         positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
         indices: vec![0, 1, 2],
         millimetres: true,
+        colors: Vec::new(),
     });
     let limits = Limits::default();
     assert!(check_encoded(&bytes, &limits));
@@ -553,6 +555,7 @@ fn check_encoded_accepts_only_a_complete_mesh_within_the_limits() {
         positions: vec![0.0; 9],
         indices: Vec::new(),
         millimetres: true,
+        colors: Vec::new(),
     });
     assert!(!check_encoded(&no_triangles, &limits));
     // The last index pointing one past the last vertex.

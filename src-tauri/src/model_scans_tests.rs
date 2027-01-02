@@ -177,3 +177,11 @@ fn glb_names_what_it_cannot_read_and_refuses_damage() {
         Err(ModelError::Damaged)
     );
 }
+
+#[test]
+fn glb_surfaces_keep_their_colors() {
+    let json = r#"{"asset":{"version":"2.0"},"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"pbrMetallicRoughness":{"baseColorFactor":[0,0.5,0,1]}},{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1],"baseColorTexture":{"index":0}}}],"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":1},{"attributes":{"POSITION":0},"indices":1,"material":0},{"attributes":{"POSITION":0},"indices":1,"material":2},{"attributes":{"POSITION":0},"indices":1}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],"buffers":[{"byteLength":44}]}"#;
+    let mesh = read(ModelFormat::Glb, glb(json, &data())).unwrap();
+    // glTF's half of the light is a lighter green on the screen. A surface with a picture counts as uncolored.
+    assert_eq!(mesh.colors, [(1, 0x00bc00), (1, 0xff0000), (2, u32::MAX)]);
+}

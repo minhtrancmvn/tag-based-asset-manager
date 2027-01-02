@@ -27,10 +27,14 @@ const MAX_MODEL_PARTS: usize = 1_024;
 const MAX_LINE_BYTES: usize = 64 * 1024;
 const CANCEL_CHECK_EVERY: usize = 1 << 16;
 
+#[path = "model_colors.rs"]
+mod model_colors;
 #[path = "model_scans.rs"]
 mod model_scans;
+use model_colors::{Filaments, NO_COLOR};
 
 const CORE_NS: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
+const MATERIAL_NS: &str = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02";
 const PRODUCTION_NS: &str = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06";
 const MODEL_RELATIONSHIP: &str = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel";
 const DEFAULT_MODEL_PART: &str = "3D/3dmodel.model";
@@ -39,6 +43,8 @@ const DEFAULT_MODEL_PART: &str = "3D/3dmodel.model";
 pub const MESH_FORMAT_VERSION: u32 = 1;
 /// Header flag: coordinates are millimetres taken from the file's own units (3MF); otherwise the unit is assumed.
 pub const FLAG_MILLIMETRES: u32 = 1;
+/// Header flag: a list of colors follows the indices.
+pub const FLAG_COLORS: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelFormat {
@@ -152,6 +158,9 @@ pub struct Mesh {
     pub positions: Vec<f32>,
     pub indices: Vec<u32>,
     pub millimetres: bool,
+    /// How many of the next triangles have which color (`0xRRGGBB` or `NO_COLOR`). Empty unless there are at least
+    /// two; then it covers every triangle.
+    pub colors: Vec<(u32, u32)>,
 }
 
 impl Mesh {
@@ -195,18 +204,21 @@ pub fn parse<R: Read + Seek>(
 }
 
 /// Little-endian layout: `TAMM`, version, vertex count, triangle count, flags (all u32), then the f32 positions and
-/// the u32 indices. The 20-byte header keeps both arrays 4-byte aligned.
+/// the u32 indices. With `FLAG_COLORS` a count and that many pairs of `Mesh::colors` follow. The 20-byte header keeps
+/// everything 4-byte aligned.
 pub fn encode(mesh: &Mesh) -> Vec<u8> {
     let mut out = Vec::with_capacity(20 + (mesh.positions.len() + mesh.indices.len()) * 4);
     out.extend_from_slice(b"TAMM");
     out.extend_from_slice(&MESH_FORMAT_VERSION.to_le_bytes());
     out.extend_from_slice(&(mesh.vertex_count() as u32).to_le_bytes());
     out.extend_from_slice(&(mesh.triangle_count() as u32).to_le_bytes());
-    let flags = if mesh.millimetres {
-        FLAG_MILLIMETRES
-    } else {
-        0
-    };
+    let mut flags = 0;
+    if mesh.millimetres {
+        flags |= FLAG_MILLIMETRES;
+    }
+    if !mesh.colors.is_empty() {
+        flags |= FLAG_COLORS;
+    }
     out.extend_from_slice(&flags.to_le_bytes());
     for value in &mesh.positions {
         out.extend_from_slice(&value.to_le_bytes());
@@ -214,11 +226,18 @@ pub fn encode(mesh: &Mesh) -> Vec<u8> {
     for value in &mesh.indices {
         out.extend_from_slice(&value.to_le_bytes());
     }
+    if !mesh.colors.is_empty() {
+        out.extend_from_slice(&(mesh.colors.len() as u32).to_le_bytes());
+        for (triangles, color) in &mesh.colors {
+            out.extend_from_slice(&triangles.to_le_bytes());
+            out.extend_from_slice(&color.to_le_bytes());
+        }
+    }
     out
 }
 
 /// Whether `bytes` are a complete `encode` output within `limits`: header, lengths and every index. Used on what the
-/// STEP helper process returns before it goes to the webview.
+/// STEP helper process returns before it goes to the webview; that one never has colors.
 pub fn check_encoded(bytes: &[u8], limits: &Limits) -> bool {
     let word = |at: usize| {
         bytes
@@ -251,6 +270,11 @@ pub fn check_encoded(bytes: &[u8], limits: &Limits) -> bool {
 struct MeshBuilder<'a> {
     mesh: Mesh,
     limits: &'a Limits,
+    /// Color of the triangles added from now on.
+    color: u32,
+    palette: Vec<u32>,
+    /// Place in `palette` for each triangle.
+    painted: Vec<u8>,
 }
 
 impl<'a> MeshBuilder<'a> {
@@ -261,6 +285,9 @@ impl<'a> MeshBuilder<'a> {
                 ..Mesh::default()
             },
             limits,
+            color: NO_COLOR,
+            palette: Vec::new(),
+            painted: Vec::new(),
         }
     }
 
@@ -282,11 +309,42 @@ impl<'a> MeshBuilder<'a> {
             return Err(ModelError::TooManyTriangles);
         }
         self.mesh.indices.extend_from_slice(&[a, b, c]);
+        // Most triangles have the color of the one before.
+        let last = self.painted.last().copied().unwrap_or(0);
+        let place = if self.palette.get(usize::from(last)) == Some(&self.color) {
+            last
+        } else {
+            model_colors::place_in(&mut self.palette, self.color)
+        };
+        self.painted.push(place);
         Ok(())
     }
 
+    /// With two colors or more the triangles are put in the order of their colors, so each color is drawn at once.
     fn finish(self) -> Mesh {
-        self.mesh
+        let mut mesh = self.mesh;
+        if self.palette.len() < 2 {
+            return mesh;
+        }
+        let mut counts = vec![0u32; self.palette.len()];
+        for place in &self.painted {
+            counts[usize::from(*place)] += 1;
+        }
+        let mut next = Vec::with_capacity(counts.len());
+        let mut start = 0usize;
+        for count in &counts {
+            next.push(start);
+            start += *count as usize;
+        }
+        let mut sorted = vec![0u32; mesh.indices.len()];
+        for (triangle, place) in mesh.indices.as_chunks::<3>().0.iter().zip(&self.painted) {
+            let to = &mut next[usize::from(*place)];
+            sorted[*to * 3..*to * 3 + 3].copy_from_slice(triangle);
+            *to += 1;
+        }
+        mesh.indices = sorted;
+        mesh.colors = counts.into_iter().zip(self.palette).collect();
+        mesh
     }
 }
 
@@ -651,6 +709,18 @@ struct ObjectDef {
     positions: Vec<f32>,
     indices: Vec<u32>,
     components: Vec<Reference>,
+    /// From the object's own material, for triangles without one.
+    color: Option<u32>,
+    /// One per triangle, or empty when no triangle has one.
+    looks: Vec<Look>,
+}
+
+/// What one triangle says about its color.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    material: Option<u32>,
+    /// Number of the filament it is painted with.
+    filament: Option<u32>,
 }
 
 struct Reference {
@@ -725,7 +795,7 @@ fn find_part<R: Read + Seek>(archive: &zip::ZipArchive<R>, name: &str) -> Option
     })
 }
 
-/// Receives the core-namespace elements of one model part.
+/// Receives the elements of one model part that are in the core namespace or the one for materials.
 trait PartVisitor {
     fn element<B: BufRead>(
         &mut self,
@@ -781,7 +851,7 @@ impl<R: Read + Seek> PackageReader<'_, R> {
                 Err(_) if exceeded.get() => return Err(ModelError::UnpackedTooLarge),
                 Err(_) => return Err(ModelError::Damaged),
             };
-            let core = matches!(namespace, ResolveResult::Bound(ns) if ns.0 == CORE_NS);
+            let core = matches!(namespace, ResolveResult::Bound(ns) if ns.0 == CORE_NS || ns.0 == MATERIAL_NS);
             match event {
                 Event::Start(element) => {
                     depth += 1;
@@ -906,6 +976,11 @@ struct PartBuilder<'a> {
     current: Option<(u32, ObjectDef)>,
     in_mesh: bool,
     in_build: bool,
+    /// Colors of the material groups by their ID, and the group being read.
+    materials: HashMap<u32, Vec<Option<u32>>>,
+    group: u32,
+    /// The group of the object being read.
+    own_group: Option<u32>,
     stored: &'a mut Stored,
     limits: &'a Limits,
 }
@@ -916,6 +991,50 @@ impl PartBuilder<'_> {
             .as_mut()
             .map(|(_, object)| object)
             .ok_or(ModelError::Damaged)
+    }
+
+    fn material(&self, group: Option<u32>, place: Option<u32>) -> Option<u32> {
+        let group = self.materials.get(&group?)?;
+        *group.get(place.unwrap_or(0) as usize)?
+    }
+
+    /// Corners of a `triangle` element and, if it says something about it, its color. Goes over the attributes once,
+    /// because a model has up to millions of these.
+    fn triangle(&self, element: &BytesStart<'_>) -> Result<([u32; 3], Option<Look>), ModelError> {
+        let mut corners = [None; 3];
+        let (mut group, mut place, mut filament) = (None, None, None);
+        for attribute in element.attributes() {
+            let attribute = attribute.map_err(|_| ModelError::Damaged)?;
+            let name = attribute.key.as_ref();
+            let number = || -> Result<u32, ModelError> {
+                let value = attribute
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .map_err(|_| ModelError::Damaged)?;
+                value.trim().parse().map_err(|_| ModelError::Damaged)
+            };
+            match name {
+                "v1" => corners[0] = Some(number()?),
+                "v2" => corners[1] = Some(number()?),
+                "v3" => corners[2] = Some(number()?),
+                "pid" => group = number().ok(),
+                "p1" => place = number().ok(),
+                _ if name == "paint_color" || name.ends_with(":mmu_segmentation") => {
+                    filament = model_colors::painted_with(&attribute.value);
+                }
+                _ => {}
+            }
+        }
+        let [Some(a), Some(b), Some(c)] = corners else {
+            return Err(ModelError::Damaged);
+        };
+        // `p1` without a group counts in the object's own one.
+        let material = match place {
+            Some(_) => self.material(group.or(self.own_group), place),
+            None => self.material(group, None),
+        };
+        let look =
+            (material.is_some() || filament.is_some()).then_some(Look { material, filament });
+        Ok(([a, b, c], look))
     }
 
     fn finish_object(&mut self, id: u32, object: ObjectDef) -> Result<(), ModelError> {
@@ -948,10 +1067,38 @@ impl PartVisitor for PartBuilder<'_> {
                 if self.current.is_some() {
                     return Err(ModelError::Damaged);
                 }
+                let number = |name| -> Result<Option<u32>, ModelError> {
+                    Ok(attribute(reader, element, name, None)?
+                        .and_then(|value| value.trim().parse().ok()))
+                };
+                self.own_group = number("pid")?;
+                let object = ObjectDef {
+                    color: self.material(self.own_group, number("pindex")?),
+                    ..ObjectDef::default()
+                };
                 if empty {
-                    self.finish_object(id, ObjectDef::default())?;
+                    self.finish_object(id, object)?;
                 } else {
-                    self.current = Some((id, ObjectDef::default()));
+                    self.current = Some((id, object));
+                }
+            }
+            "basematerials" | "colorgroup" => {
+                self.group = required_number(reader, element, "id")?;
+                self.materials.entry(self.group).or_default();
+            }
+            name @ ("base" | "color") => {
+                let value = attribute(
+                    reader,
+                    element,
+                    if name == "base" {
+                        "displaycolor"
+                    } else {
+                        "color"
+                    },
+                    None,
+                )?;
+                if let Some(group) = self.materials.get_mut(&self.group) {
+                    group.push(value.as_deref().and_then(model_colors::parse_color));
                 }
             }
             "mesh" if !empty => self.in_mesh = true,
@@ -972,12 +1119,15 @@ impl PartVisitor for PartBuilder<'_> {
                 if self.stored.triangles >= self.limits.max_triangles {
                     return Err(ModelError::TooManyTriangles);
                 }
-                let corners = [
-                    required_number::<u32>(reader, element, "v1")?,
-                    required_number::<u32>(reader, element, "v2")?,
-                    required_number::<u32>(reader, element, "v3")?,
-                ];
-                self.object()?.indices.extend_from_slice(&corners);
+                let (corners, look) = self.triangle(element)?;
+                let object = self.object()?;
+                if let Some(look) = look {
+                    object
+                        .looks
+                        .resize(object.indices.len() / 3, Look::default());
+                    object.looks.push(look);
+                }
+                object.indices.extend_from_slice(&corners);
                 self.stored.triangles += 1;
             }
             "component" => {
@@ -1023,6 +1173,9 @@ fn parse_model_part<R: Read + Seek>(
         current: None,
         in_mesh: false,
         in_build: false,
+        materials: HashMap::new(),
+        group: 0,
+        own_group: None,
         stored: &mut stored,
         limits,
     };
@@ -1131,6 +1284,7 @@ fn parse_3mf<R: Read + Seek>(
         pending.extend(referenced);
         parts.insert(name, part);
     }
+    let filaments = Filaments::read(&mut package.archive);
     let mut builder = MeshBuilder::new(limits, true);
     let mut instances = 0usize;
     let mut path = HashSet::new();
@@ -1142,6 +1296,8 @@ fn parse_3mf<R: Read + Seek>(
             part,
             item.object_id,
             &item.transform,
+            &filaments,
+            (item.object_id, None),
             0,
             &mut path,
             &mut instances,
@@ -1160,6 +1316,9 @@ fn emit<'p>(
     part: &'p str,
     object_id: u32,
     transform: &Transform,
+    filaments: &Filaments,
+    // The object on the plate this belongs to, and the filament of the part.
+    (owner, filament): (u32, Option<u32>),
     depth: usize,
     path: &mut HashSet<(&'p str, u32)>,
     instances: &mut usize,
@@ -1186,7 +1345,16 @@ fn emit<'p>(
         for point in object.positions.as_chunks::<3>().0 {
             builder.push_vertex(finite(apply(transform, *point))?)?;
         }
-        for triangle in object.indices.as_chunks::<3>().0 {
+        for (number, triangle) in object.indices.as_chunks::<3>().0.iter().enumerate() {
+            let look = object.looks.get(number).copied().unwrap_or_default();
+            builder.color = if filaments.known() {
+                let Some(whole) = filaments.of_triangle(owner, number) else {
+                    continue;
+                };
+                filaments.color(look.filament.or(whole).or(filament), owner)
+            } else {
+                look.material.or(object.color).unwrap_or(NO_COLOR)
+            };
             let offset = |index: u32| (base + index as usize) as u32;
             builder.push_triangle(
                 offset(triangle[0]),
@@ -1197,11 +1365,16 @@ fn emit<'p>(
     }
     for component in &object.components {
         let child_part = component.part.as_deref().unwrap_or(part.as_str());
+        let Some(own) = filaments.of_part(owner, component.object_id) else {
+            continue;
+        };
         emit(
             parts,
             child_part,
             component.object_id,
             &compose(&component.transform, transform),
+            filaments,
+            (owner, own.or(filament)),
             depth + 1,
             path,
             instances,
@@ -1216,3 +1389,8 @@ fn emit<'p>(
 #[cfg(test)]
 #[path = "model_mesh_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+#[path = "model_colors_tests.rs"]
+mod color_tests;

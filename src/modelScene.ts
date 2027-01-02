@@ -17,6 +17,37 @@ export interface ModelSceneColors {
   grid: string;
 }
 
+/** The model in its own colors, or in `plain` where it has none, and how to give its memory back. */
+function modelObject(mesh: ModelMesh, plain: string): { model: Mesh; release: () => void } {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+  geometry.setIndex(new BufferAttribute(mesh.indices, 1));
+  // Flat shading takes face normals in the shader, so no normal array is built; both sides draw because some
+  // exported meshes face inward.
+  const material = (color: Color) => new MeshStandardMaterial({ color, flatShading: true, roughness: 0.7, metalness: 0.05, side: DoubleSide });
+  const materials = mesh.colors.length
+    ? mesh.colors.map(({ color }) => material(color === null ? new Color(plain) : visibleColor(color)))
+    : [material(new Color(plain))];
+  let start = 0;
+  mesh.colors.forEach(({ triangles }, at) => {
+    geometry.addGroup(start * 3, triangles * 3, at);
+    start += triangles;
+  });
+  return {
+    model: new Mesh(geometry, mesh.colors.length ? materials : materials[0]),
+    release: () => {
+      geometry.dispose();
+      materials.forEach((item) => item.dispose());
+    },
+  };
+}
+
+/** Black reflects nothing, so its edges would not be seen; the darkest colors are drawn a little lighter. */
+function visibleColor(color: number): Color {
+  const lifted = (shift: number) => 0x2c + Math.round(((color >> shift) & 0xff) * (0xff - 0x2c) / 0xff);
+  return new Color((lifted(16) << 16) | (lifted(8) << 8) | lifted(0));
+}
+
 /**
  * Draws `mesh` on `canvas` with neutral flat shading, a bed grid and orbit, zoom and pan controls. Print files are
  * Z-up, so the model is turned onto three.js's Y-up axis and set on the grid. The mesh's arrays are only read, never
@@ -26,13 +57,7 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
-  geometry.setIndex(new BufferAttribute(mesh.indices, 1));
-  // Flat shading takes face normals in the shader, so no normal array is built; both sides draw because some
-  // exported meshes face inward.
-  const material = new MeshStandardMaterial({ color: new Color(colors.model), flatShading: true, roughness: 0.7, metalness: 0.05, side: DoubleSide });
-  const model = new Mesh(geometry, material);
+  const { model, release } = modelObject(mesh, colors.model);
   const [width, depth, height] = [0, 1, 2].map((axis) => mesh.max[axis] - mesh.min[axis]);
   model.position.set(-(mesh.min[0] + width / 2), -(mesh.min[1] + depth / 2), -mesh.min[2]);
   const upright = new Group();
@@ -94,8 +119,7 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
       controls.removeEventListener("change", render);
       controls.stopListenToKeyEvents();
       controls.dispose();
-      geometry.dispose();
-      material.dispose();
+      release();
       grid.geometry.dispose();
       (Array.isArray(grid.material) ? grid.material : [grid.material]).forEach((item) => item.dispose());
       renderer.dispose();
@@ -140,12 +164,8 @@ function sharedThumbnailRenderer(width: number, height: number): WebGLRenderer {
  */
 export function renderModelThumbnail(mesh: ModelMesh, width: number, height: number, color: string): string {
   const renderer = sharedThumbnailRenderer(width, height);
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
-  geometry.setIndex(new BufferAttribute(mesh.indices, 1));
-  const material = new MeshStandardMaterial({ color: new Color(color), flatShading: true, roughness: 0.7, metalness: 0.05, side: DoubleSide });
+  const { model, release } = modelObject(mesh, color);
   try {
-    const model = new Mesh(geometry, material);
     const [sizeX, sizeY, sizeZ] = [0, 1, 2].map((axis) => mesh.max[axis] - mesh.min[axis]);
     model.position.set(-(mesh.min[0] + sizeX / 2), -(mesh.min[1] + sizeY / 2), -mesh.min[2]);
     const upright = new Group();
@@ -169,7 +189,6 @@ export function renderModelThumbnail(mesh: ModelMesh, width: number, height: num
     renderer.render(scene, camera);
     return renderer.domElement.toDataURL("image/png");
   } finally {
-    geometry.dispose();
-    material.dispose();
+    release();
   }
 }

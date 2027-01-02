@@ -8,6 +8,7 @@ fn triangle_reply() -> Vec<u8> {
         positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
         indices: vec![0, 1, 2],
         millimetres: true,
+        colors: Vec::new(),
     })
 }
 

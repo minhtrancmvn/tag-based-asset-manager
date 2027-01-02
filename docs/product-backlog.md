@@ -583,4 +583,10 @@ The owner gave time for features and left the choice open. Not included: sharper
 
 The owner gave time for features and left the choice open. Not included: suggestions for several selected items at once; **Tags from names…** does that for names.
 
+## MODEL-COLORS — Models in their colors
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/model-colors.md) and MODEL-COLORS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: colors of PLY scans and pictures on surfaces; painting finer than one triangle.
+
 ## Broader deferred capabilities

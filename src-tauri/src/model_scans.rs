@@ -288,6 +288,33 @@ struct Gltf {
     accessors: Vec<Accessor>,
     buffer_views: Vec<BufferView>,
     buffers: Vec<Buffer>,
+    materials: Vec<Material>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Material {
+    pbr_metallic_roughness: Option<Surface>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Surface {
+    base_color_factor: Option<[f32; 4]>,
+    base_color_texture: Option<serde::de::IgnoredAny>,
+}
+
+impl Material {
+    /// The color of the whole surface. One with a picture on it has none, because pictures aren't drawn.
+    fn color(&self) -> u32 {
+        let Some(surface) = &self.pbr_metallic_roughness else {
+            return NO_COLOR;
+        };
+        match (&surface.base_color_factor, &surface.base_color_texture) {
+            (Some([red, green, blue, _]), None) => model_colors::from_linear([*red, *green, *blue]),
+            _ => NO_COLOR,
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -318,6 +345,7 @@ struct Primitive {
     #[serde(default)]
     attributes: HashMap<String, usize>,
     indices: Option<usize>,
+    material: Option<usize>,
     #[serde(default = "triangles")]
     mode: u32,
 }
@@ -568,6 +596,10 @@ fn add_primitive(
     }
     let points = gltf.items(accessor, data, 12)?;
     let first = builder.mesh.vertex_count() as u32;
+    builder.color = primitive
+        .material
+        .and_then(|material| gltf.materials.get(material))
+        .map_or(NO_COLOR, Material::color);
     for item in 0..points.count {
         check_cancelled(counter, cancelled)?;
         let mut point = [0.0; 3];
