@@ -1,84 +1,38 @@
-import { useSyncExternalStore } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
 import { compareText } from "./catalog";
 import { followMoves } from "./folderBrowse";
+import { keptByLibrary } from "./keptByLibrary";
 
 /** Favorite folders by library ID (docs/design/favorite-folders.md). Mirrors native `Favorites`, pinned by fixtures/favorite-folders.json. */
-export type FavoriteFolders = Record<string, string[]>;
+const kept = keptByLibrary<string[]>({ load: "load_favorite_folders", save: "save_favorite_folders", argument: "folders", failed: "The favorite folders could not be saved" });
 
 const NONE: readonly string[] = [];
-let current: FavoriteFolders = {};
-/** Why they can't be read; nothing is saved then, so the file keeps what it has. */
-let unreadable: string | null = null;
-const listeners = new Set<() => void>();
 
-const reasonOf = (error: unknown) => typeof error === "string" ? error : error instanceof Error ? error.message : "The favorite folders could not be saved";
+const orNone = (folders: string[]) => folders.length === 0 ? null : folders;
 
-function show(next: FavoriteFolders): void {
-  current = next;
-  for (const listener of listeners) listener();
-}
-
-const reading: Promise<void> = isTauri()
-  ? Promise.resolve(invoke<FavoriteFolders>("load_favorite_folders")).then((saved) => show(saved ?? {})).catch((error: unknown) => { unreadable = reasonOf(error); })
-  : Promise.resolve();
-/** One change after the other, each from what the one before left. */
-let changing: Promise<unknown> = reading;
-
-/** Saves what `change` makes of the favorites, and answers why that failed, or null. The page shows only what is saved. */
-function update(change: (now: FavoriteFolders) => FavoriteFolders): Promise<string | null> {
-  const done = changing.then(async () => {
-    if (unreadable !== null) return unreadable;
-    const next = change(current);
-    if (next === current) return null;
-    try {
-      if (isTauri()) await invoke("save_favorite_folders", { folders: next });
-      show(next);
-      return null;
-    } catch (error) {
-      return reasonOf(error);
-    }
-  });
-  changing = done;
-  return done;
-}
-
-const withFolders = (now: FavoriteFolders, libraryId: string, folders: string[]): FavoriteFolders => {
-  const { [libraryId]: _, ...others } = now;
-  return folders.length === 0 ? others : { ...others, [libraryId]: folders };
-};
-
-/** Adds or removes a folder. */
+/** Adds or removes a folder. Answers why it could not be saved, or null. */
 export function setFavorite(libraryId: string, folder: string, favorite: boolean): Promise<string | null> {
-  return update((now) => {
-    const folders = now[libraryId] ?? [];
+  return kept.change(libraryId, (now) => {
+    const folders = now ?? [];
     if (folders.includes(folder) === favorite) return now;
-    return withFolders(now, libraryId, favorite ? [...folders, folder].sort(compareText) : folders.filter((path) => path !== folder));
+    return orNone(favorite ? [...folders, folder].sort(compareText) : folders.filter((path) => path !== folder));
   });
 }
 
 /** Folders that the app just renamed or moved stay favorites. */
 export function followFavorites(libraryId: string, moves: readonly { from: string; to: string }[]): Promise<string | null> {
-  return update((now) => {
-    const folders = now[libraryId] ?? [];
-    const next = [...new Set(folders.map((path) => followMoves(path, moves)))];
-    return next.every((path, index) => path === folders[index]) ? now : withFolders(now, libraryId, next.sort(compareText));
+  return kept.change(libraryId, (now) => {
+    if (!now) return now;
+    const next = [...new Set(now.map((path) => followMoves(path, moves)))];
+    return next.every((path, index) => path === now[index]) ? now : next.sort(compareText);
   });
 }
 
 /** Forgets libraries that were removed. */
-export function keepFavoritesOf(libraryIds: readonly string[]): Promise<string | null> {
-  return update((now) => {
-    const kept = Object.entries(now).filter(([id]) => libraryIds.includes(id));
-    return kept.length < Object.keys(now).length ? Object.fromEntries(kept) : now;
-  });
-}
-
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+export const keepFavoritesOf = kept.keepOnly;
 
 /** The favorite folders of a library, sorted by path. */
 export function useFavorites(libraryId: string | null): readonly string[] {
-  return useSyncExternalStore(subscribe, () => (libraryId === null ? undefined : current[libraryId]) ?? NONE);
+  return kept.useLibrary(libraryId) ?? NONE;
 }
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);

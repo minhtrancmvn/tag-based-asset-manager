@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { TAG_COLORS } from "./tagColors";
 import { themeAppearance, themeCssVariables, themeOptions, themePalettes, type AppTheme, type ThemePalette } from "./themes";
 
 const themes: readonly AppTheme[] = ["workshop", "coral", "lavender", "ocean", "mint", "sunset", "stone", "midnight", "rose", "peach", "ember", "amber", "meadow", "lagoon", "glacier", "sky", "cobalt", "iris", "plum", "aurora"];
@@ -166,5 +167,25 @@ describe("theme styling", () => {
     const disabledSearch = rule(".search-field input:disabled");
     expect(disabledSearch).toContain("background: transparent");
     expect(disabledSearch).toContain("color: var(--muted)");
+  });
+});
+
+describe("tag colors", () => {
+  /** What App.css sets for a color, on light and on dark themes. */
+  const values = (color: string) => [...css.matchAll(new RegExp(`\\[data-tag-color="${color}"\\] \\{ --tag-bg: (#\\w{6}); --tag-ink: (#\\w{6}); --tag-dot: (#\\w{6}); \\}`, "g"))].map(([, background, ink, dot]) => ({ background: background!, ink: ink!, dot: dot! }));
+
+  it.each(TAG_COLORS)("%s can be read, and its dot seen, in every theme", (color) => {
+    const sets = values(color);
+    expect(sets).toHaveLength(2);
+    for (const theme of themes) {
+      const { background, ink, dot } = sets[themeAppearance[theme].mode === "light" ? 0 : 1]!;
+      expect(contrast(ink, background), `${theme}: text`).toBeGreaterThanOrEqual(7);
+      for (const role of ["floor", "raised", "active", "selection"] as const) expect(contrast(dot, themePalettes[theme][role]), `${theme}: dot on ${role}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("has a dark set for exactly the dark themes", () => {
+    const block = css.match(/:root:is\(([^)]*)\) \{\n {2}\[data-tag-color/)![1]!;
+    expect([...block.matchAll(/data-theme="(\w+)"/g)].map((match) => match[1]).sort()).toEqual([...darkThemes].sort());
   });
 });

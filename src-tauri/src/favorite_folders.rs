@@ -6,7 +6,7 @@
 use crate::app_data_file::{AppDataFile, MAX_BYTES};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tauri::State;
 
 const VERSION: u32 = 1;
@@ -23,25 +23,16 @@ struct FavoritesFile {
 }
 
 #[derive(Clone)]
-pub struct FavoriteStore {
-    file: AppDataFile,
-    path: PathBuf,
-}
+pub struct FavoriteStore(AppDataFile);
 
 impl FavoriteStore {
     pub fn new(app_data: &Path) -> Self {
-        Self {
-            file: AppDataFile::new(app_data, FILE),
-            path: app_data.join(FILE),
-        }
+        Self(AppDataFile::new(app_data, FILE))
     }
 
     fn load(&self) -> Result<Favorites, String> {
-        let Some(bytes) = self.file.read() else {
-            return match self.path.symlink_metadata() {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Favorites::new()),
-                _ => Err(UNREADABLE.into()),
-            };
+        let Some(bytes) = self.0.read_existing().map_err(|()| UNREADABLE)? else {
+            return Ok(Favorites::new());
         };
         serde_json::from_slice::<FavoritesFile>(&bytes)
             .ok()
@@ -60,7 +51,7 @@ impl FavoriteStore {
         if bytes.len() as u64 > MAX_BYTES {
             return Err("There are too many favorite folders".into());
         }
-        self.file
+        self.0
             .save(&bytes)
             .map_err(|error| format!("The favorite folders could not be saved: {error}"))
     }

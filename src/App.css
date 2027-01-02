@@ -446,6 +446,28 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
   font-size: var(--fs-small); font-weight: 500; white-space: nowrap; text-overflow: ellipsis;
 }
 .tag-chip:has(.tag-remove:not(:disabled)) { padding-right: 2px; }
+/* The colors of src/tagColors.ts, the same in every theme: one set on light sheets, one on dark ones. */
+[data-tag-color="red"] { --tag-bg: #F8CFCB; --tag-ink: #7D1B16; --tag-dot: #CB3F39; }
+[data-tag-color="orange"] { --tag-bg: #FAD7B5; --tag-ink: #6E3505; --tag-dot: #BB5E0C; }
+[data-tag-color="yellow"] { --tag-bg: #F3E38B; --tag-ink: #574500; --tag-dot: #8C6F00; }
+[data-tag-color="green"] { --tag-bg: #B9E5BF; --tag-ink: #184B23; --tag-dot: #2A8540; }
+[data-tag-color="teal"] { --tag-bg: #B2E3E1; --tag-ink: #0B4A48; --tag-dot: #147D79; }
+[data-tag-color="blue"] { --tag-bg: #C3DAFA; --tag-ink: #183F78; --tag-dot: #2F70CC; }
+[data-tag-color="purple"] { --tag-bg: #DACCF8; --tag-ink: #47288A; --tag-dot: #7A50CE; }
+[data-tag-color="pink"] { --tag-bg: #F8C7DF; --tag-ink: #6F1547; --tag-dot: #C73A86; }
+[data-tag-color="gray"] { --tag-bg: #D8DAD8; --tag-ink: #3A3D3A; --tag-dot: #6F736F; }
+:root:is([data-theme="midnight"], [data-theme="ember"], [data-theme="cobalt"], [data-theme="iris"], [data-theme="plum"], [data-theme="aurora"]) {
+  [data-tag-color="red"] { --tag-bg: #5A2623; --tag-ink: #FFC6C0; --tag-dot: #FF9289; }
+  [data-tag-color="orange"] { --tag-bg: #583512; --tag-ink: #FFD0A0; --tag-dot: #F9A75A; }
+  [data-tag-color="yellow"] { --tag-bg: #4D430C; --tag-ink: #F5E08A; --tag-dot: #DFC445; }
+  [data-tag-color="green"] { --tag-bg: #1F4A2A; --tag-ink: #B6EBC0; --tag-dot: #74CE88; }
+  [data-tag-color="teal"] { --tag-bg: #124846; --tag-ink: #A7E9E6; --tag-dot: #58C8C3; }
+  [data-tag-color="blue"] { --tag-bg: #1F4068; --tag-ink: #C0DAFF; --tag-dot: #82B4FA; }
+  [data-tag-color="purple"] { --tag-bg: #43316E; --tag-ink: #DFD0FF; --tag-dot: #B79AF7; }
+  [data-tag-color="pink"] { --tag-bg: #5A2546; --tag-ink: #FFC6E3; --tag-dot: #F78CC3; }
+  [data-tag-color="gray"] { --tag-bg: #434644; --tag-ink: #E0E3E0; --tag-dot: #A9ADA9; }
+}
+.tag-dot { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--tag-dot); }
 button.tag-chip:hover { filter: brightness(.96); }
 .tag-small { height: 22px; padding: 0 6px; }
 .tag-small:has(.tag-remove:not(:disabled)) { padding-right: 1px; }
@@ -490,7 +512,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 /* With the remove button out of sight, the chip gets back the right padding it gave up for it. */
 .asset-table tr[data-asset-id]:not(:hover):not(:focus-within):not(.selected-row) .tag-editor-compact .tag-small { padding-right: 6px; }
 .asset-table tr[data-asset-id]:not(:hover):not(:focus-within):not(.selected-row) .tag-editor-compact .tags-content:has(.tag-chip) .tag-add-wrap:not(:focus-within) { opacity: 0; }
-.asset-table tr.selected-row .tag-chip { background: color-mix(in srgb, var(--paper) 62%, var(--tag-bg)); }
+.asset-table tr.selected-row .tag-chip:not([data-tag-color]) { background: color-mix(in srgb, var(--paper) 62%, var(--tag-bg)); }
 .chip-button { flex: 0 0 auto; max-width: 48%; padding: 0; border: 0; background: none; }
 .overflow-count { color: var(--muted); font-size: var(--fs-small); }
 .empty-tags { color: var(--muted); font-size: var(--fs-small); }
@@ -546,6 +568,11 @@ button.tag-chip:hover { filter: brightness(.96); }
 .asset-context-menu button svg { flex: 0 0 auto; color: var(--muted); }
 .asset-context-menu button:hover:not(:disabled), .asset-context-menu button:focus-visible { background: var(--active); outline: none; }
 .asset-context-menu button:disabled { background: transparent; color: var(--disabled-ink); }
+.asset-context-menu .tag-colors { display: flex; justify-content: space-between; padding: 7px 10px 8px; border-top: 1px solid var(--line); margin-top: 3px; }
+.asset-context-menu .tag-color { display: grid; place-items: center; width: 18px; min-height: 18px; height: 18px; padding: 0; border: 1px solid var(--tag-dot, var(--control)); border-radius: 50%; background: var(--tag-bg); color: var(--tag-ink); }
+.asset-context-menu .tag-color:not([data-tag-color]) { background: transparent; color: var(--muted); }
+.asset-context-menu .tag-color:hover, .asset-context-menu .tag-color:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; background: var(--tag-bg); }
+.asset-context-menu .tag-color svg { color: inherit; }
 .asset-context-menu button:disabled svg { color: var(--disabled-ink); }
 .asset-context-menu .context-danger, .asset-context-menu .context-danger svg { color: var(--error-ink); }
 .asset-context-menu .context-danger:hover:not(:disabled), .asset-context-menu .context-danger:focus-visible { background: var(--error-bg); }
@@ -1173,7 +1200,7 @@ button.zip-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 
 .asset-card:not(:hover):not(:focus-within):not(.asset-card-selected) .card-edit-tags-empty { border-color: transparent; background: transparent; }
 .card-more-tags, .card-untagged { flex: 0 0 auto; color: var(--muted); font-size: var(--fs-small); white-space: nowrap; }
 .asset-card-selected .card-name, .asset-card-selected .card-meta, .asset-card-selected .card-folder, .asset-card-selected .card-notes, .asset-card-selected .card-notes mark { color: var(--selection-ink); }
-.asset-card-selected .tag-chip { background: color-mix(in srgb, var(--paper) 62%, var(--tag-bg)); }
+.asset-card-selected .tag-chip:not([data-tag-color]) { background: color-mix(in srgb, var(--paper) 62%, var(--tag-bg)); }
 .asset-card-missing .card-text { opacity: .7; }
 @keyframes card-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes card-pulse { 0%, 100% { opacity: .9; } 50% { opacity: .45; } }

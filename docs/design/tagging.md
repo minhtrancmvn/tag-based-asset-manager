@@ -39,5 +39,5 @@ Status: built on 2027-01-02 on `feature/tagging-improvements`. The owner gave ti
 
 ## Left out
 
-- Colours for tags, tags that follow from others, and tags from file names.
+- Tags that follow from others. Colors for tags followed in [tag-colors.md](tag-colors.md), tags from file names in [tags-from-names.md](tags-from-names.md).
 - Undo for several steps.

@@ -549,6 +549,8 @@ On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own iden
 | TAGGING-06 | Filter by a tag, then by a name and a kind, and compare the numbers beside the other tags with what a click on them finds. Exclude a tag. Switch to **Any tag**. | Each number equals the items found after the click; tags with 0 are paler. The excluded tag keeps its number, and with **Any tag** all items are counted. |
 | NAME-TAGS-01 | In **Untagged**, select everything, right-click and choose **Tags from names…**. Open a tag, take one item out, tick an unclear one, and add the tags. Undo. | Only whole words are found, the found word is marked, unclear items start unticked with a reason, each item gets only its ticked tags, and one Undo takes everything back. |
 | NAME-TAGS-02 | Do the same for one item, for items in several folders, and with Midnight and the smallest window. Use names with accents. | The names and buttons can be read and reached, and accented words are found. |
+| TAG-COLORS-01 | Color a group, then one of its tags, with the mouse and with the keys. Look at the list, the cards, the details panel, the small tag box and the sidebar, also with Midnight and on selected rows. Rename the tag and undo it. Restart. | Each tag has its own color or that of its group everywhere, the text is easy to read, the renamed tag has the color, and everything is there after a restart. |
+| TAG-COLORS-02 | Right-click a tag group and choose **Remove all … tags from all items…**. Undo. | The question names the tags and the number of items, other tags stay, and Undo brings each item its own tags back. |
 
 | ID | Result on macOS |
 |----|-----------------|
@@ -754,3 +756,5 @@ Found and fixed: with no folder to offer, nothing in the Move dialog had the foc
 | TAGGING-06 | Pass on 2027-01-02 on one Mac (macOS 27.2.1, debug build with its own identifier) for what was run: one and two tags, and clearing the filters. Not run in the app: a name, a kind, an excluded tag and **Any tag**. Not run on Windows |
 | NAME-TAGS-01 | Pass on 2027-01-02 on one Mac (macOS 27.2.1, debug build with its own identifier) for what was run: nine items selected with Shift+Down in **Untagged**, saving and Undo, and taking one item out in the dialog. Not run in the app: saving after an item was taken out or an unclear one was ticked. Not run on Windows |
 | NAME-TAGS-02 | Pass on 2027-01-02 on one Mac (macOS 27.2.1, debug build with its own identifier) for what was run: one item, two folders, a name with accents, and Midnight. Not run in the app: the smallest window. Not run on Windows |
+@@TC1@@
+@@TC2@@

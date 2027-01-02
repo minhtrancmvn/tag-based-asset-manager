@@ -1624,3 +1624,12 @@ Design: `docs/design/tags-from-names.md`, approved by the owner. Built on `featu
 - Every match is shown before anything is saved; unclear ones start unticked with the reason. One Undo takes everything back.
 
 Checks: Rust 1,182 + 2 tests pass (13 ignored), frontend 2,603 tests pass, clippy, format check and type check clean. NAME-TAGS-01 and NAME-TAGS-02 pass in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## Tag colors and removing a whole group (2027-01-02)
+
+Design: `docs/design/tag-colors.md`, and `docs/design/tagging.md` for removing a group. Built on `feature/tag-colors`. The owner gave time for the backlog and left the choice open.
+
+- A tag or a tag group can have one of nine colors, kept in `tag-colors.json` in the app's data folder.
+- **Remove all … tags from all items…** for a tag group, with Undo.
+
+Checks on 2027-01-02: type check, 2,620 page tests (646 of App, 1,974 others), 1,187 Rust tests, clippy and format check pass. The test app on this Mac: see below.

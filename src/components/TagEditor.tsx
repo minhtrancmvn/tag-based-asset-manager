@@ -1,5 +1,6 @@
 import { useId, useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { Plus, X } from "lucide-react";
+import { useTagColorAttribute } from "../tagColors";
 import { TagInput } from "./TagInput";
 
 interface TagEditorProps {
@@ -24,6 +25,7 @@ function stopRowEvent(event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement
 
 export function TagEditor({ tags, availableTags, disabled = false, busy = false, compact = false, onFilter, onAdd, onRemove, onCancel, value, onValueChange }: TagEditorProps) {
   const inputId = useId();
+  const colorOf = useTagColorAttribute();
   const addPending = useRef(false);
 
   async function addTag(rawTag: string): Promise<void> {
@@ -56,7 +58,7 @@ export function TagEditor({ tags, availableTags, disabled = false, busy = false,
     <div className={`tag-editor ${compact ? "tag-editor-compact" : ""}`} onClick={stopRowEvent} onKeyDown={stopRowEvent}>
       <div className="tags-content">
         {tags.map((tag) => (
-          <span className={`tag-chip ${compact ? "tag-small" : ""}`} key={tag} title={tag}>
+          <span className={`tag-chip ${compact ? "tag-small" : ""}`} key={tag} title={tag} {...colorOf(tag)}>
             <button type="button" className="tag-label-button" disabled={!onFilter} onClick={(event) => { stopRowEvent(event); onFilter?.(tag); }} onKeyDown={stopRowEvent}>{tag}</button>
             <button type="button" className="tag-remove" aria-label={`Remove tag ${tag}`} title={`Remove ${tag}`} disabled={disabled || busy} onClick={(event) => { stopRowEvent(event); void removeTag(tag); }} onKeyDown={stopRowEvent}>
               <X size={compact ? 11 : 12} aria-hidden="true" />

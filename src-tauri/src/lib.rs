@@ -26,6 +26,7 @@ mod sound_tracks;
 mod step_helper;
 mod step_mesh;
 mod subtitles;
+mod tag_colors;
 mod thumbnail_cache;
 mod tiff_picture;
 mod trash_place;
@@ -113,6 +114,7 @@ pub fn run() {
             app.manage(player_prefs::PlayerStore::new(&data_dir));
             app.manage(last_folders::FolderStore::new(&data_dir));
             app.manage(favorite_folders::FavoriteStore::new(&data_dir));
+            app.manage(tag_colors::TagColorStore::new(&data_dir));
             app.manage(program_prefs::ProgramStore::new(&data_dir));
             app.manage(backend::ListedPrograms::default());
             // A stored opt-in resumes sending and records `app_open`.
@@ -138,6 +140,8 @@ pub fn run() {
             last_folders::save_last_folders,
             favorite_folders::load_favorite_folders,
             favorite_folders::save_favorite_folders,
+            tag_colors::load_tag_colors,
+            tag_colors::save_tag_colors,
             backend::choose_library,
             backend::activate_library,
             backend::remove_library,

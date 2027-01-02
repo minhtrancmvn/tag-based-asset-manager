@@ -23,6 +23,8 @@ import { folderSizeText, totalSize } from "./totalSize";
 import { keepFoldersOf, lastFolder, rememberFolder } from "./lastFolders";
 import { followFavorites, keepFavoritesOf, setFavorite, useFavorites } from "./favoriteFolders";
 import { FavoriteList } from "./components/FavoriteList";
+import { chosenColor, colorOf, followTagRename, groupColor, keepTagColorsOf, setTagColor, TagColorsContext, useTagColors, type TagColor } from "./tagColors";
+import { TagColorChoice } from "./components/TagColorChoice";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { folderBreadcrumbs, folderIndex, followMoves, holdsAnother, isInsideFolder, itemsBelow, parentFolder, parentFolders } from "./folderBrowse";
 import { RecoveryDialog } from "./components/RecoveryDialog";
@@ -385,6 +387,8 @@ function App() {
   /** The latest rename, move, tag edit, tag rename or Delete, named below the list with its Undo button; session-only. */
   /** What was put on the clipboard last, for the line below the list. */
   const favorites = useFavorites(library?.id ?? null);
+  const tagColors = useTagColors(library?.id ?? null);
+  const [tagColorError, setTagColorError] = useState<string | null>(null);
   const [favoriteError, setFavoriteError] = useState<string | null>(null);
   const [clipboardText, setClipboardText] = useState<string | null>(null);
   const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
@@ -569,7 +573,7 @@ function App() {
     return () => { current = false; };
   }, [library?.id]);
   const libraryIds = state.libraries.map((item) => item.id).join("\n");
-  useEffect(() => { if (isDesktop && !loading && libraryIds !== "") { keepFoldersOf(libraryIds.split("\n")); void keepFavoritesOf(libraryIds.split("\n")); } }, [isDesktop, loading, libraryIds]);
+  useEffect(() => { if (isDesktop && !loading && libraryIds !== "") { keepFoldersOf(libraryIds.split("\n")); void keepFavoritesOf(libraryIds.split("\n")); void keepTagColorsOf(libraryIds.split("\n")); } }, [isDesktop, loading, libraryIds]);
 
   useEffect(() => { setClipboardText(null); }, [library?.id, currentFolder, undoNotice]);
 
@@ -1295,6 +1299,13 @@ function App() {
     if (await setCategoryPinned(category, pin)) setPinStatus(pin ? `Pinned category ${category}. It is now at the top of the tag list.` : `Unpinned category ${category}.`);
   }
 
+  /** Colors a tag or a group written `status:`; the menu stays away, so the new color is in sight. */
+  function chooseTagColor(key: string, color: TagColor | null): void {
+    if (tagMenu) pendingTagFocus.current = tagMenu.originKey;
+    setTagMenu(null);
+    if (library) void setTagColor(library.id, key, color).then(setTagColorError);
+  }
+
   function toggleGroup(group: string) {
     setCollapsedGroups((current) => {
       const next = new Set(current);
@@ -1303,6 +1314,8 @@ function App() {
       return next;
     });
   }
+
+  const tagDot = (color: TagColor | null) => color && <i className="tag-dot" data-tag-color={color} aria-hidden="true" />;
 
   function sidebarTagButton(tag: string, count: number, label: string, menuGroup: string) {
     // The query holds tags trimmed and lowercased, as toggleFilter writes them.
@@ -1314,7 +1327,7 @@ function App() {
     const none = counted !== null && state === "off" && shownCount === 0;
     const title = wholeGroup ? state === "on" ? `Only items with any ${menuGroup} tag are listed. Click to stop` : `Only items with no ${menuGroup} tag are listed. Click for those with one instead`
       : state === "on" ? `Stop filtering by ${tag}` : state === "excluded" ? `Excluded from the filter. Click to filter by ${tag} instead` : none ? `Filter by ${tag}. No item found now has it` : `Filter by ${tag}`;
-    return <button className={`tag-nav${none ? " tag-nav-none" : ""}${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...(wholeGroup ? {} : { "data-drop-tag": value })} {...tagMenuProps(`exact:${tag}`, wholeGroup ? null : tag, menuGroup)}><i className="tag-check" aria-hidden="true" /><span>{wholeGroup ? "any tag" : label}</span><em>{shownCount}</em></button>;
+    return <button className={`tag-nav${none ? " tag-nav-none" : ""}${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...(wholeGroup ? {} : { "data-drop-tag": value })} {...tagMenuProps(`exact:${tag}`, wholeGroup ? null : tag, menuGroup)}><i className="tag-check" aria-hidden="true" /><span>{wholeGroup ? "any tag" : label}</span>{!wholeGroup && tagDot(colorOf(tagColors, tag))}<em>{shownCount}</em></button>;
   }
 
   function addFilter(tag: string) {
@@ -1842,6 +1855,7 @@ function App() {
     const key = renameNoticeKey(change.mapping);
     const finishes = renameNotices.some((unfinished) => unfinished.key === key);
     setUndoNotice((notice) => renameTagNotice(change, finishes, notice?.undo) ?? notice);
+    if (library) void followTagRename(library.id, change.mapping).then(setTagColorError);
   }
 
   /** Says what a Delete moved, also one that stopped halfway. */
@@ -2148,8 +2162,11 @@ function App() {
     if (event.key === "Tab" && tagMenu) { pendingTagFocus.current = tagMenu.originKey; setTagMenu(null); return; }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      const focused = document.activeElement as HTMLButtonElement;
+      const inColors = focused.closest(".tag-colors") !== null;
+      // All colors together are one stop.
+      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")].filter((item) => item === focused || !item.closest(".tag-colors") || (!inColors && item.tabIndex === 0));
+      const index = items.indexOf(focused);
       items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
     }
   }
@@ -2364,6 +2381,7 @@ function App() {
   const menuTargets = !contextTarget ? [] : selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? selectedAssets : [contextTarget.asset];
   const tagMenuExact = tagMenu?.exactSource ?? null;
   const tagMenuPrefix = tagMenu?.prefixSource ?? null;
+  const tagMenuColor = tagMenu?.exactSource?.trim().toLowerCase() ?? (tagMenuPrefix === null ? null : `${tagMenuPrefix}:`);
   const tagMenuFilter = tagMenu?.filterTag ?? null;
   // Saved searches that look for folder paths, which search can't match; the offer to rewrite them is per session. It waits
   // for the scan, because only then is it known that no notes hold the text.
@@ -2375,6 +2393,7 @@ function App() {
   const emptyHeadline = loading ? "Loading libraries…" : scanning ? "Scanning library…" : error ? "Scan could not complete" : scanStopped ? "Scan stopped" : noLibrary ? (isDesktop ? "Choose a library to begin" : "Desktop app required") : "No assets found";
 
   return (
+    <TagColorsContext value={tagColors}>
     <div ref={appShellRef} className="app-shell" inert={installingUpdate ? true : undefined} onKeyDown={(event) => {
       if (event.key === "Escape") {
         if (contextTarget) { setContextTarget(null); return; }
@@ -2405,6 +2424,7 @@ function App() {
             {librarySavedSearches.length ? <nav className="saved-search-list" aria-label="Saved searches">{librarySavedSearches.map((search) => <button key={search.id} className="saved-search-item" type="button" onClick={() => loadSavedSearch(search)} disabled={busy} title={`Load ${search.name}`}><Search size={13} /><span>{search.name}</span></button>)}</nav> : <p className="nav-hint">No saved searches for this library.</p>}
             <div ref={tagsHeaderRef} tabIndex={-1} className="nav-section-label section-between tags-panel-header">Tags <span className="section-note">{tagCounts.length}</span></div>
             {tagCounts.length > 0 && <p className="nav-hint">Click to filter, right-click for more, drop items to tag them.</p>}<div className="sr-only" aria-live="polite" aria-atomic="true">{pinStatus}</div>
+            {tagColorError && <p className="nav-hint" role="alert">{tagColorError}.</p>}
             {showTagFind && <div className="tag-find"><Search size={14} aria-hidden="true" /><input type="text" aria-label="Find a tag" placeholder="Find a tag" autoComplete="off" spellCheck={false} value={tagFind} onChange={(event) => setTagFind(event.target.value)} onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               if (event.key === "Escape" && tagFind !== "") { event.preventDefault(); event.stopPropagation(); setTagFind(""); }
@@ -2426,7 +2446,7 @@ function App() {
               const shown = collapsed ? tags.filter(([tag]) => queryTags.required.has(tag.trim().toLowerCase()) || queryTags.excluded.has(tag.trim().toLowerCase())) : tags.filter(([tag]) => tagFound(tag));
               if (findingTags !== "" && shown.length === 0) return null;
               return <div className="tag-group" key={group}>
-                <div className="group-label"><button className="group-toggle" type="button" aria-label={`${group} group, ${itemCount} ${itemCount === 1 ? "item" : "items"}${pinned ? ", pinned" : ""}`} aria-expanded={!collapsed} aria-controls={listId} title={`${collapsed ? "Expand" : "Collapse"} ${group}`} onClick={() => { if (findingTags === "") toggleGroup(group); }} {...(groupSource === null ? {} : tagMenuProps(groupKey, null, group))}><ChevronRight className="group-chevron" size={14} aria-hidden="true" /><span>{group}</span>{pinned && <Pin className="group-pin" size={12} aria-hidden="true" />}<em>{itemCount}</em></button></div>
+                <div className="group-label"><button className="group-toggle" type="button" aria-label={`${group} group, ${itemCount} ${itemCount === 1 ? "item" : "items"}${pinned ? ", pinned" : ""}`} aria-expanded={!collapsed} aria-controls={listId} title={`${collapsed ? "Expand" : "Collapse"} ${group}`} onClick={() => { if (findingTags === "") toggleGroup(group); }} {...(groupSource === null ? {} : tagMenuProps(groupKey, null, group))}><ChevronRight className="group-chevron" size={14} aria-hidden="true" /><span>{group}</span>{pinned && <Pin className="group-pin" size={12} aria-hidden="true" />}{tagDot(chosenColor(tagColors, `${group}:`))}<em>{itemCount}</em></button></div>
                 <div id={listId} role="group" aria-label={group}>{shown.map(([tag, count]) => sidebarTagButton(tag, count, tag.includes(":") ? tag.slice(tag.indexOf(":") + 1) : tag, group))}</div>
               </div>;
             })}
@@ -2496,6 +2516,7 @@ function App() {
               {tagMenuPrefix !== null && (pinnedSet.has(tagMenuPrefix)
                 ? <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><PinOff size={14} /><span>Unpin category {tagMenuPrefix}</span></button>
                 : <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><Pin size={14} /><span>Pin category {tagMenuPrefix}</span></button>)}
+              {tagMenuColor !== null && isDesktop && <TagColorChoice chosen={chosenColor(tagColors, tagMenuColor)} inherited={tagMenuColor.endsWith(":") ? null : groupColor(tagColors, tagMenuColor)} onChoose={(color) => chooseTagColor(tagMenuColor, color)} />}
             </div>, document.body)}
             {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><OpenWithMenu assets={menuTargets} disabled={busy || !isDesktop} onList={listPrograms} onOpen={(targets, program) => { setContextTarget(null); void openWith(targets, program); }} onChoose={(targets) => { setContextTarget(null); void chooseProgram(targets); }} /><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {fileManager}</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void copyItems(menuTargets)}><Copy size={14} /> Copy{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""}</button>{filtering && <button role="menuitem" type="button" disabled={browseBlocked} onClick={() => showInFolder(contextTarget.asset)}><FolderOpen size={14} /> Show in its folder</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" disabled={busy || !isDesktop || !menuTargets.every(canEditTags)} onClick={() => beginTagEdit(menuTargets)}><Tag size={14} /> Edit tags{menuTargets.length > 1 ? ` of ${menuTargets.length} items` : ""}…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || !menuTargets.some(canEditTags)} onClick={() => beginNameTags(menuTargets)}><Tags size={14} /> Tags from {menuTargets.length > 1 ? "names" : "name"}…</button>{menuTargets.length > 1 && <button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginBulkNotes(menuTargets)}><NotebookPen size={14} /> Add notes to {menuTargets.length} items…</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop || renameBlock(menuTargets) !== null} title={renameBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("rename", menuTargets)}><Pencil size={14} /> Rename…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("move", menuTargets)}><FolderInput size={14} /> Move{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} to…</button>{contextTarget.asset.kind === "folder" && contextTarget.asset.relativePath !== "." && menuTargets.length === 1 && <button role="menuitem" type="button" disabled={!isDesktop} onClick={() => { changeFavorite(contextTarget.asset.relativePath, !favorites.includes(contextTarget.asset.relativePath)); setContextTarget(null); }}><Star size={14} /> {favorites.includes(contextTarget.asset.relativePath) ? "Remove from favorites" : "Add to favorites"}</button>}{menuTargets.every(isZip) && <button role="menuitem" type="button" disabled={busy || !isDesktop || unpackBlock(menuTargets) !== null} title={unpackBlock(menuTargets) ?? undefined} onClick={() => void beginUnpack(menuTargets)}><PackageOpen size={14} /> Unpack{menuTargets.length > 1 ? ` ${menuTargets.length} ZIP files` : ""}…</button>}{contextTarget.asset.kind === "file" && menuTargets.length === 1 && <button role="menuitem" type="button" disabled={busy || !isDesktop || copiesBlock(contextTarget.asset) !== null} title={copiesBlock(contextTarget.asset) ?? undefined} onClick={() => { const chosenFile = contextTarget.asset; setContextTarget(null); dismissError(); setDuplicatesOpen({ chosenFile }); }}><Files size={14} /> Find copies…</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginRestore(menuTargets)}><Upload size={14} /> Restore{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} from backup…</button><ForgetPlaceItem libraryId={library?.id ?? null} assets={menuTargets} onResize={fitContextMenu} onDone={() => setContextTarget(null)} /><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop || nestedBlock(menuTargets) !== null} title={nestedBlock(menuTargets) ?? undefined}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
             {exportResult && <div className="operation-notice" role="status"><strong>JSON backup exported</strong><code title={exportResult.path}>{exportResult.path}</code><span>{exportResult.assetCount} metadata item{exportResult.assetCount === 1 ? "" : "s"} included.</span></div>}
@@ -2594,6 +2615,7 @@ function App() {
       />}
       {deleteTargets && <DeleteAssetsDialog assets={deleteTargets.assets} subtitles={deleteTargets.subtitles} subtitlesToo={!deleteTargets.staying} addedText={additionText(additionChanges(deleteTargets.staying?.additions ?? [], assetsById))} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets, along) => { const { staying } = deleteTargets; const outcome = await deleteAssets([...assets, ...along], (moved, undoId) => noteDelete(moved, along, undoId, staying ? addedBefore.current : null), ...(staying ? [{ keep: staying.keep, changes: additionChanges(staying.additions, assetsById), onAdded: noteAdded }] : [])); if (outcome === true || isStaleRefreshed(outcome)) setDuplicatesOpen(null); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
     </div>
+    </TagColorsContext>
   );
 }
 

@@ -2608,10 +2608,14 @@ describe("tag rename menus", () => {
     expect(document.activeElement).toBe(items[3]);
     fireEvent.keyDown(items[3], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[4]);
+    // The colors at the end are one stop.
+    const color = within(screen.getByRole("menu")).getByRole("menuitemradio", { checked: true });
     fireEvent.keyDown(items[4], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(color);
+    fireEvent.keyDown(color, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0], { key: "ArrowUp" });
-    expect(document.activeElement).toBe(items[4]);
+    expect(document.activeElement).toBe(color);
   });
 
   it.each([
@@ -8319,6 +8323,54 @@ describe("rename and move", () => {
       expect([added, removed]).toEqual([[], ["status:printed", "status:todo"]]);
       expect(tagNav("status:printed").getAttribute("aria-pressed")).toBe("false");
       expect(tagNav("keep").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("gives a tag its own color or that of its group, in the sidebar, the list and the cards", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "plain"], "Other": ["status:todo"] }) });
+      const { unmount } = render(<App />);
+      await settle();
+      const color = async (item: Element, name: string) => { fireEvent.contextMenu(item); fireEvent.click(screen.getByRole("menuitemradio", { name })); await settle(); };
+      const header = () => screen.getByRole("button", { name: /^status group/ });
+      const dot = (item: Element) => item.querySelector(".tag-dot")?.getAttribute("data-tag-color") ?? null;
+      const chips = () => Object.fromEntries([...document.querySelectorAll(".page-content .tag-chip")].map((chip) => [chip.getAttribute("title"), chip.getAttribute("data-tag-color")]));
+      expect(dot(header())).toBeNull();
+      await color(header(), "Gray");
+      await color(tagNav("status:printed"), "Green");
+      expect([dot(header()), dot(tagNav("status:printed")), dot(tagNav("status:todo")), dot(tagNav("plain"))]).toEqual(["gray", "green", "gray", null]);
+      expect(chips()).toEqual({ "status:printed": "green", "status:todo": "gray", plain: null });
+      // The menu shows what is chosen, and takes it back.
+      fireEvent.contextMenu(tagNav("status:todo"));
+      expect(screen.getByRole("menuitemradio", { checked: true }).getAttribute("aria-label")).toBe("As the group (gray)");
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+      expect(chips()["status:printed"]).toBe("green");
+      await color(tagNav("status:printed"), "As the group (gray)");
+      expect(chips()["status:printed"]).toBe("gray");
+      await color(header(), "No color");
+      expect(document.querySelectorAll(".app-shell [data-tag-color]")).toHaveLength(0);
+      unmount();
+    });
+
+    it("reaches the colors with the keys: one stop going down, then left and right", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["plain"] }) });
+      render(<App />);
+      await settle();
+      fireEvent.contextMenu(tagNav("plain"));
+      const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+      const at = () => document.activeElement!.getAttribute("aria-label") ?? document.activeElement!.textContent;
+      const first = at();
+      press("ArrowUp");
+      expect(at()).toBe("No color");
+      press("ArrowRight");
+      press("ArrowRight");
+      expect(at()).toBe("Orange");
+      press("ArrowDown");
+      expect(at()).toBe(first);
+      press("ArrowUp");
+      press("ArrowLeft");
+      expect(at()).toBe("Gray");
+      press("ArrowUp");
+      expect(at()).toBe("Remove tag plain from all items…");
     });
 
     it("lists the items with no tag of a group, with any, and stops again", () => {

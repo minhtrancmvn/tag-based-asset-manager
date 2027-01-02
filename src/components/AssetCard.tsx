@@ -5,6 +5,7 @@ import { parentFolder } from "../folderBrowse";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { thumbnailKind } from "../thumbnails";
 import type { Asset } from "../types";
+import { useTagColorAttribute } from "../tagColors";
 import { useThumbnail } from "../useThumbnail";
 import { useWatchPlace } from "../useWatchPlace";
 import { filmOf, percentWatched } from "../watchPlace";
@@ -90,6 +91,7 @@ function AssetCardView({
   asset, libraryId, showFolder, searchWords, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
   onClick, onDoubleClick, onContextMenu, onKeyDown, onFocus, onEditTags,
 }: AssetCardProps) {
+  const colorOf = useTagColorAttribute();
   const problem = problemLabel(asset);
   const place = useWatchPlace(filmOf(libraryId, asset));
   const percent = place && percentWatched(place);
@@ -130,7 +132,7 @@ function AssetCardView({
         {percent !== null && <span className="sr-only">{percent}% watched</span>}
         {showFolder && <span className="card-folder">{parentFolder(asset.relativePath) || "Library folder"}</span>}
         <span className="card-tags">
-          {visibleTags.map((tag) => <span className="tag-chip tag-small" key={tag} title={tag}>{tag}</span>)}
+          {visibleTags.map((tag) => <span className="tag-chip tag-small" key={tag} title={tag} {...colorOf(tag)}>{tag}</span>)}
           {hiddenTags > 0 && <span className="card-more-tags" title={asset.tags.slice(VISIBLE_TAGS).join(", ")}>+{hiddenTags}</span>}
           {untagged && asset.metadataState !== "blocked" && <span className={editTags ? "sr-only" : "card-untagged"}>Untagged</span>}
           {editTags && (

@@ -401,4 +401,10 @@ The owner gave time for improvements that stay with what the app is for and left
 
 The owner approved the design on 2027-01-02. Not included: new tags made from names, other forms of a word, tags from folder names for the files inside, and doing it automatically for new files.
 
+## TAG-COLORS — Colors for tags, and removing a whole group
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the designs for [colors](design/tag-colors.md) and [removing a group](design/tagging.md), and TAG-COLORS-01 and TAG-COLORS-02 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: own colors, and colors in the backup.
+
 ## Broader deferred capabilities
