@@ -6,9 +6,12 @@ import type { Asset } from "./types";
 
 /** Tags of the library that stand in the names of items (docs/design/tags-from-names.md). */
 
-/** One item whose name holds the tag. `start` and `end` say where in `shownName`. */
+/** One item whose name, or a folder it is in, holds the tag. `start` and `end` say where in `text`. */
 export interface NameMatch {
   asset: Asset;
+  text: string;
+  /** `text` is the name of a folder. */
+  inFolder: boolean;
   start: number;
   end: number;
   /** Why it isn't ticked at the start, or null. */
@@ -25,6 +28,8 @@ export interface NameTags {
   /** How many items can't be changed. */
   blocked: number;
 }
+
+interface Place { start: number; end: number; key: string; text: string; inFolder: boolean }
 
 interface Word { text: string; start: number; end: number }
 
@@ -52,8 +57,14 @@ const groupOf = (tag: string) => tag.includes(":") ? tag.slice(0, tag.indexOf(":
 /** The words behind the colon without anything between them, so `desk clamp` is also `desk-clamp` and `DeskClamp`. */
 const keyOf = (tag: string) => wordsOf(tag.slice(tag.indexOf(":") + 1).normalize("NFC")).map((word) => word.text).join("");
 
-/** Finds the tags of `available` in the names of `assets`, without those that an item already has. Most items first. */
-export function findNameTags(assets: readonly Asset[], available: readonly string[], singles: readonly string[] = []): NameTags {
+/** The names of the folders an item is in, the nearest first. */
+const foldersOf = (asset: Asset) => asset.relativePath.split("/").slice(0, -1).reverse().map((name) => name.normalize("NFC"));
+
+/**
+ * Finds the tags of `available` in the names of `assets`, without those that an item already has. Most items first. With
+ * `inFolders` also in the names of the folders they are in; what is nearer to the item wins within a tag group.
+ */
+export function findNameTags(assets: readonly Asset[], available: readonly string[], singles: readonly string[] = [], inFolders = false): NameTags {
   const tagsByKey = new Map<string, string[]>();
   let longest = 0;
   for (const tag of new Set(available.map(normalized))) {
@@ -65,16 +76,22 @@ export function findNameTags(assets: readonly Asset[], available: readonly strin
   const byTag = new Map<string, NameMatch[]>();
   const editable = assets.filter(canEditTags);
   for (const asset of editable) {
-    const words = wordsOf(searchedPart(asset));
-    const places = new Map<string, { start: number; end: number; key: string }>();
-    words.forEach((first, index) => {
-      let key = "";
-      for (const word of words.slice(index)) {
-        key += word.text;
-        if (key.length > longest) break;
-        for (const tag of tagsByKey.get(key) ?? []) if (!places.has(tag)) places.set(tag, { start: first.start, end: word.end, key });
-      }
-    });
+    const places = new Map<string, Place>();
+    const look = (searched: string, text: string, inFolder: boolean) => {
+      const nearer = new Set([...places.keys()].map(groupOf));
+      nearer.delete(null);
+      const words = wordsOf(searched);
+      words.forEach((first, index) => {
+        let key = "";
+        for (const word of words.slice(index)) {
+          key += word.text;
+          if (key.length > longest) break;
+          for (const tag of tagsByKey.get(key) ?? []) if (!places.has(tag) && !nearer.has(groupOf(tag))) places.set(tag, { start: first.start, end: word.end, key, text, inFolder });
+        }
+      });
+    };
+    look(searchedPart(asset), shownName(asset), false);
+    if (inFolders) for (const folder of foldersOf(asset)) look(folder, folder, true);
     if (places.size === 0) continue;
     const has = asset.tags.map(normalized);
     const all = [...places];
@@ -90,11 +107,11 @@ export function findNameTags(assets: readonly Asset[], available: readonly strin
       const replaced = replacedTags(singles, [asset], [tag]);
       const doubt = replaced.length > 0 ? `would replace ${replaced.join(", ")}`
         : had ? `has ${had}`
-        : rivals[0] ? `name also has ${rivals[0][0]}`
+        : rivals[0] ? `${place.inFolder ? "folder" : "name"} also has ${rivals[0][0]}`
         : same ? `could also be ${same}`
         : /^\p{N}+$/u.test(place.key) ? "only a number"
         : [...place.key].length === 1 ? "only one letter" : null;
-      const match = { asset, start: place.start, end: place.end, doubt };
+      const match = { asset, text: place.text, inFolder: place.inFolder, start: place.start, end: place.end, doubt };
       const matches = byTag.get(tag);
       if (matches) matches.push(match); else byTag.set(tag, [match]);
     }

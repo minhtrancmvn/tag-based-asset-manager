@@ -20,8 +20,8 @@ interface NameTagsDialogProps {
 
 /** The name with the found word marked. */
 function MarkedName({ match }: { match: NameMatch }) {
-  const name = shownName(match.asset);
-  return <span className="name-tag-name" title={match.asset.relativePath}>{name.slice(0, match.start)}<mark>{name.slice(match.start, match.end)}</mark>{name.slice(match.end)}</span>;
+  const { asset, text, inFolder } = match;
+  return <span className="name-tag-name" title={asset.relativePath}>{inFolder && `${shownName(asset)} in `}{text.slice(0, match.start)}<mark>{text.slice(match.start, match.end)}</mark>{text.slice(match.end)}</span>;
 }
 
 /** Adds tags of the library that stand in the names of the chosen items. */
@@ -32,7 +32,9 @@ export function NameTagsDialog({ assets, availableTags, busy, onCancel, onConfir
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const singles = useSingleGroupsHere();
-  const { found, blocked } = useMemo(() => findNameTags(assets, availableTags, singles), [assets, availableTags, singles]);
+  const [inFolders, setInFolders] = useState(false);
+  const canLookInFolders = useMemo(() => assets.some((asset) => asset.relativePath.includes("/")), [assets]);
+  const { found, blocked } = useMemo(() => findNameTags(assets, availableTags, singles, inFolders), [assets, availableTags, singles, inFolders]);
   const changes = useMemo(() => nameTagChanges(found, choices), [found, choices]);
   const single = assets.length === 1;
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -81,8 +83,9 @@ export function NameTagsDialog({ assets, availableTags, busy, onCancel, onConfir
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onCancel(); }}>
       <section ref={dialogRef} className="workflow-dialog name-tags-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
-        <div className="workflow-dialog-heading"><div><h2 id={titleId}>{single ? "Tags from the name" : `Tags from the names of ${assets.length} items`}</h2><p className="dialog-subtitle">Tags you already use that stand in {single ? "this name" : "these names"}. Unclear ones start unticked.</p></div><button className="icon-button" type="button" aria-label="Close tags from names" onClick={onCancel} disabled={busy}><X size={17} /></button></div>
+        <div className="workflow-dialog-heading"><div><h2 id={titleId}>{single ? "Tags from the name" : `Tags from the names of ${assets.length} items`}</h2><p className="dialog-subtitle">Tags you already use that stand in {single ? "this name" : "these names"}{inFolders ? " or folder names" : ""}. Unclear ones start unticked.</p></div><button className="icon-button" type="button" aria-label="Close tags from names" onClick={onCancel} disabled={busy}><X size={17} /></button></div>
         <form onSubmit={(event) => void submit(event)}>
+          {canLookInFolders && <label className="name-tags-folders"><input type="checkbox" checked={inFolders} disabled={busy} onChange={(event) => { setError(null); setInFolders(event.target.checked); }} /> Also look in the names of the folders {single ? "it is" : "they are"} in</label>}
           {found.length > 0 && <div className="name-tags"><ul aria-label="Tags found">{found.map(tagRow)}</ul></div>}
           <p className="dialog-hint" role="status">{found.length > 0 ? nameTagsSummary(changes.length, assets.length, blocked)
             : blocked === assets.length ? `${single ? "This item" : "These items"} can't be changed.`

@@ -8712,6 +8712,31 @@ describe("rename and move", () => {
       unmount();
     });
 
+    it("says what is in the selected folder, and opens it with a filter on", () => {
+      setLibraryResult({ assets: withTags({ "Models/a.stl": ["red"], "Models/In/x.stl": ["red", "status:printed"] }).map((asset) => asset.name.endsWith(".stl") ? { ...asset, kind: "file" as const, extension: "stl" } : asset) });
+      render(<App />);
+      const names = () => [...document.querySelectorAll("tr[data-asset-id]")].map((item) => item.getAttribute("data-asset-id"));
+      fireEvent.click(screen.getByRole("row", { name: /^Models/ }));
+      const inside = () => screen.getByRole("region", { name: "Folder contents" });
+      expect(inside().textContent).toBe("Inside3 files, 1 folder3D models3Without a tag2red 2status:printed 1");
+      fireEvent.click(within(inside()).getByRole("button", { name: "red 2" }));
+      expect(names()).toEqual(["path:Models/a.stl", "path:Models/In/x.stl"]);
+      expect(screen.queryByRole("region", { name: "Folder contents" })).toBeNull();
+    });
+
+    it("edits the tags of all files in a folder, not of the folder", async () => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.contextMenu(screen.getByRole("row", { name: /^Models/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Edit tags of 3 files inside…" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.change(addBox(dialog), { target: { value: "toy" } });
+      fireEvent.submit(dialog.querySelector("form")!);
+      await settle();
+      expect(actions.bulkEditTags.mock.calls[0]![0].map((asset: Asset) => asset.id)).toEqual(["path:Models/In/x.stl", "path:Models/a.stl", "path:Models/z.stl"]);
+      expect(actions.bulkEditTags.mock.calls[0]!.slice(1, 3)).toEqual([["toy"], []]);
+    });
+
     it("lists the items with no tag of a group, with any, and stops again", () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed"], "Other": ["status:queued", "red"], "Models": ["red"] }) });
       render(<App />);

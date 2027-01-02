@@ -505,4 +505,10 @@ The owner gave time for features and left the choice open. Not included: compres
 
 The owner gave time for features and left the choice open. Not included: colors and textures, point clouds, `.gltf` with separate files, and Draco compression.
 
+## FOLDER-CONTENTS — What is in a folder, and tagging all its files
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/folder-summary.md) and FOLDER-CONTENTS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: tags that a folder passes on to its files by itself.
+
 ## Broader deferred capabilities

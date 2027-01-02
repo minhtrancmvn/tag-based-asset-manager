@@ -24,6 +24,19 @@ describe("finding tags in names", () => {
 
   it("keeps a plus sign between two words as a border", () => expect(finds("bolt+nut.stl", "bolt")).toBe(true));
 
+  it("looks in the names of the folders on request, where the nearer one counts", () => {
+    const lamp = item("lamp.stl", { relativePath: "PLA/Printed things/Lamps blue/lamp.stl" });
+    const tags = ["material:pla", "status:printed", "color:blue", "color:red"];
+    expect(findNameTags([lamp], tags).found).toEqual([]);
+    const { found: inFolders } = findNameTags([lamp, item("red.stl", { relativePath: "Blue/red.stl" })], tags, [], true);
+    expect(inFolders.map(({ tag, matches }) => [tag, matches.map((match) => `${match.text.slice(match.start, match.end)} in ${match.text}, ${match.inFolder}, ${match.doubt}`)])).toEqual([
+      ["color:blue", ["blue in Lamps blue, true, null"]],
+      ["color:red", ["red in red.stl, false, null"]],
+      ["material:pla", ["PLA in PLA, true, null"]],
+      ["status:printed", ["Printed in Printed things, true, null"]],
+    ]);
+  });
+
   it("looks at the whole name of a folder", () => {
     expect(finds("Lamp.pla", "pla", { kind: "folder" })).toBe(true);
     expect(finds("Lamp.pla", "pla")).toBe(false);

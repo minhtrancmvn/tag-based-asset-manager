@@ -963,6 +963,8 @@ button.tag-chip:hover { filter: brightness(.96); }
 /* Not a whole number of rows, so that a longer list shows it goes on. */
 .add-tags { display: grid; gap: 8px; }
 .name-tags-dialog { width: min(100%, 620px); }
+.name-tags-folders { display: flex; align-items: center; margin-bottom: 10px; gap: 9px; font-size: var(--fs-body); }
+.name-tags-folders input { flex: 0 0 auto; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 .name-tags { max-height: min(420px, 46vh); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--paper); }
 .name-tags ul { margin: 0; padding: 0; list-style: none; }
 .name-tags li + li { border-top: 1px solid var(--line); }
@@ -1168,6 +1170,13 @@ h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
 .print-viewer .detail-list > div:first-child { padding-top: 0; }
 .print-text-button { justify-self: start; }
 .print-viewer-large .detail-list dd { max-width: none; }
+.folder-contents { margin-top: 14px; }
+.folder-contents .detail-heading small { color: var(--muted); font-size: var(--fs-small); font-weight: 400; }
+.folder-contents ul { margin: 2px 0 6px; padding: 0; list-style: none; }
+.folder-contents li button { display: flex; align-items: center; justify-content: space-between; width: calc(100% + 16px); min-height: 28px; margin: 0 -8px; padding: 3px 8px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--ink); font-size: var(--fs-body); text-align: left; }
+.folder-contents li button:hover:not(:disabled) { background: var(--active); }
+.folder-contents li button:disabled { color: var(--disabled-ink); }
+.folder-contents em { color: var(--muted); font-size: var(--fs-small); font-style: normal; font-variant-numeric: tabular-nums; }
 .model-viewer + .model-facts { margin-top: 10px; }
 .model-failed { display: grid; gap: 8px; }
 .asset-preview .model-description, .model-description { margin: 0; color: var(--ink); font-size: var(--fs-small); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }

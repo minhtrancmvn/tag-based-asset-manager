@@ -249,6 +249,8 @@ Saved searches in the sidebar show how many items they find right now. The one i
 
 3D scans (`.ply`) and `.glb` models are drawn like STL files, in the details panel and on cards.
 
+Select a folder to see what is in it: how many files of each type, how many without a tag, and the tags used most. Click one to open the folder with that filter. **Edit tags of … files inside…** in the right-click menu tags everything in a folder at once, and **Tags from names…** can also look in the names of the folders.
+
 Canonical tags live in per-directory sidecars, never app-local catalog paths or database. Scan row IDs remain path-derived UI identifiers; `metadataId` is persistent manifest UUID. New folder tags use local `.` entry. Legacy parent-owned folder entries honored when no self-entry exists; both-present ownership conflicts block writes. See [`docs/metadata-format.md`](docs/metadata-format.md). Path-based checks protect against stable symlink escapes but are not a sandbox against a hostile process racing filesystem substitution between validation and native operations. Do not scan untrusted folders undergoing hostile concurrent mutation. Strong handle-relative traversal is a later hardening item. Removing registration stops future requests and discards its frontend results, but a scan already running can finish reading its previously approved root; it cannot restore removed registration.
 
 ## Search examples
