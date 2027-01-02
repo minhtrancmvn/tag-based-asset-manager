@@ -1,0 +1,49 @@
+import { useEffect, useId, useState } from "react";
+import { X } from "lucide-react";
+import type { AppError } from "../types";
+import { plural } from "../plural";
+import { useDialogKeys } from "./useDialogKeys";
+
+interface RemoveTagDialogProps {
+  tag: string;
+  /** How many items lose the tag. */
+  count: number;
+  /** Items that have the tag but can't be changed: missing ones and ones with a metadata problem. */
+  skipped: number;
+  /** Names of this library's saved searches that use the tag. */
+  searches: readonly string[];
+  busy: boolean;
+  error: AppError | null;
+  onCancel: () => void;
+  onConfirm: () => Promise<boolean>;
+}
+
+/** Asks before a tag is taken off every item of the library. */
+export function RemoveTagDialog({ tag, count, skipped, searches, busy, error, onCancel, onConfirm }: RemoveTagDialogProps) {
+  const titleId = useId();
+  const [failed, setFailed] = useState(false);
+  const { dialogRef, onKeyDown } = useDialogKeys(busy, onCancel);
+  useEffect(() => { dialogRef.current?.querySelector<HTMLElement>(".secondary-button")?.focus(); }, [dialogRef]);
+
+  async function removeTag(): Promise<void> {
+    if (busy || count === 0) return;
+    setFailed(false);
+    if (!await onConfirm()) setFailed(true);
+  }
+
+  return (
+    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onCancel(); }}>
+      <section ref={dialogRef} className="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
+        <div className="workflow-dialog-heading"><h2 id={titleId}>Remove tag {tag}</h2><button className="icon-button" type="button" aria-label="Close" onClick={onCancel} disabled={busy}><X size={17} /></button></div>
+        <p>{count === 0 ? "No item that can be changed has this tag." : `Takes the tag off ${plural(count, "item")} in the whole library, not only in the open folder. Files, folders and other tags stay. You can undo it below the list.`}</p>
+        {skipped > 0 && <p className="dialog-hint">{plural(skipped, "item")} {skipped === 1 ? "keeps" : "keep"} it, because {skipped === 1 ? "it is" : "they are"} missing or {skipped === 1 ? "has" : "have"} a metadata problem.</p>}
+        {searches.length > 0 && <p className="dialog-hint">Saved searches that use it stay as they are: {searches.join(", ")}.</p>}
+        {failed && <div className="dialog-error" role="alert">{error ? <><strong>{error.message}</strong>{error.path && <p>{error.path}</p>}</> : "The tag was not removed from all items."} The number above is what is left.</div>}
+        <div className="dialog-actions">
+          <button className="secondary-button" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button className="danger-button" type="button" onClick={() => void removeTag()} disabled={busy || count === 0}>{busy ? "Removing…" : `Remove from ${plural(count, "item")}`}</button>
+        </div>
+      </section>
+    </div>
+  );
+}

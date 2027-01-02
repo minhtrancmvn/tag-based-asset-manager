@@ -257,3 +257,8 @@ describe("deriveRenameMigration", () => {
     expect(deriveRenameMigration(input)).toEqual(deriveRenameMigration(input));
   });
 });
+
+it("takes a filter on a whole group along when the group is renamed, and leaves it when one tag is", () => {
+  expect(rewriteQuery("red -status: status:printed", { mode: "prefix", source: "status", destination: "state" })).toEqual({ ok: true, query: "red -state: state:printed", changed: true });
+  expect(rewriteQuery("-status:", { mode: "exact", source: "status:printed", destination: "done" })).toEqual({ ok: true, query: "-status:", changed: false });
+});

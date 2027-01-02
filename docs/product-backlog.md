@@ -389,4 +389,10 @@ The owner asked for improvements of everyday use and left the choice open; the d
 
 The owner gave time for the backlog and left the choice open; the designs were not approved beforehand. Not included: previews of files inside a ZIP, unpacking single files, own names or order for favorites, favorites in the backup, and deleting copied folders in one step.
 
+## TAGGING — Tagging with fewer steps
+
+**Status:** Implemented on 2027-01-02 on `feature/tagging-improvements`. Dropping on a tag was not tried in the app, and nothing was on Windows. See the [design](design/tagging.md) and TAGGING-01 to TAGGING-06 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for improvements that stay with what the app is for and left the choice open; the design was not approved beforehand. Not included: tag colours, removing a whole group everywhere, and tags from file names.
+
 ## Broader deferred capabilities

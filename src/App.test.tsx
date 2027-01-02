@@ -704,7 +704,7 @@ describe("scanned library UI", () => {
 
     it("lists a tag the search uses even when nothing in the folder has it, so it can be turned off", () => {
       const saved: import("./types").SavedSearch = { id: "printed", libraryId: library.id, name: "Printed", filters: { query: "status:printed", view: "all", matchMode: "all", kind: "all" } };
-      setLibraryResult({ assets: [flexi, cat], savedSearches: [saved] });
+      setLibraryResult({ assets: [{ ...flexi, tags: ["favorite"] }, cat], savedSearches: [saved] });
       render(<App />);
       fireEvent.click(screen.getByRole("button", { name: /Printed/ }));
       expect(rowIds()).toEqual([]);
@@ -839,7 +839,7 @@ describe("scanned library UI", () => {
       fireEvent.click(header("material"));
       expect(screen.queryByRole("menu")).toBeNull();
       fireEvent.contextMenu(header("material"));
-      expect(within(screen.getByRole("menu", { name: "Actions for prefix group material:" })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename prefix group material:", "Pin category material"]);
+      expect(within(screen.getByRole("menu", { name: "Actions for prefix group material:" })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["List items with any material tag", "List items with no material tag", "Rename prefix group material:", "Pin category material"]);
     });
 
     it("expands every group again when the library changes", () => {
@@ -1369,7 +1369,7 @@ describe("scanned library UI", () => {
       render(<App />);
       fireEvent.click(tag("desk clamp1"));
       expect(tag("desk clamp1").getAttribute("aria-pressed")).toBe("true");
-      expect(tag("desk1").getAttribute("aria-pressed")).toBe("false");
+      expect(tag("desk0").getAttribute("aria-pressed")).toBe("false");
       expect(rowIds()).toEqual(["pla"]);
       exclude("desk clamp1", "households:desk clamp");
       expect(rowIds()).toEqual(["petg"]);
@@ -1385,7 +1385,7 @@ describe("scanned library UI", () => {
       fireEvent.click(screen.getByRole("button", { name: /Pla favourites/ }));
       expect(tag("pla1").getAttribute("aria-pressed")).toBe("true");
       expect(tag("favorite1").getAttribute("aria-pressed")).toBe("true");
-      expect(tag("petg1").getAttribute("aria-pressed")).toBe("false");
+      expect(tag("petg0").getAttribute("aria-pressed")).toBe("false");
       expect(search().value).toBe("Pla");
       fireEvent.click(tag("pla1"));
       expect(search().value).toBe("Pla");
@@ -1427,7 +1427,7 @@ describe("scanned library UI", () => {
 
     it("explains the toggle in the sidebar hint", () => {
       render(<App />);
-      expect(within(sidebar()).getByText("Check to filter, right-click to exclude, rename or pin.")).toBeTruthy();
+      expect(within(sidebar()).getByText("Click to filter, right-click for more, drop items to tag them.")).toBeTruthy();
     });
 
     it("shows each tag's state as a checkbox mark hidden from screen readers", () => {
@@ -1435,7 +1435,7 @@ describe("scanned library UI", () => {
       const mark = (name: string) => tag(name).querySelector(".tag-check")!;
       expect(mark("favorite1").getAttribute("aria-hidden")).toBe("true");
       fireEvent.click(tag("favorite1"));
-      exclude("petg1", "material:petg");
+      exclude("petg0", "material:petg");
       expect(tag("favorite1").classList.contains("tag-nav-on")).toBe(true);
       expect(tag("petg1").classList.contains("tag-nav-excluded")).toBe(true);
       expect(tag("pla1").className).toBe("tag-nav");
@@ -1717,7 +1717,7 @@ describe("scanned library UI", () => {
     const { rerender } = render(<App />);
     const sidebarTag = (name: string) => within(screen.getByRole("complementary", { name: "Library navigation" })).getByRole("button", { name });
     fireEvent.click(sidebarTag("gear1"));
-    fireEvent.click(sidebarTag("flexi1"));
+    fireEvent.click(sidebarTag("flexi0"));
     chooseFilter("Required tag match", "Any tag");
     chooseFilter("Asset kind", "Folders");
     expect(assetRows()).toHaveLength(1);
@@ -2435,25 +2435,25 @@ describe("tag rename menus", () => {
     const menu = screen.getByRole("menu", { name: "Actions for tag oole:identity" });
     expect(menu.parentElement).toBe(document.body);
     expect(within(menu).getByText("Tag oole:identity")).toBeTruthy();
-    expect(menuItems(menu)).toEqual(["Exclude tag oole:identity", "Rename tag oole:identity", "Rename prefix group oole:", "Pin category oole"]);
+    expect(menuItems(menu)).toEqual(["Exclude tag oole:identity", "Rename tag oole:identity", "Remove tag oole:identity from all items…", "Rename prefix group oole:", "Pin category oole"]);
     expect(menu.className).toContain("asset-context-menu");
   });
 
   it("offers only the exact action for a plain tag", () => {
     render(<App />);
     fireEvent.contextMenu(tagButton("favorite1"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag favorite" }))).toEqual(["Exclude tag favorite", "Rename tag favorite"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag favorite" }))).toEqual(["Exclude tag favorite", "Rename tag favorite", "Remove tag favorite from all items…"]);
     expect(groupButton("favorite")).toBeUndefined();
   });
 
   it("keeps a plain tag exact-only when a colon-bearing tag shares its first segment", () => {
     render(<App />);
     fireEvent.contextMenu(tagButton("status1"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status" }))).toEqual(["Exclude tag status", "Rename tag status"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status" }))).toEqual(["Exclude tag status", "Rename tag status", "Remove tag status from all items…"]);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.contextMenu(tagButton("printed1"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status:printed" }))).toEqual(["Exclude tag status:printed", "Rename tag status:printed", "Rename prefix group status:", "Pin category status"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for tag status:printed" }))).toEqual(["Exclude tag status:printed", "Rename tag status:printed", "Remove tag status:printed from all items…", "Rename prefix group status:", "Pin category status"]);
   });
 
   it("offers the prefix action from the group action and never an exact action there", () => {
@@ -2461,7 +2461,7 @@ describe("tag rename menus", () => {
     fireEvent.contextMenu(groupButton("status"));
     const menu = screen.getByRole("menu", { name: "Actions for prefix group status:" });
     expect(within(menu).getByText("Prefix group status:")).toBeTruthy();
-    expect(menuItems(menu)).toEqual(["Rename prefix group status:", "Pin category status"]);
+    expect(menuItems(menu)).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Pin category status"]);
   });
 
   function groupOrder(): (string | null | undefined)[] {
@@ -2499,7 +2499,7 @@ describe("tag rename menus", () => {
     expect(groupButton("status").querySelector(".group-pin")).not.toBeNull();
     expect(groupButton("oole").querySelector(".group-pin")).toBeNull();
     fireEvent.contextMenu(groupButton("status"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for prefix group status:" }))).toEqual(["Rename prefix group status:", "Unpin category status"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for prefix group status:" }))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Unpin category status"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Unpin category status" }));
     expect(actions.setCategoryPinned).toHaveBeenCalledWith("status", false);
   });
@@ -2536,7 +2536,7 @@ describe("tag rename menus", () => {
     render(<App />);
     fireEvent.contextMenu(tagButton("Case1"));
     const menu = screen.getByRole("menu", { name: "Actions for tag mixed:case" });
-    expect(menuItems(menu)).toEqual(["Exclude tag mixed:case", "Rename tag mixed:case", "Rename prefix group mixed:", "Pin category mixed"]);
+    expect(menuItems(menu)).toEqual(["Exclude tag mixed:case", "Rename tag mixed:case", "Remove tag mixed:case from all items…", "Rename prefix group mixed:", "Pin category mixed"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename tag mixed:case" }));
     expect(renameRequest()).toEqual({ mode: "exact", source: "mixed:case" });
   });
@@ -2567,7 +2567,7 @@ describe("tag rename menus", () => {
     render(<App />);
     const button = groupButton("status");
     expect(fireEvent.keyDown(button, { key: "F10", shiftKey: true })).toBe(false);
-    expect(menuItems(screen.getByRole("menu"))).toEqual(["Rename prefix group status:", "Pin category status"]);
+    expect(menuItems(screen.getByRole("menu"))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Pin category status"]);
   });
 
   it("ignores the duplicate keyboard-origin contextmenu event", () => {
@@ -2599,7 +2599,7 @@ describe("tag rename menus", () => {
     fireEvent.contextMenu(tagButton("identity1"));
     const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
     expect(document.activeElement).toBe(items[0]);
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(5);
     fireEvent.keyDown(items[0], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[1]);
     fireEvent.keyDown(items[1], { key: "ArrowDown" });
@@ -2607,9 +2607,11 @@ describe("tag rename menus", () => {
     fireEvent.keyDown(items[2], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[3]);
     fireEvent.keyDown(items[3], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[4]);
+    fireEvent.keyDown(items[4], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0], { key: "ArrowUp" });
-    expect(document.activeElement).toBe(items[3]);
+    expect(document.activeElement).toBe(items[4]);
   });
 
   it.each([
@@ -3056,18 +3058,20 @@ describe("tag rename integration", () => {
       fireEvent.click(tagButton("printed4"));
       fireEvent.change(searchBox(), { target: { value: nameText } });
     }
+    // No item has this name, so every tag shows 0 meanwhile; a tag is told apart by its value.
+    const byValue = (tag: string) => sidebar().querySelector(`[data-drop-tag="${tag}"]`);
 
     it("migrates the active query on complete success and preserves the name text", async () => {
       render(<App />);
       setQuery();
-      openRename("printed4", "Rename tag status:printed");
+      openRename("printed0", "Rename tag status:printed");
       await runRename();
       expect(lastMigration!.activeQuery.before).toBe('status:printed "Flexi status:printed Dragon"');
       expect(lastMigration!.activeQuery.after).toBe('state:printed "Flexi status:printed Dragon"');
       expect(searchBox().value).toBe(nameText);
       // The catalog behind the dialog still has the old tag, so the new one is listed with no items, and checked.
-      expect(tagButton("printed0").getAttribute("aria-pressed")).toBe("true");
-      expect(tagButton("printed4").getAttribute("aria-pressed")).toBe("false");
+      expect(byValue("state:printed")!.getAttribute("aria-pressed")).toBe("true");
+      expect(byValue("status:printed")!.getAttribute("aria-pressed")).toBe("false");
       expect(within(renameDialog()).getByText("Active query updated.")).toBeTruthy();
     });
 
@@ -3091,7 +3095,7 @@ describe("tag rename integration", () => {
       wireApply(resultFor(), gate.promise);
       render(<App />);
       setQuery();
-      openRename("printed4", "Rename tag status:printed");
+      openRename("printed0", "Rename tag status:printed");
       await toConfirm();
       await act(async () => { fireEvent.click(within(renameDialog()).getByRole("button", { name: "Confirm rename" })); });
       expect(actions.applyTagRename).toHaveBeenCalledOnce();
@@ -3109,11 +3113,11 @@ describe("tag rename integration", () => {
       wireApply(build());
       render(<App />);
       setQuery();
-      openRename("printed4", "Rename tag status:printed");
+      openRename("printed0", "Rename tag status:printed");
       await runRename();
       expect(searchBox().value).toBe(nameText);
-      expect(tagButton("printed4").getAttribute("aria-pressed")).toBe("true");
-      expect(within(sidebar()).queryByRole("button", { name: "printed0" })).toBeNull();
+      expect(byValue("status:printed")!.getAttribute("aria-pressed")).toBe("true");
+      expect(byValue("state:printed")).toBeNull();
       expect(renameDialog().textContent).toMatch(/active query/i);
       expect(renameDialog().textContent).toMatch(/still use the old name|were not changed|not updated/);
     });
@@ -5642,7 +5646,7 @@ describe("search below the open folder", () => {
     find("dragon");
     only("This folder only");
     expect(paths()).toEqual([]);
-    expect(sidebar().getByRole("button", { name: /^done1/ })).toBeTruthy();
+    expect(sidebar().getByRole("button", { name: /^done0/ })).toBeTruthy();
     expect(vi.mocked(useRememberedLayout).mock.lastCall![0].searchBelow).toBe(false);
     only("Subfolders too");
     expect(paths()).toHaveLength(3);
@@ -7977,6 +7981,232 @@ describe("rename and move", () => {
       view.rerender(<App />);
       drag(rowNamed("Gear.stl"), rowNamed("Models"));
       expect(label()).toBeNull();
+    });
+  });
+
+  describe("tagging", () => {
+    const pointer = (type: "pointerDown" | "pointerMove" | "pointerUp", target: Element, x: number, y: number) => fireEvent[type](target, { clientX: x, clientY: y, button: 0, buttons: type === "pointerUp" ? 0 : 1, pointerType: "mouse" });
+    const drag = (from: Element, to: Element) => { pointer("pointerDown", from, 10, 10); pointer("pointerMove", from, 40, 40); pointer("pointerMove", to, 60, 60); };
+    const label = () => document.querySelector(".drag-label")?.textContent ?? null;
+    const tagNav = (tag: string) => document.querySelector<HTMLElement>(`[data-drop-tag='${tag}']`)!;
+    const withTags = (tags: Record<string, string[]>) => tree.map((asset) => tags[asset.relativePath] ? { ...asset, tags: tags[asset.relativePath]! } : asset);
+    const settle = async () => { await act(async () => {}); };
+    const options = () => screen.queryAllByRole("option").map((option) => option.getAttribute("aria-label"));
+    const addBox = (scope: HTMLElement) => within(scope).getByRole<HTMLInputElement>("combobox", { name: /^Add tags?$/ });
+
+    beforeEach(() => { actions.editTags.mockReset().mockResolvedValue(true); actions.bulkEditTags.mockReset().mockResolvedValue(true); });
+
+    it("counts how many of the found items have a tag while a filter is on, and all items otherwise", () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "material:pla"], "Other": ["status:printed"], "Models/a.stl": ["status:todo"] }) });
+      render(<App />);
+      const number = (tag: string) => tagNav(tag).querySelector("em")!.textContent;
+      const numbers = () => ["status:printed", "status:todo", "material:pla"].map(number);
+      expect(numbers()).toEqual(["2", "1", "1"]);
+      fireEvent.click(tagNav("status:printed"));
+      expect(numbers()).toEqual(["2", "0", "1"]);
+      expect(screen.getByRole("button", { name: "status group, 2 items" })).toBeTruthy();
+      expect(tagNav("status:todo").classList.contains("tag-nav-none")).toBe(true);
+      expect(tagNav("status:todo").title).toBe("Filter by status:todo. No item found now has it");
+      // The number is what the click gives.
+      fireEvent.click(tagNav("material:pla"));
+      expect(numbers()).toEqual(["1", "0", "1"]);
+      expect(rowNamed("Gear.stl")).toBeTruthy();
+      // With Any, a further tag adds items, so the numbers don't follow.
+      fireEvent.click(screen.getByRole("combobox", { name: "Required tag match" }));
+      fireEvent.click(screen.getByRole("option", { name: "Any tag" }));
+      expect(numbers()).toEqual(["2", "1", "1"]);
+    });
+
+    it("keeps the number of items an excluded tag hides", () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "favorite"], "Other": ["favorite"] }) });
+      render(<App />);
+      fireEvent.contextMenu(tagNav("status:printed"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Exclude tag status:printed" }));
+      expect(tagNav("status:printed").querySelector("em")!.textContent).toBe("1");
+      expect(tagNav("favorite").querySelector("em")!.textContent).toBe("1");
+    });
+
+    it("suggests tags from the whole library, in every folder", () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed"] }) });
+      render(<App />);
+      fireEvent.doubleClick(rowNamed("Models"));
+      const box = addBox(rowNamed("a.stl"));
+      fireEvent.change(box, { target: { value: "prin" } });
+      expect(options()).toEqual(["status:printed"]);
+    });
+
+    it("offers the tag added last first, then the most used ones, before anything is typed", async () => {
+      const assets = withTags({ "Gear.stl": ["common", "rare"], "Other": ["common"] });
+      actions.editTags.mockImplementation(async (asset, added, _removed, onChanged) => { onChanged?.([asset], [{ ...asset, tags: [...asset.tags, ...added] }]); return true; });
+      setLibraryResult({ assets });
+      render(<App />);
+      const box = addBox(rowNamed("Models"));
+      box.focus();
+      expect(options()).toEqual([]);
+      fireEvent.click(box);
+      expect(options()).toEqual(["common", "rare"]);
+      fireEvent.click(screen.getByRole("option", { name: "rare" }));
+      await settle();
+      expect(actions.editTags).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), ["rare"], [], expect.any(Function));
+      fireEvent.click(addBox(rowNamed("Models")));
+      expect(options()).toEqual(["rare", "common"]);
+    });
+
+    it("opens the tags of the focused row, or of the whole selection, with the shortcut", () => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.click(rowNamed("Gear.stl"));
+      fireEvent.keyDown(document.body, { key: "t", metaKey: true });
+      expect(screen.getByRole("dialog", { name: "Tags of Gear.stl" })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      fireEvent.click(rowNamed("Models"), { metaKey: true });
+      // A row outside the selection is meant itself.
+      rowNamed("Other").focus();
+      fireEvent.keyDown(rowNamed("Other"), { key: "t", ctrlKey: true });
+      expect(screen.getByRole("dialog", { name: "Tags of Other" })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      fireEvent.click(rowNamed("Gear.stl"), { metaKey: true });
+      fireEvent.keyDown(document.body, { key: "t", metaKey: true });
+      expect(screen.getByRole("dialog", { name: "Review tag changes" }).textContent).toContain("2 selected assets");
+    });
+
+    it("leaves the shortcut to a field", () => {
+      setLibraryResult({ assets: tree });
+      render(<App />);
+      fireEvent.click(rowNamed("Gear.stl"));
+      fireEvent.keyDown(screen.getByRole("textbox", { name: "Search names and notes" }), { key: "t", metaKey: true });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("goes on to the next item once a tagged one has left Untagged", async () => {
+      const files = ["a.stl", "b.stl", "c.stl"].map((name) => row(name));
+      setLibraryResult({ assets: [tree[0]!, ...files] });
+      const view = render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: /^Untagged/ }));
+      fireEvent.click(rowNamed("b.stl"));
+      fireEvent.keyDown(document.body, { key: "t", metaKey: true });
+      setLibraryResult({ assets: [tree[0]!, files[0]!, { ...files[1]!, tags: ["x"] }, files[2]!] });
+      view.rerender(<App />);
+      expect(screen.getByRole("dialog", { name: "Tags of b.stl" })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      await settle();
+      expect(rowNamed("c.stl").getAttribute("aria-selected")).toBe("true");
+      expect(document.activeElement).toBe(rowNamed("c.stl"));
+      // Closed without a change, the item stays selected.
+      fireEvent.keyDown(rowNamed("c.stl"), { key: "t", metaKey: true });
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      await settle();
+      expect(rowNamed("c.stl").getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("adds a tag to what is dropped on it, and not again to items that have it", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["printed"] }) });
+      render(<App />);
+      drag(rowNamed("Gear.stl"), tagNav("printed"));
+      expect(label()).toBe("Gear.stlDrop on a folder, or outside to copy");
+      pointer("pointerUp", tagNav("printed"), 60, 60);
+      await settle();
+      expect(actions.editTags).not.toHaveBeenCalled();
+      drag(rowNamed("Models"), tagNav("printed"));
+      expect(label()).toBe("ModelsAdd tag printed");
+      pointer("pointerUp", tagNav("printed"), 60, 60);
+      fireEvent.click(tagNav("printed"));
+      await settle();
+      expect(actions.editTags).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), ["printed"], [], expect.any(Function));
+      // The click after the drop is no filter click.
+      expect(tagNav("printed").getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(rowNamed("Gear.stl"), { metaKey: true });
+      drag(rowNamed("Gear.stl"), tagNav("printed"));
+      pointer("pointerUp", tagNav("printed"), 60, 60);
+      await settle();
+      expect(actions.bulkEditTags).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "path:Models" }), expect.objectContaining({ id: "path:Gear.stl" })]), ["printed"], [], expect.any(Function));
+    });
+
+    it("adds no tag to an item with a metadata problem", async () => {
+      setLibraryResult({ assets: [...withTags({ "Gear.stl": ["printed"] }), row("bad.stl", { metadataState: "blocked" })] });
+      render(<App />);
+      drag(rowNamed("bad.stl"), tagNav("printed"));
+      expect(document.querySelectorAll("[data-drop-over]")).toHaveLength(0);
+      expect(document.body.className).toContain("dragging-refused");
+      pointer("pointerUp", tagNav("printed"), 60, 60);
+      await settle();
+      expect(actions.editTags).not.toHaveBeenCalled();
+    });
+
+    it("removes a tag from every item of the library after a question, and stops filtering by it", async () => {
+      const assets = [...withTags({ "Gear.stl": ["Printed", "keep"], "Models/a.stl": ["printed"] }), row("bad.stl", { metadataState: "blocked", tags: ["printed"] })];
+      setLibraryResult({ assets });
+      render(<App />);
+      fireEvent.click(tagNav("printed"));
+      const open = () => { fireEvent.contextMenu(tagNav("printed")); fireEvent.click(screen.getByRole("menuitem", { name: /^Remove tag .* from all items…$/ })); };
+      open();
+      const dialog = screen.getByRole("dialog", { name: "Remove tag printed" });
+      expect(dialog.textContent).toContain("1 item keeps it");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(actions.bulkEditTags).not.toHaveBeenCalled();
+      open();
+      actions.bulkEditTags.mockResolvedValueOnce(false);
+      fireEvent.click(screen.getByRole("button", { name: "Remove from 2 items" }));
+      await settle();
+      expect(screen.getByRole("alert").textContent).toContain("The number above is what is left.");
+      expect(tagNav("printed").getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "Remove from 2 items" }));
+      await settle();
+      const [targets, added, removed] = actions.bulkEditTags.mock.calls[1]!;
+      expect(targets.map((asset) => asset.id).sort()).toEqual(["path:Gear.stl", "path:Models/a.stl"]);
+      expect([added, removed]).toEqual([[], ["printed"]]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(tagNav("printed").getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("lists the items with no tag of a group, with any, and stops again", () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed"], "Other": ["status:queued", "red"], "Models": ["red"] }) });
+      render(<App />);
+      const names = () => [...document.querySelectorAll("tr[data-asset-id]")].map((item) => item.getAttribute("data-asset-id"));
+      const choose = (name: string) => { fireEvent.contextMenu(screen.getByRole("button", { name: /^status group/ })); fireEvent.click(screen.getByRole("menuitem", { name })); };
+      choose("List items with no status tag");
+      expect(names()).toContain("path:Models");
+      expect(names()).not.toContain("path:Gear.stl");
+      expect(names()).not.toContain("path:Other");
+      // The group's own row shows the filter and can turn it round.
+      const whole = screen.getByRole("button", { name: /^any tag/ });
+      expect(whole.textContent).toBe("any tag2");
+      expect(whole.className).toContain("tag-nav-excluded");
+      expect(whole.hasAttribute("data-drop-tag")).toBe(false);
+      fireEvent.contextMenu(whole);
+      expect(screen.getByRole("menu", { name: "Actions for prefix group status:" })).toBeTruthy();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: /^any tag/ }));
+      expect(names().sort()).toEqual(["path:Gear.stl", "path:Other"]);
+      choose("Stop filtering by status");
+      expect(screen.queryByRole("button", { name: /^any tag/ })).toBeNull();
+      expect(names()).toContain("path:Models");
+    });
+
+    it("finds a tag in a long list, also in a closed group", () => {
+      const many = Array.from({ length: 12 }, (_, index) => `kind:n${index}`);
+      setLibraryResult({ assets: withTags({ "Gear.stl": [...many, "plain"] }) });
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: /^kind group/ }));
+      expect(tagNav("kind:n7")).toBeNull();
+      const box = screen.getByRole("textbox", { name: "Find a tag" });
+      fireEvent.change(box, { target: { value: " N7 " } });
+      expect(tagNav("kind:n7")).toBeTruthy();
+      expect(tagNav("plain")).toBeNull();
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(tagNav("kind:n7").getAttribute("aria-pressed")).toBe("true");
+      fireEvent.change(box, { target: { value: "zzz" } });
+      expect(screen.getByText("No tag here contains “zzz”.")).toBeTruthy();
+      fireEvent.keyDown(box, { key: "Escape" });
+      expect((box as HTMLInputElement).value).toBe("");
+      expect(tagNav("plain")).toBeTruthy();
+      expect(tagNav("kind:n6")).toBeNull();
+    });
+
+    it("has no box to find a tag while the list is short", () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["one", "two"] }) });
+      render(<App />);
+      expect(screen.queryByRole("textbox", { name: "Find a tag" })).toBeNull();
     });
   });
 

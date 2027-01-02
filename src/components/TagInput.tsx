@@ -9,6 +9,7 @@ interface TagInputProps {
   label: string;
   value: string;
   onValueChange: (value: string) => void;
+  /** The ones worth offering before anything is typed come first. */
   availableTags: readonly string[];
   /** Tags that make no sense here, because the item or the list already has them. */
   exclude: readonly string[];
@@ -24,7 +25,7 @@ const GAP = 4;
 const EDGE = 8;
 const MIN_WIDTH = 200;
 
-/** A text box that lists matching tags while the user types. The list is drawn over the page, so no row cuts it off. */
+/** A text box that lists matching tags while the user types, and the first of `availableTags` after a click or an arrow key in the empty box. The list is drawn over the page, so no row cuts it off. */
 export function TagInput({ id, className, label, value, onValueChange, availableTags, exclude, onSubmit, onEscape, placeholder, disabled }: TagInputProps) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -111,11 +112,12 @@ export function TagInput({ id, className, label, value, onValueChange, available
         placeholder={placeholder}
         disabled={disabled}
         onChange={(event) => { setOpen(true); setActive(-1); onValueChange(event.target.value); }}
+        onClick={() => { if (!typed) setOpen(true); }}
         onKeyDown={handleKeyDown}
         onBlur={() => { setOpen(false); setActive(-1); }}
       />
       {shown && createPortal(
-        <ul ref={listRef} id={listId} className="tag-suggestions" role="listbox" aria-label="Matching tags" onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+        <ul ref={listRef} id={listId} className="tag-suggestions" role="listbox" aria-label={typed ? "Matching tags" : "Recent and frequent tags"} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
           {suggestions.map((tag, index) => {
             const start = tag.indexOf(typed);
             return (
