@@ -595,7 +595,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .open-with-list { max-height: calc(100vh - 16px); overflow-y: auto; outline: none; }
 .open-with-list button { gap: 4px; }
 .open-with-list button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag-rename-menu { width: min(300px, calc(100vw - 16px)); }
+.tag-rename-menu { grid-template-columns: minmax(0, 1fr); width: min(300px, calc(100vw - 16px)); }
 .tag-rename-menu button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .column-menu-wrap, .add-menu-wrap { position: relative; }

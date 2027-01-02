@@ -108,9 +108,12 @@ mod tests {
     fn a_save_that_could_not_be_read_again_leaves_the_earlier_one() {
         let data = tempfile::tempdir().unwrap();
         let store = TagKeyStore::new(data.path());
-        let small = TagKeys::from([("a".to_string(), vec!["Models".to_string()])]);
+        let one = |tag: String| {
+            TagKeys::from([("a".to_string(), BTreeMap::from([("1".to_string(), tag)]))])
+        };
+        let small = one("plain".to_string());
         store.save(small.clone()).unwrap();
-        let large = TagKeys::from([("a".to_string(), vec!["x".repeat(MAX_BYTES as usize)])]);
+        let large = one("x".repeat(MAX_BYTES as usize));
         assert!(store.save(large).is_err());
         assert_eq!(store.load(), Ok(small));
     }
