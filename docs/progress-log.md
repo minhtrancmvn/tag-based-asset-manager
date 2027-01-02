@@ -1695,3 +1695,7 @@ Design: `docs/design/single-groups.md`. Built on `feature/tag-colors` in the sam
 Checks: TypeScript, 660 App tests and 2,001 other page tests, 1,200 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see SINGLE-GROUPS-01. Not run on Windows.
 
 The JSON backup holds the option too, as it holds tag colors and favorite folders. The same checks pass with it.
+
+## This branch with a large library (2027-01-02)
+
+A made-up library with 20,000 files in 100 folders, four tags on 19,700 of them, 608 different tags and 300 ZIP files, in the debug build on one Mac (macOS 27.2.1), local drive. Searching inside all ZIP files took about one second, and their cards filled at once. Adding `status:printed` to 6,572 selected items, with the option for one tag per item on, took 3.3 seconds and its Undo 2.6; the tag files were checked before and after, and each item had exactly one `status:` tag. Not tried: a network drive.
