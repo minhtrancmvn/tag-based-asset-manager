@@ -8327,6 +8327,56 @@ describe("rename and move", () => {
       expect(tagNav("keep").getAttribute("aria-pressed")).toBe("true");
     });
 
+    it("copies the tags of one item onto others with the keys, without the system's clipboard", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "petg"], "Other": ["petg", "own"], "Models": ["petg"] }) });
+      render(<App />);
+      const keys = (target: Element, key: string) => fireEvent.keyDown(target, { key, metaKey: true, shiftKey: true });
+      const said = () => document.querySelector(".copy-notice")!.textContent;
+      keys(rowNamed("Gear.stl"), "v");
+      expect(actions.editTags).not.toHaveBeenCalled();
+      keys(rowNamed("Gear.stl"), "c");
+      expect(said()).toMatch(/^Copied 2 tags of Gear\.stl\. Paste them on other items/);
+      expect(actions.copyFiles).not.toHaveBeenCalled();
+      keys(rowNamed("Other"), "v");
+      await settle();
+      expect(actions.editTags.mock.calls[0]!.slice(0, 3)).toEqual([expect.objectContaining({ name: "Other" }), ["status:printed", "petg"], []]);
+      // The one that has them all is left alone.
+      keys(rowNamed("Gear.stl"), "v");
+      expect(said()).toBe("Gear.stl has the copied tags already.");
+      fireEvent.keyDown(document.body, { key: "a", metaKey: true });
+      keys(document.body, "c");
+      expect(said()).toBe("Select one item to copy its tags.");
+      keys(document.body, "v");
+      await settle();
+      const [targets, added] = actions.bulkEditTags.mock.calls[0]!;
+      expect(targets.map((asset) => asset.name)).not.toContain("Gear.stl");
+      expect(targets.map((asset) => asset.name)).toContain("Other");
+      expect(added).toEqual(["status:printed", "petg"]);
+      // A text field keeps the keys.
+      actions.editTags.mockClear();
+      expect(keys(screen.getByRole("textbox", { name: "Search names and notes" }), "v")).toBe(true);
+      expect(actions.editTags).not.toHaveBeenCalled();
+    });
+
+    it("copies and pastes tags in the row menu", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["petg"] }) });
+      render(<App />);
+      fireEvent.contextMenu(rowNamed("Other"));
+      expect(screen.queryByRole("menuitem", { name: /^(Copy|Paste) \d+ tag/ })).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.contextMenu(rowNamed("Gear.stl"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy 1 tag" }));
+      fireEvent.contextMenu(rowNamed("Gear.stl"));
+      expect(screen.queryByRole("menuitem", { name: /^Paste/ })).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.contextMenu(rowNamed("Other"));
+      const paste = screen.getByRole("menuitem", { name: "Paste 1 tag" });
+      expect(paste.title).toBe("petg");
+      fireEvent.click(paste);
+      await settle();
+      expect(actions.editTags.mock.calls[0]!.slice(0, 3)).toEqual([expect.objectContaining({ name: "Other" }), ["petg"], []]);
+    });
+
     it("gives a tag its own color or that of its group, in the sidebar, the list and the cards", async () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "plain"], "Other": ["status:todo"] }) });
       const { unmount } = render(<App />);

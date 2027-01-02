@@ -1645,3 +1645,9 @@ Checks on 2027-01-02: type check, 2,626 page tests (650 of App, 1,976 others), 1
 Design: `docs/design/unpack-part.md`. Built on `feature/tag-colors` in the same free time. The list of a ZIP's contents has a button on each item that unpacks only that one beside the ZIP, through the same checks and the same dialog as the whole ZIP.
 
 Checks on 2027-01-02: type check, 2,630 page tests (652 of App, 1,978 others), 1,190 Rust tests, clippy and format check pass. In the test app on this Mac with a throwaway library: one file taken out from the details panel, and Undo. The button was visible only under the pointer and left a gap; now it is always there. Not tried in the app: a folder, the preview window, a taken name (all three have tests), Windows.
+
+## Copy the tags of one item onto others (2027-01-02)
+
+Design: `docs/design/tagging.md`. Built on `feature/tag-colors` in the same free time. **Copy tags** and **Paste tags** in the right-click menu and with Shift+Cmd+C and V. Pasting only adds, has Undo, and doesn't touch the system's clipboard.
+
+Checks: type check, 654 App tests and 1,978 other page tests, 1,190 Rust tests, clippy and formatting pass. Tried in the app on one Mac with the keys, the row menu and Undo; see COPY-TAGS-01. Not run on Windows.

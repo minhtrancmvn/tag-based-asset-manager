@@ -82,6 +82,8 @@ To get a single file or folder out of a ZIP file, point at it in the list of con
 
 A search can also find ZIP files by what is in them: while you search, choose **Look inside** above the list. The app reads only their lists of files, and remembers them until it is closed.
 
+To give other items the same tags, choose **Copy tags** in the right-click menu of an item, select the others and choose **Paste tags**. They keep the tags they have.
+
 Right-click a tag or a tag group in the sidebar to give it a color. The color of a group holds for all of its tags that have none of their own. Colors stay on this computer.
 
 Right-click a tag in the sidebar and choose **Remove tag … from all items…** to take it off every item of the library after a question. The right-click menu of a tag group does the same for all of its tags. **Undo** below the list brings them back. Missing items and items with a metadata problem keep their tags, and saved searches stay as they are.

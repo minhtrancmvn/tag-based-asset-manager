@@ -23,6 +23,7 @@ Status: built on 2027-01-02 on `feature/tagging-improvements`. The owner gave ti
 - **Dropping items on a tag** in the sidebar adds it at once, with Undo below the list. A tag that all of them have is no target.
 - **Remove tag … from all items…** in a tag's right-click menu takes it off the whole library after a question, with Undo.
 - **Remove all … tags from all items…** in the right-click menu of a tag group does the same for every tag of the group. The question names the tags. Added on 2027-01-02 on `feature/tag-colors`.
+- **Copy tags** in the right-click menu of an item (Shift+Cmd+C, Ctrl+Shift+C on Windows) and **Paste tags** on other items (Shift+Cmd+V, Ctrl+Shift+V). Pasting adds: every item keeps its own tags, and Undo takes back only what was added. The tags are kept in the app until it is closed, in any library, and the system's clipboard is not touched. Added on 2027-01-02 on `feature/tag-colors`.
 - **List items with no … tag**, and **with any**, in the right-click menu of a tag group. The group then has a row **any tag**, checked or struck through; a click turns it round, the menu stops it.
 - **Find a tag** above the list from 12 tags on. Enter filters by the only match, Escape clears the text. Matches in closed groups are shown too.
 - **The numbers beside tags and groups** follow the search, the tags and the kind that are set: each says how many items stay when that tag is added. Tags that none of the found items have stay in the list, paler, and can still be clicked.
