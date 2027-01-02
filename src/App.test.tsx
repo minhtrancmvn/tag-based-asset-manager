@@ -9529,6 +9529,21 @@ describe("keys for the list and its folders", () => {
     expect(actions.deleteAssets).not.toHaveBeenCalled();
   });
 
+  it("opens the menu of the row with Shift+F10 or the menu key, and gives the focus back", () => {
+    render(<App />);
+    for (const [key, extra] of [["F10", { shiftKey: true }], ["ContextMenu", {}]] as const) {
+      row("Bracket.txt").focus();
+      press(key, extra);
+      const menu = screen.getByRole("menu", { name: "Actions for Bracket.txt" });
+      expect(menu.contains(document.activeElement)).toBe(true);
+      press("Escape");
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect([focused(), chosen()]).toEqual(["Bracket.txt", ["Bracket.txt"]]);
+    }
+    press("F10");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("opens with Cmd+O or Cmd+Down, goes up again, and shows the folder it came from", () => {
     render(<App />);
     row("Bolt.txt").focus();

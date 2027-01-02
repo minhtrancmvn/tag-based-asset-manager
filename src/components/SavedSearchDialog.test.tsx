@@ -39,6 +39,17 @@ describe("SavedSearchDialog", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Existing saved search" }), { target: { value: saved.id } });
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Update search" }).disabled).toBe(true);
   });
+  it("starts in the name box and closes once a new search is saved", async () => {
+    const onCancel = vi.fn();
+    render(<SavedSearchDialog filters={filters} searches={[]} busy={false} onCancel={onCancel} onSave={vi.fn(async () => true)} onDelete={vi.fn(async () => true)} />);
+    const name = screen.getByRole("textbox", { name: "Search name" });
+    expect(document.activeElement).toBe(name);
+    expect(screen.queryByRole("button", { name: "Update search" })).toBeNull();
+    fireEvent.change(name, { target: { value: "Models" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save as new" }));
+    await vi.waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
+  });
+
   it("requires explicit update or rename and preserves stored filters for rename", async () => {
     const { onSave } = setup([saved]);
     fireEvent.change(screen.getByRole("combobox", { name: "Existing saved search" }), { target: { value: saved.id } });

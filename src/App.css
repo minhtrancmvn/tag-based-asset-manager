@@ -1301,3 +1301,4 @@ button.zip-row[aria-pressed="true"] { background: var(--active); font-weight: 60
 .similar-tags .tag-chip { display: block; justify-self: start; line-height: 24px; }
 .similar-count { color: var(--muted); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .similar-reason { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: var(--fs-small); }
+.folder-contents .tag-chip em { margin-left: 5px; }

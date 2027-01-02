@@ -27,6 +27,7 @@ export function shortcutGroups(mac: boolean): { title: string; shortcuts: Shortc
       { keys: [["Esc"]], does: "Clear the selection" },
     ] },
     { title: "Items", shortcuts: [
+      { keys: [["Shift", "F10"]], does: "Show what can be done with the item, or with a tag of the sidebar" },
       { keys: [["Space"]], does: "Open or close the preview" },
       { keys: [["←"], ["→"]], does: "Previous or next file in the preview" },
       { keys: [[mod, "T"]], does: "Edit tags" },

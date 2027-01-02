@@ -1579,13 +1579,16 @@ function App() {
 
   function openContextMenu(event: MouseEvent<HTMLElement>, asset: Asset): void {
     event.preventDefault();
-    if (busy) return;
+    if (!busy) openRowMenu(asset, event.clientX, event.clientY);
+  }
+
+  function openRowMenu(asset: Asset, x: number, y: number): void {
     setTagMenu(null);
     if (!selectedIds.includes(asset.id) || selectedIds.length < 2) {
       setSelectedIds([asset.id]);
       setAnchorId(asset.id);
     }
-    setContextTarget({ asset, x: event.clientX, y: event.clientY });
+    setContextTarget({ asset, x, y });
   }
 
   /** Remembers where to go on once these items' tags are changed, for when they leave the list. */
@@ -2386,7 +2389,12 @@ function App() {
   }
 
   function handleContextMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
-    if (event.key === "Escape") { setContextTarget(null); return; }
+    if (event.key === "Escape") {
+      // The arrow keys go on from the row the menu belonged to.
+      if (contextTarget) focusRow(contextTarget.asset);
+      setContextTarget(null);
+      return;
+    }
     if (event.key === "Tab") { setContextTarget(null); return; }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -2416,6 +2424,13 @@ function App() {
     if (event.key === "Delete" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey || command && event.metaKey && event.key === "Backspace") {
       if (row && isDesktop && !event.repeat) requestDelete(row, true);
       return row !== null;
+    }
+    if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const element = target as HTMLElement;
+      if (!focused) return false;
+      const { left, top, height } = element.getBoundingClientRect();
+      if (!busy && !event.repeat) openRowMenu(focused, left + 24, top + Math.min(height, 40));
+      return true;
     }
     if (command && (event.key.toLowerCase() === "o" || event.key === "ArrowDown")) {
       if (row && !event.repeat && (focused || selectedIds.length === 1)) {
