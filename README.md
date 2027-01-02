@@ -271,7 +271,7 @@ A folder's card shows the first pictures in it, also from its subfolders when it
 
 The two magnifier buttons above the cards make them smaller or larger.
 
-Below the tags of a selected item, and in its preview window, dashed tags are suggestions for one click: tags of the library that stand in its name or its folders' names, the filament a sliced file names, and what the files beside it have.
+Below the tags of a selected item, and in its preview window, dashed tags are suggestions for one click: tags of the library that stand in its name or its folders' names, the filament a sliced file names, and what the files beside it have. The window for adding and unpacking files offers them too.
 
 Multi-color 3MF projects (Bambu Studio, OrcaSlicer, PrusaSlicer) and GLB models are shown in their colors, in the preview and on the cards.
 

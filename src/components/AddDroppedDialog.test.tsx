@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AddDroppedDialog } from "./AddDroppedDialog";
+import type { SuggestedTag } from "../suggestedTags";
 import type { DropOutcome, DropPreview, LibraryMoveProgress } from "../types";
 import type { AddDroppedOutcome, PreviewDropOutcome } from "../useLibrary";
 
@@ -12,8 +13,8 @@ afterEach(cleanup);
 const golden = JSON.parse(readFileSync(resolve("fixtures/drop.json"), "utf8")) as { ready: Extract<DropPreview, { status: "ready" }>; zips: Extract<DropPreview, { status: "ready" }>; done: Extract<DropOutcome, { status: "done" }>; cancelled: { status: "cancelled" } };
 const all: AddDroppedOutcome = { status: "done", assets: null, result: { added: golden.done.result.added, notAdded: [] } };
 
-async function open(preview: PreviewDropOutcome | Promise<PreviewDropOutcome> = golden.ready, add: AddDroppedOutcome | Promise<AddDroppedOutcome> = all, unpacking?: { copies: boolean; part?: boolean }) {
-  const props = { folderName: "F", unpacking, availableTags: ["dragon", "style:flexi"], onPreview: vi.fn(async () => preview), onAdd: vi.fn((_unpack: boolean, _: (progress: LibraryMoveProgress) => void, _copy: boolean, _tags: string[]) => Promise.resolve(add)), onStop: vi.fn(), onClose: vi.fn() };
+async function open(preview: PreviewDropOutcome | Promise<PreviewDropOutcome> = golden.ready, add: AddDroppedOutcome | Promise<AddDroppedOutcome> = all, unpacking?: { copies: boolean; part?: boolean }, suggest?: (name: string | null, tags: readonly string[]) => SuggestedTag[]) {
+  const props = { folderName: "F", unpacking, suggest, availableTags: ["dragon", "style:flexi"], onPreview: vi.fn(async () => preview), onAdd: vi.fn((_unpack: boolean, _: (progress: LibraryMoveProgress) => void, _copy: boolean, _tags: string[]) => Promise.resolve(add)), onStop: vi.fn(), onClose: vi.fn() };
   await act(async () => { render(<StrictMode><AddDroppedDialog {...props} /></StrictMode>); });
   return props;
 }
@@ -33,6 +34,17 @@ describe("adding dropped files", () => {
     await click("Add 2 items");
     expect(onAdd).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers tags that fit, given the single name and the tags so far", async () => {
+    const suggest = vi.fn((_name: string | null, tags: readonly string[]) => tags.length === 0 ? [{ tag: "style:flexi", why: "on 2 of 2 other files here" }] : []);
+    const { onAdd } = await open(golden.ready, all, undefined, suggest);
+    expect(suggest).toHaveBeenLastCalledWith(null, []);
+    await click("Add style:flexi, on 2 of 2 other files here");
+    expect(document.activeElement).toBe(screen.getByRole("combobox"));
+    expect(screen.queryByRole("group", { name: "Suggested tags" })).toBeNull();
+    await click("Add 2 items");
+    expect(onAdd).toHaveBeenCalledWith(true, expect.any(Function), true, ["style:flexi"], false);
   });
 
   it("unpacks ZIP files unless that is turned off", async () => {

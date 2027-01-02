@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { suggestedTags, type SuggestionSources } from "./suggestedTags";
+import { suggestedForNew, suggestedTags, type SuggestionSources } from "./suggestedTags";
 import type { Asset } from "./types";
 
 const item = (relativePath: string, tags: string[] = [], kind: Asset["kind"] = "file", more: Partial<Asset> = {}) => ({ id: relativePath, name: relativePath.split("/").pop()!, relativePath, kind, extension: null, status: "ready", metadataState: "valid", metadataRevision: "r", tags, ...more }) as Asset;
@@ -27,6 +27,15 @@ describe("suggestedTags", () => {
     expect(ask(asset, { neighbors })).toEqual(["category:animal: on 2 of 3 other files here"]);
     expect(ask(asset, { neighbors: neighbors.slice(0, 2) })).toEqual([]);
     expect(ask({ ...asset, relativePath: "new.stl" }, { neighbors })).toEqual([]);
+  });
+  it("says what fits files that are about to come into a folder", () => {
+    const folder = item("PETG", [], "folder");
+    const neighbors = [item("PETG/a.stl", ["category:animal"]), item("PETG/b.stl", ["category:animal"])];
+    const coming = (name: string | null, tags: string[] = [], into = folder) => suggestedForNew(into, name, tags, { available, singles: [], neighbors }).map(({ tag }) => tag);
+    expect(coming("Dragon.stl")).toEqual(["category:dragon", "material:petg"]);
+    expect(coming(null)).toEqual(["material:petg", "category:animal"]);
+    expect(coming(null, ["category:dragon"])).toEqual(["material:petg"]);
+    expect(coming(null, [], item(".", [], "folder"))).toEqual([]);
   });
   it("offers four at most", () => {
     expect(ask(item("a b c d e.stl"), { available: ["a:a", "b:b", "aa", "bb", "cc", "dd", "ee"], neighbors: [] })).toEqual([]);

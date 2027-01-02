@@ -10,6 +10,8 @@ Much of what a tag says is already there: in the name, in the name of the folder
 
 Below the tags of the selected item stand up to four dashed tags with a plus sign. Pointing at one says where it comes from, for example "on 5 of 7 other files here". One click adds it. The preview window shows the same.
 
+The window for adding and unpacking files has them too, below **Tags for the new items**: from the name when it is one file, from the folder's names, and from what is in that folder already. They change with the tags chosen so far.
+
 ## Decisions
 
 | Question | Decision | Reason |

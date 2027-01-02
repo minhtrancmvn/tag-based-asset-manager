@@ -29,6 +29,11 @@ describe("the Go to window", () => {
     expect(startPlaces(known, ["Gone", "Models/Dragon"]).map(({ key }) => key)).toEqual(["path:Models/Dragon", "search:s1"]);
   });
 
+  it("takes a typed path as its words", () => {
+    expect(find("dragon/wing")).toEqual(find("dragon wing"));
+    expect(find("models/dragon/wing v2.stl")).toEqual(["Wing v2.stl"]);
+  });
+
   it("starts with what was opened before, each place once", () => {
     const keys = startPlaces(known, ["Models/Dragon"], ["tag:pla", "path:Gone.stl", "search:s1", "path:Snapdragon.stl"]).map(({ key }) => key);
     expect(keys).toEqual(["tag:pla", "search:s1", "path:Snapdragon.stl", "path:Models/Dragon"]);

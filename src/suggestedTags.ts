@@ -69,3 +69,13 @@ export function suggestedTags(asset: Asset, { available, singles, related, neigh
   }
   return [...found].slice(0, MAX_SUGGESTED).map(([tag, why]) => ({ tag, why }));
 }
+
+/**
+ * The same for files on their way into `folder`, before they are rows of the library. `name` is that of a single one; what
+ * the names of several have in common isn't looked for. `tags` are those already chosen for them.
+ */
+export function suggestedForNew(folder: Asset, name: string | null, tags: readonly string[], sources: Pick<SuggestionSources, "available" | "singles" | "neighbors">): SuggestedTag[] {
+  const path = folder.relativePath === "." ? "" : `${folder.relativePath}/`;
+  const coming: Asset = { ...folder, id: "", name: name ?? "", relativePath: path + (name ?? ""), kind: "file", extension: null, tags: [...tags], status: "ready", metadataState: "none", metadataRevision: "new" };
+  return suggestedTags(coming, { ...sources, related: [], materials: [] });
+}

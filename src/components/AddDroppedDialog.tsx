@@ -1,12 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { formatSize } from "../catalog";
 import { plural } from "../plural";
+import type { SuggestedTag } from "../suggestedTags";
 import type { AppError, DroppedItem, DropResult, LibraryMoveProgress } from "../types";
 import type { AddDroppedOutcome, PreviewDropOutcome } from "../useLibrary";
 import { MoveProgress } from "./MoveProgress";
 import { PagedList } from "./PagedList";
 import { oneOfEach, useSingleGroupsHere } from "../singleGroups";
+import { SuggestedTags } from "./SuggestedTags";
 import { TagInput } from "./TagInput";
 import { useDialogKeys } from "./useDialogKeys";
 
@@ -15,6 +17,8 @@ interface AddDroppedDialogProps {
   /** The items are ZIP files of the library, to be unpacked beside themselves. `copies`: one of them has tags or notes. `part`: only one item of the ZIP is unpacked, so the ZIP can't go to the Trash. */
   unpacking?: { copies: boolean; part?: boolean };
   availableTags: readonly string[];
+  /** Tags that fit the folder, the name of a single new item, and the tags chosen so far. */
+  suggest?: (name: string | null, tags: readonly string[]) => SuggestedTag[];
   /** Looks at the items. Changes nothing. */
   onPreview: () => Promise<PreviewDropOutcome>;
   /** `copy`: the unpacked items get the tags and notes of their ZIP files. `tags`: all new items get these. `trashZips`: the ZIP files go to the Trash once they are unpacked. */
@@ -42,7 +46,7 @@ const details = (item: DroppedItem) => [
 const errorText = (error: AppError) => [error.message, error.details].filter(Boolean).join(": ");
 
 /** Asks before dropped or chosen files are copied into the library, or ZIP files of the library are unpacked, and shows how that goes. */
-export function AddDroppedDialog({ folderName, unpacking, availableTags, onPreview, onAdd, onStop, onClose }: AddDroppedDialogProps) {
+export function AddDroppedDialog({ folderName, unpacking, availableTags, suggest, onPreview, onAdd, onStop, onClose }: AddDroppedDialogProps) {
   const titleId = useId();
   const [step, setStep] = useState<Step>({ kind: "reading" });
   const [found, setFound] = useState<{ items: DroppedItem[]; unpacked: DroppedItem[] | null }>({ items: [], unpacked: null });
@@ -119,6 +123,9 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
   const good = items.filter((item) => item.problem === null);
   const bad = items.filter((item) => item.problem !== null);
 
+  const onlyName = good.length === 1 ? good[0]!.name : null;
+  const suggestions = useMemo(() => step.kind === "ready" ? suggest?.(onlyName, tags) ?? [] : [], [step.kind, suggest, onlyName, tags]);
+
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !running) onClose(); }}>
       <section ref={dialogRef} className="workflow-dialog add-dropped" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={onKeyDown}>
@@ -134,6 +141,7 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
           <div className="add-tags">
             <label className="dialog-field">Tags for the new items <TagInput label="Tags for the new items" value={typed} onValueChange={setTyped} availableTags={availableTags} exclude={tags} onSubmit={take} placeholder="Type a tag and press Enter" disabled={false} /></label>
             {tags.length > 0 && <div className="bulk-tag-drafts" role="group" aria-label="Tags to add">{tags.map((tag) => <button type="button" key={tag} onClick={() => { setTags(tags.filter((other) => other !== tag)); dialogRef.current?.querySelector<HTMLElement>("[role='combobox']")?.focus(); }}>{tag} <span aria-hidden="true">×</span><span className="sr-only">Remove</span></button>)}</div>}
+            <SuggestedTags suggestions={suggestions} disabled={false} onAdd={(tag) => { setTags(oneOfEach(singles, [...tags, tag])); dialogRef.current?.querySelector<HTMLElement>("[role='combobox']")?.focus(); }} />
           </div>
         </>}
         {bad.length > 0 && <div className="move-outcome-group"><strong>Can't be {done}</strong><PagedList label={`Items that can't be ${done}`} noun="items" items={bad} render={(item, index) => <li key={index}><span>{item.name}</span> <em>{item.problem}</em></li>} /></div>}

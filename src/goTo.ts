@@ -40,7 +40,8 @@ function fit({ name, path }: Known, typed: string, words: readonly string[]): nu
 /** What fits the typed text, the best first. */
 export function findPlaces(known: readonly Known[], text: string, limit = MAX_PLACES): GoToPlace[] {
   const typed = foldText(text).trim();
-  const words = typed.split(/\s+/).filter(Boolean);
+  // A typed path counts as its words: `dragon/wing`.
+  const words = typed.split(/[\s/\\]+/).filter(Boolean);
   if (words.length === 0) return [];
   return known
     .flatMap((item) => { const rank = fit(item, typed, words); return rank === null ? [] : [{ place: item.place, rank }]; })

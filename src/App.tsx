@@ -46,7 +46,7 @@ import { relatedTo, relateFiles } from "./relatedFiles";
 import { SearchWordsContext } from "./searchWords";
 import { FileThumbnail } from "./components/FileThumbnail";
 import { SuggestedTags } from "./components/SuggestedTags";
-import { suggestedTags } from "./suggestedTags";
+import { suggestedForNew, suggestedTags } from "./suggestedTags";
 import { thumbnailKind } from "./thumbnails";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { folderBreadcrumbs, folderIndex, followMoves, holdsAnother, isInsideFolder, itemsBelow, parentFolder, parentFolders } from "./folderBrowse";
@@ -946,6 +946,11 @@ function App() {
     neighbors: folderTree.get(parentFolder(suggestionsFor.relativePath)) ?? [],
     materials: fileMaterials?.assetId === suggestionsFor.id ? fileMaterials.materials : [],
   }) : [], [suggestionsFor, availableTags, singleGroups, related, folderTree, fileMaterials]);
+  const suggestForNew = useCallback((name: string | null, tags: readonly string[]) => dropped ? suggestedForNew(dropped.folder, name, tags, {
+    available: availableTags,
+    singles: singleGroups,
+    neighbors: folderTree.get(dropped.folder.relativePath === "." ? "" : dropped.folder.relativePath) ?? [],
+  }) : [], [dropped, availableTags, singleGroups, folderTree]);
   const selectedSize = useMemo(() => totalSize(selectedAssets, assets), [selectedAssets, assets]);
   const notesDraftBytes = useMemo(() => notesDraft ? new TextEncoder().encode(notesDraft.value).length : 0, [notesDraft?.value]);
   const windowSize = Math.ceil(tableHeight / rowHeight) + overscanRows * 2;
@@ -3061,7 +3066,7 @@ function App() {
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null && !shortcutsOpen} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onDropTag={(targets, tag) => void addTagsTo(targets, [tag])} onLeave={(targets) => void dragOut(targets)} />}
       {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} blocked={busy ? "Wait until the current action is done" : otherDialogOpen || usageDialog !== null || previewTargetId !== null || shortcutsOpen ? "Close the open window first" : null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} onRefused={forgetDrop} onDrop={(dropId, folder) => { setContextTarget(null); dismissError(); setDropped({ dropId, folder }); }} />}
-      {dropped && library && <AddDroppedDialog key={dropped.dropId} folderName={dropped.folder.relativePath === "." ? library.name : dropped.folder.relativePath} onPreview={() => previewDrop(dropped.folder, dropped.dropId)} unpacking={dropped.zips && { copies: dropped.zips.some(hasTagsOrNotes), part: dropped.part }} availableTags={availableTags} onAdd={(unpack, onProgress, copy, tags, trashZips) => addToFolder(dropped, unpack, onProgress, copy, tags, trashZips)} onStop={stopLibraryMove} onClose={() => { forgetDrop(dropped.dropId); setDropped(null); }} />}
+      {dropped && library && <AddDroppedDialog key={dropped.dropId} folderName={dropped.folder.relativePath === "." ? library.name : dropped.folder.relativePath} onPreview={() => previewDrop(dropped.folder, dropped.dropId)} unpacking={dropped.zips && { copies: dropped.zips.some(hasTagsOrNotes), part: dropped.part }} availableTags={availableTags} suggest={suggestForNew} onAdd={(unpack, onProgress, copy, tags, trashZips) => addToFolder(dropped, unpack, onProgress, copy, tags, trashZips)} onStop={stopLibraryMove} onClose={() => { forgetDrop(dropped.dropId); setDropped(null); }} />}
       {newFolderIn && library && <NewFolderDialog parentName={newFolderIn.relativePath === "." ? library.name : newFolderIn.relativePath} siblings={(folderTree.get(newFolderIn.relativePath === "." ? "" : newFolderIn.relativePath) ?? [])} busy={moving} onClose={() => setNewFolderIn(null)} onCreate={(name) => makeFolder(newFolderIn, name)} />}
       {undoFailure && <UndoMoveDialog failure={undoFailure} onClose={() => setUndoFailure(null)} />}
       {relocation?.kind === "rename" && relocation.targets.length > 1 && <BatchRenameDialog targets={relocation.targets} siblings={folderTree.get(parentFolder(relocation.targets[0]!.relativePath)) ?? []} subtitles={relocation.subtitles} busy={moving} onClose={() => setRelocation(null)} onRename={renameSelected} />}

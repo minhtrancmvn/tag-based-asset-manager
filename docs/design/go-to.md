@@ -28,4 +28,5 @@ Before anything is typed, the last eight places are there, the latest first: fol
 | Missing items | Left out | There is nothing to open |
 | The last places | Kept until the app closes or the library changes, never on the drive | They help within one sitting, and a list of opened files is nothing to leave behind |
 | Files only looked at in the preview | Not among the last places | Stepping through a folder with the arrow keys would push everything else out |
+| A typed path such as `dragon/wing` | Its words, in any order | The slash is not worth a different rule |
 | Typing errors | Not guessed | The list would hold things nobody asked for |
