@@ -589,4 +589,10 @@ The owner gave time for features and left the choice open. Not included: suggest
 
 The owner gave time for features and left the choice open. Not included: colors of PLY scans and pictures on surfaces; painting finer than one triangle.
 
+## FOLDER-TREE — Folder tree
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/folder-tree.md) and FOLDER-TREE-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: numbers of files in the tree; which folders were unfolded is forgotten when the app closes.
+
 ## Broader deferred capabilities

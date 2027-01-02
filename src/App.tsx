@@ -22,6 +22,7 @@ import { keepFoldersOf, lastFolder, rememberFolder } from "./lastFolders";
 import { followFolderPictures, keepFolderPicturesOf, picturesByFolder, setFolderPicture, useFolderPictures } from "./folderPictures";
 import { followFavorites, keepFavoritesOf, setFavorite, useFavorites } from "./favoriteFolders";
 import { FavoriteList } from "./components/FavoriteList";
+import { FolderTree } from "./components/FolderTree";
 import { chosenColor, colorOf, followTagRename, groupColor, keepTagColorsOf, setTagColor, TagColorsContext, useTagColors, type TagColor } from "./tagColors";
 import { followColumnRename, groupValues, keepGroupColumnsOf, MAX_GROUP_COLUMNS, setGroupColumn, sortByGroup, useGroupColumns } from "./groupColumns";
 import { followGroupRename, keepSingleGroupsOf, oneOfEach, replacedTags, setSingleGroup, SingleGroupsContext, useSingleGroups, withReplaced } from "./singleGroups";
@@ -342,8 +343,9 @@ function App() {
   const [searchBelow, setSearchBelow] = useState(true);
   const [listPictures, setListPictures] = useState(false);
   const [cardSize, setCardSize] = useState(DEFAULT_CARD_SIZE);
+  const [folderTreeShown, setFolderTreeShown] = useState(false);
   useEffect(() => { void loadPlayerPrefs(); }, []);
-  useRememberedLayout({ layout, sortKey, sortDirection, sidebarOpen, inspectorOpen, visibleColumns, columnWidths, searchBelow, listPictures, cardSize }, (saved) => {
+  useRememberedLayout({ layout, sortKey, sortDirection, sidebarOpen, inspectorOpen, visibleColumns, columnWidths, searchBelow, listPictures, cardSize, folderTree: folderTreeShown }, (saved) => {
     setLayout(saved.layout);
     setSortKey(saved.sortKey);
     setSortDirection(saved.sortDirection);
@@ -354,6 +356,7 @@ function App() {
     setSearchBelow(saved.searchBelow);
     setListPictures(saved.listPictures === true);
     setCardSize(CARD_WIDTHS[saved.cardSize] ? saved.cardSize : DEFAULT_CARD_SIZE);
+    setFolderTreeShown(saved.folderTree === true);
   });
   const tableScrollRef = useRef<HTMLDivElement>(null);
   /** Sidebar tag groups the user collapsed; session-only, and cleared when the library changes. */
@@ -1250,6 +1253,12 @@ function App() {
     enterFolder(path);
   }
 
+  /** A click on the open folder takes the filters off, like choosing it in the Go to window. */
+  function openFromTree(path: string): void {
+    if (path === currentFolder) { if (!browseBlocked) applyFilters(CLEARED_FILTERS); }
+    else navigateFolder(path);
+  }
+
   function enterFolder(path: string) {
     setCurrentFolder(path);
     folderChosen.current = true;
@@ -1793,7 +1802,9 @@ function App() {
 
   function focusRow(asset: Asset): void {
     const row = [...(tableScrollRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === asset.id);
-    row?.focus({ preventScroll: true });
+    // A folder's menu can also come from the tree, and then the list may not show it.
+    const line = row ?? [...document.querySelectorAll<HTMLElement>("[data-tree-folder]")].find((item) => item.dataset.treeFolder === asset.relativePath);
+    line?.focus({ preventScroll: true });
   }
 
   function requestDelete(asset: Asset, includeSelection: boolean): void {
@@ -1927,10 +1938,7 @@ function App() {
   }
 
   function beginRelocation(kind: "rename" | "move", targets: Asset[], folder?: Asset, together = false): void {
-    if (contextTarget) {
-      const row = [...(tableScrollRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === contextTarget.asset.id);
-      row?.focus({ preventScroll: true });
-    }
+    if (contextTarget) focusRow(contextTarget.asset);
     setContextTarget(null);
     if (busy || !isDesktop || !library || (kind === "rename" ? renameBlock(targets) : relocationBlock(targets)) !== null) return;
     dismissError();
@@ -2767,6 +2775,10 @@ function App() {
               <button type="button" className="nav-item" onClick={() => setGoToOpen(true)} disabled={noLibrary || browseBlocked} title="Open a folder, file, tag or saved search by its name"><CornerDownRight size={17} /> <span>Go to…</span><em aria-hidden="true">{navigator.platform.toLowerCase().includes("mac") ? "⌘K" : "Ctrl K"}</em></button>
             </nav>
             <FavoriteList folders={favorites} currentFolder={currentFolder} known={assets.length > 0} exists={folderExists} disabled={!library || browseBlocked} onOpen={navigateFolder} onAdd={(folder) => changeFavorite(folder, true)} onRemove={(folder) => changeFavorite(folder, false)} error={favoriteError} />
+            {library && <FolderTree key={library.id} folders={foldersByPath} currentFolder={currentFolder} shown={folderTreeShown} onShownChange={setFolderTreeShown} disabled={browseBlocked} onOpen={openFromTree} onContextMenu={openContextMenu} onMenuKey={(folder, line) => {
+              const { left, top, height } = line.getBoundingClientRect();
+              if (!busy) openRowMenu(folder, left + 24, top + height);
+            }} />}
             <div className="nav-section-label section-between">Saved searches <button type="button" className="tiny-icon" title="Save current filters" aria-label="Manage saved searches" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}><Plus size={14} /></button></div>
             <button type="button" className="nav-hint saved-search-manage" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}>Save current filters</button>
             {showPathMigration && <div className="saved-search-migration" role="status" aria-label="Saved searches with folder paths"><p>{pathSearches.length === 1 ? "1 saved search looks" : `${pathSearches.length} saved searches look`} for folder paths. Search now looks in names and notes only.</p><div><button className="quiet-button" type="button" disabled={busy} onClick={() => void migratePathSearches(pathSearches)}>Update to names</button><button className="quiet-button" type="button" onClick={() => setDeclinedPathMigration((current) => new Set(current).add(library.id))}>Not now</button></div></div>}

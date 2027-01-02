@@ -196,6 +196,27 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .favorite-remove { position: absolute; right: 5px; opacity: 0; }
 .favorite-row:hover .favorite-remove, .favorite-row:focus-within .favorite-remove { opacity: 1; }
 
+.folder-tree-toggle { width: calc(100% - 16px); padding: 0; border: 0; border-radius: var(--radius-chip); background: transparent; text-align: left; }
+.folder-tree-toggle:hover:not(:disabled) { color: var(--ink); }
+.folder-tree-toggle:disabled { background: transparent; color: var(--disabled-ink); }
+.folder-tree-toggle[aria-expanded="true"] .group-chevron { transform: rotate(90deg); }
+/* Scrolls by itself, so a library with many folders doesn't push the tags out of reach. */
+.folder-tree { max-height: min(280px, 38vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
+.folder-tree-row {
+  display: flex; align-items: center; min-height: 28px; padding-right: 8px; gap: 7px; border-radius: var(--radius-control);
+  color: var(--ink); font-size: var(--fs-body); cursor: default; user-select: none; -webkit-user-select: none;
+}
+.folder-tree-row:hover { background: var(--active); }
+.folder-tree-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.folder-tree-row[aria-disabled] { color: var(--disabled-ink); }
+.folder-tree-row svg { flex: 0 0 auto; color: var(--muted); }
+.folder-tree-row.favorite-open { background: var(--active); }
+.folder-tree-row.favorite-open > svg { color: var(--accent); }
+.folder-tree-fold { display: grid; place-items: center; flex: 0 0 18px; height: 24px; border-radius: var(--radius-chip); }
+.folder-tree-fold:hover svg { color: var(--ink); }
+.folder-tree-row[aria-expanded="true"] .folder-tree-fold svg { transform: rotate(90deg); }
+.folder-tree-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .tag-group { margin: 2px 0 10px; }
 .tag-group-plain { margin-bottom: 6px; }
 /* A group header is a disclosure row on the same two columns as its tags: the chevron sits in the checkbox column and
@@ -928,7 +949,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .asset-table tr[data-drop-over] td, .asset-table tr[data-drop-over]:hover td { background: var(--selection); color: var(--selection-ink); }
 .asset-table tr[data-drop-over] { outline: 2px solid var(--accent); outline-offset: -2px; }
 .asset-card[data-drop-over] { border-color: var(--accent); background: var(--selection); color: var(--selection-ink); outline: 2px solid var(--accent); outline-offset: 1px; }
-.folder-breadcrumbs button[data-drop-over], .folder-up[data-drop-over], .favorite-row[data-drop-over] { background: var(--selection); color: var(--selection-ink); outline: 2px solid var(--accent); outline-offset: -2px; }
+.folder-breadcrumbs button[data-drop-over], .folder-up[data-drop-over], .favorite-row[data-drop-over], .folder-tree-row[data-drop-over] { background: var(--selection); color: var(--selection-ink); outline: 2px solid var(--accent); outline-offset: -2px; }
 .subtitle-choice { display: grid; gap: 8px; font-size: var(--fs-body); }
 .subtitle-choice > label { display: flex; align-items: flex-start; gap: 9px; }
 .subtitle-choice input { flex: 0 0 auto; width: 15px; height: 15px; margin: 3px 0 0; accent-color: var(--accent); }

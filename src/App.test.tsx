@@ -9646,6 +9646,33 @@ describe("keys for the list and its folders", () => {
     expect(screen.queryByRole("navigation", { name: "Favorite folders" })).toBeNull();
   });
 
+  it("shows all folders as a tree in the sidebar, which follows the open folder", () => {
+    render(<App />);
+    expect(screen.queryByRole("tree")).toBeNull();
+    fireEvent.click(button("Folders"));
+    expect(vi.mocked(useRememberedLayout).mock.lastCall![0].folderTree).toBe(true);
+    const names = () => screen.getAllByRole("treeitem").map((item) => item.getAttribute("aria-label"));
+    const item = (name: string) => screen.getByRole("treeitem", { name });
+    expect(names()).not.toContain("Old");
+    // Opening a folder elsewhere unfolds the way to it.
+    fireEvent.doubleClick(row("Models"));
+    expect(item("Models").getAttribute("aria-selected")).toBe("true");
+    fireEvent.doubleClick(row("Models/Old"));
+    expect(names()).toContain("Old");
+    expect(item("Old").getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(item("Models"));
+    expect(shown()).toEqual(["Models/Old", "Models/Inner.txt"]);
+    item("Models").focus();
+    press("ArrowRight");
+    expect(document.activeElement).toBe(item("Old"));
+    press("ArrowLeft");
+    press("ArrowLeft");
+    expect(names()).not.toContain("Old");
+    press("F10", { shiftKey: true });
+    expect(screen.getByRole("menu", { name: "Actions for Models" })).toBeTruthy();
+    expect(chosen()).toEqual([]);
+  });
+
   it("leaves these keys to text fields, menus and dialogs", () => {
     render(<App />);
     const search = screen.getByRole("textbox", { name: "Search names and notes" });

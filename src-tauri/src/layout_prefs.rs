@@ -80,6 +80,9 @@ pub struct LayoutPrefs {
     /// How large cards are. Files saved before this existed mean the one size there was.
     #[serde(default = "card_size_by_default")]
     card_size: u8,
+    /// The sidebar shows the folders as a tree. Off in files saved before this existed.
+    #[serde(default)]
+    folder_tree: bool,
 }
 
 fn card_size_by_default() -> u8 {
@@ -220,12 +223,14 @@ mod tests {
         );
         old.as_object_mut().unwrap().remove("listPictures");
         old.as_object_mut().unwrap().remove("cardSize");
+        old.as_object_mut().unwrap().remove("folderTree");
         let file = serde_json::json!({ "version": 1, "layout": old });
         fs::write(folder.path().join(FILE), file.to_string()).unwrap();
         let mut expected = sample();
         expected.search_below = true;
         expected.list_pictures = false;
         expected.card_size = 1;
+        expected.folder_tree = false;
         assert_eq!(LayoutStore::new(folder.path()).load(), Some(expected));
     }
 
