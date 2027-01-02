@@ -575,9 +575,13 @@ button.tag-chip:hover { filter: brightness(.96); }
 .select-menu-option[aria-selected="true"] .select-menu-label { font-weight: 600; }
 .select-menu-option > svg { color: var(--accent); }
 
-.asset-context-menu { position: fixed; z-index: 30; display: grid; width: 240px; padding: 4px; gap: 1px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--raised); color: var(--ink); box-shadow: var(--float-shadow); }
+.asset-context-menu { position: fixed; z-index: 30; display: grid; max-height: calc(100vh - 16px); overflow-y: auto; width: 240px; padding: 4px; gap: 1px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--raised); color: var(--ink); box-shadow: var(--float-shadow); }
 .context-menu-title { padding: 6px 10px 7px; margin-bottom: 3px; overflow: hidden; border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--fs-small); text-overflow: ellipsis; white-space: nowrap; }
 .asset-context-menu button { display: flex; align-items: center; min-height: 30px; padding: 0 10px; gap: 10px; border: 0; border-radius: var(--radius-chip); background: transparent; color: var(--ink); font-size: var(--fs-body); text-align: left; }
+.asset-context-menu hr { height: 1px; margin: 3px 0; border: 0; background: var(--line); }
+/* The second line keeps the keys out of what a screen reader says; older web views know only the first. */
+.asset-context-menu button[data-keys]::after { content: attr(data-keys); content: attr(data-keys) / ""; margin-left: auto; padding-left: 10px; color: var(--muted); font-size: var(--fs-small); white-space: nowrap; }
+.asset-context-menu button[data-keys]:disabled::after { color: inherit; }
 .asset-context-menu button svg { flex: 0 0 auto; color: var(--muted); }
 .asset-context-menu button:hover:not(:disabled), .asset-context-menu button:focus-visible { background: var(--active); outline: none; }
 .asset-context-menu button:disabled { background: transparent; color: var(--disabled-ink); }

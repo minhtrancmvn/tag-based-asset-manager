@@ -6718,6 +6718,23 @@ describe("rename and move", () => {
     expect(rowNamed("x.stl").getAttribute("aria-selected")).toBe("true");
   });
 
+  it("shows the keys in the row menu without naming them, and a menu higher than the window scrolls instead of closing", () => {
+    setLibraryResult({ assets: tree });
+    render(<App />);
+    const items = menu("Gear.stl");
+    expect(items.getByRole("menuitem", { name: "Rename…" }).dataset.keys).toBe("F2");
+    expect(items.getByRole("menuitem", { name: "Copy" }).dataset.keys).toMatch(/^(?:⌘|Ctrl\+)C$/);
+    const entry = items.getByRole("menuitem", { name: "Rename…" });
+    const box = entry.closest<HTMLElement>("[role='menu']")!;
+    Object.defineProperty(box, "scrollHeight", { value: 700, configurable: true });
+    Object.defineProperty(box, "clientHeight", { value: 500, configurable: true });
+    fireEvent.wheel(entry);
+    expect(screen.queryByRole("menu")).toBe(box);
+    Object.defineProperty(box, "scrollHeight", { value: 500, configurable: true });
+    fireEvent.wheel(entry);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("keeps the web view's own menu with Reload away, except in a text field and for marked text", () => {
     setLibraryResult({ assets: tree });
     render(<App />);
