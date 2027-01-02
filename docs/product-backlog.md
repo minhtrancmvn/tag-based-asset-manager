@@ -395,4 +395,10 @@ The owner gave time for the backlog and left the choice open; the designs were n
 
 The owner gave time for improvements that stay with what the app is for and left the choice open; the design was not approved beforehand. Not included: tag colours, removing a whole group everywhere, and tags from file names.
 
+## NAME-TAGS — Tags from file names
+
+**Status:** Implemented on 2027-01-02 on `feature/tags-from-names`. The app on Windows is untested. See the [design](design/tags-from-names.md) and NAME-TAGS-01 and NAME-TAGS-02 in the [manual test plan](manual-test-plan.md).
+
+The owner approved the design on 2027-01-02. Not included: new tags made from names, other forms of a word, tags from folder names for the files inside, and doing it automatically for new files.
+
 ## Broader deferred capabilities

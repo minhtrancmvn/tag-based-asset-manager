@@ -1095,15 +1095,19 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (outcome.status === "stale-refreshed" || (outcome.status === "done" && outcome.refreshed)) return { status: "stale-refreshed" };
     return outcome.status === "done" && !outcome.result.error;
   }, [client, trackUsage, runTagEdit]);
-  /** Changes each item's tags by its own lists. Takes back a tag edit, so it is no usage event and its errors go to the caller. */
-  const changeTags = useCallback((changes: readonly TagChangeRequest[]): Promise<TagChangeOutcome> => (
-    runTagEdit(
-      changes.map(({ asset }) => asset),
+  /**
+   * Changes each item's tags by its own lists, for Undo and for tags from names. No usage event; errors go to the caller.
+   * `onChanged` gets the rows before and after, also when it stopped halfway.
+   */
+  const changeTags = useCallback((changes: readonly TagChangeRequest[], onChanged?: TagsChanged): Promise<TagChangeOutcome> => {
+    const targets = changes.map(({ asset }) => asset);
+    return runTagEdit(
+      targets,
       (libraryId) => client.changeTags(libraryId, tagChanges(changes)),
-      () => {},
+      (rows) => onChanged?.(targets, rows),
       false,
-    )
-  ), [client, runTagEdit]);
+    );
+  }, [client, runTagEdit]);
   /** Gives each item its own complete notes. `onChanged` gets the rows before and after, also when it stopped halfway; errors go to the caller. */
   const changeNotes = useCallback((changes: readonly NotesChangeRequest[], onChanged?: TagsChanged): Promise<TagChangeOutcome> => {
     const targets = changes.map(({ asset }) => asset);

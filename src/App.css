@@ -912,6 +912,24 @@ button.tag-chip:hover { filter: brightness(.96); }
 .batch-rename .rename-list-scroll em { grid-column: 1 / -1; color: var(--error-ink); }
 /* Not a whole number of rows, so that a longer list shows it goes on. */
 .add-tags { display: grid; gap: 8px; }
+.name-tags-dialog { width: min(100%, 620px); }
+.name-tags { max-height: min(420px, 46vh); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--paper); }
+.name-tags ul { margin: 0; padding: 0; list-style: none; }
+.name-tags li + li { border-top: 1px solid var(--line); }
+.name-tag-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 5px 8px 5px 12px; font-size: var(--fs-body); }
+.name-tags label { display: flex; flex: 1 1 auto; align-items: flex-start; min-width: 0; gap: 9px; }
+.name-tags label > span { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
+.name-tags input { flex: 0 0 auto; width: 15px; height: 15px; margin: 3px 0 0; accent-color: var(--accent); }
+.name-tags strong { font-weight: 600; }
+.name-tags small { color: var(--muted); font-size: var(--fs-small); }
+.name-tag-row .quiet-button { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.name-tag-row > .name-tag-name { max-width: 55%; color: var(--muted); }
+.name-tag-name { overflow-wrap: anywhere; }
+.name-tag-name mark { padding: 1px 2px; border-radius: 3px; background: var(--tag-bg); color: var(--tag-ink); }
+/* One scroll area for everything; the items stand under their tag. */
+.name-tags .rename-list { padding: 0 12px 10px 36px; }
+.name-tags .rename-list-scroll { max-height: none; overflow: visible; border: 0; background: none; font-size: var(--fs-body); }
+.name-tags .rename-list-scroll li { padding: 6px 0; }
 .add-tags button { max-width: 100%; }
 .add-dropped .rename-list-scroll { max-height: min(300px, 38vh); }
 /* Backup import: the rename dialog's parts plus the mode choice and lists that open. */

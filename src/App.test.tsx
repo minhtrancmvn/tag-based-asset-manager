@@ -7712,6 +7712,145 @@ describe("rename and move", () => {
     });
   });
 
+  describe("tags from names", () => {
+    const named = (name: string, tags: string[] = [], over: Partial<Asset> = {}) => row(name, { tags, metadataRevision: `r-${tags.join()}`, ...(tags.length > 0 ? { metadataId: `id-${name}`, metadataState: "valid", status: "ready" } : { status: "untagged" }), ...over });
+    const known = named("known.stl", ["material:pla", "status:printed", "status:todo"]);
+    const start = [named("Dragon_PLA.stl"), named("lamp pla.stl"), named("pla printed.stl", ["status:todo"]), known];
+    const chosen = start.slice(0, 3);
+    const dialog = () => screen.queryByRole("dialog", { name: /^Tags from the name/ });
+    const inDialog = () => within(dialog()!);
+    const box = (name: string) => inDialog().getByRole<HTMLInputElement>("checkbox", { name });
+    const save = () => inDialog().getByRole<HTMLButtonElement>("button", { name: "Add tags" });
+    const line = () => document.querySelector(".move-notice")?.textContent ?? null;
+    const sent = (call: number) => actions.changeTags.mock.calls[call]![0].map(({ asset, addTags, removeTags }) => [asset.name, addTags, removeTags]);
+    const reason = { message: "Bulk tag edit partially applied", path: "/lib/.asset-tags.json", details: "Disk is full" };
+
+    beforeEach(() => { actions.changeTags.mockReset(); });
+
+    function open(rows = start, pick = chosen) {
+      let now = rows;
+      setLibraryResult({ assets: rows });
+      const view = render(<App />);
+      const show = (next: Asset[], over = {}) => { now = next; setLibraryResult({ assets: next, ...over }); view.rerender(<App />); };
+      /** Saves the first `count` changes, as the hook does. */
+      const saving = (count = Infinity, error: typeof reason | null = null) => actions.changeTags.mockImplementationOnce(async (changes, onChanged) => {
+        const saved = changes.slice(0, count).map(({ asset, addTags, removeTags }) => named(asset.name, [...asset.tags.filter((tag) => !removeTags.includes(tag)), ...addTags]));
+        show(now.map((asset) => saved.find((after) => after.id === asset.id) ?? asset));
+        onChanged?.(changes.map(({ asset }) => asset), saved);
+        return { status: "done", result: { assets: saved, error }, refreshed: false };
+      });
+      fireEvent.click(rowNamed(pick[0]!.name));
+      for (const item of pick.slice(1)) fireEvent.click(rowNamed(item.name), { ctrlKey: true });
+      return { show, saving };
+    }
+    const openFromMenu = (name: string, item = "Tags from names…") => fireEvent.click(menu(name).getByRole("menuitem", { name: item }));
+
+    it("adds what was found, leaves unclear ones unticked, and one Undo takes it back", async () => {
+      const { saving } = open();
+      openFromMenu("lamp pla.stl");
+      expect(document.activeElement).toBe(box("Add material:pla"));
+      expect(box("Add material:pla").checked).toBe(true);
+      expect(box("Add status:printed").checked).toBe(false);
+      expect(dialog()!.textContent).toContain("has status:todo");
+      expect(dialog()!.textContent).toContain("3 items get tags.");
+      saving();
+      await act(async () => { fireEvent.click(save()); });
+      expect(sent(0)).toEqual(chosen.map(({ name }) => [name, ["material:pla"], []]));
+      expect(dialog()).toBeNull();
+      expect(line()).toContain("Added material:pla to 3 items");
+      saving();
+      await submit("Undo");
+      expect(sent(1)).toEqual(chosen.map(({ name }) => [name, [], ["material:pla"]]));
+    });
+
+    it("takes single items out, shows the half-filled box, and ticks all with the next click", async () => {
+      const { saving } = open();
+      fireEvent.click(screen.getByRole("button", { name: "Tags from names…" }));
+      fireEvent.click(inDialog().getByRole("button", { name: "3 items for material:pla" }));
+      expect([...dialog()!.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["PLA", "pla", "pla"]);
+      fireEvent.click(box("Add material:pla to lamp pla.stl"));
+      expect(box("Add material:pla").indeterminate).toBe(true);
+      expect(inDialog().getByRole("button", { name: "2 of 3 items for material:pla" })).toBeTruthy();
+      expect(dialog()!.textContent).toContain("2 items get tags. 1 item gets none.");
+      fireEvent.click(box("Add material:pla"));
+      expect(box("Add material:pla to lamp pla.stl").checked).toBe(true);
+      fireEvent.click(box("Add material:pla"));
+      expect(save().disabled).toBe(true);
+      fireEvent.click(box("Add status:printed"));
+      saving();
+      await act(async () => { fireEvent.click(save()); });
+      expect(sent(0)).toEqual([["pla printed.stl", ["status:printed"], []]]);
+    });
+
+    it("stays open after a stop halfway, keeps the choices, sends the rest, and undoes both", async () => {
+      const { saving } = open();
+      openFromMenu("lamp pla.stl");
+      fireEvent.click(box("Add status:printed"));
+      saving(1, reason);
+      await act(async () => { fireEvent.click(save()); });
+      expect(inDialog().getByRole("alert").textContent).toBe("Added tags to 1 of 3 items. Disk is full: /lib/.asset-tags.json. Choose Add tags again for the rest.");
+      expect(document.activeElement).toBe(save());
+      expect(box("Add status:printed").checked).toBe(true);
+      saving();
+      await act(async () => { fireEvent.click(save()); });
+      expect(sent(1)).toHaveLength(2);
+      expect(line()).toContain("to 3 items");
+      saving();
+      await submit("Undo");
+      expect(sent(2)).toHaveLength(3);
+    });
+
+    it("keeps the dialog when items changed outside, and works with the fresh rows", async () => {
+      const { show } = open();
+      openFromMenu("lamp pla.stl");
+      actions.changeTags.mockImplementationOnce(async () => { show([start[0]!, named("lamp pla.stl", ["material:pla"]), start[2]!, known]); return { status: "stale-refreshed" }; });
+      await act(async () => { fireEvent.click(save()); });
+      expect(inDialog().getByRole("alert").textContent).toContain("Some items changed outside the app, so nothing was saved.");
+      expect(dialog()!.textContent).toContain("2 items get tags.");
+      actions.changeTags.mockResolvedValueOnce({ status: "refused", error: { message: "Library folder unavailable", path: null, details: null } });
+      await act(async () => { fireEvent.click(save()); });
+      expect(inDialog().getByRole("alert").textContent).toBe("Library folder unavailable.");
+    });
+
+    it("works for one item, and selects the next one when it leaves the list", async () => {
+      const { saving } = open(start, [start[0]!]);
+      fireEvent.click(screen.getByRole("button", { name: /^Untagged/ }));
+      openFromMenu("Dragon_PLA.stl", "Tags from name…");
+      expect(screen.getByRole("dialog", { name: "Tags from the name" })).toBeTruthy();
+      expect(dialog()!.querySelector("mark")!.textContent).toBe("PLA");
+      saving();
+      await act(async () => { fireEvent.click(save()); });
+      expect(document.querySelector("tr[aria-selected='true']")!.getAttribute("data-asset-id")).toBe("path:lamp pla.stl");
+    });
+
+    it("leaves out items that can't be changed, and is off when none can", () => {
+      const bad = named("pla bad.stl", [], { metadataState: "blocked" });
+      open([...start, bad], [start[0]!, bad]);
+      openFromMenu("Dragon_PLA.stl");
+      expect(dialog()!.textContent).toContain("1 item gets tags. 1 item can't be changed and is left out.");
+      fireEvent.keyDown(box("Add material:pla"), { key: "Escape" });
+      expect(dialog()).toBeNull();
+      fireEvent.click(rowNamed("pla bad.stl"));
+      expect(menu("pla bad.stl").getByRole<HTMLButtonElement>("menuitem", { name: "Tags from name…" }).disabled).toBe(true);
+    });
+
+    it("says when nothing was found", () => {
+      open(start, [known]);
+      openFromMenu("known.stl", "Tags from name…");
+      expect(dialog()!.textContent).toContain("No further tag found. Only tags that this library already uses are looked for.");
+      expect(inDialog().queryByRole("button", { name: "Add tags" })).toBeNull();
+      expect(document.activeElement).toBe(inDialog().getByRole("button", { name: "Close" }));
+    });
+
+    it("holds refresh back while it is open, and closes when a scan starts", () => {
+      const { show } = open();
+      openFromMenu("lamp pla.stl");
+      expect(lastBlockedPush()).toBe(true);
+      show(start, { scanning: true });
+      expect(dialog()).toBeNull();
+    });
+  });
+
   describe("copying files", () => {
     const item = (name: string) => document.querySelector<HTMLElement>(`[data-asset-id='path:${name}']`)!;
     const press = (target: Element = document.body, init = {}) => fireEvent.keyDown(target, { key: "c", metaKey: true, ...init });
