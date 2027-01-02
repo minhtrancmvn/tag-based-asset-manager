@@ -6748,6 +6748,19 @@ describe("rename and move", () => {
     window.getSelection()!.removeAllRanges();
   });
 
+  it("offers a file with a picture as the picture of its folder, and takes it back", async () => {
+    setLibraryResult({ assets: [...tree, row("top.stl")] });
+    render(<App />);
+    expect(menu("top.stl").queryByRole("menuitem", { name: /folder picture/ })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.doubleClick(rowNamed("Models"));
+    fireEvent.click(menu("a.stl").getByRole("menuitem", { name: "Use as folder picture" }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    fireEvent.click(menu("a.stl").getByRole("menuitem", { name: "No longer use as folder picture" }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(menu("a.stl").getByRole("menuitem", { name: "Use as folder picture" })).toBeTruthy();
+  });
+
   it("offers a new folder named after the selected files", () => {
     setLibraryResult({ assets: [...tree, row("wing_left.stl"), row("wing_right.stl")] });
     render(<App />);

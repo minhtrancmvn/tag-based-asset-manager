@@ -1268,7 +1268,7 @@ button.zip-row[aria-pressed="true"] { background: var(--active); font-weight: 60
 .card-collage { position: absolute; inset: 8px; display: grid; gap: 4px; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
 .card-collage-1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
 .card-collage-2 { grid-template-rows: 1fr; }
-.card-collage-tile { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-chip); background: var(--paper); }
+.card-collage-tile { position: relative; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-chip); background: var(--paper); }
 .card-folder-badge { position: absolute; bottom: 8px; left: 8px; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--paper); }
 .card-folder-badge .icon-folder { color: var(--accent); }
 .card-problem { position: absolute; top: 8px; left: 8px; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--radius-chip); background: var(--error-bg); color: var(--error-ink); font-size: var(--fs-small); font-weight: 500; }

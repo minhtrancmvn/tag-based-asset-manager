@@ -565,4 +565,10 @@ The owner gave time for features and left the choice open. Not included: choosin
 
 The owner gave time for features and left the choice open. Not included: notes in the preview window.
 
+## FOLDER-PICTURES — Pictures of folders
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/folder-pictures.md) and FOLDER-PICTURES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: the chosen pictures in the JSON backup, and choosing one for a folder further up.
+
 ## Broader deferred capabilities

@@ -17,6 +17,8 @@ export interface CardGridProps {
   selectedIds: string[];
   /** The scan index: what is directly inside each folder, for folder collages. */
   folderTree: Map<string, Asset[]>;
+  /** The picture chosen for a folder, by folder. */
+  folderPictures?: ReadonlyMap<string, string>;
   thumbnails: ThumbnailApi;
   /** The scrolling element that holds the grid. Its scroll position is `scrollTop`. */
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -37,10 +39,11 @@ export interface CardGridProps {
 
 /** Width assumed before the first measurement, and in tests where nothing has a size. */
 const FALLBACK_WIDTH = 960;
+const NO_PICTURES: ReadonlyMap<string, string> = new Map();
 
 /** The catalog as cards: a windowed grid, so only the cards near the viewport exist. */
 export function CardGrid({
-  assets, libraryId, showFolders, searchWords, insideOf, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
+  assets, libraryId, showFolders, searchWords, insideOf, selectedIds, folderTree, folderPictures = NO_PICTURES, thumbnails, scrollRef, scrollTop, viewportHeight,
   onSelect, onOpen, onContextMenu, onChoose, onExtend, onEditTags, restoreFocus,
 }: CardGridProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -166,7 +169,8 @@ export function CardGrid({
             showFolder={showFolders}
             searchWords={searchWords}
             inside={insideOf?.get(asset.id)}
-            folderChildren={asset.kind === "folder" ? folderTree.get(asset.relativePath) : undefined}
+            folderTree={asset.kind === "folder" ? folderTree : undefined}
+            folderPictures={folderPictures}
             selected={selectedSet.has(asset.id)}
             tabbable={asset.id === tabbableId}
             position={visible.firstIndex + offset + 1}

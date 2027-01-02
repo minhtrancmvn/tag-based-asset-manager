@@ -6,6 +6,7 @@ mod document_preview;
 mod drop_in;
 mod favorite_folders;
 mod file_id;
+mod folder_pictures;
 mod group_columns;
 mod last_folders;
 mod layout_prefs;
@@ -121,6 +122,7 @@ pub fn run() {
             app.manage(favorite_folders::FavoriteStore::new(&data_dir));
             app.manage(tag_colors::TagColorStore::new(&data_dir));
             app.manage(single_groups::SingleGroupStore::new(&data_dir));
+            app.manage(folder_pictures::FolderPictureStore::new(&data_dir));
             app.manage(group_columns::GroupColumnStore::new(&data_dir));
             app.manage(tag_keys::TagKeyStore::new(&data_dir));
             app.manage(program_prefs::ProgramStore::new(&data_dir));
@@ -150,6 +152,8 @@ pub fn run() {
             favorite_folders::save_favorite_folders,
             single_groups::load_single_groups,
             single_groups::save_single_groups,
+            folder_pictures::load_folder_pictures,
+            folder_pictures::save_folder_pictures,
             group_columns::load_group_columns,
             group_columns::save_group_columns,
             tag_keys::load_tag_keys,
