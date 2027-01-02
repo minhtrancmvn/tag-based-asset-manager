@@ -29,6 +29,7 @@ mod step_helper;
 mod step_mesh;
 mod subtitles;
 mod tag_colors;
+mod tag_keys;
 mod thumbnail_cache;
 mod tiff_picture;
 mod trash_place;
@@ -118,6 +119,7 @@ pub fn run() {
             app.manage(favorite_folders::FavoriteStore::new(&data_dir));
             app.manage(tag_colors::TagColorStore::new(&data_dir));
             app.manage(single_groups::SingleGroupStore::new(&data_dir));
+            app.manage(tag_keys::TagKeyStore::new(&data_dir));
             app.manage(program_prefs::ProgramStore::new(&data_dir));
             app.manage(backend::ListedPrograms::default());
             // A stored opt-in resumes sending and records `app_open`.
@@ -145,6 +147,8 @@ pub fn run() {
             favorite_folders::save_favorite_folders,
             single_groups::load_single_groups,
             single_groups::save_single_groups,
+            tag_keys::load_tag_keys,
+            tag_keys::save_tag_keys,
             tag_colors::load_tag_colors,
             tag_colors::save_tag_colors,
             backend::choose_library,

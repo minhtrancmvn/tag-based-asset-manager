@@ -28,6 +28,8 @@ import { followGroupRename, keepSingleGroupsOf, oneOfEach, replacedTags, setSing
 import { planNotesAddition } from "./bulkNotes";
 import { KIND_FILTERS } from "./fileTypes";
 import { TagColorChoice } from "./components/TagColorChoice";
+import { TagKeyChoice } from "./components/TagKeyChoice";
+import { followKeyRename, keepTagKeysOf, keyOfTag, keyTakesOff, setTagKey, useTagKeys } from "./tagKeys";
 import { ZipSearchLine } from "./components/ZipSearchLine";
 import { useZipSearch } from "./zipSearch";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
@@ -406,6 +408,7 @@ function App() {
   const favorites = useFavorites(library?.id ?? null);
   const tagColors = useTagColors(library?.id ?? null);
   const singleGroups = useSingleGroups(library?.id ?? null);
+  const tagKeys = useTagKeys(library?.id ?? null);
   const [tagColorError, setTagColorError] = useState<string | null>(null);
   const [favoriteError, setFavoriteError] = useState<string | null>(null);
   const [clipboardText, setClipboardText] = useState<string | null>(null);
@@ -420,6 +423,8 @@ function App() {
   const [previewTargetId, setPreviewTargetId] = useState<string | null>(null);
   /** The preview window went on to another file, which takes the focus once the window is closed. */
   const previewStepped = useRef(false);
+  /** Where the file in the preview window is, or was, among those that can be shown. */
+  const previewSpot = useRef(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   /** Letters typed in the list to jump to a name, and when the last one came. */
   const typedName = useRef({ text: "", at: 0 });
@@ -595,7 +600,7 @@ function App() {
     return () => { current = false; };
   }, [library?.id]);
   const libraryIds = state.libraries.map((item) => item.id).join("\n");
-  useEffect(() => { if (isDesktop && !loading && libraryIds !== "") { keepFoldersOf(libraryIds.split("\n")); void keepFavoritesOf(libraryIds.split("\n")); void keepTagColorsOf(libraryIds.split("\n")); void keepSingleGroupsOf(libraryIds.split("\n")); } }, [isDesktop, loading, libraryIds]);
+  useEffect(() => { if (isDesktop && !loading && libraryIds !== "") { keepFoldersOf(libraryIds.split("\n")); void keepFavoritesOf(libraryIds.split("\n")); void keepTagColorsOf(libraryIds.split("\n")); void keepSingleGroupsOf(libraryIds.split("\n")); void keepTagKeysOf(libraryIds.split("\n")); } }, [isDesktop, loading, libraryIds]);
 
   useEffect(() => { setClipboardText(null); }, [library?.id, currentFolder, undoNotice]);
 
@@ -1350,6 +1355,12 @@ function App() {
     if (library) void setTagColor(library.id, key, color).then(setTagColorError);
   }
 
+  function chooseTagKey(tag: string, key: string | null): void {
+    if (tagMenu) pendingTagFocus.current = tagMenu.originKey;
+    setTagMenu(null);
+    if (library) void setTagKey(library.id, tag, key).then(setTagColorError);
+  }
+
   /** `group` is written `status:`. Turning it on changes no item; it counts from the next tag that is added. */
   function chooseSingleGroup(group: string, single: boolean): void {
     if (tagMenu) pendingTagFocus.current = tagMenu.originKey;
@@ -1375,10 +1386,11 @@ function App() {
     const wholeGroup = isGroupQueryTag(value) && !availableTags.includes(value);
     // An excluded tag keeps the number of items it hides; what is listed has none of them.
     const shownCount = !counted || !countedTags || state === "excluded" ? count : wholeGroup ? counted.length : countedTags.get(tag) ?? 0;
+    const itsKey = wholeGroup ? null : keyOfTag(tagKeys, tag);
     const none = counted !== null && state === "off" && shownCount === 0;
     const title = wholeGroup ? state === "on" ? `Only items with any ${menuGroup} tag are listed. Click to stop` : `Only items with no ${menuGroup} tag are listed. Click for those with one instead`
       : state === "on" ? `Stop filtering by ${tag}` : state === "excluded" ? `Excluded from the filter. Click to filter by ${tag} instead` : none ? `Filter by ${tag}. No item found now has it` : `Filter by ${tag}`;
-    return <button className={`tag-nav${none ? " tag-nav-none" : ""}${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...(wholeGroup ? {} : { "data-drop-tag": value })} {...tagMenuProps(`exact:${tag}`, wholeGroup ? null : tag, menuGroup)}><i className="tag-check" aria-hidden="true" /><span>{wholeGroup ? "any tag" : label}</span>{!wholeGroup && tagDot(colorOf(tagColors, tag))}<em>{shownCount}</em></button>;
+    return <button className={`tag-nav${none ? " tag-nav-none" : ""}${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...(wholeGroup ? {} : { "data-drop-tag": value })} {...tagMenuProps(`exact:${tag}`, wholeGroup ? null : tag, menuGroup)}><i className="tag-check" aria-hidden="true" /><span>{wholeGroup ? "any tag" : label}</span>{!wholeGroup && tagDot(colorOf(tagColors, tag))}{itsKey !== null && <kbd className="tag-nav-key" title={`Key ${itsKey} adds this tag`}>{itsKey}</kbd>}<em>{shownCount}</em></button>;
   }
 
   function addFilter(tag: string) {
@@ -1600,6 +1612,21 @@ function App() {
     else await bulkEditTags(targets, tags, replaced, noteTags);
   }
 
+  /** A number key adds its tag, or takes it off when all of these items have it. Answers whether the key has a tag. */
+  function pressTagKey(key: string, targets: Asset[]): boolean {
+    const tag = tagKeys[key];
+    if (!tag) return false;
+    if (busy || !isDesktop || targets.length === 0) return true;
+    if (!targets.every(canEditTags)) setClipboardText(targets.length === 1 ? `The tags of ${targets[0]!.name} can't be changed now.` : "Some of these items can't be tagged now.");
+    else if (!keyTakesOff(targets, tag)) void addTagsTo(targets, [tag]);
+    else {
+      dismissError();
+      rememberNext(targets);
+      void (targets.length === 1 ? editTags(targets[0]!, [], [tag], noteTags) : bulkEditTags(targets, [], [tag], noteTags));
+    }
+    return true;
+  }
+
   /** In the app only, so the clipboard keeps what it has. */
   function copyTags(asset: Asset): void {
     setContextTarget(null);
@@ -1662,10 +1689,13 @@ function App() {
   /** The files the preview window goes through: those of the list it can show. */
   const previewRows = useMemo(() => previewTargetId === null ? [] : filtered.filter((asset) => previewKind(asset) !== null), [filtered, previewTargetId !== null]);
   const previewIndex = previewRows.findIndex((asset) => asset.id === previewTargetId);
-  const previewPlace = previewIndex < 0 ? undefined : { index: previewIndex, total: previewRows.length };
+  if (previewIndex >= 0) previewSpot.current = previewIndex;
+  // A file that was just tagged may have left the list; going on starts from where it was.
+  const previewPlace = previewTargetId === null ? undefined : { index: previewIndex < 0 ? Math.min(previewSpot.current, previewRows.length) : previewIndex, total: previewRows.length, gone: previewIndex < 0 };
 
   function stepPreview(by: -1 | 1): void {
-    const next = previewIndex < 0 ? undefined : previewRows[previewIndex + by];
+    if (!previewPlace) return;
+    const next = previewRows[previewPlace.gone && by === 1 ? previewPlace.index : previewPlace.index + by];
     if (!next) return;
     previewStepped.current = true;
     setPreviewTargetId(next.id);
@@ -1675,7 +1705,8 @@ function App() {
 
   function closePreview(): void {
     setPreviewTargetId(null);
-    if (previewStepped.current && previewTarget) setRevealId(previewTarget.id);
+    if (previewPlace?.gone) setRevealId((previewRows[previewPlace.index] ?? previewRows[previewPlace.index - 1])?.id ?? "");
+    else if (previewStepped.current && previewTarget) setRevealId(previewTarget.id);
     previewStepped.current = false;
   }
 
@@ -1942,7 +1973,7 @@ function App() {
     const key = renameNoticeKey(change.mapping);
     const finishes = renameNotices.some((unfinished) => unfinished.key === key);
     setUndoNotice((notice) => renameTagNotice(change, finishes, notice?.undo) ?? notice);
-    if (library) void Promise.all([followTagRename(library.id, change.mapping), followGroupRename(library.id, change.mapping)]).then(([colors, groups]) => setTagColorError(colors ?? groups));
+    if (library) void Promise.all([followTagRename(library.id, change.mapping), followGroupRename(library.id, change.mapping), followKeyRename(library.id, change.mapping)]).then((errors) => setTagColorError(errors.find((error) => error !== null) ?? null));
   }
 
   /** Says what a Delete moved, also one that stopped halfway. */
@@ -2279,9 +2310,9 @@ function App() {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const focused = document.activeElement as HTMLButtonElement;
-      const inColors = focused.closest(".tag-colors") !== null;
-      // All colors together are one stop.
-      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")].filter((item) => item === focused || !item.closest(".tag-colors") || (!inColors && item.tabIndex === 0));
+      const choices = (item: Element) => item.closest(".tag-colors, .tag-keys");
+      // All colors together are one stop, and so are all keys.
+      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")].filter((item) => item === focused || !choices(item) || (choices(item) !== choices(focused) && item.tabIndex === 0));
       const index = items.indexOf(focused);
       items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
     }
@@ -2342,6 +2373,8 @@ function App() {
     if (event.key.length !== 1 || event.key === " ") return false;
     const typed = typedName.current;
     const now = Date.now();
+    // In the middle of a typed name a digit belongs to it.
+    if (now - typed.at > TYPING_PAUSE_MS && tagKeys[event.key]) return event.repeat || pressTagKey(event.key, focused && !selectedIds.includes(focused.id) ? [focused] : selectedAssets);
     typed.text = now - typed.at > TYPING_PAUSE_MS ? event.key : typed.text + event.key;
     typed.at = now;
     const found = typedMatch(filtered, row ? filtered.indexOf(row) : -1, typed.text);
@@ -2416,6 +2449,11 @@ function App() {
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (previewTarget && modal?.matches(".preview-dialog") && !inField && tagKeys[event.key]) {
+      event.preventDefault();
+      if (!event.repeat) pressTagKey(event.key, [previewTarget]);
+      return;
+    }
     if (event.key === "Escape" && modal && nothingFocused) {
       // A click on an empty spot of a dialog takes the focus out of it. The dialog still decides what Escape does.
       event.preventDefault();
@@ -2647,6 +2685,7 @@ function App() {
               {tagMenuPrefix !== null && (pinnedSet.has(tagMenuPrefix)
                 ? <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><PinOff size={14} /><span>Unpin category {tagMenuPrefix}</span></button>
                 : <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><Pin size={14} /><span>Pin category {tagMenuPrefix}</span></button>)}
+              {tagMenu.exactSource !== null && isDesktop && <TagKeyChoice keys={tagKeys} chosen={keyOfTag(tagKeys, tagMenu.exactSource)} onChoose={(key) => chooseTagKey(tagMenu.exactSource!, key)} />}
               {tagMenuColor !== null && isDesktop && <TagColorChoice chosen={chosenColor(tagColors, tagMenuColor)} inherited={tagMenuColor.endsWith(":") ? null : groupColor(tagColors, tagMenuColor)} onChoose={(color) => chooseTagColor(tagMenuColor, color)} />}
             </div>, document.body)}
             {contextTarget && createPortal(<div ref={contextMenuRef} className="asset-context-menu" role="menu" aria-label={`Actions for ${contextTarget.asset.name}`} style={{ left: contextTarget.x, top: contextTarget.y }} onKeyDown={handleContextMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}><div className="context-menu-title" title={contextTarget.asset.relativePath}>{contextTarget.asset.name}</div>{contextTarget.asset.status === "missing" ? <><button role="menuitem" type="button" disabled title="Missing asset cannot be opened"><ExternalLink size={14} /> Open</button><button role="menuitem" type="button" disabled title="Missing asset cannot be revealed"><FolderSearch size={14} /> Reveal</button><button role="menuitem" type="button" disabled title="Full path unavailable for missing asset"><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled title="File actions unavailable for missing asset"><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" onClick={() => void beginReconnect(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Wrench size={14} /> Reconnect metadata</button><button role="menuitem" type="button" className="context-danger" onClick={() => beginRemoveMissing(contextTarget.asset)} disabled={busy || contextTarget.asset.metadataState !== "valid" || !contextTarget.asset.metadataId || !contextTarget.asset.metadataRevision}><Trash2 size={14} /> Remove missing entry</button><p>Missing asset cannot be opened, revealed, or copied by its full path.</p></> : <><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "open")}><ExternalLink size={14} /> Open</button><OpenWithMenu assets={menuTargets} disabled={busy || !isDesktop} onList={listPrograms} onOpen={(targets, program) => { setContextTarget(null); void openWith(targets, program); }} onChoose={(targets) => { setContextTarget(null); void chooseProgram(targets); }} /><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "reveal")}><FolderSearch size={14} /> Reveal in {fileManager}</button><button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void copyItems(menuTargets)}><Copy size={14} /> Copy{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""}</button>{filtering && <button role="menuitem" type="button" disabled={browseBlocked} onClick={() => showInFolder(contextTarget.asset)}><FolderOpen size={14} /> Show in its folder</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => void runAction(contextTarget.asset, "copyFullPath")}><Copy size={14} /> Copy full path</button><button role="menuitem" type="button" disabled={busy} onClick={() => { void copyRelativePath(contextTarget.asset); setContextTarget(null); }}><Copy size={14} /> Copy relative path</button><button role="menuitem" type="button" disabled={busy || !isDesktop || !menuTargets.every(canEditTags)} onClick={() => beginTagEdit(menuTargets)}><Tag size={14} /> Edit tags{menuTargets.length > 1 ? ` of ${menuTargets.length} items` : ""}…</button>{menuTargets.length === 1 && contextTarget.asset.tags.length > 0 && <button role="menuitem" type="button" onClick={() => { focusRow(contextTarget.asset); copyTags(contextTarget.asset); }}><CopyPlus size={14} /> Copy {plural(contextTarget.asset.tags.length, "tag")}</button>}{copiedTags.length > 0 && !menuTargets.every(hasCopiedTags) && <button role="menuitem" type="button" disabled={busy || !isDesktop || !menuTargets.every(canEditTags)} title={copiedTags.join(", ")} onClick={() => pasteTags(menuTargets)}><ClipboardPaste size={14} /> Paste {plural(copiedTags.length, "tag")}{menuTargets.length > 1 ? ` on ${menuTargets.length} items` : ""}</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop || !menuTargets.some(canEditTags)} onClick={() => beginNameTags(menuTargets)}><Tags size={14} /> Tags from {menuTargets.length > 1 ? "names" : "name"}…</button>{menuTargets.length > 1 && <button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginBulkNotes(menuTargets)}><NotebookPen size={14} /> Add notes to {menuTargets.length} items…</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop || renameBlock(menuTargets) !== null} title={renameBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("rename", menuTargets)}><Pencil size={14} /> Rename…</button><button role="menuitem" type="button" disabled={busy || !isDesktop || relocationBlock(menuTargets) !== null} title={relocationBlock(menuTargets) ?? undefined} onClick={() => beginRelocation("move", menuTargets)}><FolderInput size={14} /> Move{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} to…</button>{contextTarget.asset.kind === "folder" && contextTarget.asset.relativePath !== "." && menuTargets.length === 1 && <button role="menuitem" type="button" disabled={!isDesktop} onClick={() => { changeFavorite(contextTarget.asset.relativePath, !favorites.includes(contextTarget.asset.relativePath)); setContextTarget(null); }}><Star size={14} /> {favorites.includes(contextTarget.asset.relativePath) ? "Remove from favorites" : "Add to favorites"}</button>}{menuTargets.every(isZip) && <button role="menuitem" type="button" disabled={busy || !isDesktop || unpackBlock(menuTargets) !== null} title={unpackBlock(menuTargets) ?? undefined} onClick={() => void beginUnpack(menuTargets)}><PackageOpen size={14} /> Unpack{menuTargets.length > 1 ? ` ${menuTargets.length} ZIP files` : ""}…</button>}{contextTarget.asset.kind === "file" && menuTargets.length === 1 && <button role="menuitem" type="button" disabled={busy || !isDesktop || copiesBlock(contextTarget.asset) !== null} title={copiesBlock(contextTarget.asset) ?? undefined} onClick={() => { const chosenFile = contextTarget.asset; setContextTarget(null); dismissError(); setDuplicatesOpen({ chosenFile }); }}><Files size={14} /> Find copies…</button>}<button role="menuitem" type="button" disabled={busy || !isDesktop} onClick={() => beginRestore(menuTargets)}><Upload size={14} /> Restore{menuTargets.length > 1 ? ` ${menuTargets.length} items` : ""} from backup…</button><ForgetPlaceItem libraryId={library?.id ?? null} assets={menuTargets} onResize={fitContextMenu} onDone={() => setContextTarget(null)} /><button role="menuitem" type="button" className="context-danger" onClick={() => requestDelete(contextTarget.asset, true)} disabled={busy || !isDesktop || nestedBlock(menuTargets) !== null} title={nestedBlock(menuTargets) ?? undefined}><Trash2 size={14} /> Delete{selectedIds.length >= 2 && selectedIds.includes(contextTarget.asset.id) ? ` ${selectedIds.length} items` : ""}</button></>}</div>, document.body)}
@@ -2703,7 +2742,7 @@ function App() {
         />
       )}
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
-      {previewTarget && library && <PreviewDialog key={library.id} place={previewPlace} onStep={stepPreview} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadPrint={previewPrint} loadZip={previewZip} loadZipItem={previewZipItem} onUnpackPart={unpackPart} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={closePreview} />}
+      {previewTarget && library && <PreviewDialog key={library.id} tagKeys={tagKeys} onTagKey={canEditTags(previewTarget) ? (key) => pressTagKey(key, [previewTarget]) : undefined} place={previewPlace} onStep={stepPreview} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadPrint={previewPrint} loadZip={previewZip} loadZipItem={previewZipItem} onUnpackPart={unpackPart} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={closePreview} />}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null && !shortcutsOpen} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onDropTag={(targets, tag) => void addTagsTo(targets, [tag])} onLeave={(targets) => void dragOut(targets)} />}
       {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} blocked={busy ? "Wait until the current action is done" : otherDialogOpen || usageDialog !== null || previewTargetId !== null || shortcutsOpen ? "Close the open window first" : null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} onRefused={forgetDrop} onDrop={(dropId, folder) => { setContextTarget(null); dismissError(); setDropped({ dropId, folder }); }} />}

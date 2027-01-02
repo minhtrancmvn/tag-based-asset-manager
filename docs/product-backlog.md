@@ -481,4 +481,10 @@ The owner gave time for features and left the choice open. Not included: searchi
 
 The owner gave time for features and left the choice open. Not included: sliced 3MF projects (`.gcode.3mf`), resin printer files, the path of the nozzle, and searching by print time or filament.
 
+## TAG-KEYS — Tag with the number keys
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/tag-keys.md) and TAG-KEYS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: keys other than 1 to 9, several tags on one key, and the keys in the JSON backup.
+
 ## Broader deferred capabilities

@@ -30,6 +30,7 @@ export function shortcutGroups(mac: boolean): { title: string; shortcuts: Shortc
       { keys: [["Space"]], does: "Open or close the preview" },
       { keys: [["←"], ["→"]], does: "Previous or next file in the preview" },
       { keys: [[mod, "T"]], does: "Edit tags" },
+      { keys: [["1–9"]], does: "Add or take off the tag of this key, also in the preview. Choose it in the tag's right-click menu" },
       { keys: [[mod, "Shift", "C"]], does: "Copy the item's tags" },
       { keys: [[mod, "Shift", "V"]], does: "Add the copied tags" },
       { keys: [["F2"]], does: "Rename" },

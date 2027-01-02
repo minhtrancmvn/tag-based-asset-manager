@@ -7,6 +7,8 @@ import type { PrintFacts } from "../printFacts";
 import type { ZipContents, ZipItem } from "../zipContents";
 import type { VideoSource } from "../videoSource";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
+import { keyTakesOff, type TagKeys } from "../tagKeys";
+import { useTagColorAttribute } from "../tagColors";
 import { PreviewBody, type ShownPreview } from "./AssetPreview";
 
 interface PreviewDialogProps {
@@ -25,11 +27,28 @@ interface PreviewDialogProps {
   loadSubtitles?: (asset: Asset) => Promise<Subtitles | null>;
   loadInsideSubtitles?: (asset: Asset, track: number | null, readAll?: boolean) => Promise<InsideSubtitles | null>;
   /** The place of this file among those that can be shown one after the other. */
-  place?: { index: number; total: number };
+  place?: { index: number; total: number; gone: boolean };
+  /** Tags with a number key, as buttons above the file. */
+  tagKeys?: TagKeys;
+  onTagKey?: (key: string) => void;
   /** Shows the file before or after this one. */
   onStep?: (by: -1 | 1) => void;
   onClose: () => void;
   onShown?: (kind: ShownPreview) => void;
+}
+
+/** The file's tags, after the ones that have a number key. A click on one of those does what its key does. */
+function PreviewTags({ asset, keys, disabled, onKey }: { asset: Asset; keys: TagKeys; disabled: boolean; onKey?: (key: string) => void }) {
+  const colorOf = useTagColorAttribute();
+  const quick = onKey ? Object.keys(keys).sort() : [];
+  const others = asset.tags.filter((tag) => !quick.some((key) => keys[key] === tag.trim().toLowerCase()));
+  if (quick.length + others.length === 0) return null;
+  return (
+    <div className="preview-tags" role="group" aria-label="Tags">
+      {quick.map((key) => <button key={key} type="button" className="preview-tag-key" {...colorOf(keys[key]!)} aria-pressed={keyTakesOff([asset], keys[key]!)} aria-disabled={disabled} title={`Key ${key}`} onClick={() => { if (!disabled) onKey?.(key); }}><kbd>{key}</kbd>{keys[key]}</button>)}
+      {others.map((tag) => <span key={tag} className="tag-chip" {...colorOf(tag)}>{tag}</span>)}
+    </div>
+  );
 }
 
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && target.closest("button, input, textarea, select, a[href], video") !== null;
@@ -41,7 +60,7 @@ const usesArrows = (target: EventTarget | null) => target instanceof HTMLElement
  * it before, or to the file's row when that node was replaced while the window was open. After a step to another file
  * the app brings that one into view instead.
  */
-export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadPrint, loadZip, loadZipItem, onUnpackPart, loadVideo, loadSubtitles, loadInsideSubtitles, place, onStep, onClose, onShown }: PreviewDialogProps) {
+export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadPrint, loadZip, loadZipItem, onUnpackPart, loadVideo, loadSubtitles, loadInsideSubtitles, place, tagKeys = {}, onTagKey, onStep, onClose, onShown }: PreviewDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -109,13 +128,14 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
       <section ref={dialogRef} tabIndex={-1} className="workflow-dialog preview-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={handleKeyDown}>
         <div className="workflow-dialog-heading">
           <div><h2 id={titleId} title={asset.name}>{asset.name}</h2>{asset.relativePath !== asset.name && <p className="dialog-subtitle" title={asset.relativePath}>{asset.relativePath}</p>}</div>
-          {onStep && place && place.total > 1 && <div className="preview-steps">
-            <span role="status">{place.index + 1} of {place.total.toLocaleString()}</span>
+          {onStep && place && place.total > (place.gone ? 0 : 1) && <div className="preview-steps">
+            <span role="status">{place.gone ? `No longer in the list · ${place.total.toLocaleString()} left` : `${place.index + 1} of ${place.total.toLocaleString()}`}</span>
             <button className="icon-button" type="button" aria-label="Previous file" title="Previous file (←)" disabled={place.index === 0} onClick={() => onStep(-1)}><ChevronLeft size={17} /></button>
-            <button className="icon-button" type="button" aria-label="Next file" title="Next file (→)" disabled={place.index === place.total - 1} onClick={() => onStep(1)}><ChevronRight size={17} /></button>
+            <button className="icon-button" type="button" aria-label="Next file" title="Next file (→)" disabled={place.index >= place.total - (place.gone ? 0 : 1)} onClick={() => onStep(1)}><ChevronRight size={17} /></button>
           </div>}
           <button className="icon-button" type="button" aria-label="Close preview" title="Close (Space or Esc)" onClick={onClose}><X size={17} /></button>
         </div>
+        <PreviewTags asset={asset} keys={tagKeys} disabled={disabled} onKey={onTagKey} />
         <div className="preview-dialog-body">
           <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadPrint={loadPrint} loadZip={loadZip} loadZipItem={loadZipItem} onUnpackPart={onUnpackPart} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
         </div>

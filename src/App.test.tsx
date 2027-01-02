@@ -2654,11 +2654,13 @@ describe("tag rename menus", () => {
     expect(document.activeElement).toBe(items[3]);
     fireEvent.keyDown(items[3], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[4]);
-    // The colors at the end are one stop.
-    const color = within(screen.getByRole("menu")).getByRole("menuitemradio", { checked: true });
+    // The keys and the colors at the end are one stop each.
+    const [key, color] = within(screen.getByRole("menu")).getAllByRole("menuitemradio", { checked: true });
     fireEvent.keyDown(items[4], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(key);
+    fireEvent.keyDown(key!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(color);
-    fireEvent.keyDown(color, { key: "ArrowDown" });
+    fireEvent.keyDown(color!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0], { key: "ArrowUp" });
     expect(document.activeElement).toBe(color);
@@ -8556,7 +8558,7 @@ describe("rename and move", () => {
       expect(chips()).toEqual({ "status:printed": "green", "status:todo": "gray", plain: null });
       // The menu shows what is chosen, and takes it back.
       fireEvent.contextMenu(tagNav("status:todo"));
-      expect(screen.getByRole("menuitemradio", { checked: true }).getAttribute("aria-label")).toBe("As the group (gray)");
+      expect(screen.getAllByRole("menuitemradio", { checked: true }).map((choice) => choice.getAttribute("aria-label"))).toEqual(["No key", "As the group (gray)"]);
       fireEvent.keyDown(document, { key: "Escape" });
       fireEvent.click(screen.getByRole("row", { name: /^Gear\.stl/ }));
       const details = screen.getByRole("complementary", { name: "Asset details" });
@@ -8624,7 +8626,73 @@ describe("rename and move", () => {
       press("ArrowLeft");
       expect(at()).toBe("Gray");
       press("ArrowUp");
+      expect(at()).toBe("No key");
+      press("ArrowRight");
+      expect(at()).toBe("Key 1");
+      press("ArrowUp");
       expect(at()).toBe("Remove tag plain from all items…");
+    });
+
+    it("adds the tag of a number key to what is selected, and takes it off when all have it", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "plain"], "Models": ["plain"] }) });
+      const { unmount } = render(<App />);
+      await settle();
+      const give = async (tag: string, name: string) => { fireEvent.contextMenu(tagNav(tag)); fireEvent.click(screen.getByRole("menuitemradio", { name })); await settle(); };
+      await give("plain", "Key 1");
+      await give("status:printed", "Key 2");
+      expect(tagNav("plain").querySelector("kbd")!.textContent).toBe("1");
+      const gear = screen.getByRole("row", { name: /^Gear\.stl/ });
+      const models = screen.getByRole("row", { name: /^Models/ });
+      fireEvent.click(gear);
+      fireEvent.keyDown(gear, { key: "1" });
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: gear.dataset.assetId }), [], ["plain"], expect.any(Function));
+      await settle();
+      fireEvent.click(models, { metaKey: true });
+      fireEvent.keyDown(models, { key: "2" });
+      expect(actions.bulkEditTags).toHaveBeenLastCalledWith([expect.anything(), expect.anything()], ["status:printed"], [], expect.any(Function));
+      await settle();
+      // A key without a tag, and a digit in the middle of a name, look for a name as before.
+      fireEvent.keyDown(models, { key: "3" });
+      fireEvent.keyDown(models, { key: "1" });
+      expect(actions.editTags).toHaveBeenCalledOnce();
+      expect(actions.bulkEditTags).toHaveBeenCalledOnce();
+      // Taken over by another tag, and taken back.
+      await give("plain", "Key 2, now status:printed");
+      expect([...document.querySelectorAll(".tag-nav kbd")].map((key) => key.textContent)).toEqual(["2"]);
+      await give("plain", "No key");
+      expect(document.querySelector(".tag-nav kbd")).toBeNull();
+      unmount();
+    });
+
+    it("tags with the number keys in the preview window and goes on from where a tagged file was", async () => {
+      const files = ["a.txt", "b.txt", "c.txt"].map((name) => ({ ...tree.find((asset) => asset.name === "Gear.stl")!, id: name, name, relativePath: name, extension: "txt", tags: name === "a.txt" ? ["seen"] : [] }));
+      setLibraryResult({ assets: files });
+      const { rerender, unmount } = render(<App />);
+      await settle();
+      fireEvent.contextMenu(tagNav("seen"));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Key 1" }));
+      await settle();
+      fireEvent.click(screen.getByRole("button", { name: /^Untagged/ }));
+      fireEvent.keyDown(screen.getByRole("row", { name: /^b\.txt/ }), { key: " " });
+      const dialog = screen.getByRole("dialog", { name: "b.txt" });
+      const quick = () => within(dialog).getByRole("button", { name: /seen/ });
+      expect(quick().getAttribute("aria-pressed")).toBe("false");
+      fireEvent.keyDown(dialog, { key: "1" });
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: "b.txt" }), ["seen"], [], expect.any(Function));
+      await settle();
+      setLibraryResult({ assets: files.map((file) => file.name === "b.txt" ? { ...file, tags: ["seen"] } : file) });
+      rerender(<App />);
+      await settle();
+      expect(quick().getAttribute("aria-pressed")).toBe("true");
+      expect(dialog.textContent).toContain("No longer in the list · 1 left");
+      fireEvent.keyDown(dialog, { key: "ArrowRight" });
+      await settle();
+      expect(screen.getByRole("dialog", { name: "c.txt" })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      fireEvent.contextMenu(tagNav("seen"));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "No key" }));
+      await settle();
+      unmount();
     });
 
     it("lists the items with no tag of a group, with any, and stops again", () => {

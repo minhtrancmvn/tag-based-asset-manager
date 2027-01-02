@@ -580,6 +580,11 @@ button.tag-chip:hover { filter: brightness(.96); }
 .asset-context-menu .tag-color:not([data-tag-color]) { background: transparent; color: var(--muted); }
 .asset-context-menu .tag-color:hover, .asset-context-menu .tag-color:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; background: var(--tag-bg); }
 .asset-context-menu .tag-color svg { color: inherit; }
+.asset-context-menu .tag-keys { display: flex; align-items: center; justify-content: space-between; gap: 2px; padding: 7px 10px 2px; border-top: 1px solid var(--line); margin-top: 3px; color: var(--muted); font-size: var(--fs-small); }
+.asset-context-menu .tag-keys + .tag-colors { border-top: 0; margin-top: 0; }
+.asset-context-menu .tag-key { display: grid; place-items: center; width: 19px; min-height: 20px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--ink); font-size: var(--fs-small); }
+.asset-context-menu .tag-key[aria-checked="true"] { border-color: var(--focus); background: var(--active); }
+.asset-context-menu .tag-key-taken { color: var(--muted); text-decoration: underline; }
 .asset-context-menu button:disabled svg { color: var(--disabled-ink); }
 .asset-context-menu .context-danger, .asset-context-menu .context-danger svg { color: var(--error-ink); }
 .asset-context-menu .context-danger:hover:not(:disabled), .asset-context-menu .context-danger:focus-visible { background: var(--error-bg); }
@@ -1068,6 +1073,14 @@ button.tag-chip:hover { filter: brightness(.96); }
 .model-viewer-facts { display: flex; flex-wrap: wrap; min-width: 0; column-gap: 10px; }
 .model-viewer-meta .model-reset { flex: 0 0 auto; height: 24px; padding: 0 7px; font-size: var(--fs-micro); }
 .preview-dialog { width: min(100%, 960px); max-height: min(92vh, 900px); grid-template-rows: auto minmax(0, 1fr); }
+.preview-dialog:has(> .preview-tags) { grid-template-rows: auto auto minmax(0, 1fr); }
+.preview-tags { display: flex; flex-wrap: wrap; gap: 6px; max-height: 68px; margin-top: 10px; overflow: auto; }
+.preview-tag-key { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 4px; border: 1px solid var(--control); border-radius: var(--radius-chip); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-small); cursor: pointer; }
+.preview-tag-key[aria-pressed="true"] { border-color: var(--tag-bg, var(--active)); background: var(--tag-bg, var(--active)); color: var(--tag-ink, var(--ink)); }
+.preview-tag-key:hover { border-color: var(--ink); }
+.preview-tag-key:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.preview-tag-key kbd, .tag-nav-key { flex: 0 0 auto; min-width: 16px; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: inherit; font: inherit; font-size: var(--fs-micro); line-height: 15px; text-align: center; }
+.tag-nav-key { color: var(--muted); }
 .preview-dialog:focus { outline: none; }
 .preview-dialog .workflow-dialog-heading > div { min-width: 0; }
 .preview-dialog .dialog-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
