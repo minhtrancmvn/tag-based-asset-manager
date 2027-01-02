@@ -3080,6 +3080,22 @@ pub async fn preview_zip(
     .map_err(|error| AppError::from(format!("ZIP preview task failed: {error}")))?
 }
 
+/// Lists what is in up to 20 ZIP assets, for the search. Nothing is unpacked or downloaded.
+#[tauri::command]
+pub async fn zip_names(
+    library_id: String,
+    asset_ids: Vec<String>,
+    state: State<'_, BackendState>,
+) -> CommandResult<Vec<asset_operations::ZipNames>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let downloads = &asset_operations::reading_downloads;
+        asset_operations::zip_names_domain(&state, &library_id, asset_ids, downloads)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Reading ZIP files failed: {error}")))?
+}
+
 /// Reads one PDF asset and returns its bytes as raw bytes (an `ArrayBuffer` in the webview) for the PDF viewer.
 #[tauri::command]
 pub async fn preview_pdf(

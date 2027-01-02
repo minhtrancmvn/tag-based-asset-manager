@@ -17,7 +17,7 @@ All tags look the same. In a long list or among cards, the one thing that matter
 - **Fixed colors, no free choice.** Each has one set for light themes and one for dark ones. Text on them reaches a contrast of 7:1 and the dots 3:1, tested for all twenty themes.
 - **A color never says anything alone**: the tag's text is always there.
 - **Kept in `tag-colors.json`** in the app's data folder, for each library, by tag in lower case or by group written `status:`. They are not in the tag files, because they are about showing, and every change would touch files in the library. So they stay on this computer and are not in the backup.
-- **A file that can't be read is an error**, said above the tag list, and is never replaced. A color name that this version doesn't know counts as none.
+- **A file that can't be read is an error**, said above the tag list when a color is chosen, and is never replaced. A color name that this version doesn't know counts as none.
 - **Renaming** a tag or group gives the new name the old one's color, unless the new name has its own. The old name keeps its color, so Undo needs nothing, and a tag that comes back later has its color again.
 - Removing a library from the app drops its colors.
 - No usage event. No change to the CSP or the capabilities.

@@ -551,6 +551,7 @@ On Windows 11 (build 26300), NTFS, 2026-12-25, a release build with its own iden
 | NAME-TAGS-02 | Do the same for one item, for items in several folders, and with Midnight and the smallest window. Use names with accents. | The names and buttons can be read and reached, and accented words are found. |
 | TAG-COLORS-01 | Color a group, then one of its tags, with the mouse and with the keys. Look at the list, the cards, the details panel, the small tag box and the sidebar, also with Midnight and on selected rows. Rename the tag and undo it. Restart. | Each tag has its own color or that of its group everywhere, the text is easy to read, the renamed tag has the color, and everything is there after a restart. |
 | TAG-COLORS-02 | Right-click a tag group and choose **Remove all … tags from all items…**. Undo. | The question names the tags and the number of items, other tags stay, and Undo brings each item its own tags back. |
+| SEARCH-ZIP-01 | In a library with several ZIP files, one of them damaged, search for a word that is only inside one. Choose **Look inside**, search for other words, in the list and as cards. Change a ZIP outside the app and search again. With many ZIP files on a network drive, choose **Stop**. | Nothing is read before the button. Afterwards the ZIP is found and shows the path inside. The damaged one is counted. The changed one is offered again, and Stop ends the reading. |
 
 | ID | Result on macOS |
 |----|-----------------|
@@ -756,5 +757,6 @@ Found and fixed: with no folder to offer, nothing in the Move dialog had the foc
 | TAGGING-06 | Pass on 2027-01-02 on one Mac (macOS 27.2.1, debug build with its own identifier) for what was run: one and two tags, and clearing the filters. Not run in the app: a name, a kind, an excluded tag and **Any tag**. Not run on Windows |
 | NAME-TAGS-01 | Pass on 2027-01-02 on one Mac (macOS 27.2.1, debug build with its own identifier) for what was run: nine items selected with Shift+Down in **Untagged**, saving and Undo, and taking one item out in the dialog. Not run in the app: saving after an item was taken out or an unclear one was ticked. Not run on Windows |
 | NAME-TAGS-02 | Pass on 2027-01-02 on one Mac (macOS 27.2.1, debug build with its own identifier) for what was run: one item, two folders, a name with accents, and Midnight. Not run in the app: the smallest window. Not run on Windows |
-@@TC1@@
-@@TC2@@
+| TAG-COLORS-01 | Pass on 2027-01-02 on one Mac (macOS 27.2.1, debug build with its own identifier) for what was run: the sidebar, the list, the cards, Workshop and Midnight, a selected row, choosing in the menu, and a restart. Not run in the app: the keys, and renaming a colored tag. Not run on Windows |
+| TAG-COLORS-02 | Pass on 2027-01-02 on one Mac (macOS 27.2.1, debug build with its own identifier). Not run on Windows |
+| SEARCH-ZIP-01 | Pass on 2027-01-02 on one Mac (macOS 27.2.1, debug build with its own identifier) for what was run: four ZIP files, one damaged, in the list and as cards. Not run in the app: a changed ZIP, and a network drive. Not run on Windows |

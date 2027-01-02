@@ -407,4 +407,10 @@ The owner approved the design on 2027-01-02. Not included: new tags made from na
 
 The owner gave time for the backlog and left the choice open. Not included: own colors, and colors in the backup.
 
+## SEARCH-ZIP — Find a ZIP file by what is in it
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/search-in-zips.md) and SEARCH-ZIP-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: lists kept on disk, looking inside without being asked, and RAR and 7z.
+
 ## Broader deferred capabilities

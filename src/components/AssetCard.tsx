@@ -1,6 +1,6 @@
 import { memo, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { CircleAlert, Plus } from "lucide-react";
-import { canEditTags, formatDuration, formatSize, notesExcerpt } from "../catalog";
+import { canEditTags, formatDuration, formatSize, searchExcerpt, type Inside } from "../catalog";
 import { parentFolder } from "../folderBrowse";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { thumbnailKind } from "../thumbnails";
@@ -25,6 +25,8 @@ export interface AssetCardProps {
   showFolder: boolean;
   /** The words searched for. */
   searchWords: readonly string[];
+  /** What is in this ZIP file, when it was looked into. */
+  inside?: Inside;
   /** What is directly inside this folder (from the scan index); undefined for files. */
   folderChildren: readonly Asset[] | undefined;
   selected: boolean;
@@ -88,7 +90,7 @@ function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage
 }
 
 function AssetCardView({
-  asset, libraryId, showFolder, searchWords, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
+  asset, libraryId, showFolder, searchWords, inside, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
   onClick, onDoubleClick, onContextMenu, onKeyDown, onFocus, onEditTags,
 }: AssetCardProps) {
   const colorOf = useTagColorAttribute();
@@ -96,7 +98,7 @@ function AssetCardView({
   const place = useWatchPlace(filmOf(libraryId, asset));
   const percent = place && percentWatched(place);
   const collage = useMemo(() => collageFor(asset, folderChildren), [asset, folderChildren]);
-  const excerpt = useMemo(() => notesExcerpt(asset, searchWords), [asset, searchWords]);
+  const excerpt = useMemo(() => searchExcerpt(asset, searchWords, inside), [asset, searchWords, inside]);
   const visibleTags = useMemo(() => asset.tags.slice(0, VISIBLE_TAGS), [asset.tags]);
   const editTags = canEditTags(asset) ? onEditTags : null;
   const untagged = asset.tags.length === 0;

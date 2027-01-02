@@ -386,6 +386,9 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .filter-menu .select-menu-popup { min-width: max-content; }
 
 
+.zip-search { display: flex; align-items: center; flex: 0 0 auto; min-height: 40px; padding: 0 calc(var(--gutter) - 8px) 0 var(--gutter); gap: 8px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--fs-body); font-variant-numeric: tabular-nums; }
+.zip-search > svg { flex: 0 0 auto; }
+.zip-search > .icon-button { margin-left: auto; }
 .bulk-action-bar { display: flex; flex-wrap: wrap; align-items: center; flex: 0 0 auto; min-height: 42px; padding: 0 calc(var(--gutter) - 8px) 0 var(--gutter); gap: 6px; border-bottom: 1px solid var(--line); background: var(--selection); color: var(--selection-ink); font-size: var(--fs-body); }
 .bulk-action-bar > span { margin-right: auto; white-space: nowrap; }
 .bulk-action-bar strong { font-weight: 600; font-variant-numeric: tabular-nums; }

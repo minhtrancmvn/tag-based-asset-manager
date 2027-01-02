@@ -178,6 +178,7 @@ pub fn run() {
             backend::preview_model_thumbnail,
             backend::preview_document,
             backend::preview_zip,
+            backend::zip_names,
             backend::preview_pdf,
             backend::prepare_video,
             backend::prepare_video_thumbnail,

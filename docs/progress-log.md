@@ -1632,4 +1632,10 @@ Design: `docs/design/tag-colors.md`, and `docs/design/tagging.md` for removing a
 - A tag or a tag group can have one of nine colors, kept in `tag-colors.json` in the app's data folder.
 - **Remove all … tags from all items…** for a tag group, with Undo.
 
-Checks on 2027-01-02: type check, 2,620 page tests (646 of App, 1,974 others), 1,187 Rust tests, clippy and format check pass. The test app on this Mac: see below.
+Checks on 2027-01-02: type check, 2,620 page tests (646 of App, 1,974 others), 1,187 Rust tests, clippy and format check pass. In the test app on this Mac with a throwaway library: colors in the sidebar, the list and the cards, with Workshop and Midnight and on a selected row, a color chosen in the menu and still there after a restart, and removing a group with Undo, compared in the tag file. It showed that the tags in the details panel had no color, which is fixed. Not tried: renaming a colored tag in the app, Windows.
+
+## Find a ZIP file by what is in it (2027-01-02)
+
+Design: `docs/design/search-in-zips.md`. Built on `feature/tag-colors` in the same free time. During a text search the app offers to look into the ZIP files in reach; from then on they are also found by the paths in them, until the app is closed.
+
+Checks on 2027-01-02: type check, 2,626 page tests (650 of App, 1,976 others), 1,188 Rust tests, clippy and format check pass. In the test app on this Mac with a throwaway library: four ZIP files, one of them damaged, found by a path inside in the list and as a card. Not tried: many ZIP files on a network drive, files only in the cloud, Windows.

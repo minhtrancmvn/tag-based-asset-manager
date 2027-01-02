@@ -115,6 +115,7 @@ const actions = {
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
   previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
+  readZipNames: vi.fn<(libraryId: string, assetIds: string[]) => Promise<import("./zipSearch").ZipNames[]>>(async () => []),
   previewZip: vi.fn<(_: Asset) => Promise<import("./zipContents").ZipContents | null>>(async () => null),
   previewDocument: vi.fn<(_: Asset) => Promise<import("./documentPreview").DocumentPreview | null>>(),
   previewVideo: vi.fn<(_: Asset) => Promise<import("./videoSource").VideoSource | null>>(),
@@ -217,6 +218,7 @@ function setLibraryResult(overrides: Partial<{
     previewModel: actions.previewModel,
     previewPdf: actions.previewPdf,
     previewDocument: actions.previewDocument,
+    readZipNames: actions.readZipNames,
     previewZip: actions.previewZip,
     previewVideo: actions.previewVideo,
     previewSubtitles: actions.previewSubtitles,
@@ -8342,6 +8344,9 @@ describe("rename and move", () => {
       fireEvent.contextMenu(tagNav("status:todo"));
       expect(screen.getByRole("menuitemradio", { checked: true }).getAttribute("aria-label")).toBe("As the group (gray)");
       fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(screen.getByRole("row", { name: /^Gear\.stl/ }));
+      const details = screen.getByRole("complementary", { name: "Asset details" });
+      expect([...details.querySelectorAll(".tag-chip")].map((chip) => chip.getAttribute("data-tag-color"))).toEqual(["green", null]);
       fireEvent.click(screen.getByRole("button", { name: "Cards" }));
       expect(chips()["status:printed"]).toBe("green");
       await color(tagNav("status:printed"), "As the group (gray)");
@@ -8421,6 +8426,88 @@ describe("rename and move", () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["one", "two"] }) });
       render(<App />);
       expect(screen.queryByRole("textbox", { name: "Find a tag" })).toBeNull();
+    });
+  });
+
+  describe("searching inside ZIP files", () => {
+    const zip = (name: string, more: Partial<Asset> = {}): Asset => ({ ...tree[0]!, id: `path:${name}`, name, relativePath: name, kind: "file", extension: "zip", tags: [], sizeBytes: 10, modifiedAt: "2027-01-01T00:00:00Z", ...more });
+    const search = (text: string) => fireEvent.change(screen.getByPlaceholderText("Search names and notes"), { target: { value: text } });
+    const names = () => [...document.querySelectorAll(".asset-table .name-content")].map((cell) => cell.textContent);
+    const line = () => document.querySelector(".zip-search")?.textContent ?? null;
+    const settle = async () => { await act(async () => {}); };
+    const inside: Record<string, string[] | null> = { "path:October.zip": ["Dragon/left wing.stl", "Dragon/body.stl"], "path:November.zip": ["Castle/wall.stl", "Dragon.txt"], "path:broken.zip": null };
+
+    beforeEach(() => {
+      actions.readZipNames.mockReset().mockImplementation(async (_, ids) => ids.map((assetId) => ({ assetId, paths: inside[assetId] ?? null, onlyInCloud: assetId === "path:cloud.zip" })));
+    });
+
+    it("reads them only when asked, and then finds them by a path that holds all the words", async () => {
+      setLibraryResult({ assets: [zip("October.zip"), zip("November.zip"), zip("gone.zip", { status: "missing" })] });
+      render(<App />);
+      expect(line()).toBeNull();
+      search("dragon wing");
+      expect(names()).toEqual([]);
+      expect(line()).toContain("2 ZIP files are searched only by name.");
+      expect(actions.readZipNames).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Look inside" }));
+      await settle();
+      expect(actions.readZipNames.mock.calls[0]![1]).toEqual(["path:November.zip", "path:October.zip"]);
+      expect(names()).toEqual(["October.zipIn ZIP: Dragon/left wing.stl"]);
+      expect(line()).toBeNull();
+      // Later searches need no further reading, and a word may be in the name.
+      search("november castle");
+      expect(names()).toEqual(["November.zipIn ZIP: Castle/wall.stl"]);
+      expect(actions.readZipNames).toHaveBeenCalledTimes(1);
+      // A changed file counts as not looked into.
+      setLibraryResult({ assets: [zip("October.zip"), zip("November.zip", { sizeBytes: 11 })] });
+      search("castle");
+      expect(names()).toEqual([]);
+      expect(line()).toContain("1 ZIP file is searched only by name.");
+    });
+
+    it("says which could not be read, tries them again, and can be hidden", async () => {
+      setLibraryResult({ assets: [zip("broken.zip"), zip("cloud.zip")] });
+      render(<App />);
+      search("dragon");
+      fireEvent.click(screen.getByRole("button", { name: "Look inside" }));
+      await settle();
+      expect(line()).toContain("1 ZIP file is only in the cloud. 1 ZIP file could not be read.");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await settle();
+      expect(actions.readZipNames.mock.calls[1]![1]).toEqual(["path:cloud.zip", "path:broken.zip"]);
+      fireEvent.click(screen.getByRole("button", { name: "Hide the note about ZIP files" }));
+      search("castle");
+      expect(line()).toBeNull();
+    });
+
+    it("reads 20 at a time and stops in between", async () => {
+      setLibraryResult({ assets: Array.from({ length: 45 }, (_, index) => zip(`pack ${index}.zip`)) });
+      const answers: ((names: import("./zipSearch").ZipNames[]) => void)[] = [];
+      actions.readZipNames.mockReset().mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+      render(<App />);
+      search("dragon");
+      fireEvent.click(screen.getByRole("button", { name: "Look inside" }));
+      await act(async () => { answers[0]!(actions.readZipNames.mock.calls[0]![1].map((assetId) => ({ assetId, paths: ["Dragon.stl"], onlyInCloud: false }))); });
+      expect(line()).toContain("Looking into ZIP files: 20 of 45");
+      expect(names().length).toBeGreaterThan(0);
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      await act(async () => { answers[1]!([]); });
+      expect(actions.readZipNames).toHaveBeenCalledTimes(2);
+      expect(line()).toContain("25 ZIP files are searched only by name.");
+    });
+
+    it("ends with the library and keeps nothing of it", async () => {
+      setLibraryResult({ assets: [zip("October.zip")] });
+      const { rerender } = render(<App />);
+      search("dragon");
+      fireEvent.click(screen.getByRole("button", { name: "Look inside" }));
+      await settle();
+      expect(names()).toHaveLength(1);
+      setLibraryResult({ assets: [zip("October.zip")], library: { ...library, id: "other" } });
+      rerender(<App />);
+      await settle();
+      search("dragon");
+      expect(names()).toEqual([]);
     });
   });
 

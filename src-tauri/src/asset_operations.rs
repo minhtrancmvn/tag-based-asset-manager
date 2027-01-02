@@ -1358,6 +1358,55 @@ pub(super) fn preview_zip_domain(
     super::zip_contents::read(zip.file, cancelled).map_err(AppError::from)
 }
 
+/// Paths of one ZIP that are kept; more would only come from a file made to fill the memory.
+const MAX_NAMES_BYTES: usize = 4 * 1024 * 1024;
+/// ZIP files one `zip_names` call reads. The page stops between two calls.
+const MAX_ZIPS_AT_ONCE: usize = 20;
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZipNames {
+    asset_id: String,
+    /// The files in it with `/` between folders, or none when it was not read.
+    paths: Option<Vec<String>>,
+    /// Not read, because that would download it.
+    only_in_cloud: bool,
+}
+
+/// What is in each of these ZIP files, for the search (docs/design/search-in-zips.md). One that can't be read doesn't
+/// stop the others.
+pub(super) fn zip_names_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_ids: Vec<String>,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+) -> CommandResult<Vec<ZipNames>> {
+    if asset_ids.len() > MAX_ZIPS_AT_ONCE {
+        return Err("Too many ZIP files at once".into());
+    }
+    Ok(asset_ids
+        .into_iter()
+        .map(|asset_id| {
+            let read = preview_zip_domain(state, library_id, &asset_id, downloads, &|| false);
+            let only_in_cloud =
+                matches!(&read, Err(error) if error.message == super::zip_contents::IN_CLOUD);
+            let paths = read.ok().and_then(|contents| {
+                let files = contents
+                    .entries
+                    .into_iter()
+                    .filter(|entry| !entry.is_folder);
+                let paths: Vec<_> = files.map(|entry| entry.path).collect();
+                (paths.iter().map(String::len).sum::<usize>() <= MAX_NAMES_BYTES).then_some(paths)
+            });
+            ZipNames {
+                asset_id,
+                paths,
+                only_in_cloud,
+            }
+        })
+        .collect())
+}
+
 pub(super) fn open_checked_file(
     root: &Path,
     path: &Path,
@@ -2598,6 +2647,41 @@ mod tests {
             read("path:Pack.ZIP", false).unwrap_err().message,
             MODEL_CHANGED
         );
+    }
+
+    #[test]
+    fn zip_names_reads_what_it_can_and_names_the_rest() {
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("a.zip"), small_docx("Hello")).unwrap();
+        fs::write(root.join("broken.zip"), b"not a zip").unwrap();
+        fs::write(root.join("notes.txt"), "text").unwrap();
+        let _ = targets_for(&state, &root, &["a.zip", "broken.zip", "notes.txt"]);
+        let ids =
+            ["broken.zip", "notes.txt", "../a.zip", "a.zip"].map(|name| format!("path:{name}"));
+        let read =
+            |online: bool| zip_names_domain(&state, "library", ids.to_vec(), &|_| online).unwrap();
+        let found = read(false);
+        assert_eq!(
+            found.iter().map(|one| &one.asset_id).collect::<Vec<_>>(),
+            ids.iter().collect::<Vec<_>>()
+        );
+        assert!(found[..3]
+            .iter()
+            .all(|one| one.paths.is_none() && !one.only_in_cloud));
+        assert!(found[3]
+            .paths
+            .as_ref()
+            .unwrap()
+            .contains(&"word/document.xml".to_string()));
+        // Never opened when that would download it.
+        let online = read(true);
+        assert!(online[3].only_in_cloud && online[3].paths.is_none());
+        assert_eq!(
+            serde_json::to_value(&online[3]).unwrap(),
+            serde_json::json!({ "assetId": "path:a.zip", "paths": null, "onlyInCloud": true })
+        );
+        let many = vec!["path:a.zip".to_string(); MAX_ZIPS_AT_ONCE + 1];
+        assert!(zip_names_domain(&state, "library", many, &|_| false).is_err());
     }
 
     #[test]
