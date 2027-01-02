@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
@@ -10,7 +10,16 @@ import type { VideoSource } from "../videoSource";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
 import { keyTakesOff, type TagKeys } from "../tagKeys";
 import { useTagColorAttribute } from "../tagColors";
+import { TagEditor } from "./TagEditor";
 import { PreviewBody, type ShownPreview } from "./AssetPreview";
+
+/** What the tag field of the window needs. */
+export interface PreviewTagging {
+  availableTags: string[];
+  saving: boolean;
+  onAdd: (tag: string) => Promise<boolean>;
+  onRemove: (tag: string) => Promise<boolean>;
+}
 
 interface PreviewDialogProps {
   asset: Asset;
@@ -33,22 +42,79 @@ interface PreviewDialogProps {
   /** Tags with a number key, as buttons above the file. */
   tagKeys?: TagKeys;
   onTagKey?: (key: string) => void;
+  /** Without it the tags are only shown. */
+  tagging?: PreviewTagging;
   /** Shows the file before or after this one. */
   onStep?: (by: -1 | 1) => void;
   onClose: () => void;
   onShown?: (kind: ShownPreview) => void;
 }
 
+interface PreviewTagsProps {
+  asset: Asset;
+  keys: TagKeys;
+  disabled: boolean;
+  onKey?: (key: string) => void;
+  tagging?: PreviewTagging;
+  boxRef: RefObject<HTMLDivElement | null>;
+  /** Escape in the tag field. */
+  onLeave: () => void;
+  /** Enter in the empty tag field. */
+  onNext?: () => void;
+}
+
 /** The file's tags, after the ones that have a number key. A click on one of those does what its key does. */
-function PreviewTags({ asset, keys, disabled, onKey }: { asset: Asset; keys: TagKeys; disabled: boolean; onKey?: (key: string) => void }) {
+function PreviewTags({ asset, keys, disabled, onKey, tagging, boxRef, onLeave, onNext }: PreviewTagsProps) {
   const colorOf = useTagColorAttribute();
   const quick = onKey ? Object.keys(keys).sort() : [];
   const others = asset.tags.filter((tag) => !quick.some((key) => keys[key] === tag.trim().toLowerCase()));
-  if (quick.length + others.length === 0) return null;
+  const [draft, setDraft] = useState("");
+  const [failed, setFailed] = useState(false);
+  // The field is disabled while a tag is saved and loses the focus with it.
+  const wasTyping = useRef(false);
+  const off = disabled || tagging?.saving === true;
+  useEffect(() => {
+    if (off || !wasTyping.current) return;
+    wasTyping.current = false;
+    boxRef.current?.querySelector<HTMLElement>(".tag-add-input")?.focus({ preventScroll: true });
+  }, [off, boxRef]);
+  useEffect(() => setFailed(false), [asset.id]);
+
+  async function change(run: () => Promise<boolean>): Promise<boolean> {
+    wasTyping.current = true;
+    setFailed(false);
+    const saved = await run();
+    if (!saved) setFailed(true);
+    return saved;
+  }
+
+  if (!tagging && quick.length + others.length === 0) return null;
   return (
-    <div className="preview-tags" role="group" aria-label="Tags">
+    <div ref={boxRef} className="preview-tags" role="group" aria-label="Tags">
       {quick.map((key) => <button key={key} type="button" className="preview-tag-key" {...colorOf(keys[key]!)} aria-pressed={keyTakesOff([asset], keys[key]!)} aria-disabled={disabled} title={`Key ${key}`} onClick={() => { if (!disabled) onKey?.(key); }}><kbd>{key}</kbd>{keys[key]}</button>)}
-      {others.map((tag) => <span key={tag} className="tag-chip" {...colorOf(tag)}>{tag}</span>)}
+      {tagging ? <div
+        className="preview-tag-field"
+        onKeyDownCapture={(event) => {
+          const field = event.target;
+          if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing || draft.trim() !== "" || !(field instanceof HTMLInputElement) || field.hasAttribute("aria-activedescendant")) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onNext?.();
+        }}
+      >
+        <TagEditor
+          tags={others}
+          availableTags={tagging.availableTags}
+          disabled={disabled}
+          busy={tagging.saving}
+          onAdd={(tag) => asset.tags.some((current) => current.trim().toLowerCase() === tag) ? Promise.resolve(true) : change(() => tagging.onAdd(tag))}
+          onRemove={(tag) => change(() => tagging.onRemove(tag))}
+          onCancel={onLeave}
+          value={draft}
+          onValueChange={setDraft}
+        />
+      </div> : others.map((tag) => <span key={tag} className="tag-chip" {...colorOf(tag)}>{tag}</span>)}
+      {failed && <p className="preview-tags-error" role="alert">The tags were not changed. The message above the list says why.</p>}
     </div>
   );
 }
@@ -62,10 +128,11 @@ const usesArrows = (target: EventTarget | null) => target instanceof HTMLElement
  * it before, or to the file's row when that node was replaced while the window was open. After a step to another file
  * the app brings that one into view instead.
  */
-export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadModelFacts, loadPrint, loadZip, loadZipItem, onUnpackPart, loadVideo, loadSubtitles, loadInsideSubtitles, place, tagKeys = {}, onTagKey, onStep, onClose, onShown }: PreviewDialogProps) {
+export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadModelFacts, loadPrint, loadZip, loadZipItem, onUnpackPart, loadVideo, loadSubtitles, loadInsideSubtitles, place, tagKeys = {}, onTagKey, tagging, onStep, onClose, onShown }: PreviewDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+  const tagsRef = useRef<HTMLDivElement>(null);
   const assetId = useRef(asset.id);
   assetId.current = asset.id;
   const openedId = useRef(asset.id);
@@ -93,6 +160,8 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
   useEffect(() => {
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // The tag field first closes its list, then gives up the typed text.
+      if (event.target instanceof Element && event.target.matches(".tag-add-input")) return;
       event.preventDefault();
       event.stopPropagation();
       close.current();
@@ -107,6 +176,12 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
       event.stopPropagation();
       // Still held down from opening the window.
       if (!event.repeat) onClose();
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "t") {
+      event.preventDefault();
+      event.stopPropagation();
+      tagsRef.current?.querySelector<HTMLElement>(".tag-add-input")?.focus();
       return;
     }
     const by = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : null;
@@ -137,7 +212,7 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
           </div>}
           <button className="icon-button" type="button" aria-label="Close preview" title="Close (Space or Esc)" onClick={onClose}><X size={17} /></button>
         </div>
-        <PreviewTags asset={asset} keys={tagKeys} disabled={disabled} onKey={onTagKey} />
+        <PreviewTags asset={asset} keys={tagKeys} disabled={disabled} onKey={onTagKey} tagging={tagging} boxRef={tagsRef} onLeave={() => dialogRef.current?.focus()} onNext={onStep && place && place.index < place.total - (place.gone ? 0 : 1) ? () => onStep(1) : undefined} />
         <div className="preview-dialog-body">
           <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadModelFacts={loadModelFacts} loadPrint={loadPrint} loadZip={loadZip} loadZipItem={loadZipItem} onUnpackPart={onUnpackPart} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
         </div>

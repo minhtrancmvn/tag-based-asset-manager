@@ -265,6 +265,8 @@ The list can show a small picture of each file beside its name, the same one as 
 
 To put loose files of one model into a folder of their own, select them and choose **Move to a new folder…** in the row menu: the folder's name is suggested from what their names share.
 
+The preview window also has the box for tags: press Cmd/Ctrl+T, type a tag and press Enter. Enter in the empty box goes on to the next file, so a whole folder can be tagged without leaving the large picture.
+
 Canonical tags live in per-directory sidecars, never app-local catalog paths or database. Scan row IDs remain path-derived UI identifiers; `metadataId` is persistent manifest UUID. New folder tags use local `.` entry. Legacy parent-owned folder entries honored when no self-entry exists; both-present ownership conflicts block writes. See [`docs/metadata-format.md`](docs/metadata-format.md). Path-based checks protect against stable symlink escapes but are not a sandbox against a hostile process racing filesystem substitution between validation and native operations. Do not scan untrusted folders undergoing hostile concurrent mutation. Strong handle-relative traversal is a later hardening item. Removing registration stops future requests and discards its frontend results, but a scan already running can finish reading its previously approved root; it cannot restore removed registration.
 
 ## Search examples

@@ -559,4 +559,10 @@ The owner gave time for features and left the choice open. Not included: collage
 
 The owner gave time for features and left the choice open. Not included: choosing another library for it in one step.
 
+## PREVIEW-TAGS — Typing tags in the preview window
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/preview-tags.md) and PREVIEW-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: notes in the preview window.
+
 ## Broader deferred capabilities

@@ -1103,6 +1103,8 @@ button.tag-chip:hover { filter: brightness(.96); }
 .preview-dialog { width: min(100%, 960px); max-height: min(92vh, 900px); grid-template-rows: auto minmax(0, 1fr); }
 .preview-dialog:has(> .preview-tags) { grid-template-rows: auto auto minmax(0, 1fr); }
 .preview-tags { display: flex; flex-wrap: wrap; gap: 6px; max-height: 68px; margin-top: 10px; overflow: auto; }
+.preview-tag-field { flex: 1 1 200px; min-width: 0; }
+.preview-tags-error { flex: 1 0 100%; margin: 0; color: var(--error-ink); font-size: var(--fs-small); }
 .preview-tag-key { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 4px; border: 1px solid var(--control); border-radius: var(--radius-chip); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-small); cursor: pointer; }
 .preview-tag-key[aria-pressed="true"] { border-color: var(--tag-bg, var(--active)); background: var(--tag-bg, var(--active)); color: var(--tag-ink, var(--ink)); }
 .preview-tag-key:hover { border-color: var(--ink); }

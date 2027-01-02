@@ -31,7 +31,7 @@ export function shortcutGroups(mac: boolean): { title: string; shortcuts: Shortc
       { keys: [["Shift", "F10"]], does: "Show what can be done with the item, or with a tag of the sidebar" },
       { keys: [["Space"]], does: "Open or close the preview" },
       { keys: [["←"], ["→"]], does: "Previous or next file in the preview" },
-      { keys: [[mod, "T"]], does: "Edit tags" },
+      { keys: [[mod, "T"]], does: "Edit tags, also in the preview. There Enter in the empty box goes on to the next file" },
       { keys: [["1–9"]], does: "Add or take off the tag of this key, also in the preview. Choose it in the tag's right-click menu" },
       { keys: [[mod, "Shift", "C"]], does: "Copy the item's tags" },
       { keys: [[mod, "Shift", "V"]], does: "Add the copied tags" },

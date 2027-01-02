@@ -8837,6 +8837,49 @@ describe("rename and move", () => {
       unmount();
     });
 
+    it("adds typed tags in the preview window, and Enter in the empty field goes on to the next file", async () => {
+      const files = ["a.txt", "b.txt", "c.txt"].map((name) => ({ ...tree.find((asset) => asset.name === "Gear.stl")!, id: name, name, relativePath: name, extension: "txt", tags: name === "a.txt" ? ["seen"] : [] }));
+      setLibraryResult({ assets: files });
+      render(<App />);
+      await settle();
+      fireEvent.keyDown(screen.getByRole("row", { name: /^a\.txt/ }), { key: " " });
+      const shown = () => screen.getByRole("dialog");
+      const field = () => within(shown()).getByRole<HTMLInputElement>("combobox", { name: "Add tag" });
+      fireEvent.keyDown(shown(), { key: "t", metaKey: true });
+      expect(document.activeElement).toBe(field());
+      // A digit in the field is text, not a key for a tag.
+      fireEvent.change(field(), { target: { value: "red 1" } });
+      fireEvent.keyDown(field(), { key: "1" });
+      expect(actions.editTags).not.toHaveBeenCalled();
+      actions.editTags.mockResolvedValueOnce(false);
+      fireEvent.keyDown(field(), { key: "Enter" });
+      await settle();
+      expect([field().value, within(shown()).getByRole("alert").textContent]).toEqual(["red 1", "The tags were not changed. The message above the list says why."]);
+      actions.editTags.mockResolvedValueOnce(true);
+      fireEvent.keyDown(field(), { key: "Enter" });
+      await settle();
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a.txt" }), ["red 1"], [], expect.any(Function));
+      expect([field().value, within(shown()).queryByRole("alert")]).toEqual(["", null]);
+      fireEvent.keyDown(field(), { key: "Enter", repeat: true });
+      expect(screen.getByRole("dialog", { name: "a.txt" })).toBeTruthy();
+      fireEvent.keyDown(field(), { key: "Enter" });
+      await settle();
+      expect(screen.getByRole("dialog", { name: "b.txt" })).toBeTruthy();
+      expect(document.activeElement).toBe(field());
+      fireEvent.click(within(shown()).getByRole("button", { name: "Previous file" }));
+      fireEvent.click(within(shown()).getByRole("button", { name: "Remove tag seen" }));
+      await settle();
+      expect(actions.editTags).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a.txt" }), [], ["seen"], expect.any(Function));
+      // Escape leaves the field first, then closes the window.
+      fireEvent.change(field(), { target: { value: "half" } });
+      field().focus();
+      fireEvent.keyDown(field(), { key: "Escape" });
+      if (field().value) fireEvent.keyDown(field(), { key: "Escape" });
+      expect([field().value, document.activeElement === shown()]).toEqual(["", true]);
+      fireEvent.keyDown(shown(), { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
     it("says what is in the selected folder, and opens it with a filter on", () => {
       setLibraryResult({ assets: withTags({ "Models/a.stl": ["red"], "Models/In/x.stl": ["red", "status:printed"] }).map((asset) => asset.name.endsWith(".stl") ? { ...asset, kind: "file" as const, extension: "stl" } : asset) });
       render(<App />);
