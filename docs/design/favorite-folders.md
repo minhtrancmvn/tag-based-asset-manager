@@ -28,4 +28,4 @@ The folders used most often can lie several levels deep. Each visit means clicki
 
 ## Left out
 
-Own names or an own order, favorite files, and favorites in the backup.
+Own names or an own order, and favorite files. Favorites in the backup followed in [backup-looks.md](backup-looks.md).

@@ -54,6 +54,8 @@ pub(crate) struct Waiting {
     pub(crate) paths: Vec<PathBuf>,
     /// Row IDs of the same items when they are ZIP files of the library to unpack. Empty for items from outside.
     pub(crate) rows: Vec<String>,
+    /// The path in the only ZIP of the one item to unpack.
+    pub(crate) inside: Option<String>,
 }
 
 #[derive(Default)]
@@ -91,12 +93,21 @@ impl DropState {
 
     /// Keeps chosen items like dropped ones, and returns their ID.
     pub(crate) fn keep(&self, paths: Vec<PathBuf>) -> String {
-        self.keep_rows(paths, Vec::new())
+        self.keep_rows(paths, Vec::new(), None)
     }
 
     /// Keeps ZIP files of the library, with their row IDs.
-    pub(crate) fn keep_rows(&self, paths: Vec<PathBuf>, rows: Vec<String>) -> String {
-        self.lock().keep(Waiting { paths, rows })
+    pub(crate) fn keep_rows(
+        &self,
+        paths: Vec<PathBuf>,
+        rows: Vec<String>,
+        inside: Option<String>,
+    ) -> String {
+        self.lock().keep(Waiting {
+            paths,
+            rows,
+            inside,
+        })
     }
 
     pub(crate) fn ignore_own_drag(&self) -> OwnDrag<'_> {
@@ -112,6 +123,7 @@ impl DropState {
                 Waiting {
                     paths,
                     rows: Vec::new(),
+                    inside: None,
                 },
             )],
             ..Drops::default()
@@ -188,6 +200,7 @@ impl Drops {
                 let drop_id = self.keep(Waiting {
                     paths: paths.clone(),
                     rows: Vec::new(),
+                    inside: None,
                 });
                 Some(DropSignal::Dropped {
                     x: position.x / scale,

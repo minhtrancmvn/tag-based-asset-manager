@@ -13,7 +13,7 @@ import { createThumbnailApi } from "./thumbnailApi";
 import { ThumbnailStore } from "./thumbnails";
 import type { ModelMesh } from "./modelMesh";
 import type { DocumentPreview } from "./documentPreview";
-import type { ZipContents } from "./zipContents";
+import { zipItemKind, type ZipContents, type ZipItem } from "./zipContents";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { VideoSource } from "./videoSource";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
@@ -255,6 +255,14 @@ interface ActiveRename {
   libraryId: string;
   scanId: string;
   cancelled: boolean;
+}
+
+function meshFrom(bytes: ArrayBuffer): ModelMesh {
+  try {
+    return decodeModelMesh(bytes);
+  } catch {
+    throw { message: "This model could not be shown.", path: null, details: null } satisfies AppError;
+  }
 }
 
 function renameFailure(message: string): never {
@@ -1711,7 +1719,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     return pasted === null ? "none" : { dropId: pasted };
   }, [client, runNativeOperation]);
   /** Null after an error, which is shown or answered with a fresh list. */
-  const waitForUnpacking = useCallback(async (zips: readonly Asset[]): Promise<string | null> => {
+  const waitForUnpacking = useCallback(async (zips: readonly Asset[], inside?: string): Promise<string | null> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current || zips.length === 0) return null;
     beginOperation();
@@ -1719,7 +1727,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     const live = () => mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId;
     setError(null);
     try {
-      const waiting = await client.waitForUnpacking(libraryId, zips.map((zip) => zip.id));
+      const waiting = await client.waitForUnpacking(libraryId, zips.map((zip) => zip.id), ...(inside === undefined ? [] : [inside]));
       if (live()) return waiting;
       forgetDrop(waiting);
       return null;
@@ -1748,10 +1756,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client, stoppable]);
   /** Gives the new items `tags`, and what was unpacked from `zips` their tags and notes. Returns the rows after it, and what did not work. */
-  const describeAdded = useCallback(async (libraryId: string, added: readonly AddedItem[], zips: readonly Asset[], tags: readonly string[], rows: Asset[], live: () => boolean): Promise<{ assets: Asset[]; notSaved?: string }> => {
+  const describeAdded = useCallback(async (libraryId: string, added: readonly AddedItem[], zips: readonly Asset[], tags: readonly string[], singles: readonly string[], rows: Asset[], live: () => boolean): Promise<{ assets: Asset[]; notSaved?: string }> => {
     const problem = (outcome: TagChangeOutcome) => outcome.status === "done" ? outcome.result.error && (outcome.result.error.details ?? outcome.result.error.message) : outcome.status === "refused" ? outcome.error.message : CHANGED_ONE;
     const what = zips.length > 0 ? "tags and notes" : "tags";
-    const planned = planNewTags(added, zips, rows, tags);
+    const planned = planNewTags(added, zips, rows, tags, singles);
     let now = rows;
     if (planned.changes.length > 0) {
       const outcome = await commitTagEdit(libraryId, planned.changes.map(({ asset }) => asset), () => client.changeTags(libraryId, tagChanges(planned.changes)), (saved) => { now = withRows(now, saved); }, false, live);
@@ -1772,7 +1780,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
    * Copies dropped items into `folder` and refreshes once inside the operation, so the new rows are there when this resolves. They get `tags`, and
    * what is unpacked from `zips` of the library also their tags and notes; `notSaved` says when they didn't.
    */
-  const addDropped = useCallback(async (folder: Asset, dropId: string, unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, zips: readonly Asset[] = [], tags: readonly string[] = []): Promise<AddDroppedOutcome> => {
+  const addDropped = useCallback(async (folder: Asset, dropId: string, unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, zips: readonly Asset[] = [], tags: readonly string[] = [], singles: readonly string[] = []): Promise<AddDroppedOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1791,7 +1799,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       setValidation(null);
       setExportResult(null);
       const fresh = await refreshInOperation(libraryId);
-      const described = !live() || (zips.length === 0 && tags.length === 0) ? null : fresh ? await describeAdded(libraryId, result.added, zips, tags, fresh.assets, live) : { assets: null, notSaved: `The ${zips.length > 0 ? "tags and notes" : "tags"} were not saved, because the list could not be read again.` };
+      const described = !live() || (zips.length === 0 && tags.length === 0) ? null : fresh ? await describeAdded(libraryId, result.added, zips, tags, singles, fresh.assets, live) : { assets: null, notSaved: `The ${zips.length > 0 ? "tags and notes" : "tags"} were not saved, because the list could not be read again.` };
       return live() ? { status: "done", result, assets: fresh?.assets ?? null, ...described } : { status: "stale" };
     } catch (failure) {
       if (!live()) return { status: "stale" };
@@ -1825,13 +1833,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (modelRequest.current?.key === key) return modelRequest.current.promise;
     const generation = scanGeneration.current;
     const promise = (async () => {
-      const bytes = await client.previewModel(libraryId, asset.id);
-      let mesh: ModelMesh;
-      try {
-        mesh = decodeModelMesh(bytes);
-      } catch {
-        throw { message: "This model could not be shown.", path: null, details: null } satisfies AppError;
-      }
+      const mesh = meshFrom(await client.previewModel(libraryId, asset.id));
       if (!mounted.current || generation !== scanGeneration.current || stateRef.current.activeLibraryId !== libraryId) return null;
       modelCache.current = { key, mesh };
       return mesh;
@@ -1878,6 +1880,16 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const previewZip = useCallback((asset: Asset): Promise<ZipContents | null> => (
     sharedPreview(zipCache, zipRequest, asset, (libraryId) => client.previewZip(libraryId, asset.id))
   ), [client, sharedPreview]);
+  /** One file of a ZIP. Not cached, and dropped like the previews above when it arrives too late. */
+  const previewZipItem = useCallback(async (asset: Asset, inside: string): Promise<ZipItem | null> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || scanBusy.current || operation.current) return null;
+    const generation = scanGeneration.current;
+    const item: ZipItem = zipItemKind(inside) === "model"
+      ? { kind: "model", mesh: meshFrom(await client.previewZipModel(libraryId, asset.id, inside)) }
+      : { kind: "file", preview: await client.previewZipItem(libraryId, asset.id, inside) };
+    return mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId ? item : null;
+  }, [client]);
   const previewVideo = useCallback((asset: Asset, readAll = false): Promise<VideoSource | null> => {
     // The answer to "read all of it" takes the place of the question, for the details panel and the window alike.
     if (readAll && videoCache.current?.value.kind === "needsFullRead") {
@@ -2229,7 +2241,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewZip, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewZip, previewZipItem, readZipNames: client.zipNames, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

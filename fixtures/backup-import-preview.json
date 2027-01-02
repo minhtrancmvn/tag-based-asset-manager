@@ -41,6 +41,7 @@
       "upToDate": 0,
       "skipped": [{ "kind": "search", "name": "Broken", "reason": "invalid" }]
     },
+    "looks": { "tagColors": { "status:": "blue" }, "favoriteFolders": ["sub"], "singleGroups": ["status:"] },
     "notInBackup": []
   }
 }

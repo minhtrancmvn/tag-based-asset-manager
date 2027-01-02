@@ -7,6 +7,7 @@ import { plural } from "../plural";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { thumbnailKind } from "../thumbnails";
 import type { Asset, DuplicateProgress, Duplicates } from "../types";
+import { useTagColorAttribute } from "../tagColors";
 import type { FindDuplicatesResult } from "../useLibrary";
 import { FileThumbnail } from "./FileThumbnail";
 import { PagedList } from "./PagedList";
@@ -40,6 +41,7 @@ const LIBRARY_FOLDER = "path:.";
 const NO_GROUPS: Duplicates["groups"] = [];
 
 export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetwork, covered, thumbnails, onSearch, onStop, onShow, onDelete, onClose }: DuplicatesDialogProps) {
+  const colorOf = useTagColorAttribute();
   const titleId = useId();
   const scopeName = useId();
   // One file is compared quickly; only where reading may take long or download files is it asked for first.
@@ -113,7 +115,7 @@ export function DuplicatesDialog({ assetsById, chosenFile = null, folder, onNetw
           <span className="duplicate-name">
             <span>{asset.name}</span>
             <small>{asset.id === chosenFile?.id ? "Chosen file · " : ""}{place} · {formatDate(asset.modifiedAt)}{asset.notes?.trim() ? " · has notes" : ""}{last ? " · stays" : ""}</small>
-            {asset.tags.length > 0 && <span className="duplicate-tags">{asset.tags.map((tag) => <span className="tag-chip" key={tag}>{tag}</span>)}</span>}
+            {asset.tags.length > 0 && <span className="duplicate-tags">{asset.tags.map((tag) => <span className="tag-chip" key={tag} {...colorOf(tag)}>{tag}</span>)}</span>}
           </span>
         </label>
         <button className="quiet-button" type="button" aria-label={`Show ${asset.relativePath} in its folder`} onClick={() => onShow(asset)}>Show in its folder</button>

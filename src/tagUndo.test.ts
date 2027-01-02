@@ -16,7 +16,9 @@ describe("tagNotice", () => {
     expect(text([row("a.stl")], [row("a.stl", ["flexi"])])).toBe("Added flexi to a.stl");
     expect(text([row("a.stl", ["old"]), row("b.stl", ["old"])], [row("a.stl"), row("b.stl")])).toBe("Removed old from 2 items");
     expect(text([row("a.stl"), row("b.stl", ["y"])], [row("a.stl", ["x", "y"]), row("b.stl", ["x", "y"])])).toBe("Added 2 tags to 2 items");
-    expect(text([row("a.stl", ["old"])], [row("a.stl", ["new"])])).toBe("Changed the tags of a.stl");
+    expect(text([row("a.stl", ["old"])], [row("a.stl", ["new"])])).toBe("Replaced old with new on a.stl");
+    expect(text([row("a.stl", ["old"]), row("b.stl", ["old"])], [row("a.stl", ["new"]), row("b.stl", ["new"])])).toBe("Replaced old with new on 2 items");
+    expect(text([row("a.stl", ["old"]), row("b.stl")], [row("a.stl", ["new"]), row("b.stl", ["new"])])).toBe("Changed the tags of 2 items");
     expect(text([row("a.stl", ["old"]), row("b.stl")], [row("a.stl"), row("b.stl", ["new"])])).toBe("Changed the tags of 2 items");
     expect(tagNotice([row("a.stl")], [row("a.stl", ["flexi"])])!.undo.doneText).toBe("Undone: added flexi to a.stl");
   });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addExcludedTag, addRequiredTag, formatDuration, formatSize, isGroupQueryTag, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
+import { addExcludedTag, addRequiredTag, formatDuration, formatSize, insideOfPaths, isGroupQueryTag, isQueryTag, matchesAsset, matchesWords, notesExcerpt, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, searchExcerpt, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
 import type { CatalogQuery, QueryToken } from "./catalog";
 import type { Asset } from "./types";
 import { mockAssets } from "./data/mockAssets";
@@ -493,5 +493,30 @@ describe("a whole group of tags in a query", () => {
     expect(isGroupQueryTag("status:printed")).toBe(false);
     expect(isGroupQueryTag(":")).toBe(false);
     expect(matches(item("status:printed"), "status:print")).toBe(false);
+  });
+});
+
+describe("paths inside a ZIP file", () => {
+  const zip = (name: string, notes?: string) => ({ ...mockAssets[0]!, name, relativePath: name, tags: [], notes });
+  const inside = insideOfPaths(["Dragon/left wing.stl", "Lamp/base.stl", "Fl\u0075\u0308gel/Teil 1.3mf", "odd\nname.stl"]);
+
+  it("match when one path holds every word that the name and notes lack", () => {
+    const found = (words: string[], notes?: string) => matchesWords(zip("Pack.zip", notes), words, inside);
+    expect(found(["dragon", "wing"])).toBe(true);
+    expect(found(["dragon", "base"])).toBe(false);
+    expect(found(["pack", "base"])).toBe(true);
+    expect(found(["petg", "base"], "Printed in PETG")).toBe(true);
+    expect(found(["fl\u00fcgel"])).toBe(true);
+    expect(found(["odd", "name"])).toBe(true);
+    expect(matchesWords(zip("Pack.zip"), ["dragon"])).toBe(false);
+  });
+
+  it("are shown from the part that holds the first word", () => {
+    const shown = (words: string[], notes?: string) => searchExcerpt(zip("Pack.zip", notes), words, inside);
+    expect(shown(["dragon", "wing"])).toEqual({ where: "zip", before: "", match: "Dragon", after: "/left wing.stl" });
+    expect(shown(["pack", "wing"])).toEqual({ where: "zip", before: "left ", match: "wing", after: ".stl" });
+    expect(shown(["petg"], "PETG")?.where).toBe("notes");
+    expect(shown(["pack"])).toBeNull();
+    expect(shown(["dragon", "base"])).toBeNull();
   });
 });

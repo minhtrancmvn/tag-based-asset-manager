@@ -217,19 +217,46 @@ export function queryWords(query: CatalogQuery): string[] {
   return query.text.flatMap((text) => text.normalize("NFC").split(/\s+/)).filter((word) => word.length > 0);
 }
 
-/** Whether each word is in the item's own name or in its notes. Folder names in the path don't count. */
-export function matchesWords(asset: Asset, words: readonly string[]): boolean {
-  if (words.length === 0) return true;
-  const name = foldText(asset.name);
-  const inNotes = words.filter((word) => !name.includes(word));
-  if (inNotes.length === 0) return true;
-  if (!asset.notes) return false;
-  const notes = foldText(asset.notes);
-  return inNotes.every((word) => notes.includes(word));
+/** The paths in a ZIP file, one in each line. `folded` has the same lines for comparing. */
+export interface Inside { text: string; folded: string }
+
+export function insideOfPaths(paths: readonly string[]): Inside {
+  // A name can hold a line break, which would look like two paths.
+  const text = paths.map((path) => path.replace(/[\r\n]+/g, " ")).join("\n").normalize("NFC");
+  return { text, folded: text.toLowerCase() };
 }
 
-/** A piece of an item's notes around a found word. */
+/** The first path that holds all of these words, or null. */
+function pathWith(inside: Inside, words: readonly string[]): string | null {
+  if (!words.every((word) => inside.folded.includes(word))) return null;
+  const line = inside.folded.split("\n").findIndex((path) => words.every((word) => path.includes(word)));
+  return line < 0 ? null : inside.text.split("\n")[line];
+}
+
+/** The words that neither the name nor the notes hold. */
+function missingWords(asset: Asset, words: readonly string[]): readonly string[] {
+  const name = foldText(asset.name);
+  const inNotes = words.filter((word) => !name.includes(word));
+  if (inNotes.length === 0 || !asset.notes) return inNotes;
+  const notes = foldText(asset.notes);
+  return inNotes.filter((word) => !notes.includes(word));
+}
+
+/**
+ * Whether each word is in the item's own name or in its notes. Folder names in the path don't count. Words that both
+ * lack may also be in a ZIP file, all in the same path (docs/design/search-in-zips.md).
+ */
+export function matchesWords(asset: Asset, words: readonly string[], inside?: Inside): boolean {
+  if (words.length === 0) return true;
+  const missing = missingWords(asset, words);
+  return missing.length === 0 || (inside !== undefined && pathWith(inside, missing) !== null);
+}
+
+/** A piece of text around a found word. */
 export interface NotesExcerpt { before: string; match: string; after: string }
+
+/** Where a search found a word that the name lacks. */
+export interface SearchExcerpt extends NotesExcerpt { where: "notes" | "zip" }
 
 /** Characters shown before the found word, few enough that the word itself fits on a card. The List has less room and shows none. */
 const EXCERPT_BEFORE = 14;
@@ -240,8 +267,25 @@ export function notesExcerpt(asset: Asset, words: readonly string[], lead = EXCE
   if (words.length === 0 || !asset.notes) return null;
   const name = foldText(asset.name);
   const word = words.find((item) => !name.includes(item));
-  if (word === undefined) return null;
-  const notes = asset.notes.normalize("NFC");
+  return word === undefined ? null : excerptOf(asset.notes, word, lead);
+}
+
+/** As `notesExcerpt`, or else the file in the ZIP that holds the words: from its own name or the folder that holds the first. */
+export function searchExcerpt(asset: Asset, words: readonly string[], inside?: Inside, lead = EXCERPT_BEFORE): SearchExcerpt | null {
+  const notes = notesExcerpt(asset, words, lead);
+  if (notes) return { ...notes, where: "notes" };
+  if (words.length === 0 || !inside) return null;
+  const missing = missingWords(asset, words);
+  const path = missing.length === 0 ? null : pathWith(inside, missing);
+  if (path === null) return null;
+  const parts = path.split("/");
+  const from = parts.findIndex((part) => foldText(part).includes(missing[0]));
+  const found = excerptOf(parts.slice(Math.max(0, from)).join("/"), missing[0], EXCERPT_BEFORE);
+  return found && { ...found, where: "zip" };
+}
+
+function excerptOf(source: string, word: string, lead: number): NotesExcerpt | null {
+  const notes = source.normalize("NFC");
   const folded = notes.toLowerCase();
   // A few letters get longer in lower case, which would shift every place after them; those stay as they are here.
   const comparable = folded.length === notes.length ? folded
@@ -264,10 +308,13 @@ export function isGroupQueryTag(tag: string): boolean {
   return tag.length > 1 && tag.endsWith(":");
 }
 
-/** Whether an item with these normalized tags has what a query's tag asks for. */
-const hasQueryTag = (tags: readonly string[], wanted: string): boolean => isGroupQueryTag(wanted) ? tags.some((tag) => tag.startsWith(wanted)) : tags.includes(wanted);
+/** Whether this normalized tag is the one a query asks for, or is in the group it asks for. */
+export const tagMeets = (tag: string, wanted: string): boolean => isGroupQueryTag(wanted) ? tag.startsWith(wanted) : tag === wanted;
 
-export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, matchMode: TagMatchMode = "all", kind: KindFilter = "all"): boolean {
+/** Whether an item with these normalized tags has what a query's tag asks for. */
+const hasQueryTag = (tags: readonly string[], wanted: string): boolean => tags.some((tag) => tagMeets(tag, wanted));
+
+export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, matchMode: TagMatchMode = "all", kind: KindFilter = "all", inside?: Inside): boolean {
   if (kind !== "all" && asset.kind !== kind) return false;
   if (view === "untagged" && (asset.tags.length > 0 || asset.metadataState === "blocked")) return false;
   if (view === "attention" && asset.status !== "missing" && asset.status !== "warning" && asset.metadataState !== "blocked") return false;
@@ -278,7 +325,7 @@ export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, m
     : query.requiredTags.every((tag) => hasQueryTag(tags, tag)));
   return required &&
     query.excludedTags.every((tag) => !hasQueryTag(tags, tag)) &&
-    matchesWords(asset, queryWords(query));
+    matchesWords(asset, queryWords(query), inside);
 }
 
 /** One for all comparisons: `localeCompare` with options builds a new one each time, which takes 20 times as long. */

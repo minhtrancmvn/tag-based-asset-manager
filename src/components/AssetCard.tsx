@@ -1,10 +1,11 @@
 import { memo, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { CircleAlert, Plus } from "lucide-react";
-import { canEditTags, formatDuration, formatSize, notesExcerpt } from "../catalog";
+import { canEditTags, formatDuration, formatSize, searchExcerpt, type Inside } from "../catalog";
 import { parentFolder } from "../folderBrowse";
 import type { ThumbnailApi } from "../thumbnailApi";
 import { thumbnailKind } from "../thumbnails";
 import type { Asset } from "../types";
+import { useTagColorAttribute } from "../tagColors";
 import { useThumbnail } from "../useThumbnail";
 import { useWatchPlace } from "../useWatchPlace";
 import { filmOf, percentWatched } from "../watchPlace";
@@ -24,6 +25,8 @@ export interface AssetCardProps {
   showFolder: boolean;
   /** The words searched for. */
   searchWords: readonly string[];
+  /** What is in this ZIP file, when it was looked into. */
+  inside?: Inside;
   /** What is directly inside this folder (from the scan index); undefined for files. */
   folderChildren: readonly Asset[] | undefined;
   selected: boolean;
@@ -45,7 +48,8 @@ export interface AssetCardProps {
 /** Folders with thumbnailed files inside, as the first few of them. Pure, so the cards stay cheap to render. */
 export function collageFor(asset: Asset, children: readonly Asset[] | undefined): Asset[] {
   if (asset.kind !== "folder" || !children || children.length === 0) return [];
-  const candidates = children.filter((child) => thumbnailKind(child) !== null);
+  // Many ZIP files have nothing to show, which would leave an empty place.
+  const candidates = children.filter((child) => ![null, "zip"].includes(thumbnailKind(child)));
   candidates.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   return candidates.slice(0, FOLDER_COLLAGE_SIZE);
 }
@@ -87,14 +91,15 @@ function FolderThumbnail({ asset, collage, thumbnails }: { asset: Asset; collage
 }
 
 function AssetCardView({
-  asset, libraryId, showFolder, searchWords, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
+  asset, libraryId, showFolder, searchWords, inside, folderChildren, selected, tabbable, position, total, width, thumbnailHeight, thumbnails,
   onClick, onDoubleClick, onContextMenu, onKeyDown, onFocus, onEditTags,
 }: AssetCardProps) {
+  const colorOf = useTagColorAttribute();
   const problem = problemLabel(asset);
   const place = useWatchPlace(filmOf(libraryId, asset));
   const percent = place && percentWatched(place);
   const collage = useMemo(() => collageFor(asset, folderChildren), [asset, folderChildren]);
-  const excerpt = useMemo(() => notesExcerpt(asset, searchWords), [asset, searchWords]);
+  const excerpt = useMemo(() => searchExcerpt(asset, searchWords, inside), [asset, searchWords, inside]);
   const visibleTags = useMemo(() => asset.tags.slice(0, VISIBLE_TAGS), [asset.tags]);
   const editTags = canEditTags(asset) ? onEditTags : null;
   const untagged = asset.tags.length === 0;
@@ -130,7 +135,7 @@ function AssetCardView({
         {percent !== null && <span className="sr-only">{percent}% watched</span>}
         {showFolder && <span className="card-folder">{parentFolder(asset.relativePath) || "Library folder"}</span>}
         <span className="card-tags">
-          {visibleTags.map((tag) => <span className="tag-chip tag-small" key={tag} title={tag}>{tag}</span>)}
+          {visibleTags.map((tag) => <span className="tag-chip tag-small" key={tag} title={tag} {...colorOf(tag)}>{tag}</span>)}
           {hiddenTags > 0 && <span className="card-more-tags" title={asset.tags.slice(VISIBLE_TAGS).join(", ")}>+{hiddenTags}</span>}
           {untagged && asset.metadataState !== "blocked" && <span className={editTags ? "sr-only" : "card-untagged"}>Untagged</span>}
           {editTags && (

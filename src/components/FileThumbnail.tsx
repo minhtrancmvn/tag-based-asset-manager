@@ -1,4 +1,5 @@
 import type { ThumbnailApi } from "../thumbnailApi";
+import { thumbnailKind } from "../thumbnails";
 import type { Asset } from "../types";
 import { useThumbnail } from "../useThumbnail";
 import { AssetIcon } from "./AssetIcon";
@@ -12,6 +13,7 @@ export function FileThumbnail({ asset, thumbnails, iconSize = 40 }: { asset: Ass
         <AssetIcon asset={asset} size={iconSize} />
       </span>
       {state.status === "ready" && <img className="card-picture" src={state.url} alt="" draggable={false} />}
+      {state.status === "ready" && thumbnailKind(asset) === "zip" && <span className="card-folder-badge" aria-hidden="true"><AssetIcon asset={asset} size={14} /></span>}
     </>
   );
 }

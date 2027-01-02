@@ -304,10 +304,12 @@ fn free_name(name: &str, is_folder: bool, taken: &HashSet<String>) -> String {
     candidate
 }
 
-/// `row` is the row ID of a ZIP file of the library, which is unpacked or refused, never copied.
+/// `row` is the row ID of a ZIP file of the library, which is unpacked or refused, never copied. `inside` is the one item
+/// in it to unpack.
 fn look_at(
     path: &Path,
     row: Option<&String>,
+    inside: Option<&str>,
     target: &Target,
     unpack: bool,
     tools: &Tools,
@@ -387,7 +389,7 @@ fn look_at(
         return Ok(item);
     }
     if unpack && !item.is_folder && is_zip(&real) {
-        item.plan = Some(match Plan::read(&real, is_stopped) {
+        item.plan = Some(match Plan::read(&real, inside, is_stopped) {
             Ok(plan) => Ok(plan),
             Err(Refused::Stopped) => return Err(Ended::Stopped),
             Err(Refused::Reason(reason)) if row.is_some() => {
@@ -447,6 +449,7 @@ fn look_at_all(
             look_at(
                 path,
                 items.rows.get(index),
+                items.inside.as_deref(),
                 target,
                 unpack,
                 tools,
@@ -664,14 +667,19 @@ pub(super) fn choose_files_domain(
 }
 
 /// Lets ZIP files of one folder of the library wait to be unpacked there, like chosen ones, and returns their ID.
+/// `inside` is the path in the only ZIP of the one item to take out (docs/design/unpack-part.md).
 pub(super) fn wait_for_unpacking_domain(
     state: &BackendState,
     drops: &DropState,
     library_id: &str,
     asset_ids: &[String],
+    inside: Option<String>,
 ) -> CommandResult<String> {
     if asset_ids.is_empty() {
         return Err(AppError::from("Select at least one ZIP file"));
+    }
+    if inside.is_some() && asset_ids.len() > 1 {
+        return Err(AppError::from("Take items out of one ZIP file at a time"));
     }
     let (root, found) = look(state, library_id, |assets| {
         asset_ids
@@ -712,14 +720,15 @@ pub(super) fn wait_for_unpacking_domain(
             Ok(path)
         })
         .collect::<CommandResult<Vec<_>>>()?;
-    Ok(drops.keep_rows(paths, asset_ids.to_vec()))
+    Ok(drops.keep_rows(paths, asset_ids.to_vec(), inside))
 }
 
-/// Takes row IDs, never a path. `preview_drop` and `add_dropped` then work as for chosen files.
+/// Takes row IDs, never a path on the drive. `preview_drop` and `add_dropped` then work as for chosen files.
 #[tauri::command]
 pub async fn wait_for_unpacking(
     library_id: String,
     asset_ids: Vec<String>,
+    inside: Option<String>,
     app: tauri::AppHandle,
 ) -> CommandResult<String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -728,6 +737,7 @@ pub async fn wait_for_unpacking(
             &app.state::<DropState>(),
             &library_id,
             &asset_ids,
+            inside,
         )
     })
     .await

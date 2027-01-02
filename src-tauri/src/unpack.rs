@@ -57,6 +57,8 @@ impl From<&str> for Refused {
 pub(super) struct Plan {
     zip: PathBuf,
     stamp: Stamp,
+    /// The path in the ZIP of the only item to unpack, or none for everything.
+    inside: Option<String>,
     /// The name of the one item in it, or the ZIP's own without `.zip`.
     pub(super) name: String,
     pub(super) is_folder: bool,
@@ -87,8 +89,13 @@ pub(super) fn is_zip(path: &Path) -> bool {
 }
 
 impl Plan {
-    pub(super) fn read(zip: &Path, is_stopped: &dyn Fn() -> bool) -> Result<Self, Refused> {
-        open(zip, is_stopped).map(|(_, plan)| plan)
+    /// `inside` is the path in the ZIP of the only item to unpack, as `zip_contents` lists it.
+    pub(super) fn read(
+        zip: &Path,
+        inside: Option<&str>,
+        is_stopped: &dyn Fn() -> bool,
+    ) -> Result<Self, Refused> {
+        open(zip, inside, is_stopped).map(|(_, plan)| plan)
     }
 
     pub(super) fn files(&self) -> usize {
@@ -116,8 +123,8 @@ impl Plan {
 
     fn unpack(&self, to: &Path, meter: &mut Meter) -> Result<(), Ended> {
         // The same open file is used for the plan and the contents, so nothing can come in between.
-        let (mut archive, plan) =
-            open(&self.zip, meter.is_stopped).map_err(|refused| match refused {
+        let (mut archive, plan) = open(&self.zip, self.inside.as_deref(), meter.is_stopped)
+            .map_err(|refused| match refused {
                 Refused::Stopped => Ended::Stopped,
                 Refused::Reason(reason) => self.bad(&reason),
             })?;
@@ -258,7 +265,11 @@ pub(super) fn open_archive(file: fs::File) -> Result<(Archive, u64, Rc<Cell<u64>
     Ok((archive, count, left))
 }
 
-fn open(zip: &Path, is_stopped: &dyn Fn() -> bool) -> Result<(Archive, Plan), Refused> {
+fn open(
+    zip: &Path,
+    inside: Option<&str>,
+    is_stopped: &dyn Fn() -> bool,
+) -> Result<(Archive, Plan), Refused> {
     let unreadable = |error: io::Error| Refused::Reason(format!("it can't be read: {error}"));
     let file = fs::File::open(zip).map_err(unreadable)?;
     let found = file.metadata().map_err(unreadable)?;
@@ -275,11 +286,17 @@ fn open(zip: &Path, is_stopped: &dyn Fn() -> bool) -> Result<(Archive, Plan), Re
         return Err("its contents overlap".into());
     }
     left.set(u64::MAX);
+    // Only after the whole ZIP was checked, so the app says the same about it whatever is taken out.
+    let found = match inside {
+        Some(inside) => part_of(found, inside)?,
+        None => found,
+    };
     let uuids = uuids_in(&mut archive, &found)?;
     let (name, parts) = result(zip, found)?;
     let plan = Plan {
         zip: zip.to_path_buf(),
         stamp,
+        inside: inside.map(str::to_string),
         name,
         is_folder: parts.first().is_some_and(|part| part.file.is_none()),
         parts,
@@ -399,6 +416,26 @@ fn add(found: &mut Contents, path: &str, file: Option<Packed>) -> Result<(), Ref
     }
     found.insert(folded, (path.to_string(), file));
     Ok(())
+}
+
+/// The item at `inside` with everything in it, without the folders around it. `inside` is only compared.
+fn part_of(found: Contents, inside: &str) -> Result<Contents, Refused> {
+    let around = inside.rfind('/').map_or(0, |slash| slash + 1);
+    let part: Contents = found
+        .into_values()
+        .filter(|(path, _)| {
+            path.strip_prefix(inside)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+        .map(|(path, file)| {
+            let path = path[around..].to_string();
+            (fold(&path), (path, file))
+        })
+        .collect();
+    if inside.is_empty() || part.is_empty() {
+        return Err("this item is no longer in it".into());
+    }
+    Ok(part)
 }
 
 /// One item alone keeps its name. Several go into a folder named like the ZIP.

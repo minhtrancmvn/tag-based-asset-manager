@@ -12,7 +12,7 @@ afterEach(cleanup);
 const golden = JSON.parse(readFileSync(resolve("fixtures/drop.json"), "utf8")) as { ready: Extract<DropPreview, { status: "ready" }>; zips: Extract<DropPreview, { status: "ready" }>; done: Extract<DropOutcome, { status: "done" }>; cancelled: { status: "cancelled" } };
 const all: AddDroppedOutcome = { status: "done", assets: null, result: { added: golden.done.result.added, notAdded: [] } };
 
-async function open(preview: PreviewDropOutcome | Promise<PreviewDropOutcome> = golden.ready, add: AddDroppedOutcome | Promise<AddDroppedOutcome> = all, unpacking?: { copies: boolean }) {
+async function open(preview: PreviewDropOutcome | Promise<PreviewDropOutcome> = golden.ready, add: AddDroppedOutcome | Promise<AddDroppedOutcome> = all, unpacking?: { copies: boolean; part?: boolean }) {
   const props = { folderName: "F", unpacking, availableTags: ["dragon", "style:flexi"], onPreview: vi.fn(async () => preview), onAdd: vi.fn((_unpack: boolean, _: (progress: LibraryMoveProgress) => void, _copy: boolean, _tags: string[]) => Promise.resolve(add)), onStop: vi.fn(), onClose: vi.fn() };
   await act(async () => { render(<StrictMode><AddDroppedDialog {...props} /></StrictMode>); });
   return props;
@@ -47,6 +47,15 @@ describe("adding dropped files", () => {
     expect(onPreview).toHaveBeenCalledTimes(1);
     await click("Add 2 items");
     expect(onAdd).toHaveBeenCalledWith(false, expect.any(Function), true, [], false);
+  });
+
+  it("names the one item taken out of a ZIP, and never offers the Trash for that ZIP", async () => {
+    const { onAdd } = await open({ status: "ready", items: [golden.zips.unpacked![0]!], unpacked: null }, all, { copies: false, part: true });
+    expect(screen.getByRole("dialog", { name: "Unpack one item" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByText("The ZIP file stays where it is.")).toBeTruthy();
+    await click("Unpack Dragon");
+    expect(onAdd).toHaveBeenCalledWith(true, expect.any(Function), true, [], false);
   });
 
   it("keeps the choice after a refusal", async () => {

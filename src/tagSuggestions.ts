@@ -39,3 +39,21 @@ export function suggestTags(text: string, available: readonly string[], exclude:
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
     .slice(0, MAX_SUGGESTIONS);
 }
+
+/** Typed text shorter than this fits too many tags. */
+const MIN_SEARCH = 2;
+const MAX_MATCHES = 6;
+
+/**
+ * Tags that the text of the search box could mean, and the text that stays when one of them becomes a filter instead:
+ * none when the whole text is in the tag, else what is before the last word.
+ */
+export function tagsInSearch(text: string, available: readonly string[], exclude: readonly string[]): { tags: string[]; rest: string } {
+  const whole = text.trim();
+  const last = whole.slice(whole.search(/\S+$/));
+  for (const part of new Set([whole, last])) {
+    const tags = part.length < MIN_SEARCH ? [] : suggestTags(part, available, exclude).slice(0, MAX_MATCHES);
+    if (tags.length > 0) return { tags, rest: whole.slice(0, whole.length - part.length).trim() };
+  }
+  return { tags: [], rest: whole };
+}

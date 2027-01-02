@@ -8,6 +8,7 @@ import type {
 import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
 import type { ZipContents } from "./zipContents";
+import type { ZipNames } from "./zipSearch";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { SoundTrack, VideoSource } from "./videoSource";
 
@@ -51,7 +52,7 @@ export interface LibraryClient {
   /** The ID of the files on the system's clipboard, or null when there are none. They wait like chosen ones. */
   pasteFiles: (libraryId: string) => Promise<string | null>;
   /** Lets ZIP files of one folder of the library wait to be unpacked there. The ID for `previewDrop` and `addDropped`. */
-  waitForUnpacking: (libraryId: string, assetIds: string[]) => Promise<string>;
+  waitForUnpacking: (libraryId: string, assetIds: string[], inside?: string) => Promise<string>;
   previewDrop: (libraryId: string, folderId: string, dropId: string, runId: string) => Promise<DropPreview>;
   /** Copies the items of a drop into a scanned folder. A rejection or a stop added nothing. */
   addDropped: (libraryId: string, folderId: string, dropId: string, unpack: boolean, runId: string, onProgress: (progress: LibraryMoveProgress) => void) => Promise<DropOutcome>;
@@ -68,6 +69,11 @@ export interface LibraryClient {
   previewDocument: (libraryId: string, assetId: string) => Promise<DocumentPreview>;
   /** Lists what is in a ZIP file. */
   previewZip: (libraryId: string, assetId: string) => Promise<ZipContents>;
+  /** A picture or text file in a ZIP; `inside` is its path as `previewZip` lists it. A newer request stops an older one, unless it is `forCard`. */
+  previewZipItem: (libraryId: string, assetId: string, inside: string, forCard?: boolean) => Promise<PreviewResult>;
+  /** The mesh of a 3D model in a ZIP, in the layout of `previewModel`. */
+  previewZipModel: (libraryId: string, assetId: string, inside: string, forCard?: boolean) => Promise<ArrayBuffer>;
+  zipNames: (libraryId: string, assetIds: string[]) => Promise<ZipNames[]>;
   /** Prepares a video for playback from the app's private streaming address, or says why it can't play. */
   /** `readAll` allows reading a very large MKV file once; without it such a file answers `needsFullRead`. */
   prepareVideo: (libraryId: string, assetId: string, readAll?: boolean) => Promise<VideoSource>;
@@ -209,7 +215,7 @@ export const nativeClient: LibraryClient = {
   undoLibraryMove: (libraryId, undoId, runId, onProgress) => invoke<LibraryMoveOutcome>("undo_library_move", { libraryId, undoId, runId, onProgress: channelFor(onProgress) }),
   chooseFiles: (libraryId, kind) => invoke<string | null>("choose_files", { libraryId, kind }),
   pasteFiles: (libraryId) => invoke<string | null>("paste_files", { libraryId }),
-  waitForUnpacking: (libraryId, assetIds) => invoke<string>("wait_for_unpacking", { libraryId, assetIds }),
+  waitForUnpacking: (libraryId, assetIds, inside) => invoke<string>("wait_for_unpacking", { libraryId, assetIds, inside: inside ?? null }),
   previewDrop: (libraryId, folderId, dropId, runId) => invoke<DropPreview>("preview_drop", { libraryId, folderId, dropId, runId }),
   addDropped: (libraryId, folderId, dropId, unpack, runId, onProgress) => invoke<DropOutcome>("add_dropped", { libraryId, folderId, dropId, unpack, runId, onProgress: channelFor(onProgress) }),
   createFolder: (libraryId, parentId, name) => invoke<string>("create_folder", { libraryId, parentId, name }),
@@ -219,6 +225,9 @@ export const nativeClient: LibraryClient = {
   previewPdf: (libraryId, assetId) => invoke<ArrayBuffer>("preview_pdf", { libraryId, assetId }),
   previewDocument: (libraryId, assetId) => invoke<DocumentPreview>("preview_document", { libraryId, assetId }),
   previewZip: (libraryId, assetId) => invoke<ZipContents>("preview_zip", { libraryId, assetId }),
+  previewZipItem: (libraryId, assetId, inside, forCard = false) => invoke<PreviewResult>("preview_zip_item", { libraryId, assetId, inside, forCard }),
+  previewZipModel: (libraryId, assetId, inside, forCard = false) => invoke<ArrayBuffer>("preview_zip_model", { libraryId, assetId, inside, forCard }),
+  zipNames: (libraryId, assetIds) => invoke<ZipNames[]>("zip_names", { libraryId, assetIds }),
   prepareVideo: (libraryId, assetId, readAll = false) => prepareVideoWith("prepare_video", { libraryId, assetId, readAll }),
   loadSubtitles: (libraryId, assetId) => invoke<Subtitles>("load_subtitles", { libraryId, assetId }),
   loadInsideSubtitles: (libraryId, assetId, track, readAll) => invoke<InsideSubtitles>("load_inside_subtitles", { libraryId, assetId, track, readAll }),

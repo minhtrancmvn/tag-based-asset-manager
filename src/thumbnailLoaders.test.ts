@@ -10,6 +10,9 @@ function client(overrides: Partial<ThumbnailClient> = {}): ThumbnailClient {
     previewAsset: vi.fn(async () => ({ kind: "unsupported" as const, content: null, mimeType: null, truncated: false, message: "no" })),
     previewPdf: vi.fn(),
     previewModelThumbnail: vi.fn(),
+    zipNames: vi.fn(),
+    previewZipItem: vi.fn(async () => ({ kind: "unsupported" as const, content: null, mimeType: null, truncated: false, message: "no" })),
+    previewZipModel: vi.fn(),
     prepareVideoThumbnail: vi.fn(async () => ({ kind: "unsupported" as const, message: "can't play" })),
     ...overrides,
   };
@@ -55,6 +58,18 @@ describe("loadThumbnail", () => {
     const c = client();
     await expect(loadThumbnail(c, "lib", { ...asset, name: "a.mp4", extension: "mp4" }, "video")).resolves.toBeNull();
     expect(c.prepareVideoThumbnail).toHaveBeenCalledWith("lib", "a");
+  });
+  it("tries three files of a ZIP at most, and none of one that wasn't read", async () => {
+    const zip = { ...asset, name: "a.zip", extension: "zip" };
+    const named = (paths: string[] | null) => vi.fn(async () => [{ assetId: "a", paths, onlyInCloud: paths === null }]);
+    const c = client({ zipNames: named(["x.stl", "b/1.png", "b/cover.jpg", "b/2.png"]) });
+    vi.mocked(c.previewZipItem).mockRejectedValueOnce({ message: "damaged" });
+    await expect(loadThumbnail(c, "lib", zip, "zip")).resolves.toBeNull();
+    expect(vi.mocked(c.previewZipItem).mock.calls).toEqual(["b/cover.jpg", "b/1.png", "b/2.png"].map((inside) => ["lib", "a", inside, true]));
+    expect(c.previewZipModel).not.toHaveBeenCalled();
+    const cloud = client({ zipNames: named(null) });
+    await expect(loadThumbnail(cloud, "lib", zip, "zip")).resolves.toBeNull();
+    expect(cloud.previewZipItem).not.toHaveBeenCalled();
   });
   it("lets a native refusal through as a rejection, which the store turns into the icon", async () => {
     const c = client({ previewAsset: vi.fn().mockRejectedValue({ message: "Asset is unavailable" }) });

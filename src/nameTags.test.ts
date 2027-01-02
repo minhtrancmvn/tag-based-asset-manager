@@ -51,6 +51,7 @@ describe("finding tags in names", () => {
 describe("what starts unticked", () => {
   it("is another tag of the same group on the item", () => {
     expect(found(item("lamp_printed.stl", { tags: ["status:todo", "favorite"] }), ["status:printed"])).toEqual({ "status:printed": "has status:todo" });
+    expect(findNameTags([item("lamp_printed.stl", { tags: ["status:todo", "status:failed"] })], ["status:printed"], ["status:"]).found[0]!.matches[0]!.doubt).toBe("would replace status:todo, status:failed");
   });
   it("is two tags of one group in the name", () => {
     expect(found(item("pla_petg_test.stl"), ["material:pla", "material:petg", "test"])).toEqual({ "material:pla": "name also has material:petg", "material:petg": "name also has material:pla", test: null });

@@ -5,9 +5,10 @@ import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BackupImportDialog } from "./BackupImportDialog";
-import type { BackupImportDialogProps } from "./BackupImportDialog";
+import type { BackupImportDialogProps, BackupImportOutcome } from "./BackupImportDialog";
 import type { AppError, Asset, BackupImportPreview, BackupImportResult, BackupImportSkipReason } from "../types";
-import type { BackupImportApplyResult, BackupImportPreviewResult } from "../useLibrary";
+import { NO_LOOKS, NO_LOOKS_DONE, planLooks, type LooksDone } from "../backupLooks";
+import type { BackupImportPreviewResult } from "../useLibrary";
 
 afterEach(cleanup);
 
@@ -15,6 +16,7 @@ const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.
 const done: BackupImportResult = {
   libraryId: "library", written: [{ path: "sub/c.stl", kind: "file" }], failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", settings: { searches: 0, categories: 0, left: false }, libraryState: null,
 };
+const noLooks = { tagColors: {}, favoriteFolders: [], singleGroups: [] };
 const noSettings = { newSearches: [], differing: [], newCategories: [], upToDate: 0, skipped: [] };
 const diskFull: AppError = { message: "Could not write metadata", path: "/models/sub/.asset-tags.json", details: "No space left on device" };
 
@@ -33,9 +35,10 @@ const user = {
 function setup(overrides: Partial<BackupImportDialogProps> = {}, preview: Partial<BackupImportPreview> = {}) {
   const props: BackupImportDialogProps = {
     restore: null, progress: 0, error: null, exportedTo: null,
-    onPreview: vi.fn(async (): Promise<BackupImportPreviewResult> => ({ status: "ready", preview: { ...golden, ...preview } })),
+    onPreview: vi.fn(async (): Promise<BackupImportPreviewResult> => ({ status: "ready", preview: { ...golden, looks: noLooks, ...preview } })),
     onCancelPreview: vi.fn(async () => {}),
-    onApply: vi.fn(async (): Promise<BackupImportApplyResult> => ({ status: "applied", result: done })),
+    looksOf: (backup) => planLooks(backup, { favorite: "red" }, ["Old"], ["size:"], (folder) => folder === "sub"),
+    onApply: vi.fn(async (): Promise<BackupImportOutcome> => ({ status: "applied", result: done, looks: NO_LOOKS_DONE })),
     onExport: vi.fn(async () => true),
     onClose: vi.fn(),
     ...overrides,
@@ -203,7 +206,7 @@ describe("backup import dialog", () => {
     expect(props.onApply).not.toHaveBeenCalled();
     expect(screen.getByText("This replaces the tags and notes of 12 items with those in the backup. Undo below the list takes this back until your next action or until the app closes. To be able to go back later, export the current metadata first. What this import adds would stay if you go back with such an export.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Replace and import" }));
-    expect(vi.mocked(props.onApply).mock.calls).toEqual([["replace-id"]]);
+    expect(vi.mocked(props.onApply).mock.calls).toEqual([["replace-id", NO_LOOKS]]);
   });
 
   it("confirms Keep and add without a replace warning, and goes back without writing", async () => {
@@ -217,11 +220,11 @@ describe("backup import dialog", () => {
     await reviewed();
     await user.click(screen.getByRole("button", { name: "Import" }));
     await user.click(screen.getByRole("button", { name: "Confirm import" }));
-    expect(vi.mocked(props.onApply).mock.calls).toEqual([["keep-id"]]);
+    expect(vi.mocked(props.onApply).mock.calls).toEqual([["keep-id", NO_LOOKS]]);
   });
 
   it("can't be closed while it writes, then shows the result until closed", async () => {
-    const pending = deferred<BackupImportApplyResult>();
+    const pending = deferred<BackupImportOutcome>();
     const { props } = setup({ onApply: vi.fn(() => pending.promise) });
     await reviewed();
     await user.click(screen.getByRole("button", { name: "Import" }));
@@ -230,7 +233,7 @@ describe("backup import dialog", () => {
     fireEvent.mouseDown(dialog().parentElement!);
     expect((screen.getByRole("button", { name: "Close import dialog" }) as HTMLButtonElement).disabled).toBe(true);
     expect(props.onClose).not.toHaveBeenCalled();
-    pending.settle({ status: "applied", result: done });
+    pending.settle({ status: "applied", result: done, looks: NO_LOOKS_DONE });
     const heading = await screen.findByRole("heading", { name: "Import complete" });
     expect(document.activeElement).toBe(heading);
     expect(dialog().textContent).toContain("1 item imported");
@@ -242,7 +245,7 @@ describe("backup import dialog", () => {
     const result: BackupImportResult = {
       ...done, failed: [{ path: "sub/d.stl", kind: "file" }], unattempted: [{ path: "z.stl", kind: "file" }], failingSidecar: "sub/.asset-tags.json", error: diskFull,
     };
-    const { props } = setup({ onApply: vi.fn(async (): Promise<BackupImportApplyResult> => ({ status: "applied", result })) });
+    const { props } = setup({ onApply: vi.fn(async (): Promise<BackupImportOutcome> => ({ status: "applied", result, looks: NO_LOOKS_DONE })) });
     await reviewed();
     await user.click(screen.getByRole("button", { name: "Import" }));
     await user.click(screen.getByRole("button", { name: "Confirm import" }));
@@ -262,7 +265,7 @@ describe("backup import dialog", () => {
 
   it("shows why native refused and starts over with the file", async () => {
     const refused: AppError = { message: "The library changed since the preview. Preview the backup again.", path: null, details: "a.stl" };
-    const { props, show } = setup({ onApply: vi.fn(async (): Promise<BackupImportApplyResult> => ({ status: "failed" })) });
+    const { props, show } = setup({ onApply: vi.fn(async (): Promise<BackupImportOutcome> => ({ status: "failed" })) });
     await reviewed();
     await user.click(screen.getByRole("button", { name: "Import" }));
     await user.click(screen.getByRole("button", { name: "Confirm import" }));
@@ -300,6 +303,49 @@ describe("backup import dialog", () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
+  describe("tag colors and favorite folders", () => {
+    const looks = { tagColors: { "status:": "blue", favorite: "green", later: "ultraviolet" }, favoriteFolders: ["sub", "Old", "Gone"], singleGroups: ["status:", "size:"] };
+    const only = { looks, settings: noSettings, newItems: [], skipped: [], replace: { ...golden.replace, changed: [], sidecarCount: 0 }, keep: { ...golden.keep, sidecarCount: 0 } };
+    const importButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Import" });
+
+    it("lists them and can import only these", async () => {
+      const { props } = setup({}, only);
+      await reviewed();
+      const text = dialog().textContent;
+      for (const part of ["Tags that get a color (1)", "status (whole group)", "Tags that keep their color, although the backup has another one (1)", "red; backup: green", "Folders that become favorites (1)", "Favorites left out, not in this library (1)", "Gone", "1 tag left out: this version doesn't know the color.", "Groups that allow only one tag per item (1)", "2 already the same.", "Changes only this app's settings."]) expect(text).toContain(part);
+      await user.click(importButton());
+      expect(dialog().textContent).toContain("Gives 1 tag a color, adds 1 favorite folder and allows only one tag per item in 1 group.");
+      await user.click(screen.getByRole("button", { name: "Confirm import" }));
+      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("keep-id", { colors: [{ tag: "status:", before: null, after: "blue" }], folders: ["sub"], groups: ["status:"] });
+    });
+
+    it("changes a color only with Replace", async () => {
+      const { props } = setup({}, { ...only, looks: { tagColors: { favorite: "green" }, favoriteFolders: [], singleGroups: [] } });
+      await reviewed();
+      expect(dialog().textContent).toContain("Nothing to import in this mode. Replace would change some tag colors.");
+      await user.click(screen.getByRole("radio", { name: /Replace/ }));
+      expect(dialog().textContent).toContain("red becomes green");
+      await user.click(importButton());
+      expect(dialog().textContent).toContain("This replaces the color of 1 tag with those in the backup.");
+      await user.click(screen.getByRole("button", { name: "Replace and import" }));
+      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("replace-id", { colors: [{ tag: "favorite", before: "red", after: "green" }], folders: [], groups: [] });
+    });
+
+    it.each<[LooksDone, string, string]>([
+      [{ colors: 2, folders: 1, groups: 1, left: false, error: null }, "Import complete", "2 tag colors, 1 favorite folder, 1 group with one tag per item imported."],
+      [{ colors: 0, folders: 0, groups: 0, left: true, error: null }, "Import complete", "Settings of tags and folders not imported."],
+      [{ colors: 2, folders: 0, groups: 0, left: true, error: "The disk is full" }, "Import not finished", "2 tag colors imported. Not all settings of tags and folders imported.The disk is full."],
+    ])("tells the result %#", async (done_, heading, text) => {
+      setup({ onApply: vi.fn(async (): Promise<BackupImportOutcome> => ({ status: "applied", result: { ...done, written: [] }, looks: done_ })) }, only);
+      await reviewed();
+      await user.click(importButton());
+      await user.click(screen.getByRole("button", { name: "Confirm import" }));
+      expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+      expect(dialog().textContent).toContain(text);
+      expect(screen.queryByRole("button", { name: "Choose the file again" }) !== null).toBe(done_.error !== null);
+    });
+  });
+
   describe("saved searches and pinned categories", () => {
     const none = { newItems: [], skipped: [], keep: { ...golden.keep, changed: [], sidecarCount: 0 }, replace: { ...golden.replace, changed: [], sidecarCount: 0 } };
     const region = (name: string) => screen.getByRole("region", { name, hidden: true }).textContent;
@@ -330,7 +376,7 @@ describe("backup import dialog", () => {
       expect(dialog().textContent).toContain("Adds 1 saved search and pins 1 category.");
       expect(dialog().textContent).not.toContain("replaces");
       await user.click(screen.getByRole("button", { name: "Confirm import" }));
-      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("keep-id");
+      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("keep-id", NO_LOOKS);
     });
 
     it("offers a differing search only with Replace", async () => {
@@ -348,7 +394,7 @@ describe("backup import dialog", () => {
       [{ searches: 2, categories: 1, left: false }, [], "2 saved searches, 1 pinned category imported."],
       [{ searches: 0, categories: 0, left: true }, done.written, "1 item imported. Saved searches and pinned categories not imported."],
     ] as const)("tells the result %#", async (settings, written, text) => {
-      setup({ onApply: vi.fn(async (): Promise<BackupImportApplyResult> => ({ status: "applied", result: { ...done, written: [...written], settings } })) });
+      setup({ onApply: vi.fn(async (): Promise<BackupImportOutcome> => ({ status: "applied", result: { ...done, written: [...written], settings }, looks: NO_LOOKS_DONE })) });
       await reviewed();
       await user.click(importButton());
       await user.click(screen.getByRole("button", { name: "Confirm import" }));
@@ -379,7 +425,7 @@ describe("backup import dialog", () => {
       await user.click(screen.getByRole("button", { name: "Restore" }));
       expect(screen.getByRole("heading", { name: "Replace and restore?" })).toBeTruthy();
       await user.click(screen.getByRole("button", { name: "Replace and restore" }));
-      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("replace-id");
+      expect(props.onApply).toHaveBeenCalledExactlyOnceWith("replace-id", NO_LOOKS);
       expect(screen.getByRole("heading", { name: "Restore complete" })).toBeTruthy();
       expect(restoreDialog().textContent).toContain("1 item restored.");
       expect(restoreDialog().textContent).not.toMatch(/import/i);

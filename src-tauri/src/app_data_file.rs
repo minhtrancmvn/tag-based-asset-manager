@@ -40,6 +40,18 @@ impl AppDataFile {
         Some(bytes)
     }
 
+    /// For a file that holds what the user chose: `Ok(None)` only when there is none, and an error when there is one that
+    /// can't be read, so that it is not replaced.
+    pub fn read_existing(&self) -> Result<Option<Vec<u8>>, ()> {
+        match self.read() {
+            Some(bytes) => Ok(Some(bytes)),
+            None => match fs::symlink_metadata(&self.path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                _ => Err(()),
+            },
+        }
+    }
+
     /// Writes the whole file through a temporary one, so a crash leaves the previous content.
     pub fn save(&self, bytes: &[u8]) -> Result<(), String> {
         let _one_at_a_time = self.write.lock().unwrap_or_else(PoisonError::into_inner);

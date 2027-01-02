@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { openedAtFirst, zipTree, type ZipContents, type ZipEntry, type ZipNode } from "./zipContents";
+import { openedAtFirst, zipCovers, zipTree, type ZipContents, type ZipEntry, type ZipNode } from "./zipContents";
 
 const file = (path: string, sizeBytes = 1): ZipEntry => ({ path, isFolder: false, sizeBytes });
 const lines = (node: ZipNode): string[] => node.children!.flatMap((child) => [`${child.path} ${child.files} ${child.sizeBytes}`, ...(child.children ? lines(child) : [])]);
@@ -22,5 +22,13 @@ describe("zipTree", () => {
     expect(openedAtFirst(zipTree([file("a/c.stl"), file("b/c.stl")]))).toEqual([]);
     expect(openedAtFirst(zipTree([file("c.stl")]))).toEqual([]);
     expect(openedAtFirst(zipTree([]))).toEqual([]);
+  });
+});
+
+describe("zipCovers", () => {
+  it("prefers a cover, then other pictures, then models, each from the top folders down", () => {
+    expect(zipCovers(["a/part.stl", "a/b/2.png", "a/10.jpg", "a/2.jpg", "icon.svg", "box.step", "read me.txt", "a/b/Cover.PNG", "preview/x.png"]))
+      .toEqual(["a/b/Cover.PNG", "a/2.jpg", "a/10.jpg", "preview/x.png", "a/b/2.png", "icon.svg", "a/part.stl"]);
+    expect(zipCovers(["a.txt", "b.step"])).toEqual([]);
   });
 });

@@ -2,7 +2,7 @@ import type { Asset } from "./types";
 import { previewKind } from "./previewKinds";
 
 /** Which thumbnail reader draws this asset, or null when it gets the default icon. */
-export type ThumbnailKind = "image" | "pdf" | "video" | "model";
+export type ThumbnailKind = "image" | "pdf" | "video" | "model" | "zip";
 
 /** Video types the webview can play, so the only ones that can give a frame. Mirrors `playable_mime` in media_stream.rs. */
 const PLAYABLE_VIDEO = new Set(["mp4", "m4v", "mov", "webm", "mkv"]);
@@ -14,11 +14,13 @@ export function thumbnailKind(asset: Pick<Asset, "kind" | "status" | "extension"
   if (kind === "image" || kind === "pdf") return kind;
   if (kind === "video") return PLAYABLE_VIDEO.has(extensionOf(asset)) ? "video" : null;
   if (kind === "model") return "model";
-  return null;
+  return kind === "archive" ? "zip" : null;
 }
 
 /** The queue this asset's picture is drawn in. */
 export function thumbnailLane(asset: Pick<Asset, "extension" | "name">, kind: ThumbnailKind): ThumbnailJob["lane"] {
+  // A ZIP may hold only a model. Without STEP files, so it never waits for the helper process.
+  if (kind === "zip") return "model";
   if (kind !== "model") return "light";
   return STEP_EXTENSIONS.has(extensionOf(asset)) ? "step" : "model";
 }

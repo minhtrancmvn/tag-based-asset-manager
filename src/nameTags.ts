@@ -1,5 +1,6 @@
 import { canEditTags } from "./catalog";
 import { plural } from "./plural";
+import { replacedTags } from "./singleGroups";
 import type { TagChangeRequest } from "./tagUndo";
 import type { Asset } from "./types";
 
@@ -52,7 +53,7 @@ const groupOf = (tag: string) => tag.includes(":") ? tag.slice(0, tag.indexOf(":
 const keyOf = (tag: string) => wordsOf(tag.slice(tag.indexOf(":") + 1).normalize("NFC")).map((word) => word.text).join("");
 
 /** Finds the tags of `available` in the names of `assets`, without those that an item already has. Most items first. */
-export function findNameTags(assets: readonly Asset[], available: readonly string[]): NameTags {
+export function findNameTags(assets: readonly Asset[], available: readonly string[], singles: readonly string[] = []): NameTags {
   const tagsByKey = new Map<string, string[]>();
   let longest = 0;
   for (const tag of new Set(available.map(normalized))) {
@@ -86,7 +87,9 @@ export function findNameTags(assets: readonly Asset[], available: readonly strin
       const rivals = siblings.filter(([, other]) => !(place.start <= other.start && place.end >= other.end && place.key.length > other.key.length));
       const had = group === null ? undefined : has.find((other) => groupOf(other) === group);
       const same = tagsByKey.get(place.key)!.find((other) => other !== tag);
-      const doubt = had ? `has ${had}`
+      const replaced = replacedTags(singles, [asset], [tag]);
+      const doubt = replaced.length > 0 ? `would replace ${replaced.join(", ")}`
+        : had ? `has ${had}`
         : rivals[0] ? `name also has ${rivals[0][0]}`
         : same ? `could also be ${same}`
         : /^\p{N}+$/u.test(place.key) ? "only a number"

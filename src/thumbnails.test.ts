@@ -12,10 +12,12 @@ describe("thumbnailKind", () => {
     expect(thumbnailKind(file("a.pdf"))).toBe("pdf");
     for (const name of ["a.mp4", "a.m4v", "a.MOV", "a.webm", "a.mkv"]) expect(thumbnailKind(file(name))).toBe("video");
     for (const name of ["a.stl", "a.3mf", "a.obj", "a.step", "a.STP"]) expect(thumbnailKind(file(name))).toBe("model");
+    expect(thumbnailKind(file("a.ZIP"))).toBe("zip");
+    expect(thumbnailLane(file("a.zip"), "zip")).toBe("model");
   });
 
   it("leaves unplayable video, documents, text, folders and missing files with the icon", () => {
-    for (const name of ["a.avi", "a.docx", "a.xlsx", "a.txt", "a.zip", "a.gcode"]) {
+    for (const name of ["a.avi", "a.docx", "a.xlsx", "a.txt", "a.gcode"]) {
       expect(thumbnailKind(file(name)), name).toBeNull();
     }
     expect(thumbnailKind({ ...file("Folder"), kind: "folder", extension: null })).toBeNull();

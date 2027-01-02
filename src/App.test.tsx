@@ -115,7 +115,9 @@ const actions = {
   previewAsset: vi.fn<(_: Asset) => Promise<import("./types").PreviewResult | null>>(),
   previewModel: vi.fn<(_: Asset) => Promise<import("./modelMesh").ModelMesh | null>>(),
   previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
+  readZipNames: vi.fn<(libraryId: string, assetIds: string[]) => Promise<import("./zipSearch").ZipNames[]>>(async () => []),
   previewZip: vi.fn<(_: Asset) => Promise<import("./zipContents").ZipContents | null>>(async () => null),
+  previewZipItem: vi.fn<(_: Asset, inside: string) => Promise<import("./zipContents").ZipItem | null>>(async () => null),
   previewDocument: vi.fn<(_: Asset) => Promise<import("./documentPreview").DocumentPreview | null>>(),
   previewVideo: vi.fn<(_: Asset) => Promise<import("./videoSource").VideoSource | null>>(),
   previewSubtitles: vi.fn(async () => null),
@@ -217,7 +219,9 @@ function setLibraryResult(overrides: Partial<{
     previewModel: actions.previewModel,
     previewPdf: actions.previewPdf,
     previewDocument: actions.previewDocument,
+    readZipNames: actions.readZipNames,
     previewZip: actions.previewZip,
+    previewZipItem: actions.previewZipItem,
     previewVideo: actions.previewVideo,
     previewSubtitles: actions.previewSubtitles,
     previewInsideSubtitles: actions.previewInsideSubtitles,
@@ -839,7 +843,7 @@ describe("scanned library UI", () => {
       fireEvent.click(header("material"));
       expect(screen.queryByRole("menu")).toBeNull();
       fireEvent.contextMenu(header("material"));
-      expect(within(screen.getByRole("menu", { name: "Actions for prefix group material:" })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["List items with any material tag", "List items with no material tag", "Rename prefix group material:", "Pin category material"]);
+      expect(within(screen.getByRole("menu", { name: "Actions for prefix group material:" })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["List items with any material tag", "List items with no material tag", "Rename prefix group material:", "Remove all material tags from all items…", "Pin category material"]);
     });
 
     it("expands every group again when the library changes", () => {
@@ -1966,7 +1970,7 @@ describe("scanned library UI", () => {
 
   it("shows validation result paths and JSON export result", () => {
     const validation: import("./types").ValidationReport = { libraryId: library.id, assetsChecked: 12, validatedAt: "2026-10-05T10:00:00.000Z", issues: [{ message: "Malformed sidecar manifest", path: "Models/.asset-tags.json", details: "Unexpected token" }] };
-    const exportResult: import("./types").ExportResult = { path: "/Users/test/backup.json", assetCount: 12 };
+    const exportResult: import("./types").ExportResult = { path: "/Users/test/backup.json", assetCount: 12, notIncluded: [] };
     setLibraryResult({ validation, exportResult });
     render(<App />);
     expect(screen.getByText("1 validation issue")).toBeTruthy();
@@ -2461,7 +2465,7 @@ describe("tag rename menus", () => {
     fireEvent.contextMenu(groupButton("status"));
     const menu = screen.getByRole("menu", { name: "Actions for prefix group status:" });
     expect(within(menu).getByText("Prefix group status:")).toBeTruthy();
-    expect(menuItems(menu)).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Pin category status"]);
+    expect(menuItems(menu)).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Remove all status tags from all items…", "Pin category status"]);
   });
 
   function groupOrder(): (string | null | undefined)[] {
@@ -2499,7 +2503,7 @@ describe("tag rename menus", () => {
     expect(groupButton("status").querySelector(".group-pin")).not.toBeNull();
     expect(groupButton("oole").querySelector(".group-pin")).toBeNull();
     fireEvent.contextMenu(groupButton("status"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for prefix group status:" }))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Unpin category status"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for prefix group status:" }))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Remove all status tags from all items…", "Unpin category status"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Unpin category status" }));
     expect(actions.setCategoryPinned).toHaveBeenCalledWith("status", false);
   });
@@ -2567,7 +2571,7 @@ describe("tag rename menus", () => {
     render(<App />);
     const button = groupButton("status");
     expect(fireEvent.keyDown(button, { key: "F10", shiftKey: true })).toBe(false);
-    expect(menuItems(screen.getByRole("menu"))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Pin category status"]);
+    expect(menuItems(screen.getByRole("menu"))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Remove all status tags from all items…", "Pin category status"]);
   });
 
   it("ignores the duplicate keyboard-origin contextmenu event", () => {
@@ -2608,10 +2612,14 @@ describe("tag rename menus", () => {
     expect(document.activeElement).toBe(items[3]);
     fireEvent.keyDown(items[3], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[4]);
+    // The colors at the end are one stop.
+    const color = within(screen.getByRole("menu")).getByRole("menuitemradio", { checked: true });
     fireEvent.keyDown(items[4], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(color);
+    fireEvent.keyDown(color, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0], { key: "ArrowUp" });
-    expect(document.activeElement).toBe(items[4]);
+    expect(document.activeElement).toBe(color);
   });
 
   it.each([
@@ -5460,6 +5468,29 @@ describe("preview window", () => {
     expect(actions.previewAsset).not.toHaveBeenCalledWith(pack);
   });
 
+  it("shows a file of a ZIP, and says why it can't", async () => {
+    const pack: Asset = { ...brief, id: "pack", name: "Pack.zip", relativePath: "Pack.zip", extension: "zip" };
+    setLibraryResult({ assets: [pack] });
+    const entries = ["front.png", "read me.txt", "broken.txt"].map((path) => ({ path, isFolder: false, sizeBytes: 12 }));
+    actions.previewZip.mockResolvedValue({ entries, protected: false });
+    actions.previewZipItem.mockImplementation(async (_, inside) => {
+      if (inside === "broken.txt") throw { message: "This file in the ZIP is damaged.", path: null, details: null };
+      const image = inside === "front.png";
+      return { kind: "file", preview: { kind: image ? "image" : "text", content: image ? "data:image/png;base64,AA==" : "Print slowly", mimeType: null, truncated: false, message: null } };
+    });
+    render(<App />);
+    fireEvent.click(row("Pack.zip"));
+    const details = within(screen.getByRole("complementary", { name: "Asset details" }));
+    fireEvent.click(await details.findByRole("button", { name: /^front\.png/ }));
+    expect(actions.previewZipItem).toHaveBeenLastCalledWith(pack, "front.png");
+    expect((await details.findByRole("img", { name: "Preview of front.png" })).getAttribute("src")).toBe("data:image/png;base64,AA==");
+    fireEvent.click(details.getByRole("button", { name: /^read me/ }));
+    expect(await details.findByText("Print slowly")).toBeTruthy();
+    expect(details.queryByRole("img", { name: "Preview of front.png" })).toBeNull();
+    fireEvent.click(details.getByRole("button", { name: /^broken/ }));
+    expect((await details.findByRole("alert")).textContent).toBe("This file in the ZIP is damaged.");
+  });
+
   it("opens a PDF with Space and gives the viewer the file's bytes", async () => {
     actions.previewPdf.mockResolvedValue(new ArrayBuffer(8));
     render(<App />);
@@ -6332,15 +6363,16 @@ describe("backup import", () => {
   });
 
   describe("undo", () => {
-    const golden = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: import("./types").BackupImportPreview }).preview;
+    const withLooks = (JSON.parse(readFileSync(resolve("fixtures/backup-import-preview.json"), "utf8")) as { preview: import("./types").BackupImportPreview }).preview;
+    const golden = { ...withLooks, looks: { tagColors: {}, favoriteFolders: [], singleGroups: [] } };
     const written = [{ path: "Gear.stl", kind: "file" as const }, { path: "sub/c.stl", kind: "file" as const }];
     const back = (over: Partial<import("./types").UndoImportResult> = {}) => ({ status: "done" as const, result: { libraryId: "root1", undone: written, leftAlone: [], notUndone: [], error: null, settings: { searches: 0, categories: 0, left: false }, keptSearches: [], libraryState: null, ...over } });
     const line = () => document.querySelector(".move-notice")?.textContent;
     const undoButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Undo" });
     const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
 
-    async function importIt(over: Partial<import("./types").BackupImportResult> = {}) {
-      actions.previewBackupImport.mockResolvedValue({ status: "ready", preview: golden });
+    async function importIt(over: Partial<import("./types").BackupImportResult> = {}, preview: import("./types").BackupImportPreview = golden) {
+      actions.previewBackupImport.mockResolvedValue({ status: "ready", preview });
       actions.applyBackupImport.mockResolvedValue({ status: "applied", result: { libraryId: "root1", written, failed: [], unattempted: [], failingSidecar: null, error: null, undoId: "undo-1", settings: { searches: 0, categories: 0, left: false }, libraryState: null, ...over } });
       const view = render(<App />);
       await open();
@@ -6394,6 +6426,45 @@ describe("backup import", () => {
       expect(line()).toBe("Undone: imported a backup into 2 items");
       expect(undoButton()).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    describe("with tag colors and favorite folders", () => {
+      const tagged: Asset = { ...assets[0]!, tags: ["status:todo"] };
+      const looks = { tagColors: { "status:": "blue" }, favoriteFolders: ["Models", "Gone"], singleGroups: ["status:"] };
+      const color = () => document.querySelector('tr .tag[data-tag-color], tr [data-tag-color]')?.getAttribute("data-tag-color") ?? null;
+      const favorite = () => screen.queryByRole("navigation", { name: "Favorite folders" })?.textContent ?? "";
+
+      it("gives them after the rest and takes them back after the rest", async () => {
+        setLibraryResult({ assets: [tagged, assets[1]!] });
+        await importIt({}, { ...golden, looks });
+        expect(line()).toBe("Imported a backup: 2 items, 1 tag color, 1 favorite folder, 1 group with one tag per item");
+        expect(color()).toBe("blue");
+        expect(favorite()).toContain("Models");
+        // A stopped undo leaves them for the next one.
+        actions.undoBackupImport.mockReset().mockResolvedValueOnce(back({ undone: [written[0]!], notUndone: [written[1]!], error: { message: "Stopped", path: null, details: null } }));
+        await press("Undo");
+        expect(color()).toBe("blue");
+        await press("Close");
+        actions.undoBackupImport.mockResolvedValueOnce(back({ undone: [written[1]!] }));
+        await press("Undo");
+        expect(line()).toBe("Undone: imported a backup: 1 item, 1 tag color, 1 favorite folder, 1 group with one tag per item");
+        expect([color(), favorite().includes("Models")]).toEqual([null, false]);
+      });
+
+      it("undoes an import of only these without native code, and waits when the rest failed", async () => {
+        setLibraryResult({ assets: [tagged, assets[1]!] });
+        const view = await importIt({ written: [], undoId: null }, { ...golden, looks });
+        expect(line()).toBe("Imported a backup: 1 tag color, 1 favorite folder, 1 group with one tag per item");
+        actions.undoBackupImport.mockReset();
+        await press("Undo");
+        expect(actions.undoBackupImport).not.toHaveBeenCalled();
+        expect(line()).toBe("Undone: imported a backup: 1 tag color, 1 favorite folder, 1 group with one tag per item");
+        expect(color()).toBeNull();
+        view.unmount();
+        await importIt({ error: { message: "Writing stopped", path: null, details: null } }, { ...golden, looks });
+        expect(line()).toBe("Imported a backup into 2 items");
+        expect([color(), favorite().includes("Models")]).toEqual([null, false]);
+      });
     });
 
     it("says nothing after an import that wrote nothing", async () => {
@@ -8135,6 +8206,63 @@ describe("rename and move", () => {
 
     beforeEach(() => { actions.editTags.mockReset().mockResolvedValue(true); actions.bulkEditTags.mockReset().mockResolvedValue(true); });
 
+    it("lists similar tags and hands the chosen name to the rename, then comes back", async () => {
+      setLibraryResult({ assets: withTags({ Models: ["petg", "category:toy"], "Gear.stl": ["pet-g", "petg", "category:toys"] }) });
+      render(<App />);
+      const open = screen.getByRole("button", { name: "Find similar tags" });
+      open.focus();
+      fireEvent.click(open);
+      const dialog = () => screen.queryByRole("dialog", { name: "Similar tags" });
+      const pairs = () => [...dialog()!.querySelectorAll(".similar-list > li")].map((pair) => [...pair.querySelectorAll(".tag-chip")].map((chip) => chip.textContent));
+      expect(pairs()).toEqual([["petg", "pet-g"], ["category:toy", "category:toys"]]);
+      fireEvent.click(screen.getByRole("button", { name: "Keep petg instead of pet-g" }));
+      expect(dialog()).toBeNull();
+      const rename = screen.getByRole("dialog", { name: /Rename/ });
+      expect(rename.textContent).toContain('"pet-g" becomes "petg"');
+      fireEvent.keyDown(rename, { key: "Escape" });
+      await settle();
+      // Otherwise the next key would go to the button behind the dialog.
+      expect(dialog()!.contains(document.activeElement)).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Not the same: petg and pet-g" }));
+      expect(pairs()).toEqual([["category:toy", "category:toys"]]);
+      fireEvent.click(screen.getByRole("button", { name: "Keep category:toys instead of category:toy" }));
+      expect(screen.getByRole("dialog", { name: /Rename/ }).textContent).toContain('"category:toy" becomes "category:toys"');
+      fireEvent.keyDown(screen.getByRole("dialog", { name: /Rename/ }), { key: "Escape" });
+      await settle();
+      fireEvent.keyDown(dialog()!, { key: "Escape" });
+      await settle();
+      expect(dialog()).toBeNull();
+      expect(document.activeElement).toBe(open);
+      // Left out until the app is closed.
+      fireEvent.click(open);
+      expect(pairs()).toHaveLength(1);
+    });
+
+    it("offers tags that match the typed text and filters by one in its place", async () => {
+      setLibraryResult({ assets: withTags({ Models: ["petg", "status:printed"], "Gear.stl": ["petg", "pet toy"] }) });
+      render(<App />);
+      const box = screen.getByPlaceholderText<HTMLInputElement>("Search names and notes");
+      const offered = () => [...document.querySelectorAll(".tag-matches button")].map((button) => button.getAttribute("aria-label"));
+      const type = (value: string) => fireEvent.change(box, { target: { value } });
+      type("p");
+      expect(offered()).toEqual([]);
+      type("pet");
+      expect(offered()).toEqual(["Filter by tag pet toy, 1 item", "Filter by tag petg, 2 items"]);
+      type("gear pet");
+      fireEvent.click(screen.getByRole("button", { name: "Filter by tag petg, 2 items" }));
+      expect(box.value).toBe("gear");
+      expect(document.activeElement).toBe(box);
+      expect(tagNav("petg").getAttribute("aria-pressed")).toBe("true");
+      expect(assetRows().map((row) => row.textContent?.includes("Gear.stl"))).toEqual([true]);
+      // A tag that is a filter already is not offered again.
+      type("gear pet");
+      expect(offered()).toEqual(["Filter by tag pet toy, 1 item"]);
+      fireEvent.click(screen.getByRole("button", { name: "Filter by tag pet toy, 1 item" }));
+      expect(box.value).toBe("gear");
+      expect(assetRows()).toHaveLength(1);
+      await settle();
+    });
+
     it("counts how many of the found items have a tag while a filter is on, and all items otherwise", () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "material:pla"], "Other": ["status:printed"], "Models/a.stl": ["status:todo"] }) });
       render(<App />);
@@ -8298,6 +8426,165 @@ describe("rename and move", () => {
       expect(tagNav("printed").getAttribute("aria-pressed")).toBe("false");
     });
 
+    it("removes all tags of a group, and only those, and stops filtering by them", async () => {
+      const assets = [...withTags({ "Gear.stl": ["Status:Printed", "status", "keep"], "Models/a.stl": ["status:todo", "status:printed"], "Other": ["statuses:x"] }), row("bad.stl", { metadataState: "blocked", tags: ["status:old"] })];
+      const search = (id: string, query: string): import("./types").SavedSearch => ({ id, libraryId: library.id, name: id, filters: { query, view: "all", matchMode: "all", kind: "all" } });
+      setLibraryResult({ assets, savedSearches: [search("Group", "-status:"), search("One", "status:todo"), search("Else", "status keep")] });
+      render(<App />);
+      fireEvent.click(tagNav("status:printed"));
+      fireEvent.click(tagNav("keep"));
+      fireEvent.contextMenu(screen.getByRole("button", { name: /^status group/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Remove all status tags from all items…" }));
+      const dialog = screen.getByRole("dialog", { name: "Remove all status tags" });
+      expect(dialog.textContent).toContain("Takes 2 tags off 2 items");
+      expect(dialog.textContent).toContain("status:printed, status:todo");
+      expect(dialog.textContent).toContain("1 item keeps them");
+      expect(dialog.textContent).toContain("stay as they are: Group, One.");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove from 2 items" }));
+      await settle();
+      const [targets, added, removed] = actions.bulkEditTags.mock.calls[0]!;
+      expect(targets.map((asset) => asset.id).sort()).toEqual(["path:Gear.stl", "path:Models/a.stl"]);
+      expect([added, removed]).toEqual([[], ["status:printed", "status:todo"]]);
+      expect(tagNav("status:printed").getAttribute("aria-pressed")).toBe("false");
+      expect(tagNav("keep").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("copies the tags of one item onto others with the keys, without the system's clipboard", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "petg"], "Other": ["petg", "own"], "Models": ["petg"] }) });
+      render(<App />);
+      const keys = (target: Element, key: string) => fireEvent.keyDown(target, { key, metaKey: true, shiftKey: true });
+      const said = () => document.querySelector(".copy-notice")!.textContent;
+      keys(rowNamed("Gear.stl"), "v");
+      expect(actions.editTags).not.toHaveBeenCalled();
+      keys(rowNamed("Gear.stl"), "c");
+      expect(said()).toMatch(/^Copied 2 tags of Gear\.stl\. Paste them on other items/);
+      expect(actions.copyFiles).not.toHaveBeenCalled();
+      keys(rowNamed("Other"), "v");
+      await settle();
+      expect(actions.editTags.mock.calls[0]!.slice(0, 3)).toEqual([expect.objectContaining({ name: "Other" }), ["status:printed", "petg"], []]);
+      // The one that has them all is left alone.
+      keys(rowNamed("Gear.stl"), "v");
+      expect(said()).toBe("Gear.stl has the copied tags already.");
+      fireEvent.keyDown(document.body, { key: "a", metaKey: true });
+      keys(document.body, "c");
+      expect(said()).toBe("Select one item to copy its tags.");
+      keys(document.body, "v");
+      await settle();
+      const [targets, added] = actions.bulkEditTags.mock.calls[0]!;
+      expect(targets.map((asset) => asset.name)).not.toContain("Gear.stl");
+      expect(targets.map((asset) => asset.name)).toContain("Other");
+      expect(added).toEqual(["status:printed", "petg"]);
+      // A text field keeps the keys.
+      actions.editTags.mockClear();
+      expect(keys(screen.getByRole("textbox", { name: "Search names and notes" }), "v")).toBe(true);
+      expect(actions.editTags).not.toHaveBeenCalled();
+    });
+
+    it("copies and pastes tags in the row menu", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["petg"] }) });
+      render(<App />);
+      fireEvent.contextMenu(rowNamed("Other"));
+      expect(screen.queryByRole("menuitem", { name: /^(Copy|Paste) \d+ tag/ })).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.contextMenu(rowNamed("Gear.stl"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy 1 tag" }));
+      fireEvent.contextMenu(rowNamed("Gear.stl"));
+      expect(screen.queryByRole("menuitem", { name: /^Paste/ })).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.contextMenu(rowNamed("Other"));
+      const paste = screen.getByRole("menuitem", { name: "Paste 1 tag" });
+      expect(paste.title).toBe("petg");
+      fireEvent.click(paste);
+      await settle();
+      expect(actions.editTags.mock.calls[0]!.slice(0, 3)).toEqual([expect.objectContaining({ name: "Other" }), ["petg"], []]);
+    });
+
+    it("gives a tag its own color or that of its group, in the sidebar, the list and the cards", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed", "plain"], "Other": ["status:todo"] }) });
+      const { unmount } = render(<App />);
+      await settle();
+      const color = async (item: Element, name: string) => { fireEvent.contextMenu(item); fireEvent.click(screen.getByRole("menuitemradio", { name })); await settle(); };
+      const header = () => screen.getByRole("button", { name: /^status group/ });
+      const dot = (item: Element) => item.querySelector(".tag-dot")?.getAttribute("data-tag-color") ?? null;
+      const chips = () => Object.fromEntries([...document.querySelectorAll(".page-content .tag-chip")].map((chip) => [chip.getAttribute("title"), chip.getAttribute("data-tag-color")]));
+      expect(dot(header())).toBeNull();
+      await color(header(), "Gray");
+      await color(tagNav("status:printed"), "Green");
+      expect([dot(header()), dot(tagNav("status:printed")), dot(tagNav("status:todo")), dot(tagNav("plain"))]).toEqual(["gray", "green", "gray", null]);
+      expect(chips()).toEqual({ "status:printed": "green", "status:todo": "gray", plain: null });
+      // The menu shows what is chosen, and takes it back.
+      fireEvent.contextMenu(tagNav("status:todo"));
+      expect(screen.getByRole("menuitemradio", { checked: true }).getAttribute("aria-label")).toBe("As the group (gray)");
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(screen.getByRole("row", { name: /^Gear\.stl/ }));
+      const details = screen.getByRole("complementary", { name: "Asset details" });
+      expect([...details.querySelectorAll(".tag-chip")].map((chip) => chip.getAttribute("data-tag-color"))).toEqual(["green", null]);
+      fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+      expect(chips()["status:printed"]).toBe("green");
+      await color(tagNav("status:printed"), "As the group (gray)");
+      expect(chips()["status:printed"]).toBe("gray");
+      await color(header(), "No color");
+      expect(document.querySelectorAll(".app-shell [data-tag-color]")).toHaveLength(0);
+      unmount();
+    });
+
+    it("replaces the other tag of a group that allows one tag per item", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:todo", "plain"], "Other": ["status:failed"] }) });
+      render(<App />);
+      await settle();
+      const choose = async () => {
+        fireEvent.contextMenu(screen.getByRole("button", { name: /^status group/ }));
+        const item = screen.getByRole("menuitemcheckbox", { name: "Only one status tag per item" });
+        const was = item.getAttribute("aria-checked");
+        fireEvent.click(item);
+        await settle();
+        return was;
+      };
+      const add = async (tag: string) => {
+        const box = within(rowNamed("Gear.stl")).getByRole("combobox", { name: "Add tag" });
+        fireEvent.change(box, { target: { value: tag } });
+        fireEvent.keyDown(box, { key: "Enter" });
+        await settle();
+        return actions.editTags.mock.calls.slice(-1)[0]!.slice(1, 3);
+      };
+      expect(await add("status:printed")).toEqual([["status:printed"], []]);
+      expect(await choose()).toBe("false");
+      expect(await add("status:printed")).toEqual([["status:printed"], ["status:todo"]]);
+      expect(await add("other")).toEqual([["other"], []]);
+      // The dialog for several items says what goes.
+      fireEvent.click(rowNamed("Gear.stl"));
+      fireEvent.click(rowNamed("Other"), { metaKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Edit tags in bulk" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "Add tags" }), { target: { value: "status:printed" } });
+      expect(screen.getByText("This takes status:todo, status:failed off, because an item has only one tag of that group.")).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Confirm changes" }));
+      await settle();
+      expect(actions.bulkEditTags.mock.calls[0]!.slice(1, 3)).toEqual([["status:printed"], ["status:todo", "status:failed"]]);
+      expect(await choose()).toBe("true");
+    });
+
+    it("reaches the colors with the keys: one stop going down, then left and right", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["plain"] }) });
+      render(<App />);
+      await settle();
+      fireEvent.contextMenu(tagNav("plain"));
+      const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+      const at = () => document.activeElement!.getAttribute("aria-label") ?? document.activeElement!.textContent;
+      const first = at();
+      press("ArrowUp");
+      expect(at()).toBe("No color");
+      press("ArrowRight");
+      press("ArrowRight");
+      expect(at()).toBe("Orange");
+      press("ArrowDown");
+      expect(at()).toBe(first);
+      press("ArrowUp");
+      press("ArrowLeft");
+      expect(at()).toBe("Gray");
+      press("ArrowUp");
+      expect(at()).toBe("Remove tag plain from all items…");
+    });
+
     it("lists the items with no tag of a group, with any, and stops again", () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["status:printed"], "Other": ["status:queued", "red"], "Models": ["red"] }) });
       render(<App />);
@@ -8349,6 +8636,88 @@ describe("rename and move", () => {
     });
   });
 
+  describe("searching inside ZIP files", () => {
+    const zip = (name: string, more: Partial<Asset> = {}): Asset => ({ ...tree[0]!, id: `path:${name}`, name, relativePath: name, kind: "file", extension: "zip", tags: [], sizeBytes: 10, modifiedAt: "2027-01-01T00:00:00Z", ...more });
+    const search = (text: string) => fireEvent.change(screen.getByPlaceholderText("Search names and notes"), { target: { value: text } });
+    const names = () => [...document.querySelectorAll(".asset-table .name-content")].map((cell) => cell.textContent);
+    const line = () => document.querySelector(".zip-search")?.textContent ?? null;
+    const settle = async () => { await act(async () => {}); };
+    const inside: Record<string, string[] | null> = { "path:October.zip": ["Dragon/left wing.stl", "Dragon/body.stl"], "path:November.zip": ["Castle/wall.stl", "Dragon.txt"], "path:broken.zip": null };
+
+    beforeEach(() => {
+      actions.readZipNames.mockReset().mockImplementation(async (_, ids) => ids.map((assetId) => ({ assetId, paths: inside[assetId] ?? null, onlyInCloud: assetId === "path:cloud.zip" })));
+    });
+
+    it("reads them only when asked, and then finds them by a path that holds all the words", async () => {
+      setLibraryResult({ assets: [zip("October.zip"), zip("November.zip"), zip("gone.zip", { status: "missing" })] });
+      render(<App />);
+      expect(line()).toBeNull();
+      search("dragon wing");
+      expect(names()).toEqual([]);
+      expect(line()).toContain("2 ZIP files are searched only by name.");
+      expect(actions.readZipNames).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Look inside" }));
+      await settle();
+      expect(actions.readZipNames.mock.calls[0]![1]).toEqual(["path:November.zip", "path:October.zip"]);
+      expect(names()).toEqual(["October.zipIn ZIP: Dragon/left wing.stl"]);
+      expect(line()).toBeNull();
+      // Later searches need no further reading, and a word may be in the name.
+      search("november castle");
+      expect(names()).toEqual(["November.zipIn ZIP: Castle/wall.stl"]);
+      expect(actions.readZipNames).toHaveBeenCalledTimes(1);
+      // A changed file counts as not looked into.
+      setLibraryResult({ assets: [zip("October.zip"), zip("November.zip", { sizeBytes: 11 })] });
+      search("castle");
+      expect(names()).toEqual([]);
+      expect(line()).toContain("1 ZIP file is searched only by name.");
+    });
+
+    it("says which could not be read, tries them again, and can be hidden", async () => {
+      setLibraryResult({ assets: [zip("broken.zip"), zip("cloud.zip")] });
+      render(<App />);
+      search("dragon");
+      fireEvent.click(screen.getByRole("button", { name: "Look inside" }));
+      await settle();
+      expect(line()).toContain("1 ZIP file is only in the cloud. 1 ZIP file could not be read.");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await settle();
+      expect(actions.readZipNames.mock.calls[1]![1]).toEqual(["path:cloud.zip", "path:broken.zip"]);
+      fireEvent.click(screen.getByRole("button", { name: "Hide the note about ZIP files" }));
+      search("castle");
+      expect(line()).toBeNull();
+    });
+
+    it("reads 20 at a time and stops in between", async () => {
+      setLibraryResult({ assets: Array.from({ length: 45 }, (_, index) => zip(`pack ${index}.zip`)) });
+      const answers: ((names: import("./zipSearch").ZipNames[]) => void)[] = [];
+      actions.readZipNames.mockReset().mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+      render(<App />);
+      search("dragon");
+      fireEvent.click(screen.getByRole("button", { name: "Look inside" }));
+      await act(async () => { answers[0]!(actions.readZipNames.mock.calls[0]![1].map((assetId) => ({ assetId, paths: ["Dragon.stl"], onlyInCloud: false }))); });
+      expect(line()).toContain("Looking into ZIP files: 20 of 45");
+      expect(names().length).toBeGreaterThan(0);
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      await act(async () => { answers[1]!([]); });
+      expect(actions.readZipNames).toHaveBeenCalledTimes(2);
+      expect(line()).toContain("25 ZIP files are searched only by name.");
+    });
+
+    it("ends with the library and keeps nothing of it", async () => {
+      setLibraryResult({ assets: [zip("October.zip")] });
+      const { rerender } = render(<App />);
+      search("dragon");
+      fireEvent.click(screen.getByRole("button", { name: "Look inside" }));
+      await settle();
+      expect(names()).toHaveLength(1);
+      setLibraryResult({ assets: [zip("October.zip")], library: { ...library, id: "other" } });
+      rerender(<App />);
+      await settle();
+      search("dragon");
+      expect(names()).toEqual([]);
+    });
+  });
+
   describe("files dropped from another program", () => {
     let under: Element | null = null;
     beforeEach(() => { document.elementFromPoint = () => under; });
@@ -8381,7 +8750,7 @@ describe("rename and move", () => {
       expect(actions.addDropped).not.toHaveBeenCalled();
       fireEvent.change(screen.getByRole("combobox", { name: "Tags for the new items" }), { target: { value: "gift" } });
       await submit("Add 2 items");
-      expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "d1", true, expect.any(Function), [], ["gift"]);
+      expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "d1", true, expect.any(Function), [], ["gift"], []);
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(forgetDrop).toHaveBeenCalledWith("d1");
       expect(path()).toContain("Models");
@@ -8472,7 +8841,7 @@ describe("rename and move", () => {
         expect(screen.queryByRole("menu")).toBeNull();
         expect(actions.previewDrop).toHaveBeenCalledWith(tree[1], "c1");
         await submit("Add 1 item");
-        expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "c1", true, expect.any(Function), [], []);
+        expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "c1", true, expect.any(Function), [], [], []);
         expect(forgetDrop).toHaveBeenCalledWith("c1");
         expect(screen.getByText("Added new.stl to Models")).toBeTruthy();
         expect(rowNamed("new.stl").getAttribute("aria-selected")).toBe("true");
@@ -8560,10 +8929,32 @@ describe("rename and move", () => {
         expect(actions.previewDrop).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1");
         expect(screen.getByRole("dialog", { name: "Unpack ZIP files" })).toBeTruthy();
         await submit("Unpack 1 ZIP file");
-        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one], []);
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one], [], []);
         expect(screen.getByText("Unpacked one.zip")).toBeTruthy();
         expect(undoButton()).toBeTruthy();
         expect(document.querySelector("[data-asset-id='path:Models/one']")!.getAttribute("aria-selected")).toBe("true");
+      });
+
+      it.each(["details", "preview window"])("takes one item out of it from the %s", async (place) => {
+        setLibraryResult({ assets: [...tree, one, two] });
+        actions.previewZip.mockResolvedValue({ entries: [{ path: "Pack/wing.stl", isFolder: false, sizeBytes: 12 }], protected: false });
+        const view = render(<App />);
+        inModels();
+        unpacks(view, [one]);
+        fireEvent.click(rowNamed("one.zip"));
+        if (place === "preview window") fireEvent.keyDown(rowNamed("one.zip"), { key: " " });
+        await settle();
+        const scope = place === "details" ? screen.getByRole("complementary", { name: "Asset details" }) : screen.getByRole("dialog", { name: "one.zip" });
+        fireEvent.click(within(scope).getByRole("button", { name: "Unpack wing.stl…" }));
+        await settle();
+        expect(actions.waitForUnpacking).toHaveBeenCalledWith([one], "Pack/wing.stl");
+        // The preview window gives way to the question.
+        expect(screen.getAllByRole("dialog")).toHaveLength(1);
+        expect(screen.getByRole("dialog", { name: "Unpack one item" })).toBeTruthy();
+        await submit("Unpack one");
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one], [], []);
+        expect(screen.getByText("Unpacked one")).toBeTruthy();
+        expect(undoButton()).toBeTruthy();
       });
 
       it("unpacks several, without their tags when that is turned off", async () => {
@@ -8579,7 +8970,7 @@ describe("rename and move", () => {
         await settle();
         fireEvent.click(screen.getByRole("checkbox", { name: "Copy tags and notes from the ZIP files" }));
         await submit("Unpack 2 ZIP files");
-        expect(actions.addDropped.mock.calls[0]!.slice(4)).toEqual([[], []]);
+        expect(actions.addDropped.mock.calls[0]!.slice(4)).toEqual([[], [], []]);
         expect(screen.getByText("Unpacked 2 ZIP files")).toBeTruthy();
       });
 
@@ -8674,7 +9065,7 @@ describe("rename and move", () => {
         press(document.body, { metaKey: false, ctrlKey: true });
         await settle();
         await submit("Add 1 item");
-        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1", true, expect.any(Function), [], []);
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1", true, expect.any(Function), [], [], []);
         expect(screen.getByText(`Added new.stl to ${library.name}`)).toBeTruthy();
       });
 

@@ -3,7 +3,7 @@ import { Maximize2 } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
-import type { ZipContents } from "../zipContents";
+import type { ZipContents, ZipItem } from "../zipContents";
 import type { VideoSource } from "../videoSource";
 import type { InsideSubtitles, Subtitles } from "../subtitles";
 import { previewKind } from "../previewKinds";
@@ -31,6 +31,10 @@ interface PreviewBodyProps {
   loadDocument?: (asset: Asset) => Promise<DocumentPreview | null>;
   /** Lists what is in a ZIP file. Without it, those files fall back to `load`. */
   loadZip?: (asset: Asset) => Promise<ZipContents | null>;
+  /** Reads a picture, text file or 3D model in a ZIP by its path in the list. Without it, the list is only a list. */
+  loadZipItem?: (asset: Asset, inside: string) => Promise<ZipItem | null>;
+  /** What unpacks one item of this ZIP, or undefined when that can't be done. */
+  onUnpackPart?: (asset: Asset) => ((path: string) => void) | undefined;
   /** Prepares a video for playback. Without it, videos fall back to `load` like any other file. */
   loadVideo?: (asset: Asset, readAll?: boolean) => Promise<VideoSource | null>;
   /** Reads the subtitle files beside a video. */
@@ -76,13 +80,29 @@ export function PreviewBody(props: PreviewBodyProps) {
   }
   if (props.loadZip && kind === "archive") {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadZip} loading="Reading ZIP file…"
-      render={(contents) => <ZipViewer contents={contents} large={large} onShown={() => onShown?.("archive")} />} />;
+      render={(contents) => <ZipViewer contents={contents} renderItem={props.loadZipItem && ((inside) => <ZipItemBody key={inside} {...{ asset, libraryId, disabled, inside, large }} load={props.loadZipItem!} />)} onUnpack={disabled ? undefined : props.onUnpackPart?.(asset)} large={large} onShown={() => onShown?.("archive")} />} />;
   }
   if (props.loadVideo && kind === "video") {
     return <VideoPreviewBody key={`${libraryId}\u0000${asset.id}`} asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo}
       render={({ url, sounds, onlyStart }) => <VideoPlayer url={url} onlyStart={onlyStart} film={filmOf(libraryId, asset) ?? undefined} sounds={sounds} label={asset.name} large={large} loadSubtitles={props.loadSubtitles && (() => props.loadSubtitles!(asset))} loadInsideSubtitles={props.loadInsideSubtitles && ((track, readAll) => props.loadInsideSubtitles!(asset, track, readAll))} onShown={() => onShown?.("video")} />} />;
   }
   return <FilePreviewBody {...props} />;
+}
+
+/** One file of a ZIP, shown beside the list. */
+function ZipItemBody({ asset, libraryId, disabled, inside, large, load }: { asset: Asset; libraryId: string; disabled: boolean; inside: string; large?: boolean; load: (asset: Asset, inside: string) => Promise<ZipItem | null> }) {
+  const loadItem = useCallback((zip: Asset) => load(zip, inside), [load, inside]);
+  const name = inside.split("/").pop()!;
+  const [broken, setBroken] = useState(false);
+  return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={loadItem} loading={`Loading ${name}…`}
+    render={(item) => {
+      if (item.kind === "model") return <ModelViewer mesh={item.mesh} label={name} large={large} />;
+      const { kind, content, truncated, message } = item.preview;
+      if (broken) return <p role="alert">Image could not be decoded.</p>;
+      if (kind === "image" && content) return <><img src={content} alt={`Preview of ${name}`} onError={() => setBroken(true)} />{message && <p>{message}</p>}</>;
+      if (kind === "text" && content !== null) return <><pre>{content || "Empty file."}</pre>{truncated && <p>Showing first 64 KiB.</p>}</>;
+      return <p>{message}</p>;
+    }} />;
 }
 
 /**

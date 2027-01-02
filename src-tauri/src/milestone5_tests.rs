@@ -392,9 +392,11 @@ fn export_new_native_selected_json_includes_missing_metadata_and_raw_sidecars() 
         .join("backup 日本語.json");
     let before = fs::read(root.join(manifest::MANIFEST_NAME)).unwrap();
     let before_settings = fs::read(temporary.path().join("settings.json")).unwrap();
-    let result = export_with_picker(&state, "library", || Ok(Some(destination.clone())))
-        .unwrap()
-        .unwrap();
+    let result = export_with_picker(&state, "library", Default::default, || {
+        Ok(Some(destination.clone()))
+    })
+    .unwrap()
+    .unwrap();
     assert_eq!(result.path, destination.to_str().unwrap());
     assert_eq!(result.asset_count, 4);
     let backup: serde_json::Value =
@@ -446,7 +448,7 @@ fn export_cancel_writes_nothing_and_existing_destinations_are_never_overwritten(
     let (temporary, root, state) = library();
     missing_setup(&root, &state);
     assert_eq!(
-        export_with_picker(&state, "library", || Ok(None)).unwrap(),
+        export_with_picker(&state, "library", Default::default, || Ok(None)).unwrap(),
         None
     );
     assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 2);
@@ -454,7 +456,12 @@ fn export_cancel_writes_nothing_and_existing_destinations_are_never_overwritten(
         .unwrap()
         .join("ordinary.json");
     fs::write(&destination, b"ordinary asset").unwrap();
-    assert!(export_with_picker(&state, "library", || Ok(Some(destination.clone()))).is_err());
+    assert!(
+        export_with_picker(&state, "library", Default::default, || Ok(Some(
+            destination.clone()
+        )))
+        .is_err()
+    );
     assert_eq!(fs::read(&destination).unwrap(), b"ordinary asset");
     let mut traversal = root.as_os_str().to_os_string();
     traversal.push(format!("{0}..{0}escape.json", std::path::MAIN_SEPARATOR));
@@ -472,13 +479,17 @@ fn export_cancel_writes_nothing_and_existing_destinations_are_never_overwritten(
         root.join("not-json.stl"),
         traversal,
     ] {
-        let result = export_with_picker(&state, "library", || Ok(Some(path.clone())));
+        let result = export_with_picker(&state, "library", Default::default, || {
+            Ok(Some(path.clone()))
+        });
         assert!(result.is_err(), "unexpected export success: {path:?}");
     }
-    assert!(export_with_picker(&state, "unknown", || panic!(
-        "unknown library must reject before picker"
-    ))
-    .is_err());
+    assert!(
+        export_with_picker(&state, "unknown", Default::default, || panic!(
+            "unknown library must reject before picker"
+        ))
+        .is_err()
+    );
     assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 3);
 }
 
@@ -747,7 +758,11 @@ fn export_twice_into(directory: &Path) {
     missing_setup(&root, &state);
     let directory = fs::canonicalize(directory).unwrap();
     let destination = directory.join("backup.json");
-    let export = || export_with_picker(&state, "library", || Ok(Some(destination.clone())));
+    let export = || {
+        export_with_picker(&state, "library", Default::default, || {
+            Ok(Some(destination.clone()))
+        })
+    };
     export().unwrap();
     let written = fs::read(&destination).unwrap();
     serde_json::from_slice::<serde_json::Value>(&written).unwrap();
@@ -788,15 +803,19 @@ fn export_rejects_symlink_destination_and_ancestor_without_external_writes() {
         directory.join("backup.json"),
     )
     .unwrap();
-    assert!(export_with_picker(&state, "library", || Ok(Some(
-        directory.join("backup.json")
-    )))
-    .is_err());
+    assert!(
+        export_with_picker(&state, "library", Default::default, || Ok(Some(
+            directory.join("backup.json")
+        )))
+        .is_err()
+    );
     symlink(outside.path(), directory.join("linked")).unwrap();
-    assert!(export_with_picker(&state, "library", || Ok(Some(
-        directory.join("linked/new.json")
-    )))
-    .is_err());
+    assert!(
+        export_with_picker(&state, "library", Default::default, || Ok(Some(
+            directory.join("linked/new.json")
+        )))
+        .is_err()
+    );
     assert_eq!(
         fs::read(outside.path().join("ordinary.json")).unwrap(),
         b"outside"

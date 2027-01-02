@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
 import type { Asset } from "../types";
+import { oneOfEach, replacedTags, useSingleGroupsHere } from "../singleGroups";
 import { TagInput } from "./TagInput";
 
 interface BulkTagDialogProps {
@@ -22,6 +23,7 @@ export function BulkTagDialog({ assets, availableTags, busy, onCancel, onConfirm
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+  const singles = useSingleGroupsHere();
   const [addValue, setAddValue] = useState("");
   const [removeValue, setRemoveValue] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -29,8 +31,10 @@ export function BulkTagDialog({ assets, availableTags, busy, onCancel, onConfirm
   const [removeDraft, setRemoveDraft] = useState<string[]>([]);
   // Text that was typed but not entered counts, so nothing the user wrote is left out silently.
   const withTyped = (tags: string[], typed: string) => { const tag = typed.trim().toLowerCase(); return tag && !tags.includes(tag) ? [...tags, tag] : tags; };
-  const additions = withTyped(addDraft, addValue);
+  const additions = oneOfEach(singles, withTyped(addDraft, addValue));
   const removals = withTyped(removeDraft, removeValue);
+  // Of some groups an item has only one tag, so the one it has goes.
+  const replaced = replacedTags(singles, assets, additions).filter((tag) => !removals.includes(tag));
   const present = useMemo(() => tagsOf(assets), [assets]);
   const blocked = assets.filter((asset) => asset.status === "missing" || asset.metadataState === "blocked" || !asset.metadataRevision);
 
@@ -47,7 +51,7 @@ export function BulkTagDialog({ assets, availableTags, busy, onCancel, onConfirm
     const tag = rawTag.trim().toLowerCase();
     if (!tag) return;
     if (mode === "add") {
-      if (!addDraft.includes(tag)) setAddDraft((current) => [...current, tag]);
+      if (!addDraft.includes(tag)) setAddDraft((current) => oneOfEach(singles, [...current, tag]));
       setAddValue("");
     } else {
       if (!removeDraft.includes(tag)) setRemoveDraft((current) => [...current, tag]);
@@ -66,7 +70,7 @@ export function BulkTagDialog({ assets, availableTags, busy, onCancel, onConfirm
   function toggle(tag: string, mode: "add" | "remove"): void {
     const other = (tags: string[]) => tags.filter((item) => item !== tag);
     const flip = (tags: string[]) => tags.includes(tag) ? other(tags) : [...tags, tag];
-    setAddDraft(mode === "add" ? flip : other);
+    setAddDraft(mode === "add" ? (tags) => oneOfEach(singles, flip(tags)) : other);
     setRemoveDraft(mode === "remove" ? flip : other);
   }
 
@@ -85,7 +89,7 @@ export function BulkTagDialog({ assets, availableTags, busy, onCancel, onConfirm
     event.preventDefault();
     if (busy || blocked.length || overlapping.length || (!additions.length && !removals.length)) return;
     setError(null);
-    if (!await onConfirm(additions, removals)) setError("Bulk edit did not complete. Check the library error above; it reports whether any changes were applied.");
+    if (!await onConfirm(additions, [...removals, ...replaced])) setError("Bulk edit did not complete. Check the library error above; it reports whether any changes were applied.");
   }
 
 
@@ -102,6 +106,7 @@ export function BulkTagDialog({ assets, availableTags, busy, onCancel, onConfirm
           </li>)}</ul></div>}
           <label className="dialog-field">Add tags <TagInput label="Add tags" value={addValue} onValueChange={setAddValue} availableTags={availableTags} exclude={addDraft} onSubmit={(tag) => addTag(tag, "add")} placeholder="Type tag and press Enter" disabled={busy} /></label>
           <div className="bulk-tag-drafts" role="group" aria-live="polite" aria-label="Tags to add">{additions.map((tag) => <button type="button" key={tag} disabled={busy} onClick={() => dropTag(tag, "add")}>{tag} <span aria-hidden="true">×</span><span className="sr-only">Remove from add list</span></button>)}</div>
+          {replaced.length > 0 && <p className="dialog-hint" role="status">This takes {replaced.join(", ")} off, because an item has only one tag of that group.</p>}
           {present.length > 0 && <label className="dialog-field">Remove tags <TagInput label="Remove tags" value={removeValue} onValueChange={setRemoveValue} availableTags={present.map(([tag]) => tag)} exclude={removeDraft} onSubmit={(tag) => addTag(tag, "remove")} placeholder="Type tag and press Enter" disabled={busy} /></label>}
           <div className="bulk-tag-drafts" role="group" aria-live="polite" aria-label="Tags to remove">{removals.map((tag) => <button type="button" key={tag} disabled={busy} onClick={() => dropTag(tag, "remove")}>{tag} <span aria-hidden="true">×</span><span className="sr-only">Remove from remove list</span></button>)}</div>
           {blocked.length > 0 && <div className="dialog-error" role="alert">Cannot bulk edit all selected rows. {blocked.map((asset) => `${asset.name}: ${asset.metadataState === "blocked" ? "metadata issue" : asset.status === "missing" ? "missing asset" : "no metadata revision"}`).join("; ")}</div>}

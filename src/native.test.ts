@@ -173,10 +173,16 @@ describe("native DTO bridge", () => {
     await nativeClient.previewPdf("root1", "path:Spec.pdf");
     await nativeClient.previewDocument("root1", "path:Brief.docx");
     await nativeClient.previewZip("root1", "path:Pack.zip");
+    await nativeClient.previewZipItem("root1", "path:Pack.zip", "a/b.png");
+    await nativeClient.previewZipModel("root1", "path:Pack.zip", "a/b.stl", true);
+    await nativeClient.zipNames("root1", ["path:Pack.zip"]);
     expect(mocks.invoke.mock.calls).toEqual([
       ["preview_pdf", { libraryId: "root1", assetId: "path:Spec.pdf" }],
       ["preview_document", { libraryId: "root1", assetId: "path:Brief.docx" }],
       ["preview_zip", { libraryId: "root1", assetId: "path:Pack.zip" }],
+      ["preview_zip_item", { libraryId: "root1", assetId: "path:Pack.zip", inside: "a/b.png", forCard: false }],
+      ["preview_zip_model", { libraryId: "root1", assetId: "path:Pack.zip", inside: "a/b.stl", forCard: true }],
+      ["zip_names", { libraryId: "root1", assetIds: ["path:Pack.zip"] }],
     ]);
   });
   it("prepares a video by library and asset ID and turns its token into the platform's streaming address", async () => {

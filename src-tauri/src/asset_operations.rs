@@ -683,6 +683,11 @@ pub(super) fn preview_asset_domain(
         .map_err(|error| {
             AppError::at_path(format!("Could not read text preview: {error}"), &path)
         })?;
+    Ok(text_result(bytes))
+}
+
+/// The beginning of a text file. One byte more than the limit says that there is more.
+fn text_result(mut bytes: Vec<u8>) -> PreviewResult {
     let truncated = bytes.len() > TEXT_PREVIEW_LIMIT;
     if truncated {
         bytes.truncate(TEXT_PREVIEW_LIMIT);
@@ -695,15 +700,15 @@ pub(super) fn preview_asset_domain(
                 .expect("valid prefix reported by UTF-8 decoder")
                 .to_string()
         }
-        Err(_) => return Ok(unsupported("Text preview requires valid UTF-8")),
+        Err(_) => return unsupported("Text preview requires valid UTF-8"),
     };
-    Ok(PreviewResult {
+    PreviewResult {
         kind: "text".into(),
         content: Some(text),
         mime_type: Some("text/plain".into()),
         truncated,
         message: truncated.then(|| "Preview truncated to 64 KiB".into()),
-    })
+    }
 }
 
 /// A picture the webview can show: a TIFF as PNG, anything else as it is.
@@ -1347,6 +1352,16 @@ pub(super) fn preview_zip_domain(
     downloads: &dyn Fn(&fs::Metadata) -> bool,
     cancelled: &dyn Fn() -> bool,
 ) -> CommandResult<super::zip_contents::ZipContents> {
+    let zip = open_scanned_zip(state, library_id, asset_id, downloads)?;
+    super::zip_contents::read(zip, cancelled).map_err(AppError::from)
+}
+
+fn open_scanned_zip(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+) -> CommandResult<fs::File> {
     let allowed = |metadata: &fs::Metadata| {
         if downloads(metadata) {
             Err(AppError::from(super::zip_contents::IN_CLOUD))
@@ -1354,8 +1369,114 @@ pub(super) fn preview_zip_domain(
             Ok(())
         }
     };
-    let zip = open_scanned_file(state, library_id, asset_id, is_zip_extension, &allowed)?;
-    super::zip_contents::read(zip.file, cancelled).map_err(AppError::from)
+    open_scanned_file(state, library_id, asset_id, is_zip_extension, &allowed).map(|zip| zip.file)
+}
+
+/// A picture or the beginning of a text file in a scanned ZIP (docs/design/preview-in-zip.md). `inside` is a path as
+/// `preview_zip` lists it: only compared and asked for its extension, never used as a path. Nothing is written.
+pub(super) fn preview_zip_item_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    inside: &str,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+    cancelled: &dyn Fn() -> bool,
+) -> CommandResult<PreviewResult> {
+    use super::zip_contents::{read_item, Amount};
+    let name = Path::new(inside);
+    let mime = image_mime(name);
+    if mime.is_none() && !is_text_candidate(name) {
+        return Ok(unsupported("Preview unavailable for this file type"));
+    }
+    let amount = match mime {
+        Some(_) => Amount::Whole(IMAGE_PREVIEW_LIMIT, "Image exceeds 32 MiB preview limit"),
+        None => Amount::Beginning(TEXT_PREVIEW_LIMIT as u64 + 1),
+    };
+    let zip = open_scanned_zip(state, library_id, asset_id, downloads)?;
+    let bytes = read_item(zip, inside, amount, cancelled).map_err(AppError::from)?;
+    Ok(match mime {
+        Some(mime) => picture_result(mime, bytes),
+        None => text_result(bytes),
+    })
+}
+
+/// A 3D model in a scanned ZIP, in the `model_mesh::encode` layout. Rules as in `preview_zip_item_domain`.
+pub(super) fn preview_zip_model_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    inside: &str,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+    cancelled: &dyn Fn() -> bool,
+    step: StepMesher<'_>,
+) -> CommandResult<Vec<u8>> {
+    use super::zip_contents::{read_item, Amount};
+    use crate::model_mesh::{self, ModelError, ModelFormat};
+    let format = Path::new(inside)
+        .extension()
+        .and_then(|extension| ModelFormat::from_extension(extension.to_str()?))
+        .ok_or_else(|| AppError::from("Preview unavailable for this file type"))?;
+    let too_large = ModelError::FileTooLarge.message();
+    let amount = Amount::Whole(model_mesh::MAX_FILE_BYTES, &too_large);
+    let zip = open_scanned_zip(state, library_id, asset_id, downloads)?;
+    let bytes = read_item(zip, inside, amount, cancelled).map_err(AppError::from)?;
+    let message = |error: ModelError| AppError::from(error.message());
+    if format == ModelFormat::Step {
+        return step(&bytes, cancelled).map_err(message);
+    }
+    let limits = model_mesh::Limits::default();
+    let mesh = model_mesh::parse(format, std::io::Cursor::new(bytes), &limits, cancelled)
+        .map_err(message)?;
+    Ok(model_mesh::encode(&mesh))
+}
+
+/// Paths of one ZIP that are kept; more would only come from a file made to fill the memory.
+const MAX_NAMES_BYTES: usize = 4 * 1024 * 1024;
+/// ZIP files one `zip_names` call reads. The page stops between two calls.
+const MAX_ZIPS_AT_ONCE: usize = 20;
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZipNames {
+    asset_id: String,
+    /// The files in it with `/` between folders, or none when it was not read.
+    paths: Option<Vec<String>>,
+    /// Not read, because that would download it.
+    only_in_cloud: bool,
+}
+
+/// What is in each of these ZIP files, for the search (docs/design/search-in-zips.md). One that can't be read doesn't
+/// stop the others.
+pub(super) fn zip_names_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_ids: Vec<String>,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+) -> CommandResult<Vec<ZipNames>> {
+    if asset_ids.len() > MAX_ZIPS_AT_ONCE {
+        return Err("Too many ZIP files at once".into());
+    }
+    Ok(asset_ids
+        .into_iter()
+        .map(|asset_id| {
+            let read = preview_zip_domain(state, library_id, &asset_id, downloads, &|| false);
+            let only_in_cloud =
+                matches!(&read, Err(error) if error.message == super::zip_contents::IN_CLOUD);
+            let paths = read.ok().and_then(|contents| {
+                let files = contents
+                    .entries
+                    .into_iter()
+                    .filter(|entry| !entry.is_folder);
+                let paths: Vec<_> = files.map(|entry| entry.path).collect();
+                (paths.iter().map(String::len).sum::<usize>() <= MAX_NAMES_BYTES).then_some(paths)
+            });
+            ZipNames {
+                asset_id,
+                paths,
+                only_in_cloud,
+            }
+        })
+        .collect())
 }
 
 pub(super) fn open_checked_file(
@@ -2598,6 +2719,41 @@ mod tests {
             read("path:Pack.ZIP", false).unwrap_err().message,
             MODEL_CHANGED
         );
+    }
+
+    #[test]
+    fn zip_names_reads_what_it_can_and_names_the_rest() {
+        let (_dir, root, state) = tag_test_library();
+        fs::write(root.join("a.zip"), small_docx("Hello")).unwrap();
+        fs::write(root.join("broken.zip"), b"not a zip").unwrap();
+        fs::write(root.join("notes.txt"), "text").unwrap();
+        let _ = targets_for(&state, &root, &["a.zip", "broken.zip", "notes.txt"]);
+        let ids =
+            ["broken.zip", "notes.txt", "../a.zip", "a.zip"].map(|name| format!("path:{name}"));
+        let read =
+            |online: bool| zip_names_domain(&state, "library", ids.to_vec(), &|_| online).unwrap();
+        let found = read(false);
+        assert_eq!(
+            found.iter().map(|one| &one.asset_id).collect::<Vec<_>>(),
+            ids.iter().collect::<Vec<_>>()
+        );
+        assert!(found[..3]
+            .iter()
+            .all(|one| one.paths.is_none() && !one.only_in_cloud));
+        assert!(found[3]
+            .paths
+            .as_ref()
+            .unwrap()
+            .contains(&"word/document.xml".to_string()));
+        // Never opened when that would download it.
+        let online = read(true);
+        assert!(online[3].only_in_cloud && online[3].paths.is_none());
+        assert_eq!(
+            serde_json::to_value(&online[3]).unwrap(),
+            serde_json::json!({ "assetId": "path:a.zip", "paths": null, "onlyInCloud": true })
+        );
+        let many = vec!["path:a.zip".to_string(); MAX_ZIPS_AT_ONCE + 1];
+        assert!(zip_names_domain(&state, "library", many, &|_| false).is_err());
     }
 
     #[test]

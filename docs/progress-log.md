@@ -1624,3 +1624,78 @@ Design: `docs/design/tags-from-names.md`, approved by the owner. Built on `featu
 - Every match is shown before anything is saved; unclear ones start unticked with the reason. One Undo takes everything back.
 
 Checks: Rust 1,182 + 2 tests pass (13 ignored), frontend 2,603 tests pass, clippy, format check and type check clean. NAME-TAGS-01 and NAME-TAGS-02 pass in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## Tag colors and removing a whole group (2027-01-02)
+
+Design: `docs/design/tag-colors.md`, and `docs/design/tagging.md` for removing a group. Built on `feature/tag-colors`. The owner gave time for the backlog and left the choice open.
+
+- A tag or a tag group can have one of nine colors, kept in `tag-colors.json` in the app's data folder.
+- **Remove all … tags from all items…** for a tag group, with Undo.
+
+Checks on 2027-01-02: type check, 2,620 page tests (646 of App, 1,974 others), 1,187 Rust tests, clippy and format check pass. In the test app on this Mac with a throwaway library: colors in the sidebar, the list and the cards, with Workshop and Midnight and on a selected row, a color chosen in the menu and still there after a restart, and removing a group with Undo, compared in the tag file. It showed that the tags in the details panel had no color, which is fixed. Not tried: renaming a colored tag in the app, Windows.
+
+## Find a ZIP file by what is in it (2027-01-02)
+
+Design: `docs/design/search-in-zips.md`. Built on `feature/tag-colors` in the same free time. During a text search the app offers to look into the ZIP files in reach; from then on they are also found by the paths in them, until the app is closed.
+
+Checks on 2027-01-02: type check, 2,626 page tests (650 of App, 1,976 others), 1,188 Rust tests, clippy and format check pass. In the test app on this Mac with a throwaway library: four ZIP files, one of them damaged, found by a path inside in the list and as a card. Not tried: many ZIP files on a network drive, files only in the cloud, Windows.
+
+## Take one file or folder out of a ZIP file (2027-01-02)
+
+Design: `docs/design/unpack-part.md`. Built on `feature/tag-colors` in the same free time. The list of a ZIP's contents has a button on each item that unpacks only that one beside the ZIP, through the same checks and the same dialog as the whole ZIP.
+
+Checks on 2027-01-02: type check, 2,630 page tests (652 of App, 1,978 others), 1,190 Rust tests, clippy and format check pass. In the test app on this Mac with a throwaway library: one file taken out from the details panel, and Undo. The button was visible only under the pointer and left a gap; now it is always there. Not tried in the app: a folder, the preview window, a taken name (all three have tests), Windows.
+
+## Copy the tags of one item onto others (2027-01-02)
+
+Design: `docs/design/tagging.md`. Built on `feature/tag-colors` in the same free time. **Copy tags** and **Paste tags** in the right-click menu and with Shift+Cmd+C and V. Pasting only adds, has Undo, and doesn't touch the system's clipboard.
+
+Checks: type check, 654 App tests and 1,978 other page tests, 1,190 Rust tests, clippy and formatting pass. Tried in the app on one Mac with the keys, the row menu and Undo; see COPY-TAGS-01. Not run on Windows.
+
+## Tag colors and favorite folders in the backup (2027-01-02)
+
+Design: `docs/design/backup-looks.md`. Built on `feature/tag-colors` in the same free time. **Export JSON backup** also holds the tag colors and favorite folders of the library, and an import brings them back, with preview and Undo. Until now they were lost on a new computer.
+
+Checks: type check, 656 App tests and 1,987 other page tests, 1,193 Rust tests, clippy and formatting pass. In the app on one Mac: export, import with both modes, and Undo of each; the tag file stayed the same. Not run on Windows.
+
+## Tags that match the typed search (2027-01-02)
+
+Design: `docs/design/tagging.md`. Built on `feature/tag-colors` in the same free time. Text in the search box finds only names and notes, so typing a tag there found nothing. Matching tags are now offered above the list.
+
+Checks: type check, 657 App tests and 1,989 other page tests, 1,193 Rust tests, clippy and formatting pass. Tried in the app on one Mac; see SEARCH-TAGS-01. Not run on Windows.
+
+## Find similar tags (2027-01-02)
+
+Design: `docs/design/similar-tags.md`. Built on `feature/tag-colors` in the same free time. Lists tags that may be the same one written in two ways and merges two of them through the existing rename.
+
+Checks: TypeScript, 658 App tests and 1,992 other page tests, 1,193 Rust tests, clippy and the format check pass. Tried in the app on one Mac: a merge, its Undo, a pair called not the same, and coming back to the list. That showed that Esc did nothing after a cancelled rename, because the button behind the dialog had taken the focus; fixed with a test. Not tried on Windows.
+
+## A picture or 3D model in a ZIP file (2027-01-02)
+
+Design: `docs/design/preview-in-zip.md`. Built on `feature/tag-colors` in the same free time. A click on a picture, text file or 3D model in the list of a ZIP's contents shows it, without unpacking anything to the drive.
+
+Checks: TypeScript, 659 App tests and 1,994 other page tests, 1,197 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see PREVIEW-IN-ZIP-01. Seeing it there changed the layout: the list now stays where it is from one file to the next. Not run on Windows.
+
+## Second look at this branch (2027-01-02)
+
+Read all changes of `feature/tag-colors` again and tried in the app what the notes above listed as not tried. **Find similar tags** moved from the buttons at the bottom of the sidebar to the heading **Tags**, because in a low window one more button there pushed the tags out of sight. Nothing else had to change.
+
+Checks: TypeScript, 659 App tests and 1,994 other page tests pass; the Rust code is unchanged since the entry above.
+
+## Pictures on the cards of ZIP files (2027-01-02)
+
+Design: `docs/design/zip-card-pictures.md`. Built on `feature/tag-colors` in the same free time. The card of a ZIP file shows a picture from inside it, or its first 3D model.
+
+Checks: TypeScript, 659 App tests and 1,996 other page tests, 1,197 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see ZIP-CARDS-01. Seeing it there took the ZIP mark out of the small pictures in **Find duplicates**, where it covered the model. Not run on Windows.
+
+## Only one tag of a group per item (2027-01-02)
+
+Design: `docs/design/single-groups.md`. Built on `feature/tag-colors` in the same free time. A group such as `status` can allow one tag per item; adding another then replaces it in one step.
+
+Checks: TypeScript, 660 App tests and 2,001 other page tests, 1,200 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see SINGLE-GROUPS-01. Not run on Windows.
+
+The JSON backup holds the option too, as it holds tag colors and favorite folders. The same checks pass with it.
+
+## This branch with a large library (2027-01-02)
+
+A made-up library with 20,000 files in 100 folders, four tags on 19,700 of them, 608 different tags and 300 ZIP files, in the debug build on one Mac (macOS 27.2.1), local drive. Searching inside all ZIP files took about one second, and their cards filled at once. Adding `status:printed` to 6,572 selected items, with the option for one tag per item on, took 3.3 seconds and its Undo 2.6; the tag files were checked before and after, and each item had exactly one `status:` tag. Not tried: a network drive.

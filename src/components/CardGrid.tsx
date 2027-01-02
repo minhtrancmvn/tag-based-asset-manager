@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { gridMetrics, gridWindow, GRID_GAP, nextCardIndex, rowsPerPage, scrollTopToReveal } from "../cardGrid";
 import type { ThumbnailApi } from "../thumbnailApi";
+import type { Inside } from "../catalog";
 import type { Asset } from "../types";
 import { AssetCard } from "./AssetCard";
 
@@ -12,6 +13,7 @@ export interface CardGridProps {
   showFolders: boolean;
   /** The words searched for; a card whose name lacks one shows where its notes hold it. */
   searchWords: readonly string[];
+  insideOf?: ReadonlyMap<string, Inside>;
   selectedIds: string[];
   /** The scan index: what is directly inside each folder, for folder collages. */
   folderTree: Map<string, Asset[]>;
@@ -38,7 +40,7 @@ const FALLBACK_WIDTH = 960;
 
 /** The catalog as cards: a windowed grid, so only the cards near the viewport exist. */
 export function CardGrid({
-  assets, libraryId, showFolders, searchWords, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
+  assets, libraryId, showFolders, searchWords, insideOf, selectedIds, folderTree, thumbnails, scrollRef, scrollTop, viewportHeight,
   onSelect, onOpen, onContextMenu, onChoose, onExtend, onEditTags, restoreFocus,
 }: CardGridProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -163,6 +165,7 @@ export function CardGrid({
             libraryId={libraryId}
             showFolder={showFolders}
             searchWords={searchWords}
+            inside={insideOf?.get(asset.id)}
             folderChildren={asset.kind === "folder" ? folderTree.get(asset.relativePath) : undefined}
             selected={selectedSet.has(asset.id)}
             tabbable={asset.id === tabbableId}

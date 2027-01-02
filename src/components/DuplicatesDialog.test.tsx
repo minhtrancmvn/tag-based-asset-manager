@@ -192,7 +192,7 @@ describe("pictures", () => {
   });
 
   it("takes the first copy that can have one, and shows the icon when none can", async () => {
-    const mixed = [copy("a.bin", { extension: "bin" }), copy("a.stl"), copy("one.zip", { extension: "zip" }), copy("two.zip", { extension: "zip" })];
+    const mixed = [copy("a.bin", { extension: "bin" }), copy("a.stl"), copy("one.rar", { extension: "rar" }), copy("two.rar", { extension: "rar" })];
     const { api, asked } = pictures();
     open({
       thumbnails: api, assetsById: new Map(mixed.map((asset) => [asset.id, asset])),
@@ -200,7 +200,7 @@ describe("pictures", () => {
     });
     await press("Start");
     expect(asked).toEqual(["path:a.stl"]);
-    expect(shown()[1]!.querySelector(".icon-archive")).not.toBeNull();
+    expect(shown()[1]!.querySelector(".icon-document")).not.toBeNull();
   });
 
   it("asks only for the groups on the page", async () => {

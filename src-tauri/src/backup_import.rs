@@ -2,6 +2,7 @@
 //!
 //! Reading, matching and combining touch no library file. `preview_backup_import` keeps the matched entries in
 //! [`ImportState`] and `apply_backup_import` writes them by an opaque ID. Rules: `docs/design/backup-import.md`.
+use super::backup_looks::BackupLooks;
 use super::backup_settings::{BackupSettings, SettingsDone, SettingsPreview, WrittenSettings};
 use super::*;
 use crate::shown_path::shown_path;
@@ -28,6 +29,12 @@ struct RawBackup {
     saved_searches: serde_json::Value,
     #[serde(default)]
     pinned_categories: serde_json::Value,
+    #[serde(default)]
+    tag_colors: serde_json::Value,
+    #[serde(default)]
+    favorite_folders: serde_json::Value,
+    #[serde(default)]
+    single_groups: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +89,7 @@ pub(super) struct BackupFile {
     /// Unknown fields of the sidecars themselves, by folder.
     pub extras: BTreeMap<String, ExtraFields>,
     pub settings: BackupSettings,
+    pub looks: BackupLooks,
 }
 
 /// Unknown fields beside `items` in a sidecar.
@@ -232,6 +240,7 @@ pub(super) fn read_backup(
         unreadable,
         extras,
         settings: BackupSettings::read(raw.saved_searches, raw.pinned_categories),
+        looks: BackupLooks::read(raw.tag_colors, raw.favorite_folders, raw.single_groups),
     })
 }
 
@@ -671,6 +680,8 @@ pub struct ImportPreview {
     /// Folders of the library that could not be read completely, so an item that moved there is not recognized.
     pub unread_folders: Vec<String>,
     pub settings: SettingsPreview,
+    /// As in the backup. The page compares and saves them, after everything else.
+    pub looks: BackupLooks,
     /// Chosen items that the backup has nothing for, neither for them nor for anything in them. Empty for an import of
     /// the whole library.
     pub not_in_backup: Vec<String>,
@@ -944,6 +955,7 @@ pub(super) fn preview_backup_import_domain(
         skipped.retain(|entry| chosen.holds_skipped(entry));
         not_in_backup = chosen.not_found();
         backup.settings = BackupSettings::default();
+        backup.looks = BackupLooks::default();
         // These belong to a whole metadata file, not to an item.
         backup.extras.clear();
     }
@@ -1023,6 +1035,7 @@ pub(super) fn preview_backup_import_domain(
         skipped,
         unread_folders: library.unread_folders(),
         settings,
+        looks: backup.looks,
         not_in_backup,
     };
     imports.set(Some(PendingImport {

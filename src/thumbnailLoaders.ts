@@ -1,10 +1,11 @@
 import type { LibraryClient } from "./native";
-import type { Asset } from "./types";
+import type { Asset, PreviewResult } from "./types";
+import { zipCovers, zipItemKind } from "./zipContents";
 import { decodeModelMesh } from "./modelMesh";
 import { THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH, type ThumbnailKind } from "./thumbnails";
 
 /** What the loaders need from the native client. */
-export type ThumbnailClient = Pick<LibraryClient, "previewAsset" | "previewPdf" | "previewModelThumbnail" | "prepareVideoThumbnail">;
+export type ThumbnailClient = Pick<LibraryClient, "previewAsset" | "previewPdf" | "previewModelThumbnail" | "prepareVideoThumbnail" | "zipNames" | "previewZipItem" | "previewZipModel">;
 
 /** JPEG quality for photographs and frames; PDF pages and models keep a flat look, so PNG keeps them crisp and small. */
 const JPEG_QUALITY = 0.82;
@@ -20,6 +21,8 @@ const LATER_PARTS = [0.1, 0.25, 0.5];
 /** A pixel this dark (of 255) doesn't count as lit, and a picture with a smaller lit part than this is dark. */
 const DARK_LEVEL = 32;
 const LIT_ENOUGH = 0.05;
+/** Files of a ZIP that are tried for its card. */
+const ZIP_TRIES = 3;
 /** The same neutral grey the 3D viewer uses. */
 const MODEL_COLOR = "#9aa1a8";
 
@@ -31,10 +34,11 @@ const MODEL_COLOR = "#9aa1a8";
  */
 export async function loadThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset, kind: ThumbnailKind, onUnfinished: () => void = () => {}): Promise<string | null> {
   switch (kind) {
-    case "image": return imageThumbnail(client, libraryId, asset);
+    case "image": return imagePicture(await client.previewAsset(libraryId, asset.id));
     case "pdf": return pdfThumbnail(client, libraryId, asset);
     case "video": return videoThumbnail(client, libraryId, asset, onUnfinished);
-    case "model": return modelThumbnail(client, libraryId, asset);
+    case "model": return modelPicture(await client.previewModelThumbnail(libraryId, asset.id));
+    case "zip": return zipThumbnail(client, libraryId, asset);
   }
 }
 
@@ -88,8 +92,7 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
   });
 }
 
-async function imageThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
-  const result = await client.previewAsset(libraryId, asset.id);
+async function imagePicture(result: PreviewResult): Promise<string | null> {
   if (result.kind !== "image" || !result.content) return null;
   const image = await decodeImage(result.content);
   // An SVG with no size of its own reports 0 by 0; give it the frame's size so it still draws.
@@ -254,8 +257,23 @@ async function videoThumbnail(client: ThumbnailClient, libraryId: string, asset:
   });
 }
 
-async function modelThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
-  const bytes = await client.previewModelThumbnail(libraryId, asset.id);
+/** The first of a few files in the ZIP that can be drawn. Its list of files is read, never the whole ZIP. */
+async function zipThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
+  const [names] = await client.zipNames(libraryId, [asset.id]);
+  for (const inside of zipCovers(names?.paths ?? []).slice(0, ZIP_TRIES)) {
+    try {
+      const picture = zipItemKind(inside) === "model"
+        ? await modelPicture(await client.previewZipModel(libraryId, asset.id, inside, true))
+        : await imagePicture(await client.previewZipItem(libraryId, asset.id, inside, true));
+      if (picture) return picture;
+    } catch {
+      // Damaged or too large; the next one may do.
+    }
+  }
+  return null;
+}
+
+async function modelPicture(bytes: ArrayBuffer): Promise<string | null> {
   const mesh = decodeModelMesh(bytes);
   // three.js loads on the first model thumbnail, like the viewer.
   const { renderModelThumbnail } = await import("./modelScene");

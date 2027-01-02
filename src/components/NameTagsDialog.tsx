@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { choiceKey, doubtSummary, findNameTags, isChosen, nameTagChanges, nameTagsSummary, shownName, type FoundTag, type NameMatch } from "../nameTags";
+import { useSingleGroupsHere } from "../singleGroups";
 import { plural } from "../plural";
 import type { TagChangeRequest } from "../tagUndo";
 import type { Asset } from "../types";
@@ -30,7 +31,8 @@ export function NameTagsDialog({ assets, availableTags, busy, onCancel, onConfir
   const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
-  const { found, blocked } = useMemo(() => findNameTags(assets, availableTags), [assets, availableTags]);
+  const singles = useSingleGroupsHere();
+  const { found, blocked } = useMemo(() => findNameTags(assets, availableTags, singles), [assets, availableTags, singles]);
   const changes = useMemo(() => nameTagChanges(found, choices), [found, choices]);
   const single = assets.length === 1;
   const confirmRef = useRef<HTMLButtonElement>(null);

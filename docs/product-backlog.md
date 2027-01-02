@@ -401,4 +401,60 @@ The owner gave time for improvements that stay with what the app is for and left
 
 The owner approved the design on 2027-01-02. Not included: new tags made from names, other forms of a word, tags from folder names for the files inside, and doing it automatically for new files.
 
+## TAG-COLORS — Colors for tags, and removing a whole group
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the designs for [colors](design/tag-colors.md) and [removing a group](design/tagging.md), and TAG-COLORS-01 and TAG-COLORS-02 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: own colors, and colors in the backup.
+
+## SEARCH-ZIP — Find a ZIP file by what is in it
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/search-in-zips.md) and SEARCH-ZIP-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: lists kept on disk, looking inside without being asked, and RAR and 7z.
+
+## UNPACK-PART — Take one file or folder out of a ZIP file
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/unpack-part.md) and UNPACK-PART-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: several items at once, and dragging one out of the list.
+
+## COPY-TAGS — Copy the tags of one item onto others
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/tagging.md) and COPY-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+## BACKUP-LOOKS — Tag colors and favorite folders in the backup
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/backup-looks.md) and BACKUP-LOOKS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: the folder a library was left in, and the places in films.
+
+## SEARCH-TAGS — Tags that match the typed search
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/tagging.md) and SEARCH-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+## SIMILAR-TAGS — Find tags written in two ways
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/similar-tags.md) and SIMILAR-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: remembering **Not the same** after a restart.
+
+## PREVIEW-IN-ZIP — See a picture or 3D model in a ZIP file
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/preview-in-zip.md) and PREVIEW-IN-ZIP-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: PDF and Office files, videos and a ZIP in a ZIP.
+
+## ZIP-CARDS — Show what is in a ZIP file on its card
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/zip-card-pictures.md) and ZIP-CARDS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: choosing the picture by hand, and STEP files.
+
+## SINGLE-GROUPS — Only one tag of a group per item
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/single-groups.md) and SINGLE-GROUPS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. The JSON backup holds the option too.
+
 ## Broader deferred capabilities
