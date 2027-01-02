@@ -6718,6 +6718,17 @@ describe("rename and move", () => {
     expect(rowNamed("x.stl").getAttribute("aria-selected")).toBe("true");
   });
 
+  it("offers a new folder named after the selected files", () => {
+    setLibraryResult({ assets: [...tree, row("wing_left.stl"), row("wing_right.stl")] });
+    render(<App />);
+    fireEvent.click(rowNamed("wing_left.stl"));
+    fireEvent.click(rowNamed("wing_right.stl"), { metaKey: true });
+    fireEvent.click(menu("wing_right.stl").getByRole("menuitem", { name: "Move to a new folder…" }));
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "New folder name" });
+    expect([field.value, document.activeElement === field]).toEqual(["wing", true]);
+    expect(actions.moveAssets).not.toHaveBeenCalled();
+  });
+
   it("moves the whole selection from the bar", async () => {
     setLibraryResult({ assets: tree });
     render(<App />);

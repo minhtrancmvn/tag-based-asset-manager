@@ -553,4 +553,10 @@ The owner gave time for features and left the choice open. Not included: showing
 
 The owner gave time for features and left the choice open. Not included: collages for folders, other picture sizes, and a larger picture under the pointer.
 
+## MOVE-TOGETHER — Move to a new folder
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/move-to-new-folder.md) and MOVE-TOGETHER-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: choosing another library for it in one step.
+
 ## Broader deferred capabilities

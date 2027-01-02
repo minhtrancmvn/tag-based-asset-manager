@@ -153,6 +153,20 @@ describe("MoveAssetsDialog", () => {
       return { ...props, onCreateFolder };
     }
 
+    it("starts with the row open and a name taken from the items", async () => {
+      const wings = [row("F/wing_left.stl", "file"), row("F/wing_right.stl", "file")];
+      const { onCreateFolder, onMove } = setupMaking({ assets: wings, together: true, contentOf: (folder) => folder.relativePath === "F" ? [row("F/Wing", "folder"), ...wings] : [] });
+      expect([nameField().value, document.activeElement === nameField()]).toEqual(["wing 2", true]);
+      await enter(nameField());
+      expect(onCreateFolder).toHaveBeenCalledExactlyOnceWith(folders[2], "wing 2");
+      await enter(screen.getByRole("radio", { name: "F/wing 2" }));
+      expect(onMove).toHaveBeenCalledExactlyOnceWith(wings, row("F/wing 2", "folder"), []);
+    });
+    it("starts with the usual name when the items share none", () => {
+      setupMaking({ assets: [row("F/cube.stl", "file"), row("F/ball.stl", "file")], together: true });
+      expect(nameField().value).toBe("New folder");
+    });
+
     it("makes one where the items are, chooses it, and Enter moves", async () => {
       const { onCreateFolder, onMove } = setupMaking({ contentOf: (folder) => folder.relativePath === "F" ? [row("F/New folder", "folder")] : [] });
       fireEvent.click(button("New folder"));

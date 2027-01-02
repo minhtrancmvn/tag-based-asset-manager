@@ -1,8 +1,25 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { nameProblem, sameName, splitName, renamedSubtitle, subtitleLabel, subtitlesOf } from "./assetName";
+import { commonName, nameProblem, sameName, splitName, renamedSubtitle, subtitleLabel, subtitlesOf } from "./assetName";
 import type { Asset } from "./types";
+
+describe("commonName", () => {
+  const common = (...names: string[]) => commonName(names.map((name) => ({ name, kind: "file" as const })));
+  it.each([
+    [["wing_left.stl", "wing_lower.stl"], "wing"],
+    [["Dragon Body.stl", "dragon body supported.3mf"], "Dragon Body"],
+    [["part-01.stl", "part-02.stl"], "part"],
+    [["part1.stl", "part2.stl"], null],
+    [["Gear (small).stl", "Gear (large).stl"], "Gear"],
+    [["Gear.stl"], "Gear"],
+    [["Gear.stl", "Gear.3mf"], "Gear"],
+    [["a_1.stl", "a_2.stl"], null],
+    [["cube.stl", "sphere.stl"], null],
+    [["R\u00e4der vorn.stl", "Ra\u0308der hinten.stl"], "R\u00e4der"],
+  ])("%j gives %j", (names, expected) => { expect(common(...names as string[])).toBe(expected); });
+  it("takes the whole name of a folder", () => { expect(commonName([{ name: "v1.2", kind: "folder" }])).toBe("v1.2"); });
+});
 
 const names = JSON.parse(readFileSync(resolve("fixtures/asset-names.json"), "utf8")) as { allowed: string[]; refused: Record<string, string[]>; maxBytes: number };
 const file = (path: string, status: Asset["status"] = "ready"): Asset => ({
