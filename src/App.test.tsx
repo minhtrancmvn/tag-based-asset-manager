@@ -10,6 +10,7 @@ import { keepFoldersOf, lastFolder, rememberFolder } from "./lastFolders";
 import { useRememberedLayout } from "./layoutPrefs";
 import { forgetDrop, watchDrops } from "./native";
 import { useLibrary } from "./useLibrary";
+import { openWebLink } from "./webLink";
 import { filmOf, keepPlace, knownPlace } from "./watchPlace";
 import { watchWindowVisibility } from "./windowVisibility";
 import { deriveRenameMigration } from "./tagRename";
@@ -34,6 +35,7 @@ vi.mock("./windowVisibility", async (importActual) => {
   return { watchWindowVisibility: vi.fn(actual.watchWindowVisibility) };
 });
 vi.mock("./native", async (importActual) => ({ ...await importActual<typeof import("./native")>(), watchDrops: vi.fn(), forgetDrop: vi.fn() }));
+vi.mock("./webLink", async (importActual) => ({ ...await importActual<typeof import("./webLink")>(), openWebLink: vi.fn(async () => {}) }));
 vi.mock("./lastFolders", () => ({ lastFolder: vi.fn(async () => ""), rememberFolder: vi.fn(), keepFoldersOf: vi.fn() }));
 vi.mock("./layoutPrefs", () => ({ useRememberedLayout: vi.fn() }));
 vi.mock("./appVersion", () => ({ DEVELOPMENT_VERSION: "Development build · version unavailable", getAppVersion: vi.fn() }));
@@ -1547,6 +1549,24 @@ describe("scanned library UI", () => {
     expect(screen.getAllByRole("button", { name: "Remove tag style:flexi" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "style:flexi" })).toHaveLength(2);
     expect(screen.queryByText(/Tags and notes are stored in per-directory/)).toBeNull();
+  });
+
+  it("opens a web address in the notes only after asking", async () => {
+    vi.mocked(openWebLink).mockClear();
+    setLibraryResult({ assets: [{ ...assets[0], metadataId: "m", metadataRevision: "r", notes: "From https://example.com/thing:1, scaled." }] });
+    render(<App />);
+    fireEvent.click(assetRows()[0]);
+    const link = screen.getByRole("link", { name: "https://example.com/thing:1" });
+    expect(link.parentElement!.textContent).toBe("From https://example.com/thing:1, scaled.");
+    fireEvent.click(link);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Open web link" })).toBeNull();
+    expect(document.activeElement).toBe(link);
+    fireEvent.keyDown(link, { key: "Enter" });
+    expect(openWebLink).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
+    expect(openWebLink).toHaveBeenCalledWith("https://example.com/thing:1");
+    await act(async () => {});
   });
 
   it("edits notes with explicit Save and Cancel; empty Save clears optional notes", async () => {

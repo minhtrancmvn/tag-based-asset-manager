@@ -662,6 +662,11 @@ button.tag-chip:hover { filter: brightness(.96); }
 .metadata-id { margin: 10px 0 0; overflow-wrap: anywhere; color: var(--muted); font-family: var(--mono); font-size: var(--fs-micro); }
 .notes-heading { margin-top: 18px; }
 .notes-text { margin: 0; color: var(--ink); font-size: var(--fs-body); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-link { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.note-link:hover { text-decoration-thickness: 2px; }
+.note-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+.note-link-question { position: static; margin-top: 8px; box-shadow: none; }
+.note-link-failed { margin: 6px 0 0; color: var(--ink); font-size: var(--fs-small); }
 .notes-edit-button { height: 24px; padding: 0 8px; border: 1px solid var(--control); border-radius: var(--radius-chip); background: var(--paper); color: var(--ink); font-size: var(--fs-small); font-weight: 500; }
 .notes-edit-button:hover:not(:disabled) { background: var(--row-hover); }
 .notes-edit-button:disabled { border-color: var(--line); background: var(--disabled-bg); color: var(--disabled-ink); }

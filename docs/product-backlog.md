@@ -463,4 +463,10 @@ The owner gave time for the backlog and left the choice open. The JSON backup ho
 
 The owner gave time for features and left the choice open. Not included: choosing several types at once, and own lists of file extensions.
 
+## NOTE-LINKS — Web addresses in notes as links
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/note-links.md) and NOTE-LINKS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: addresses without `http://` or `https://`, e-mail addresses, and links in the shortened notes of the list and the cards.
+
 ## Broader deferred capabilities

@@ -3,6 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Search } from "lucid
 import type { PdfLink, PdfPages, PdfTextLayer } from "../pdfPages";
 import { findInPdfPage, hasPdfText, MAX_PDF_MATCHES, type PdfMatch } from "../pdfSearch";
 import { openWebLink } from "../webLink";
+import { WebLinkQuestion } from "./WebLinkQuestion";
 
 interface PdfViewerProps {
   data: ArrayBuffer;
@@ -351,13 +352,7 @@ function PdfPageOverlay({ pages, page, lastPage, width, height, matches, current
           style={{ left: `${left * 100}%`, top: `${top * 100}%`, width: `${linkWidth * 100}%`, height: `${linkHeight * 100}%` }}
           onClick={(event) => { setLinkError(null); if ("url" in target) setAsking({ url: target.url, from: event.currentTarget }); else onPage(target.page); }} />;
       })}
-      {asking && (
-        <div className="pdf-link-question" role="group" aria-label="Open web link">
-          <p>Open this address in your browser?</p>
-          <p className="pdf-link-address">{asking.url}</p>
-          <div><button type="button" className="quiet-button" autoFocus onClick={() => answer(false)}>Cancel</button><button type="button" className="quiet-button" onClick={() => answer(true)}>Open in browser</button></div>
-        </div>
-      )}
+      {asking && <WebLinkQuestion url={asking.url} onAnswer={answer} />}
       {linkError && <p className="pdf-link-question" role="alert">{linkError}</p>}
     </>
   );
