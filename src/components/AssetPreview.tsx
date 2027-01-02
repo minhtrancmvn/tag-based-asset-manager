@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Maximize2 } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
@@ -11,7 +11,8 @@ import type { InsideSubtitles, Subtitles } from "../subtitles";
 import { PREVIEW_EXTENSIONS, previewKind } from "../previewKinds";
 import { toAppError } from "../native";
 import { filmOf } from "../watchPlace";
-import { formatSize } from "../catalog";
+import { formatSize, missingWords } from "../catalog";
+import { SearchWordsContext } from "../searchWords";
 import { ModelViewer } from "./ModelViewer";
 import { PdfViewer } from "./PdfViewer";
 import { DocumentViewer } from "./DocumentViewer";
@@ -75,6 +76,7 @@ export function AssetPreview({ onOpen, ...body }: AssetPreviewProps) {
 /** The preview itself, shared by the details panel and the preview window. */
 export function PreviewBody(props: PreviewBodyProps) {
   const { asset, libraryId, disabled, onShown, large } = props;
+  const searchWords = useContext(SearchWordsContext);
   const kind = previewKind(asset);
   if (props.loadModel && kind === "model") {
     const facts = props.loadModelFacts && modelHasFacts(asset.extension)
@@ -104,7 +106,7 @@ export function PreviewBody(props: PreviewBodyProps) {
   }
   if (props.loadZip && kind === "archive") {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadZip} loading="Reading ZIP file…"
-      render={(contents) => <ZipViewer contents={contents} renderItem={props.loadZipItem && ((inside) => <ZipItemBody key={inside} {...{ asset, libraryId, disabled, inside, large }} load={props.loadZipItem!} />)} onUnpack={disabled ? undefined : props.onUnpackPart?.(asset)} large={large} onShown={() => onShown?.("archive")} />} />;
+      render={(contents) => <ZipViewer contents={contents} words={missingWords(asset, searchWords)} renderItem={props.loadZipItem && ((inside) => <ZipItemBody key={inside} {...{ asset, libraryId, disabled, inside, large }} load={props.loadZipItem!} />)} onUnpack={disabled ? undefined : props.onUnpackPart?.(asset)} large={large} onShown={() => onShown?.("archive")} />} />;
   }
   if (props.loadVideo && kind === "video") {
     return <VideoPreviewBody key={`${libraryId}\u0000${asset.id}`} asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadVideo}

@@ -234,8 +234,8 @@ function pathWith(inside: Inside, words: readonly string[]): string | null {
   return line < 0 ? null : inside.text.split("\n")[line];
 }
 
-/** The words that neither the name nor the notes hold. */
-function missingWords(asset: Asset, words: readonly string[]): readonly string[] {
+/** The words that neither the name nor the notes hold: the ones a ZIP file was found by. */
+export function missingWords(asset: Asset, words: readonly string[]): readonly string[] {
   const name = foldText(asset.name);
   const inNotes = words.filter((word) => !name.includes(word));
   if (inNotes.length === 0 || !asset.notes) return inNotes;

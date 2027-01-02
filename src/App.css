@@ -1330,3 +1330,4 @@ button.zip-row[aria-pressed="true"] { background: var(--active); font-weight: 60
 .related-files li em { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .related-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-left: -9px; }
 .related-actions .quiet-button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zip-found { border-radius: var(--radius-chip); background: var(--selection); color: var(--selection-ink); }

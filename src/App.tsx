@@ -35,6 +35,7 @@ import type { GoToPlace } from "./goTo";
 import { SelectionTags } from "./components/SelectionTags";
 import { RelatedFilesList } from "./components/RelatedFilesList";
 import { relatedTo, relateFiles } from "./relatedFiles";
+import { SearchWordsContext } from "./searchWords";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { folderBreadcrumbs, folderIndex, followMoves, holdsAnother, isInsideFolder, itemsBelow, parentFolder, parentFolders } from "./folderBrowse";
 import { RecoveryDialog } from "./components/RecoveryDialog";
@@ -2682,7 +2683,7 @@ function App() {
   const emptyHeadline = loading ? "Loading libraries…" : scanning ? "Scanning library…" : error ? "Scan could not complete" : scanStopped ? "Scan stopped" : noLibrary ? (isDesktop ? "Choose a library to begin" : "Desktop app required") : "No assets found";
 
   return (
-    <TagColorsContext value={tagColors}>
+    <TagColorsContext value={tagColors}><SearchWordsContext value={searchWords}>
     <SingleGroupsContext value={singleGroups}>
     <div ref={appShellRef} className="app-shell" inert={installingUpdate ? true : undefined} onKeyDown={(event) => {
       if (event.key === "Escape") {
@@ -2920,7 +2921,7 @@ function App() {
       {deleteTargets && <DeleteAssetsDialog assets={deleteTargets.assets} subtitles={deleteTargets.subtitles} subtitlesToo={!deleteTargets.staying} addedText={additionText(additionChanges(deleteTargets.staying?.additions ?? [], assetsById))} busy={deleting} onCancel={() => setDeleteTargets(null)} onConfirm={async (assets, along) => { const { staying } = deleteTargets; const outcome = await deleteAssets([...assets, ...along], (moved, undoId) => noteDelete(moved, along, undoId, staying ? addedBefore.current : null), ...(staying ? [{ keep: staying.keep, changes: additionChanges(staying.additions, assetsById), onAdded: noteAdded }] : [])); if (outcome === true || isStaleRefreshed(outcome)) setDuplicatesOpen(null); if (outcome === true) { setDeleteTargets(null); setSelectedIds([]); setAnchorId(null); } else if (isStaleRefreshed(outcome)) { setDeleteTargets(null); return false; } return outcome; }} />}
     </div>
     </SingleGroupsContext>
-    </TagColorsContext>
+    </SearchWordsContext></TagColorsContext>
   );
 }
 

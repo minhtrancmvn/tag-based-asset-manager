@@ -541,4 +541,10 @@ The owner gave time for features and left the choice open. Not included: notes a
 
 The owner gave time for features and left the choice open. Not included: joining files by hand, files that only share a folder, moving or renaming them together, and showing them as one item in the list.
 
+## ZIP-FOUND — A found ZIP file opens where the search found something
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/zip-found.md) and ZIP-FOUND-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: showing a found file's picture at once, and jumping from one match to the next.
+
 ## Broader deferred capabilities

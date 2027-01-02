@@ -32,6 +32,20 @@ describe("ZipViewer", () => {
     expect(screen.getByText(/Protected with a password/)).toBeTruthy();
   });
 
+  it("opens the folders of what a search found, and marks it", () => {
+    const marked = () => [...document.querySelectorAll(".zip-found .zip-name")].map((name) => name.textContent);
+    const contents = { entries: [file("Parts/Left/wing.stl"), file("Parts/body.stl"), file("Dragon wings/a.stl"), file("Dragon wings/b.stl"), ...Array.from({ length: 300 }, (_, index) => file(`x${index}.txt`)), file("zz wing.txt")], protected: false };
+    const { rerender } = render(<ZipViewer contents={contents} words={["wing"]} />);
+    // The folder is what was found, not each file in it.
+    expect(marked()).toEqual(["Dragon wings", "wing.stl", "zz wing.txt"]);
+    expect(screen.getByText(/3 matches/)).toBeTruthy();
+    rerender(<ZipViewer contents={contents} words={["parts", "body"]} />);
+    expect(marked()).toEqual(["body.stl"]);
+    rerender(<ZipViewer contents={contents} />);
+    expect(marked()).toEqual([]);
+    expect(screen.queryByText(/match/)).toBeNull();
+  });
+
   it("unpacks one file or folder by its path, and nothing that needs a password", () => {
     const onUnpack = vi.fn();
     const entries = [file("Parts/wing.stl"), file("read me.txt")];
