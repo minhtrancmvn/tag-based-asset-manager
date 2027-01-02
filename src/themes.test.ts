@@ -185,7 +185,7 @@ describe("tag colors", () => {
   });
 
   it("has a dark set for exactly the dark themes", () => {
-    const block = css.match(/:root:is\(([^)]*)\) \{\n {2}\[data-tag-color/)![1]!;
+    const block = css.match(/:root:is\(([^)]*)\) \{\r?\n {2}\[data-tag-color/)![1]!;
     expect([...block.matchAll(/data-theme="(\w+)"/g)].map((match) => match[1]).sort()).toEqual([...darkThemes].sort());
   });
 });
