@@ -3086,10 +3086,14 @@ pub async fn preview_zip(
 /// Latest request for a file in a ZIP, of both commands below.
 static LATEST_ZIP_ITEM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// True once a newer file in a ZIP, another ZIP or a model was asked for.
-fn zip_item_superseded() -> impl Fn() -> bool {
+/// True once a newer file in a ZIP, another ZIP or a model was asked for. Never for a card, which stops no other either.
+fn zip_item_superseded(for_card: bool) -> impl Fn() -> bool {
     use std::sync::atomic::Ordering;
-    let request = LATEST_ZIP_ITEM.fetch_add(1, Ordering::SeqCst) + 1;
+    let request = if for_card {
+        0
+    } else {
+        LATEST_ZIP_ITEM.fetch_add(1, Ordering::SeqCst) + 1
+    };
     let others = || {
         (
             LATEST_ZIP_PREVIEW.load(Ordering::SeqCst),
@@ -3097,7 +3101,7 @@ fn zip_item_superseded() -> impl Fn() -> bool {
         )
     };
     let before = others();
-    move || LATEST_ZIP_ITEM.load(Ordering::SeqCst) != request || others() != before
+    move || !for_card && (LATEST_ZIP_ITEM.load(Ordering::SeqCst) != request || others() != before)
 }
 
 /// Reads one picture or text file in a ZIP asset for the preview. `inside` is a path as `preview_zip` lists it.
@@ -3106,10 +3110,11 @@ pub async fn preview_zip_item(
     library_id: String,
     asset_id: String,
     inside: String,
+    for_card: bool,
     state: State<'_, BackendState>,
 ) -> CommandResult<asset_operations::PreviewResult> {
     let state = state.inner().clone();
-    let superseded = zip_item_superseded();
+    let superseded = zip_item_superseded(for_card);
     tauri::async_runtime::spawn_blocking(move || {
         let downloads = &asset_operations::reading_downloads;
         asset_operations::preview_zip_item_domain(
@@ -3131,10 +3136,11 @@ pub async fn preview_zip_model(
     library_id: String,
     asset_id: String,
     inside: String,
+    for_card: bool,
     state: State<'_, BackendState>,
 ) -> CommandResult<tauri::ipc::Response> {
     let state = state.inner().clone();
-    let superseded = zip_item_superseded();
+    let superseded = zip_item_superseded(for_card);
     tauri::async_runtime::spawn_blocking(move || {
         let step = |source: &[u8], cancelled: &dyn Fn() -> bool| {
             mesh_step_within(crate::step_helper::TIMEOUT, source, cancelled)

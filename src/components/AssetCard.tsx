@@ -48,7 +48,8 @@ export interface AssetCardProps {
 /** Folders with thumbnailed files inside, as the first few of them. Pure, so the cards stay cheap to render. */
 export function collageFor(asset: Asset, children: readonly Asset[] | undefined): Asset[] {
   if (asset.kind !== "folder" || !children || children.length === 0) return [];
-  const candidates = children.filter((child) => thumbnailKind(child) !== null);
+  // Many ZIP files have nothing to show, which would leave an empty place.
+  const candidates = children.filter((child) => ![null, "zip"].includes(thumbnailKind(child)));
   candidates.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   return candidates.slice(0, FOLDER_COLLAGE_SIZE);
 }

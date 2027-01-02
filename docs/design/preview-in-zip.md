@@ -27,4 +27,4 @@ The app lists what is in a ZIP file and can take one file out. To know which of 
 
 ## Left out
 
-PDF and Office files, videos and a ZIP in a ZIP; arrow keys from one file to the next; pictures of a ZIP's contents on its card.
+PDF and Office files, videos and a ZIP in a ZIP; arrow keys from one file to the next. Pictures on the card of a ZIP came later, see [zip-card-pictures.md](zip-card-pictures.md).

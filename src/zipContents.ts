@@ -39,6 +39,26 @@ export function zipItemKind(path: string): "model" | "image" | "text" | null {
   return kind === "model" || kind === "image" || kind === "text" ? kind : null;
 }
 
+/** A name that says the picture is meant to be looked at first. */
+const COVER = /cover|preview|thumb|render|main|front|hero/i;
+/** Pictures of this kind are often only buttons or drawings. */
+const MINOR_PICTURE = /\.(svg|ico|gif|bmp)$/i;
+const STEP = /\.(step|stp)$/i;
+
+/** The files of a ZIP that could stand for it on a card, the best first: pictures, then 3D models. */
+export function zipCovers(paths: readonly string[]): string[] {
+  const rank = (path: string): number | null => {
+    const kind = zipItemKind(path);
+    if (kind === "image") return MINOR_PICTURE.test(path) ? 2 : COVER.test(path.slice(path.lastIndexOf("/") + 1)) ? 0 : 1;
+    // A STEP file takes long to read.
+    return kind === "model" && !STEP.test(path) ? 3 : null;
+  };
+  return paths
+    .flatMap((path) => { const own = rank(path); return own === null ? [] : [{ path, rank: own, depth: path.split("/").length }]; })
+    .sort((a, b) => a.rank - b.rank || a.depth - b.depth || compareText(a.path, b.path))
+    .map(({ path }) => path);
+}
+
 /** The entries as a tree. Folders that show only in the path of a file are added. */
 export function zipTree(entries: readonly ZipEntry[]): ZipNode {
   const root: ZipNode = { name: "", path: "", sizeBytes: 0, files: 0, children: [] };

@@ -1681,3 +1681,9 @@ Checks: TypeScript, 659 App tests and 1,994 other page tests, 1,197 Rust tests, 
 Read all changes of `feature/tag-colors` again and tried in the app what the notes above listed as not tried. **Find similar tags** moved from the buttons at the bottom of the sidebar to the heading **Tags**, because in a low window one more button there pushed the tags out of sight. Nothing else had to change.
 
 Checks: TypeScript, 659 App tests and 1,994 other page tests pass; the Rust code is unchanged since the entry above.
+
+## Pictures on the cards of ZIP files (2027-01-02)
+
+Design: `docs/design/zip-card-pictures.md`. Built on `feature/tag-colors` in the same free time. The card of a ZIP file shows a picture from inside it, or its first 3D model.
+
+Checks: TypeScript, 659 App tests and 1,996 other page tests, 1,197 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see ZIP-CARDS-01. Seeing it there took the ZIP mark out of the small pictures in **Find duplicates**, where it covered the model. Not run on Windows.

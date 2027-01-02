@@ -445,4 +445,10 @@ The owner gave time for the backlog and left the choice open. Not included: reme
 
 The owner gave time for the backlog and left the choice open. Not included: PDF and Office files, videos and a ZIP in a ZIP.
 
+## ZIP-CARDS — Show what is in a ZIP file on its card
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/zip-card-pictures.md) and ZIP-CARDS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: choosing the picture by hand, and STEP files.
+
 ## Broader deferred capabilities

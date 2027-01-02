@@ -923,6 +923,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .duplicate-folder .quiet-button { flex: 0 0 auto; }
 .duplicate-group-body { display: grid; flex: 1 1 auto; min-width: 0; gap: 10px; }
 .duplicate-picture { position: relative; display: grid; flex: 0 0 auto; width: 96px; height: 72px; place-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--panel); }
+.duplicate-picture .card-folder-badge { display: none; }
 .duplicate-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--fs-body); }
 .duplicate-group-heading strong { font-weight: 600; }
 .duplicate-copy { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
