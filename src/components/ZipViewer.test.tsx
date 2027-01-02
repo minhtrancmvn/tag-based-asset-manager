@@ -44,6 +44,28 @@ describe("ZipViewer", () => {
     expect(screen.queryByRole("button", { name: /^Unpack/ })).toBeNull();
   });
 
+  it("shows one file at a time, and only files it can show", () => {
+    const entries = [file("Parts/wing.stl"), file("front.PNG"), file("plan.pdf"), file("stl")];
+    const renderItem = (path: string) => <p>drawn {path}</p>;
+    const { rerender } = render(<ZipViewer contents={{ entries, protected: false }} renderItem={renderItem} />);
+    expect(screen.queryByRole("button", { name: /plan\.pdf|^stl/ })).toBeNull();
+    const picture = screen.getByRole("button", { name: /front\.PNG/ });
+    expect(screen.getByText(/Click a picture/)).toBeTruthy();
+    fireEvent.click(picture);
+    expect(screen.getByText("drawn front.PNG")).toBeTruthy();
+    expect(picture.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /^Parts/ }));
+    fireEvent.click(screen.getByRole("button", { name: /wing\.stl/ }));
+    expect(screen.queryByText("drawn front.PNG")).toBeNull();
+    expect(screen.getByText("drawn Parts/wing.stl")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close this file" }));
+    expect(screen.queryByText(/^drawn/)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /wing\.stl/ }));
+    rerender(<ZipViewer contents={{ entries, protected: true }} renderItem={renderItem} />);
+    expect(screen.queryByRole("button", { name: /front/ })).toBeNull();
+    expect(screen.queryByText(/Click a picture/)).toBeNull();
+  });
+
   it("says when there is nothing in it", () => {
     render(<ZipViewer contents={{ entries: [], protected: false }} />);
     expect(screen.getByText("This ZIP file is empty.")).toBeTruthy();

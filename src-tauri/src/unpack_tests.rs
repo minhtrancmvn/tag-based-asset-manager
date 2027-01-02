@@ -870,3 +870,141 @@ fn a_newer_request_stops_listing() {
     let file = fs::File::open(path).unwrap();
     assert!(crate::backend::zip_contents::read(file, &|| true).is_err());
 }
+
+impl Setup {
+    /// Content or message, and whether it was cut.
+    fn shown(&self, inside: &str) -> Result<(String, bool), String> {
+        crate::backend::asset_operations::preview_zip_item_domain(
+            &self.library.state,
+            "library",
+            "path:Pack.zip",
+            inside,
+            &|_| false,
+            &|| false,
+        )
+        .map(|found| (found.content.or(found.message).unwrap(), found.truncated))
+        .map_err(|error| error.message)
+    }
+
+    /// The bytes that reach the STEP helper stand for the mesh of a STEP file.
+    fn model(&self, inside: &str) -> Result<Vec<u8>, String> {
+        crate::backend::asset_operations::preview_zip_model_domain(
+            &self.library.state,
+            "library",
+            "path:Pack.zip",
+            inside,
+            &|_| false,
+            &|| false,
+            &|source, _| Ok(source.to_vec()),
+        )
+        .map_err(|error| error.message)
+    }
+
+    fn with_pack(entries: &[Entry]) -> Self {
+        let setup = setup();
+        setup.library_zip("Pack.zip", entries);
+        setup.library.snapshot();
+        setup
+    }
+}
+
+const TRIANGLE: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+
+#[test]
+fn one_file_of_a_zip_is_shown_without_unpacking() {
+    let long = "a".repeat(70_000);
+    let setup = Setup::with_pack(&[
+        entry("Dragon/", ""),
+        entry("/Dragon//front.PNG", "picture"),
+        entry("Dragon/read me.txt", "Grüße"),
+        entry("Dragon/long.txt", &long),
+        entry("Dragon/body.obj", TRIANGLE),
+        entry("Dragon/part.step", "ISO"),
+        entry("Dragon/plan.pdf", "%PDF"),
+    ]);
+    let before = everything(&setup.library.root);
+    let (picture, _) = setup.shown("Dragon/front.PNG").unwrap();
+    assert_eq!(picture, "data:image/png;base64,cGljdHVyZQ==");
+    assert_eq!(
+        setup.shown("Dragon/read me.txt"),
+        Ok(("Grüße".into(), false))
+    );
+    assert_eq!(
+        setup.shown("Dragon/long.txt"),
+        Ok((long[..64 * 1024].into(), true))
+    );
+    let mesh = setup.model("Dragon/body.obj").unwrap();
+    assert!(crate::model_mesh::check_encoded(&mesh, &Default::default()));
+    assert_eq!(setup.model("Dragon/part.step").unwrap(), b"ISO");
+    let (message, _) = setup.shown("Dragon/plan.pdf").unwrap();
+    assert!(message.contains("unavailable"), "{message}");
+    assert!(setup.model("Dragon/front.PNG").is_err());
+    assert_eq!(everything(&setup.library.root), before);
+}
+
+#[test]
+fn says_why_a_file_of_a_zip_is_not_shown() {
+    let mut secret = entry("secret.txt", "abc");
+    secret.flags = 1;
+    // bzip2
+    let mut odd = entry("odd.txt", "abc");
+    odd.method = 12;
+    let mut broken = entry("broken.obj", TRIANGLE);
+    broken.checksum ^= 1;
+    let setup = Setup::with_pack(&[
+        secret,
+        odd,
+        broken,
+        entry("empty.obj", ""),
+        entry("__MACOSX/a.txt", "helper"),
+        entry("folder.txt/", ""),
+    ]);
+    let why = |inside: &str| setup.shown(inside).unwrap_err();
+    assert!(why("secret.txt").contains("password"));
+    assert!(why("odd.txt").contains("packed in a way"));
+    assert!(setup.model("broken.obj").unwrap_err().contains("damaged"));
+    assert!(setup.model("empty.obj").is_err());
+    for gone in ["../secret.txt", "a.txt", "__MACOSX/a.txt", "folder.txt"] {
+        assert!(why(gone).contains("no longer"), "{gone}");
+    }
+}
+
+#[test]
+fn a_file_of_a_zip_stops_at_its_limit() {
+    use crate::backend::zip_contents::{read_item, Amount};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.zip");
+    let mut packed = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    packed.write_all(&vec![0; 5_000_000]).unwrap();
+    let mut large = entry("a.png", "");
+    large.data = packed.finish().unwrap();
+    large.method = 8;
+    large.size = 5_000_000;
+    let mut liar = large.clone();
+    liar.name = b"liar.png".to_vec();
+    liar.size = 10;
+    fs::write(&path, zip_bytes(&[large, liar, entry("b.png", "12345")])).unwrap();
+    let read = |inside: &str, most, stopped: bool| {
+        let file = fs::File::open(&path).unwrap();
+        read_item(file, inside, Amount::Whole(most, "too large"), &|| stopped)
+    };
+    assert_eq!(read("a.png", 2_000_000, false).unwrap_err(), "too large");
+    assert!(read("liar.png", 2_000_000, false).is_err());
+    assert_eq!(read("b.png", 5, false).unwrap(), b"12345");
+    assert_eq!(read("b.png", 4, false).unwrap_err(), "too large");
+    assert!(read("b.png", 5, true).is_err());
+}
+
+#[test]
+fn a_zip_in_the_cloud_is_not_read_for_one_file() {
+    let setup = Setup::with_pack(&[entry("a.txt", "abc")]);
+    let error = crate::backend::asset_operations::preview_zip_item_domain(
+        &setup.library.state,
+        "library",
+        "path:Pack.zip",
+        "a.txt",
+        &|_| true,
+        &|| false,
+    );
+    assert!(error.unwrap_err().message.contains("only in the cloud"));
+}

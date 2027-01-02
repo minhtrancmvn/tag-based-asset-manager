@@ -179,6 +179,8 @@ pub fn run() {
             backend::preview_document,
             backend::preview_zip,
             backend::zip_names,
+            backend::preview_zip_item,
+            backend::preview_zip_model,
             backend::preview_pdf,
             backend::prepare_video,
             backend::prepare_video_thumbnail,

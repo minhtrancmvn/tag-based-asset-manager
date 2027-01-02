@@ -13,7 +13,7 @@ import { createThumbnailApi } from "./thumbnailApi";
 import { ThumbnailStore } from "./thumbnails";
 import type { ModelMesh } from "./modelMesh";
 import type { DocumentPreview } from "./documentPreview";
-import type { ZipContents } from "./zipContents";
+import { zipItemKind, type ZipContents, type ZipItem } from "./zipContents";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { VideoSource } from "./videoSource";
 import { deriveRenameMigration, normalizeRenameMapping } from "./tagRename";
@@ -255,6 +255,14 @@ interface ActiveRename {
   libraryId: string;
   scanId: string;
   cancelled: boolean;
+}
+
+function meshFrom(bytes: ArrayBuffer): ModelMesh {
+  try {
+    return decodeModelMesh(bytes);
+  } catch {
+    throw { message: "This model could not be shown.", path: null, details: null } satisfies AppError;
+  }
 }
 
 function renameFailure(message: string): never {
@@ -1825,13 +1833,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     if (modelRequest.current?.key === key) return modelRequest.current.promise;
     const generation = scanGeneration.current;
     const promise = (async () => {
-      const bytes = await client.previewModel(libraryId, asset.id);
-      let mesh: ModelMesh;
-      try {
-        mesh = decodeModelMesh(bytes);
-      } catch {
-        throw { message: "This model could not be shown.", path: null, details: null } satisfies AppError;
-      }
+      const mesh = meshFrom(await client.previewModel(libraryId, asset.id));
       if (!mounted.current || generation !== scanGeneration.current || stateRef.current.activeLibraryId !== libraryId) return null;
       modelCache.current = { key, mesh };
       return mesh;
@@ -1878,6 +1880,16 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const previewZip = useCallback((asset: Asset): Promise<ZipContents | null> => (
     sharedPreview(zipCache, zipRequest, asset, (libraryId) => client.previewZip(libraryId, asset.id))
   ), [client, sharedPreview]);
+  /** One file of a ZIP. Not cached, and dropped like the previews above when it arrives too late. */
+  const previewZipItem = useCallback(async (asset: Asset, inside: string): Promise<ZipItem | null> => {
+    const libraryId = stateRef.current.activeLibraryId;
+    if (!client.isDesktop || !libraryId || scanBusy.current || operation.current) return null;
+    const generation = scanGeneration.current;
+    const item: ZipItem = zipItemKind(inside) === "model"
+      ? { kind: "model", mesh: meshFrom(await client.previewZipModel(libraryId, asset.id, inside)) }
+      : { kind: "file", preview: await client.previewZipItem(libraryId, asset.id, inside) };
+    return mounted.current && generation === scanGeneration.current && stateRef.current.activeLibraryId === libraryId ? item : null;
+  }, [client]);
   const previewVideo = useCallback((asset: Asset, readAll = false): Promise<VideoSource | null> => {
     // The answer to "read all of it" takes the place of the question, for the details panel and the window alike.
     if (readAll && videoCache.current?.value.kind === "needsFullRead") {
@@ -2229,7 +2241,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewZip, readZipNames: client.zipNames, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewZip, previewZipItem, readZipNames: client.zipNames, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

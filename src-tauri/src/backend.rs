@@ -3083,6 +3083,77 @@ pub async fn preview_zip(
     .map_err(|error| AppError::from(format!("ZIP preview task failed: {error}")))?
 }
 
+/// Latest request for a file in a ZIP, of both commands below.
+static LATEST_ZIP_ITEM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// True once a newer file in a ZIP, another ZIP or a model was asked for.
+fn zip_item_superseded() -> impl Fn() -> bool {
+    use std::sync::atomic::Ordering;
+    let request = LATEST_ZIP_ITEM.fetch_add(1, Ordering::SeqCst) + 1;
+    let others = || {
+        (
+            LATEST_ZIP_PREVIEW.load(Ordering::SeqCst),
+            LATEST_MODEL_PREVIEW.load(Ordering::SeqCst),
+        )
+    };
+    let before = others();
+    move || LATEST_ZIP_ITEM.load(Ordering::SeqCst) != request || others() != before
+}
+
+/// Reads one picture or text file in a ZIP asset for the preview. `inside` is a path as `preview_zip` lists it.
+#[tauri::command]
+pub async fn preview_zip_item(
+    library_id: String,
+    asset_id: String,
+    inside: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<asset_operations::PreviewResult> {
+    let state = state.inner().clone();
+    let superseded = zip_item_superseded();
+    tauri::async_runtime::spawn_blocking(move || {
+        let downloads = &asset_operations::reading_downloads;
+        asset_operations::preview_zip_item_domain(
+            &state,
+            &library_id,
+            &asset_id,
+            &inside,
+            downloads,
+            &superseded,
+        )
+    })
+    .await
+    .map_err(|error| AppError::from(format!("ZIP preview task failed: {error}")))?
+}
+
+/// Reads one 3D model in a ZIP asset, as `preview_model` does for an asset.
+#[tauri::command]
+pub async fn preview_zip_model(
+    library_id: String,
+    asset_id: String,
+    inside: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<tauri::ipc::Response> {
+    let state = state.inner().clone();
+    let superseded = zip_item_superseded();
+    tauri::async_runtime::spawn_blocking(move || {
+        let step = |source: &[u8], cancelled: &dyn Fn() -> bool| {
+            mesh_step_within(crate::step_helper::TIMEOUT, source, cancelled)
+        };
+        asset_operations::preview_zip_model_domain(
+            &state,
+            &library_id,
+            &asset_id,
+            &inside,
+            &asset_operations::reading_downloads,
+            &superseded,
+            &step,
+        )
+        .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("ZIP preview task failed: {error}")))?
+}
+
 /// Lists what is in up to 20 ZIP assets, for the search. Nothing is unpacked or downloaded.
 #[tauri::command]
 pub async fn zip_names(

@@ -1669,3 +1669,9 @@ Checks: type check, 657 App tests and 1,989 other page tests, 1,193 Rust tests, 
 Design: `docs/design/similar-tags.md`. Built on `feature/tag-colors` in the same free time. Lists tags that may be the same one written in two ways and merges two of them through the existing rename.
 
 Checks: TypeScript, 658 App tests and 1,992 other page tests, 1,193 Rust tests, clippy and the format check pass. Tried in the app on one Mac: a merge, its Undo, a pair called not the same, and coming back to the list. That showed that Esc did nothing after a cancelled rename, because the button behind the dialog had taken the focus; fixed with a test. Not tried on Windows.
+
+## A picture or 3D model in a ZIP file (2027-01-02)
+
+Design: `docs/design/preview-in-zip.md`. Built on `feature/tag-colors` in the same free time. A click on a picture, text file or 3D model in the list of a ZIP's contents shows it, without unpacking anything to the drive.
+
+Checks: TypeScript, 659 App tests and 1,994 other page tests, 1,197 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see PREVIEW-IN-ZIP-01. Seeing it there changed the layout: the list now stays where it is from one file to the next. Not run on Windows.

@@ -52,7 +52,7 @@ Validate metadata scans fresh state and reports malformed manifests, missing ref
 
 **Unpacking ZIP files:** when you add a ZIP file, by any of these ways, **Unpack ZIP files** is ticked and the dialog shows what it becomes: the folder or file in it, or a folder named like the ZIP. Untick it to add the ZIP file itself. Nothing is replaced, and the original stays where it is. A ZIP that is protected with a password, damaged or unsafe to unpack is added as a file, and the dialog says why. RAR and 7z files are added as they are.
 
-Selecting a ZIP file shows the files and folders in it, with sizes, in the details panel and with Space in the preview window. Nothing is unpacked for that. A ZIP file that is only in the cloud has to be downloaded first.
+Selecting a ZIP file shows the files and folders in it, with sizes, in the details panel and with Space in the preview window. Click a picture, text file or 3D model in the list to see it. Nothing is unpacked for that. A ZIP file that is only in the cloud has to be downloaded first.
 
 For a ZIP file that is already in the library, right-click it, or several in one folder, and choose **Unpack…**. The result goes beside the ZIP file, which stays, and gets its tags and notes unless you turn that off. **Move the ZIP file to Trash / Recycle Bin afterwards** is off at first; **Undo** brings the ZIP file back.
 

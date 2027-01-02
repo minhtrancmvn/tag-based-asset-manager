@@ -117,6 +117,7 @@ const actions = {
   previewPdf: vi.fn<(_: Asset) => Promise<ArrayBuffer | null>>(),
   readZipNames: vi.fn<(libraryId: string, assetIds: string[]) => Promise<import("./zipSearch").ZipNames[]>>(async () => []),
   previewZip: vi.fn<(_: Asset) => Promise<import("./zipContents").ZipContents | null>>(async () => null),
+  previewZipItem: vi.fn<(_: Asset, inside: string) => Promise<import("./zipContents").ZipItem | null>>(async () => null),
   previewDocument: vi.fn<(_: Asset) => Promise<import("./documentPreview").DocumentPreview | null>>(),
   previewVideo: vi.fn<(_: Asset) => Promise<import("./videoSource").VideoSource | null>>(),
   previewSubtitles: vi.fn(async () => null),
@@ -220,6 +221,7 @@ function setLibraryResult(overrides: Partial<{
     previewDocument: actions.previewDocument,
     readZipNames: actions.readZipNames,
     previewZip: actions.previewZip,
+    previewZipItem: actions.previewZipItem,
     previewVideo: actions.previewVideo,
     previewSubtitles: actions.previewSubtitles,
     previewInsideSubtitles: actions.previewInsideSubtitles,
@@ -5464,6 +5466,29 @@ describe("preview window", () => {
     fireEvent.keyDown(row("Pack.zip"), { key: " " });
     expect(await within(await screen.findByRole("dialog", { name: "Pack.zip" })).findByText("wing.stl")).toBeTruthy();
     expect(actions.previewAsset).not.toHaveBeenCalledWith(pack);
+  });
+
+  it("shows a file of a ZIP, and says why it can't", async () => {
+    const pack: Asset = { ...brief, id: "pack", name: "Pack.zip", relativePath: "Pack.zip", extension: "zip" };
+    setLibraryResult({ assets: [pack] });
+    const entries = ["front.png", "read me.txt", "broken.txt"].map((path) => ({ path, isFolder: false, sizeBytes: 12 }));
+    actions.previewZip.mockResolvedValue({ entries, protected: false });
+    actions.previewZipItem.mockImplementation(async (_, inside) => {
+      if (inside === "broken.txt") throw { message: "This file in the ZIP is damaged.", path: null, details: null };
+      const image = inside === "front.png";
+      return { kind: "file", preview: { kind: image ? "image" : "text", content: image ? "data:image/png;base64,AA==" : "Print slowly", mimeType: null, truncated: false, message: null } };
+    });
+    render(<App />);
+    fireEvent.click(row("Pack.zip"));
+    const details = within(screen.getByRole("complementary", { name: "Asset details" }));
+    fireEvent.click(await details.findByRole("button", { name: /^front\.png/ }));
+    expect(actions.previewZipItem).toHaveBeenLastCalledWith(pack, "front.png");
+    expect((await details.findByRole("img", { name: "Preview of front.png" })).getAttribute("src")).toBe("data:image/png;base64,AA==");
+    fireEvent.click(details.getByRole("button", { name: /^read me/ }));
+    expect(await details.findByText("Print slowly")).toBeTruthy();
+    expect(details.queryByRole("img", { name: "Preview of front.png" })).toBeNull();
+    fireEvent.click(details.getByRole("button", { name: /^broken/ }));
+    expect((await details.findByRole("alert")).textContent).toBe("This file in the ZIP is damaged.");
   });
 
   it("opens a PDF with Space and gives the viewer the file's bytes", async () => {

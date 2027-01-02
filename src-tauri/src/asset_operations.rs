@@ -683,6 +683,11 @@ pub(super) fn preview_asset_domain(
         .map_err(|error| {
             AppError::at_path(format!("Could not read text preview: {error}"), &path)
         })?;
+    Ok(text_result(bytes))
+}
+
+/// The beginning of a text file. One byte more than the limit says that there is more.
+fn text_result(mut bytes: Vec<u8>) -> PreviewResult {
     let truncated = bytes.len() > TEXT_PREVIEW_LIMIT;
     if truncated {
         bytes.truncate(TEXT_PREVIEW_LIMIT);
@@ -695,15 +700,15 @@ pub(super) fn preview_asset_domain(
                 .expect("valid prefix reported by UTF-8 decoder")
                 .to_string()
         }
-        Err(_) => return Ok(unsupported("Text preview requires valid UTF-8")),
+        Err(_) => return unsupported("Text preview requires valid UTF-8"),
     };
-    Ok(PreviewResult {
+    PreviewResult {
         kind: "text".into(),
         content: Some(text),
         mime_type: Some("text/plain".into()),
         truncated,
         message: truncated.then(|| "Preview truncated to 64 KiB".into()),
-    })
+    }
 }
 
 /// A picture the webview can show: a TIFF as PNG, anything else as it is.
@@ -1347,6 +1352,16 @@ pub(super) fn preview_zip_domain(
     downloads: &dyn Fn(&fs::Metadata) -> bool,
     cancelled: &dyn Fn() -> bool,
 ) -> CommandResult<super::zip_contents::ZipContents> {
+    let zip = open_scanned_zip(state, library_id, asset_id, downloads)?;
+    super::zip_contents::read(zip, cancelled).map_err(AppError::from)
+}
+
+fn open_scanned_zip(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+) -> CommandResult<fs::File> {
     let allowed = |metadata: &fs::Metadata| {
         if downloads(metadata) {
             Err(AppError::from(super::zip_contents::IN_CLOUD))
@@ -1354,8 +1369,65 @@ pub(super) fn preview_zip_domain(
             Ok(())
         }
     };
-    let zip = open_scanned_file(state, library_id, asset_id, is_zip_extension, &allowed)?;
-    super::zip_contents::read(zip.file, cancelled).map_err(AppError::from)
+    open_scanned_file(state, library_id, asset_id, is_zip_extension, &allowed).map(|zip| zip.file)
+}
+
+/// A picture or the beginning of a text file in a scanned ZIP (docs/design/preview-in-zip.md). `inside` is a path as
+/// `preview_zip` lists it: only compared and asked for its extension, never used as a path. Nothing is written.
+pub(super) fn preview_zip_item_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    inside: &str,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+    cancelled: &dyn Fn() -> bool,
+) -> CommandResult<PreviewResult> {
+    use super::zip_contents::{read_item, Amount};
+    let name = Path::new(inside);
+    let mime = image_mime(name);
+    if mime.is_none() && !is_text_candidate(name) {
+        return Ok(unsupported("Preview unavailable for this file type"));
+    }
+    let amount = match mime {
+        Some(_) => Amount::Whole(IMAGE_PREVIEW_LIMIT, "Image exceeds 32 MiB preview limit"),
+        None => Amount::Beginning(TEXT_PREVIEW_LIMIT as u64 + 1),
+    };
+    let zip = open_scanned_zip(state, library_id, asset_id, downloads)?;
+    let bytes = read_item(zip, inside, amount, cancelled).map_err(AppError::from)?;
+    Ok(match mime {
+        Some(mime) => picture_result(mime, bytes),
+        None => text_result(bytes),
+    })
+}
+
+/// A 3D model in a scanned ZIP, in the `model_mesh::encode` layout. Rules as in `preview_zip_item_domain`.
+pub(super) fn preview_zip_model_domain(
+    state: &BackendState,
+    library_id: &str,
+    asset_id: &str,
+    inside: &str,
+    downloads: &dyn Fn(&fs::Metadata) -> bool,
+    cancelled: &dyn Fn() -> bool,
+    step: StepMesher<'_>,
+) -> CommandResult<Vec<u8>> {
+    use super::zip_contents::{read_item, Amount};
+    use crate::model_mesh::{self, ModelError, ModelFormat};
+    let format = Path::new(inside)
+        .extension()
+        .and_then(|extension| ModelFormat::from_extension(extension.to_str()?))
+        .ok_or_else(|| AppError::from("Preview unavailable for this file type"))?;
+    let too_large = ModelError::FileTooLarge.message();
+    let amount = Amount::Whole(model_mesh::MAX_FILE_BYTES, &too_large);
+    let zip = open_scanned_zip(state, library_id, asset_id, downloads)?;
+    let bytes = read_item(zip, inside, amount, cancelled).map_err(AppError::from)?;
+    let message = |error: ModelError| AppError::from(error.message());
+    if format == ModelFormat::Step {
+        return step(&bytes, cancelled).map_err(message);
+    }
+    let limits = model_mesh::Limits::default();
+    let mesh = model_mesh::parse(format, std::io::Cursor::new(bytes), &limits, cancelled)
+        .map_err(message)?;
+    Ok(model_mesh::encode(&mesh))
 }
 
 /// Paths of one ZIP that are kept; more would only come from a file made to fill the memory.

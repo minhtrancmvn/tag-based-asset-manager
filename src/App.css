@@ -1151,9 +1151,21 @@ button.zip-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 
 .zip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zip-size { flex: none; color: var(--muted); }
 .zip-more { color: var(--muted); }
+button.zip-row[aria-pressed="true"] { background: var(--active); font-weight: 600; }
+.zip-item { display: grid; gap: 6px; min-width: 0; align-content: start; }
+.zip-item-heading { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); font-size: var(--fs-small); }
+.zip-item > p { margin: 0; color: var(--muted); font-size: var(--fs-small); }
 .zip-line { display: flex; align-items: center; }
 .zip-unpack { flex: none; width: 24px; height: 24px; min-height: 24px; color: var(--muted); }
 .zip-line:hover > .zip-unpack, .zip-unpack:focus-visible { color: var(--ink); }
+/* Beside the list where there is room for both. */
+@media (min-width: 760px) {
+  .document-viewer-large.zip-showing { grid-template-columns: minmax(220px, 2fr) minmax(0, 3fr); column-gap: 16px; }
+  .document-viewer-large.zip-showing > .document-note { grid-column: 1 / -1; }
+  .document-viewer-large.zip-showing > .document-scroll { grid-column: 1; grid-row: 2; }
+  /* As high as a model, so the window keeps its size from one file to the next. */
+  .document-viewer-large.zip-showing > .zip-item { grid-column: 2; grid-row: 2; min-height: min(calc(68vh + 64px), 744px); }
+}
 .document-viewer-large .document-scroll { max-height: min(68vh, 680px); padding: 14px 18px; font-size: var(--fs-small); }
 .document-viewer-large .document-scroll p { font-size: var(--fs-small); }
 .document-viewer-large .document-table td { max-width: 360px; font-size: var(--fs-small); }

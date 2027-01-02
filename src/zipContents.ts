@@ -1,4 +1,7 @@
 import { compareText } from "./catalog";
+import type { ModelMesh } from "./modelMesh";
+import { previewKind } from "./previewKinds";
+import type { PreviewResult } from "./types";
 
 /** What is in a ZIP file, as `preview_zip` returns it (src-tauri/src/zip_contents.rs). */
 export interface ZipEntry {
@@ -24,6 +27,16 @@ export interface ZipNode {
   files: number;
   /** Null for a file. Folders come first. */
   children: ZipNode[] | null;
+}
+
+/** One file of a ZIP, read for the preview without unpacking it. */
+export type ZipItem = { kind: "model"; mesh: ModelMesh } | { kind: "file"; preview: PreviewResult };
+
+/** How a file in a ZIP can be shown, or null when it can't. */
+export function zipItemKind(path: string): "model" | "image" | "text" | null {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const kind = name.includes(".") ? previewKind({ kind: "file", status: "ready", extension: null, name }) : null;
+  return kind === "model" || kind === "image" || kind === "text" ? kind : null;
 }
 
 /** The entries as a tree. Folders that show only in the path of a file are added. */

@@ -439,4 +439,10 @@ The owner gave time for the backlog and left the choice open. Not included: the 
 
 The owner gave time for the backlog and left the choice open. Not included: remembering **Not the same** after a restart.
 
+## PREVIEW-IN-ZIP — See a picture or 3D model in a ZIP file
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/preview-in-zip.md) and PREVIEW-IN-ZIP-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: PDF and Office files, videos and a ZIP in a ZIP.
+
 ## Broader deferred capabilities

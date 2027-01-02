@@ -28,4 +28,4 @@ Downloaded model packs are ZIP files. To see whether the right model is in one, 
 
 ## Left out
 
-Showing a picture or model from inside the ZIP, RAR and 7z. Followed later: [single items](unpack-part.md), and [finding a ZIP by the names in it](search-in-zips.md).
+RAR and 7z. Followed later: [pictures and models in it](preview-in-zip.md), [single items](unpack-part.md), and [finding a ZIP by the names in it](search-in-zips.md).

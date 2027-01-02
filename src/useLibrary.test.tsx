@@ -59,6 +59,8 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     previewPdf: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
     zipNames: vi.fn().mockResolvedValue([]),
     previewZip: vi.fn().mockResolvedValue({ entries: [], protected: false }),
+    previewZipItem: vi.fn().mockResolvedValue({ kind: "text", content: "hello", mimeType: "text/plain", truncated: false, message: null }),
+    previewZipModel: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewDocument: vi.fn().mockResolvedValue({ kind: "text", blocks: [], truncated: false, picturesLeftOut: 0 }),
     prepareVideo: vi.fn().mockResolvedValue({ kind: "playable", url: "tam-media://localhost/abc", mimeType: "video/mp4", sounds: [] }),
     loadSubtitles: vi.fn().mockResolvedValue({ tracks: [], failed: [], inside: { tracks: [], pictures: 0, unsupported: 0 } }),
@@ -2986,6 +2988,26 @@ describe("pinned categories", () => {
     expect(pinFailure).toContain("Could not save library settings");
     expect(result.current.error).toBeNull();
     expect(result.current.assets.map((row) => row.tags)).toContainEqual(["new"]);
+  });
+});
+
+describe("one file of a ZIP", () => {
+  it("asks for a mesh or a picture by the extension, and drops what arrives after a scan started", async () => {
+    const late = deferred<unknown>();
+    const api = client();
+    const { result } = await loadedHook(api);
+    const zip = result.current.assets[0]!;
+    expect(await result.current.previewZipItem(zip, "Pack/wing.STL")).toMatchObject({ kind: "model", mesh: { triangleCount: 1 } });
+    expect(api.previewZipModel).toHaveBeenCalledExactlyOnceWith("root1", zip.id, "Pack/wing.STL");
+    expect(await result.current.previewZipItem(zip, "read me.txt")).toMatchObject({ kind: "file", preview: { content: "hello" } });
+    expect(api.previewZipItem).toHaveBeenCalledExactlyOnceWith("root1", zip.id, "read me.txt");
+    vi.mocked(api.previewZipModel).mockResolvedValueOnce(new ArrayBuffer(4));
+    await expect(result.current.previewZipItem(zip, "a.obj")).rejects.toMatchObject({ message: "This model could not be shown." });
+    vi.mocked(api.previewZipItem as (...args: unknown[]) => Promise<unknown>).mockReturnValueOnce(late.promise);
+    const pending = result.current.previewZipItem(zip, "front.png");
+    await act(async () => { await result.current.rescan(); });
+    await act(async () => late.resolve({ kind: "image" }));
+    expect(await pending).toBeNull();
   });
 });
 
