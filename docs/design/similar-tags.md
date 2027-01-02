@@ -8,7 +8,7 @@ Over time the same tag gets written in two ways: `petg` and `pet-g`, `toy` and `
 
 ## What the user sees
 
-**Find similar tags** in the sidebar opens a list of pairs with the number of items of each and the reason. **Keep this** beside a tag opens the rename of the other one, with the new name filled in. From there everything is as always: the preview, the confirmation, saved searches that follow, and Undo. Closing it goes back to the list. **Not the same** takes a pair off the list until the app is closed.
+**Find similar tags**, a button beside the heading **Tags** in the sidebar, opens a list of pairs with the number of items of each and the reason. **Keep this** beside a tag opens the rename of the other one, with the new name filled in. From there everything is as always: the preview, the confirmation, saved searches that follow, and Undo. Closing it goes back to the list. **Not the same** takes a pair off the list until the app is closed.
 
 ## What counts as similar
 

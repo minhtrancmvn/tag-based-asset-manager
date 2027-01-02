@@ -1675,3 +1675,9 @@ Checks: TypeScript, 658 App tests and 1,992 other page tests, 1,193 Rust tests, 
 Design: `docs/design/preview-in-zip.md`. Built on `feature/tag-colors` in the same free time. A click on a picture, text file or 3D model in the list of a ZIP's contents shows it, without unpacking anything to the drive.
 
 Checks: TypeScript, 659 App tests and 1,994 other page tests, 1,197 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see PREVIEW-IN-ZIP-01. Seeing it there changed the layout: the list now stays where it is from one file to the next. Not run on Windows.
+
+## Second look at this branch (2027-01-02)
+
+Read all changes of `feature/tag-colors` again and tried in the app what the notes above listed as not tried. **Find similar tags** moved from the buttons at the bottom of the sidebar to the heading **Tags**, because in a low window one more button there pushed the tags out of sight. Nothing else had to change.
+
+Checks: TypeScript, 659 App tests and 1,994 other page tests pass; the Rust code is unchanged since the entry above.
