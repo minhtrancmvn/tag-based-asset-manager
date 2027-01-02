@@ -71,4 +71,41 @@ describe("BulkTagDialog", () => {
     expect(screen.getByRole("alert").textContent).toContain("Cannot bulk edit all selected rows");
     expect((screen.getByRole("button", { name: "Confirm changes" }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("starts in the box to add tags, and has none to remove them when no item has any", () => {
+    render(<BulkTagDialog assets={targets.map((asset) => ({ ...asset, tags: [] }))} availableTags={[]} busy={false} onCancel={vi.fn()} onConfirm={vi.fn(async () => true)} />);
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Add tags" }));
+    expect(screen.queryByRole("combobox", { name: "Remove tags" })).toBeNull();
+  });
+
+  it("lists the tags the items have, to remove one or give it to all", () => {
+    const confirm = vi.fn(async () => true);
+    const assets = [{ ...targets[0]!, tags: ["Category:Gear", "printed"] }, { ...targets[1]!, tags: ["printed"] }];
+    render(<BulkTagDialog assets={assets} availableTags={["other"]} busy={false} onCancel={vi.fn()} onConfirm={confirm} />);
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["printedon allRemove", "category:gearon 1 of 2Add to allRemove"]);
+    expect(screen.queryByRole("button", { name: "Add printed to all" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove printed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove category:gear" }));
+    // Adding takes it out of the other list, so the two never contradict each other.
+    fireEvent.click(screen.getByRole("button", { name: "Add category:gear to all" }));
+    expect(screen.getByRole("button", { name: "Remove category:gear" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm changes" }));
+    expect(confirm).toHaveBeenCalledWith(["category:gear"], ["printed"]);
+  });
+
+  it("counts text that was typed but not entered, and suggests only tags the items have for removing", () => {
+    const confirm = vi.fn(async () => true);
+    render(<BulkTagDialog assets={targets} availableTags={["category:other"]} busy={false} onCancel={vi.fn()} onConfirm={confirm} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Remove tags" }), { target: { value: "cat" } });
+    expect(screen.getAllByRole("option").map((option) => option.getAttribute("aria-label"))).toEqual(["category:gear"]);
+    fireEvent.click(screen.getByRole("option"));
+    const box = screen.getByRole<HTMLInputElement>("combobox", { name: "Add tags" });
+    fireEvent.change(box, { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: /^wrong/ }));
+    expect(box.value).toBe("");
+    fireEvent.change(box, { target: { value: " New " } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm changes" }));
+    expect(confirm).toHaveBeenCalledWith(["new"], ["category:gear"]);
+  });
 });

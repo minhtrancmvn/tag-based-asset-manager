@@ -259,6 +259,14 @@ export function notesExcerpt(asset: Asset, words: readonly string[], lead = EXCE
   return { before: oneLine(before).trimStart(), match: notes.slice(found, end), after: oneLine(after).trimEnd() };
 }
 
+/** Whether a tag of a query stands for a whole group: `status:` with nothing after the colon is any `status:…` tag. */
+export function isGroupQueryTag(tag: string): boolean {
+  return tag.length > 1 && tag.endsWith(":");
+}
+
+/** Whether an item with these normalized tags has what a query's tag asks for. */
+const hasQueryTag = (tags: readonly string[], wanted: string): boolean => isGroupQueryTag(wanted) ? tags.some((tag) => tag.startsWith(wanted)) : tags.includes(wanted);
+
 export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, matchMode: TagMatchMode = "all", kind: KindFilter = "all"): boolean {
   if (kind !== "all" && asset.kind !== kind) return false;
   if (view === "untagged" && (asset.tags.length > 0 || asset.metadataState === "blocked")) return false;
@@ -266,10 +274,10 @@ export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, m
   // A hand-edited sidecar can hold a tag with spaces or capitals; the query holds it trimmed and lowercased.
   const tags = asset.tags.map((tag) => tag.trim().toLowerCase());
   const required = query.requiredTags.length === 0 || (matchMode === "any"
-    ? query.requiredTags.some((tag) => tags.includes(tag))
-    : query.requiredTags.every((tag) => tags.includes(tag)));
+    ? query.requiredTags.some((tag) => hasQueryTag(tags, tag))
+    : query.requiredTags.every((tag) => hasQueryTag(tags, tag)));
   return required &&
-    query.excludedTags.every((tag) => !tags.includes(tag)) &&
+    query.excludedTags.every((tag) => !hasQueryTag(tags, tag)) &&
     matchesWords(asset, queryWords(query));
 }
 

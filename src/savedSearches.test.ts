@@ -38,6 +38,10 @@ describe("saved searches with folder path text", () => {
   });
 });
 
+it("names a whole group of tags", () => {
+  expect(describeFilters({ ...defaultFilters, query: "red status: -material:" })).toBe("tags red, any status tag, no material tag");
+});
+
 it("describes filters in one line, without those that let everything through", () => {
   expect(describeFilters(defaultFilters)).toBe("no filters");
   expect(describeFilters({ query: 'red -status:done blue "big gear"', view: "untagged", matchMode: "any", kind: "file" })).toBe("tags red, blue, not status:done; any of the tags; text “big gear”; untagged only; files only");

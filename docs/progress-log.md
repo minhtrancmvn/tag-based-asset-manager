@@ -1603,3 +1603,15 @@ Designs: `docs/design/look-in-zip.md`, `favorite-folders.md`, `trash-zip-after-u
 - **Find duplicates** names folders that are copies as a whole.
 
 Checks: Rust 1,182 + 2 tests pass (13 ignored), frontend 2,529 tests pass, clippy, format check and type check clean. ZIP-FOLDERS-01 to ZIP-FOLDERS-04 pass in the real app on one Mac for what was run. Nothing was tried in the app on Windows.
+
+## Tagging with fewer steps (2027-01-02)
+
+Design: `docs/design/tagging.md`. Built on `feature/tagging-improvements`. The owner gave time for improvements that stay with what the app is for and left the choice open.
+
+- Suggestions from the whole library, with recent and frequent tags before anything is typed; until now only tags of the open folder were suggested.
+- Cmd/Ctrl+T, and the next item is selected once a tagged one has left the list.
+- The dialog for several items shows their tags, starts in the box to add one, and no longer drops text that was typed without Enter.
+- Dropping items on a sidebar tag, removing a tag from the whole library, filtering by a whole group or its absence, and a box to find a tag.
+- The numbers beside tags follow the active filter.
+
+Checks: Rust 1,182 + 2 tests pass (13 ignored), frontend 2,552 tests pass, clippy, format check and type check clean. TAGGING-01 to TAGGING-03, TAGGING-05 and TAGGING-06 pass in the real app on one Mac for what was run; dropping on a tag was not tried there. Nothing was tried in the app on Windows.

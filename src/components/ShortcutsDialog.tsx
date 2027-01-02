@@ -29,6 +29,7 @@ export function shortcutGroups(mac: boolean): { title: string; shortcuts: Shortc
     { title: "Items", shortcuts: [
       { keys: [["Space"]], does: "Open or close the preview" },
       { keys: [["←"], ["→"]], does: "Previous or next file in the preview" },
+      { keys: [[mod, "T"]], does: "Edit tags" },
       { keys: [["F2"]], does: "Rename" },
       { keys: [[mod, "C"]], does: "Copy files" },
       { keys: [[mod, "V"]], does: "Paste files into the open folder" },

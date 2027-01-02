@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { FolderInput } from "lucide-react";
+import { FolderInput, Tag } from "lucide-react";
 import { canMoveInto } from "../folderBrowse";
 import type { Asset } from "../types";
 
@@ -28,16 +28,18 @@ interface DragToFolderProps {
   enabled: boolean;
   assetsById: ReadonlyMap<string, Asset>;
   libraryName: string;
-  /** Called once a drag begins on this row: what goes along, why it can't be moved, if so, and whether it can be dragged out of the window. */
-  onStart: (asset: Asset) => { targets: Asset[]; problem: string | null; canLeave: boolean };
+  /** Called once a drag begins on this row: what goes along, why it can't be moved, if so, whether it can be dragged out of the window, and whether it can be tagged. */
+  onStart: (asset: Asset) => { targets: Asset[]; problem: string | null; canLeave: boolean; canTag: boolean };
   /** True from the start of a drag to its end. */
   onDragging: (dragging: boolean) => void;
   onDrop: (targets: Asset[], folder: Asset) => void;
+  /** Dropped on a tag that at least one of them lacks. */
+  onDropTag: (targets: Asset[], tag: string) => void;
   /** The pointer left the window with the button down: the system takes over from here. */
   onLeave: (targets: Asset[]) => void;
 }
 
-interface Label { what: string; folder: string | null; problem: string | null; canLeave: boolean }
+interface Label { what: string; folder: string | null; tag: string | null; problem: string | null; canLeave: boolean }
 
 interface Press {
   /** `ended`: cancelled, but the button is still down and its click must not count. */
@@ -48,7 +50,8 @@ interface Press {
   targets: Asset[];
   problem: string | null;
   canLeave: boolean;
-  over: FolderUnder | null;
+  canTag: boolean;
+  over: FolderUnder | TagUnder | null;
 }
 
 export interface FolderUnder { element: Element; folder: Asset }
@@ -63,11 +66,20 @@ export function folderUnder(target: Element | null, scroll: HTMLElement | null, 
   return element && folder && folder.kind === "folder" && folder.status !== "missing" ? { element, folder } : null;
 }
 
+interface TagUnder { element: Element; tag: string }
+
+/** The sidebar tag at `target`, anything with `data-drop-tag`, when a drop would add it to at least one of `targets`. */
+function tagUnder(target: Element | null, targets: readonly Asset[]): TagUnder | null {
+  const element = target?.closest<HTMLElement>("[data-drop-tag]");
+  const tag = element?.dataset.dropTag;
+  return element && tag && targets.some((asset) => !asset.tags.some((own) => own.trim().toLowerCase() === tag)) ? { element, tag } : null;
+}
+
 const outside = ({ clientX: x, clientY: y }: PointerEvent) => x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight;
 
 /**
  * Drags rows or cards onto a folder: another row, or anything with `data-drop-folder` (a row path, `.` for the library
- * folder). Outside the window it becomes a drag of the system, for other programs. Pointer events, because Tauri keeps HTML drag and drop from the page on Windows. It has its own state, so a
+ * folder), or onto a tag of the sidebar. Outside the window it becomes a drag of the system, for other programs. Pointer events, because Tauri keeps HTML drag and drop from the page on Windows. It has its own state, so a
  * moving pointer never redraws the catalog.
  */
 export function DragToFolder(props: DragToFolderProps) {
@@ -95,8 +107,9 @@ export function DragToFolder(props: DragToFolderProps) {
     let timer: number | null = null;
 
     const show = (current: Press) => {
-      const folder = current.over?.folder;
+      const folder = current.over && "folder" in current.over ? current.over.folder : null;
       setLabel({
+        tag: current.over && "tag" in current.over ? current.over.tag : null,
         what: current.targets.length === 1 ? current.targets[0]!.name : `${current.targets.length} items`,
         folder: !folder ? null : folder.relativePath === "." ? live.current.libraryName : folder.name,
         problem: current.problem,
@@ -107,18 +120,22 @@ export function DragToFolder(props: DragToFolderProps) {
       const { x, y } = point.current;
       const under = document.elementFromPoint?.(x, y) ?? (fallback instanceof Element ? fallback : null);
       const found = current.problem === null ? folderUnder(under, live.current.scrollRef.current, live.current.assetsById) : null;
-      const over = found && canMoveInto(current.targets, found.folder.relativePath) ? found : null;
-      if (over?.element === current.over?.element && over?.folder === current.over?.folder) return;
+      const over = found && canMoveInto(current.targets, found.folder.relativePath) ? found : current.canTag ? tagUnder(under, current.targets) : null;
+      const meaning = (place: Press["over"]) => place && ("tag" in place ? place.tag : place.folder);
+      if (over?.element === current.over?.element && meaning(over) === meaning(current.over)) return;
       current.over?.element.removeAttribute("data-drop-over");
       over?.element.setAttribute("data-drop-over", "");
       current.over = over;
+      // What can't be moved can still be tagged.
+      document.body.classList.toggle("dragging-refused", current.problem !== null && over === null);
       show(current);
     };
     const scrollOn = () => {
       const scroll = live.current.scrollRef.current;
-      if (!press || press.phase !== "dragging" || press.problem !== null || !scroll) return;
-      // Another row is under the resting pointer now.
-      if (scrollAtEdge(scroll, point.current.x, point.current.y)) aim(press, null);
+      if (!press || press.phase !== "dragging") return;
+      const tags = press.canTag ? document.querySelector<HTMLElement>("[data-drop-scroll]") : null;
+      // Another row or tag is under the resting pointer now.
+      if (press.problem === null && scroll && scrollAtEdge(scroll, point.current.x, point.current.y) || tags && scrollAtEdge(tags, point.current.x, point.current.y)) aim(press, null);
     };
     /** Takes away everything the drag shows. The press itself lasts until the button is up. */
     const stop = () => {
@@ -134,8 +151,8 @@ export function DragToFolder(props: DragToFolderProps) {
     };
     cancelRef.current = stop;
     const begin = (current: Press, target: EventTarget | null) => {
-      const { targets, problem, canLeave } = live.current.onStart(current.asset);
-      Object.assign(current, { phase: "dragging", targets, problem, canLeave });
+      const { targets, problem, canLeave, canTag } = live.current.onStart(current.asset);
+      Object.assign(current, { phase: "dragging", targets, problem, canLeave, canTag });
       document.body.classList.add("dragging-items");
       if (problem !== null) document.body.classList.add("dragging-refused");
       window.getSelection()?.removeAllRanges();
@@ -153,7 +170,7 @@ export function DragToFolder(props: DragToFolderProps) {
       const row = target?.closest<HTMLElement>("[data-asset-id]");
       if (!row || !live.current.scrollRef.current?.contains(row) || target?.closest("button, input, select, textarea, [role=separator]")) return;
       const asset = live.current.assetsById.get(row.dataset.assetId ?? "");
-      if (asset) press = { phase: "pressed", asset, x: event.clientX, y: event.clientY, targets: [], problem: null, canLeave: false, over: null };
+      if (asset) press = { phase: "pressed", asset, x: event.clientX, y: event.clientY, targets: [], problem: null, canLeave: false, canTag: false, over: null };
     };
     const onMove = (event: PointerEvent) => {
       if (!press || press.phase === "ended") return;
@@ -184,10 +201,11 @@ export function DragToFolder(props: DragToFolderProps) {
         point.current = { x: event.clientX, y: event.clientY };
         aim(current, event.target);
       }
-      const folder = current.over?.folder;
+      const over = current.over;
       stop();
       press = null;
-      if (folder) live.current.onDrop(current.targets, folder);
+      if (over && "tag" in over) live.current.onDropTag(current.targets, over.tag);
+      else if (over) live.current.onDrop(current.targets, over.folder);
     };
     const onCancel = () => { stop(); press = null; };
     const onKey = (event: KeyboardEvent) => {
@@ -223,10 +241,10 @@ export function DragToFolder(props: DragToFolderProps) {
   }, []);
 
   if (!label) return null;
-  // Only for the eye: Move to… in the row menu is the way to do this with the keyboard or a screen reader.
+  // Only for the eye: Move to… and Edit tags… in the row menu are the way to do this with the keyboard or a screen reader.
   return createPortal(
-    <div ref={labelRef} className={`drag-label${label.problem ? " drag-label-refused" : ""}`} aria-hidden="true">
-      <FolderInput size={16} strokeWidth={1.7} />
-      <span className="drag-label-text"><strong>{label.what}</strong><span>{label.problem ? `${label.problem}${label.canLeave ? ". Drop outside to copy" : ""}` : (label.folder ? <>Move to <b>{label.folder}</b></> : label.canLeave ? "Drop on a folder, or outside to copy" : "Drop on a folder")}</span></span>
+    <div ref={labelRef} className={`drag-label${label.problem && label.tag === null ? " drag-label-refused" : ""}`} aria-hidden="true">
+      {label.tag !== null ? <Tag size={16} strokeWidth={1.7} /> : <FolderInput size={16} strokeWidth={1.7} />}
+      <span className="drag-label-text"><strong>{label.what}</strong><span>{label.tag !== null ? <>Add tag <b>{label.tag}</b></> : label.problem ? `${label.problem}${label.canLeave ? ". Drop outside to copy" : ""}` : (label.folder ? <>Move to <b>{label.folder}</b></> : label.canLeave ? "Drop on a folder, or outside to copy" : "Drop on a folder")}</span></span>
     </div>, document.body);
 }

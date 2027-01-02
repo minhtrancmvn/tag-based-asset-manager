@@ -6,7 +6,7 @@ import {
   Columns3,
   FolderInput, FolderOpen, FolderPlus, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
   Pencil, Pin, PinOff, Plus, RotateCw, Search, NotebookPen, PackageOpen, Tag, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Files, Undo2, Upload, Star } from "lucide-react";
-import { addExcludedTag, addRequiredTag, canEditTags, formatDate, formatSize, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
+import { addExcludedTag, addRequiredTag, canEditTags, formatDate, formatSize, isGroupQueryTag, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
 import { forgetDrop, watchDrops } from "./native";
 import { NOTES_ALSO_CHANGED } from "./staleMessages";
@@ -30,6 +30,8 @@ import { RemoveMissingEntryDialog } from "./components/RemoveMissingEntryDialog"
 import { RemoveLibraryDialog } from "./components/RemoveLibraryDialog";
 import { BulkNotesDialog } from "./components/BulkNotesDialog";
 import { BulkTagDialog } from "./components/BulkTagDialog";
+import { RemoveTagDialog } from "./components/RemoveTagDialog";
+import { offeredTags, withRecentTags } from "./tagSuggestions";
 import { TagPopover, type TagPopoverPlace } from "./components/TagPopover";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
 import { addedLeftNotice, broughtBack, deleteNotice, joinAdded, remainingDeleteUndo, unpackedNotice, type DeleteUndo } from "./deleteUndo";
@@ -97,6 +99,8 @@ const SORT_OPTIONS = [
 const CLEARED_FILTERS: SearchFilters = { query: "", view: "all", matchMode: "all", kind: "all" };
 
 // Match fixed catalog row/header heights in App.css.
+/** From this many tags on, the sidebar has a box to find one. */
+const TAG_FIND_FROM = 12;
 const rowHeight = 40;
 const headerHeight = 32;
 const overscanRows = 8;
@@ -117,6 +121,8 @@ interface TagMenuState {
   originKey: string;
   exactSource: string | null;
   prefixSource: string | null;
+  /** `group:` on a group header: the menu can list the items with or without any tag of the group. */
+  groupFilter: string | null;
   /** Tag the menu can exclude or stop excluding; null for a group header or a tag that can't be a query token. */
   filterTag: string | null;
   x: number;
@@ -310,6 +316,14 @@ function App() {
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [tagMenu, setTagMenu] = useState<TagMenuState | null>(null);
+  /** The tag to take off every item, and what gets the focus back. */
+  const [tagRemoval, setTagRemoval] = useState<{ tag: string; originKey: string } | null>(null);
+  /** Text that narrows down the sidebar's tags. */
+  const [tagFind, setTagFind] = useState("");
+  /** Tags added most recently, for the suggestions before anything is typed. Session only. */
+  const [recentTags, setRecentTags] = useState<string[]>([]);
+  /** Listed items whose tags were open for editing, and the row that follows them: it is next when they leave the list. */
+  const [afterTagging, setAfterTagging] = useState<{ ids: string[]; next: string } | null>(null);
   const tagMenuRef = useRef<HTMLDivElement>(null);
   const [tagRenameRequest, setTagRenameRequest] = useState<TagRenameRequest | null>(null);
   /** Spoken confirmation of the last pin change; a pinned group also moves, which a screen reader would not otherwise say. */
@@ -443,7 +457,7 @@ function App() {
 
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
-  const otherDialogOpen = tagPopover !== null || notesTargetIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
+  const otherDialogOpen = tagPopover !== null || tagRemoval !== null || notesTargetIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null && !shortcutsOpen;
 
@@ -515,6 +529,10 @@ function App() {
     setSavedSearchDialogOpen(false);
     setContextTarget(null);
     setTagMenu(null);
+    setTagRemoval(null);
+    setTagFind("");
+    setRecentTags([]);
+    setAfterTagging(null);
     setTagRenameRequest(null);
     setRenameNotices([]);
     keyboardTagMenu.current = null;
@@ -692,8 +710,10 @@ function App() {
   const sidebarTagCounts = useMemo(() => {
     const present = new Set(tagCounts.map(([tag]) => tag.trim().toLowerCase()));
     const absent = [...new Set([...queryTags.required, ...queryTags.excluded])].filter((tag) => !present.has(tag));
-    return absent.length === 0 ? tagCounts : [...tagCounts, ...absent.map((tag): [string, number] => [tag, 0])].sort(([a], [b]) => a.localeCompare(b));
-  }, [tagCounts, queryTags]);
+    // A whole group the search asks for is a row of its own, with the number of items that have any of its tags.
+    const count = (tag: string) => isGroupQueryTag(tag) ? searchable.filter((asset) => asset.tags.some((own) => own.trim().toLowerCase().startsWith(tag))).length : 0;
+    return absent.length === 0 ? tagCounts : [...tagCounts, ...absent.map((tag): [string, number] => [tag, count(tag)])].sort(([a], [b]) => a.localeCompare(b));
+  }, [tagCounts, queryTags, searchable]);
   const tagGroups = useMemo(() => {
     const grouped = new Map<string, [string, number][]>();
     for (const entry of sidebarTagCounts) {
@@ -704,12 +724,25 @@ function App() {
     }
     return [...grouped].sort(([a], [b]) => a.localeCompare(b));
   }, [sidebarTagCounts]);
-  // Items in the current folder carrying any tag of each group, so a header counts items like its tags do.
+  // While a filter is on, a tag's number says how many items stay when it is added, so no click leads to an empty list
+  // unannounced. Not with Any, where a further tag adds items, and not by view, because a click on a tag leaves it.
+  const counted = useMemo(() => {
+    if (matchMode !== "all" || query.trim() === "" && kindFilter === "all") return null;
+    const parsed = parseQuery(query);
+    return searchable.filter((asset) => matchesAsset(asset, parsed, "all", "all", kindFilter));
+  }, [searchable, query, matchMode, kindFilter]);
+  const countedTags = useMemo(() => {
+    if (!counted) return null;
+    const counts = new Map<string, number>();
+    for (const asset of counted) for (const tag of new Set(asset.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    return counts;
+  }, [counted]);
+  // Items carrying any tag of each group, so a header counts items like its tags do.
   const groupItemCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const asset of searchable) for (const group of new Set(asset.tags.map(tagGroup))) counts.set(group, (counts.get(group) ?? 0) + 1);
+    for (const asset of counted ?? searchable) for (const group of new Set(asset.tags.map(tagGroup))) counts.set(group, (counts.get(group) ?? 0) + 1);
     return counts;
-  }, [searchable]);
+  }, [counted, searchable]);
   // A group that holds only its own plain tag would repeat the name as heading and row, so those tags list flat.
   const plainTags = useMemo(() => tagGroups.filter(([group, tags]) => tags.length === 1 && tags[0][0] === group).map(([, tags]) => tags[0]), [tagGroups]);
   // Pinned categories lead the list; each half keeps the alphabetical order. A pin whose category has no rows here stays
@@ -732,7 +765,11 @@ function App() {
     return { untaggedCount, metadataIssueCount, blockedPaths, attentionRows };
   }, [searchable]);
   const distinctIssueCount = metadataIssueCount + searchableIssues.filter((issue) => !blockedPaths.has(issue.path)).length;
-  const availableTags = tagCounts.map(([tag]) => tag);
+  // From the whole library: a tag used in another folder must be offered here too, or it gets typed differently.
+  const availableTags = useMemo(() => offeredTags(assets, recentTags), [assets, recentTags]);
+  const findingTags = tagFind.trim().toLowerCase();
+  const showTagFind = sidebarTagCounts.length >= TAG_FIND_FROM || tagFind !== "";
+  const tagFound = (tag: string) => findingTags === "" || tag.toLowerCase().includes(findingTags);
   const nameText = queryNameText(query);
   const searchWords = useMemo(() => queryWords(parseQuery(query)), [query]);
   // Sorted before it is filtered: sorting a big library takes far longer, and this way not with every key press.
@@ -823,6 +860,17 @@ function App() {
     }
     pendingRowFocus.current = revealId;
   }, [revealId, relocation, dropped, newFolderIn, undoFailure, filtered, layout, tableHeight]);
+
+  // Tagged items can leave the list, as in Untagged. The next one is then selected, so the work goes on from there.
+  useLayoutEffect(() => {
+    if (!afterTagging || tagPopover !== null || bulkTargets !== null || busy) return;
+    setAfterTagging(null);
+    const ids = new Set(afterTagging.ids);
+    if (filtered.some((asset) => ids.has(asset.id)) || !selectedIds.every((id) => ids.has(id))) return;
+    setSelectedIds(afterTagging.next === "" ? [] : [afterTagging.next]);
+    setAnchorId(afterTagging.next || null);
+    setRevealId(afterTagging.next);
+  }, [afterTagging, tagPopover, bulkTargets, busy, filtered, selectedIds]);
 
   // After the rows change (a refresh or an edit), keep the anchor row where it was on screen and put focus back
   // if the focused row's node went away. Keyed on `assets` identity only; filter and sort changes reset prevRender.
@@ -1210,6 +1258,17 @@ function App() {
     setTagMenu(null);
   }
 
+  /** Lists the items with or without any tag of a group, or stops that (null), and closes the menu. */
+  function filterByGroup(group: string, only: "with" | "without" | null) {
+    const current = latestQuery.current;
+    const next = only === "with" ? addRequiredTag(current, group) : only === "without" ? addExcludedTag(current, group) : removeExcludedTag(removeRequiredTag(current, group), group);
+    latestQuery.current = next;
+    setQuery(next);
+    if (only !== null) setView("all");
+    if (tagMenu) pendingTagFocus.current = tagMenu.originKey;
+    setTagMenu(null);
+  }
+
   /** Rewrites this library's saved searches that look for folder paths to name text, one at a time. */
   async function migratePathSearches(searches: SavedSearch[]) {
     for (const search of searches) {
@@ -1238,8 +1297,13 @@ function App() {
     // The query holds tags trimmed and lowercased, as toggleFilter writes them.
     const value = tag.trim().toLowerCase();
     const state = queryTags.required.has(value) ? "on" : queryTags.excluded.has(value) ? "excluded" : "off";
-    const title = state === "on" ? `Stop filtering by ${tag}` : state === "excluded" ? `Excluded from the filter. Click to filter by ${tag} instead` : `Filter by ${tag}`;
-    return <button className={`tag-nav${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...tagMenuProps(`exact:${tag}`, tag, menuGroup)}><i className="tag-check" aria-hidden="true" /><span>{label}</span><em>{count}</em></button>;
+    const wholeGroup = isGroupQueryTag(value) && !availableTags.includes(value);
+    // An excluded tag keeps the number of items it hides; what is listed has none of them.
+    const shownCount = !counted || !countedTags || state === "excluded" ? count : wholeGroup ? counted.length : countedTags.get(tag) ?? 0;
+    const none = counted !== null && state === "off" && shownCount === 0;
+    const title = wholeGroup ? state === "on" ? `Only items with any ${menuGroup} tag are listed. Click to stop` : `Only items with no ${menuGroup} tag are listed. Click for those with one instead`
+      : state === "on" ? `Stop filtering by ${tag}` : state === "excluded" ? `Excluded from the filter. Click to filter by ${tag} instead` : none ? `Filter by ${tag}. No item found now has it` : `Filter by ${tag}`;
+    return <button className={`tag-nav${none ? " tag-nav-none" : ""}${state === "on" ? " tag-nav-on" : state === "excluded" ? " tag-nav-excluded" : ""}`} key={tag} type="button" disabled={busy} aria-pressed={state === "on"} onClick={() => toggleFilter(tag)} title={title} {...(wholeGroup ? {} : { "data-drop-tag": value })} {...tagMenuProps(`exact:${tag}`, wholeGroup ? null : tag, menuGroup)}><i className="tag-check" aria-hidden="true" /><span>{wholeGroup ? "any tag" : label}</span><em>{shownCount}</em></button>;
   }
 
   function addFilter(tag: string) {
@@ -1392,12 +1456,19 @@ function App() {
     setContextTarget({ asset, x: event.clientX, y: event.clientY });
   }
 
+  /** Remembers where to go on once these items' tags are changed, for when they leave the list. */
+  function rememberNext(targets: readonly Asset[]): void {
+    const listed = new Set(filtered.map((asset) => asset.id));
+    setAfterTagging(targets.every((asset) => listed.has(asset.id)) ? { ids: targets.map((asset) => asset.id), next: rowAfter(targets) } : null);
+  }
+
   /** Opens one item's tags beside `anchor`. The focus goes to the row or card first, so closing gives it back there. */
   function openTags(asset: Asset, anchor: HTMLElement): void {
     if (busy || !isDesktop || !canEditTags(asset)) return;
     const { left, top, bottom } = anchor.getBoundingClientRect();
     if (!anchor.closest(".inspector")) focusRow(asset);
     dismissError();
+    rememberNext([asset]);
     setTagPopover({ assetId: asset.id, place: { left, top, bottom } });
   }
 
@@ -1408,8 +1479,59 @@ function App() {
     setContextTarget(null);
     if (busy || !isDesktop || !menu || targets.length === 0 || !targets.every(canEditTags)) return;
     dismissError();
+    rememberNext(targets);
     if (targets.length > 1) setBulkTargets([...targets]);
     else setTagPopover({ assetId: targets[0]!.id, place: { left: menu.x, top: menu.y, bottom: menu.y } });
+  }
+
+  /** The shortcut: the focused row, or all selected ones when it is one of them or nothing has the focus. */
+  function tagByKey(focused: Asset | null): void {
+    if (busy || !isDesktop || !library) return;
+    const targets = focused && !selectedIds.includes(focused.id) ? [focused] : selectedAssets;
+    if (targets.length > 1) {
+      dismissError();
+      rememberNext(targets);
+      setBulkTargets([...targets]);
+      return;
+    }
+    const scroll = tableScrollRef.current;
+    if (!targets[0] || !scroll) return;
+    const row = [...scroll.querySelectorAll<HTMLElement>("[data-asset-id]")].find((item) => item.dataset.assetId === targets[0]!.id);
+    if (!selectedIds.includes(targets[0].id)) { setSelectedIds([targets[0].id]); setAnchorId(targets[0].id); }
+    openTags(targets[0], row ?? scroll);
+  }
+
+  /** Items dropped on a sidebar tag get it at once; the line below the list offers Undo. */
+  async function dropOnTag(targets: Asset[], tag: string): Promise<void> {
+    if (busy || !isDesktop || !targets.every(canEditTags)) return;
+    dismissError();
+    rememberNext(targets);
+    if (targets.length === 1) await editTags(targets[0]!, [tag], [], noteTags);
+    else await bulkEditTags(targets, [tag], [], noteTags);
+  }
+
+  function beginTagRemoval(tag: string): void {
+    const originKey = tagMenu?.originKey ?? "";
+    pendingTagFocus.current = originKey;
+    setTagMenu(null);
+    if (busy || !isDesktop || !library) return;
+    dismissError();
+    setTagRemoval({ tag, originKey });
+  }
+
+  async function removeTagEverywhere(targets: Asset[], tag: string): Promise<boolean> {
+    if (await bulkEditTags(targets, [], [tag], noteTags) !== true) return false;
+    // A filter on a tag that nothing has any more would leave the list empty.
+    const next = removeExcludedTag(removeRequiredTag(latestQuery.current, tag), tag);
+    latestQuery.current = next;
+    setQuery(next);
+    closeTagRemoval();
+    return true;
+  }
+
+  function closeTagRemoval(): void {
+    pendingTagFocus.current = tagRemoval?.originKey ?? "";
+    setTagRemoval(null);
   }
 
   function focusRow(asset: Asset): void {
@@ -1529,14 +1651,14 @@ function App() {
   }
 
   /** A drag takes the whole selection when it starts on a part of it, and otherwise selects the row it starts on. */
-  function beginDrag(asset: Asset): { targets: Asset[]; problem: string | null; canLeave: boolean } {
+  function beginDrag(asset: Asset): { targets: Asset[]; problem: string | null; canLeave: boolean; canTag: boolean } {
     setContextTarget(null);
     const targets = selectedIds.includes(asset.id) ? selectedAssets : [asset];
     if (!selectedIds.includes(asset.id)) {
       setSelectedIds([asset.id]);
       setAnchorId(asset.id);
     }
-    return { targets, problem: relocationBlock(targets), canLeave: systemDrags() && targets.every((row) => row.relativePath !== "." && row.status !== "missing") };
+    return { targets, problem: relocationBlock(targets), canLeave: systemDrags() && targets.every((row) => row.relativePath !== "." && row.status !== "missing"), canTag: targets.every(canEditTags) };
   }
 
   function beginNewFolder(): void {
@@ -1663,7 +1785,10 @@ function App() {
 
   /** Says what a tag edit did. One that changed nothing leaves the line as it is. */
   function noteTags(before: Asset[], after: Asset[]): void {
-    setUndoNotice((notice) => tagNotice(before, after) ?? notice);
+    const done = tagNotice(before, after);
+    if (!done) return;
+    setUndoNotice(done);
+    setRecentTags((tags) => withRecentTags(tags, [...new Set(done.undo.items.flatMap((item) => item.added))]));
   }
 
   /** Says what a notes edit did. One that changed nothing leaves the line as it is. */
@@ -1879,9 +2004,10 @@ function App() {
     const exactSource = tag === null ? null : renameSource("exact", tag);
     const prefixSource = tag === null || tag.includes(":") ? renameSource("prefix", group) : null;
     const filterTag = tag !== null && isQueryTag(tag) ? tag.trim().toLowerCase() : null;
+    const groupFilter = tag === null && prefixSource !== null && isQueryTag(group) ? `${group}:` : null;
     if (exactSource === null && prefixSource === null && filterTag === null) return;
     setContextTarget(null);
-    setTagMenu({ origin, originKey, exactSource, prefixSource, filterTag, x, y });
+    setTagMenu({ origin, originKey, exactSource, prefixSource, filterTag, groupFilter, x, y });
   }
 
   function tagMenuProps(originKey: string, tag: string | null, group: string) {
@@ -2083,6 +2209,12 @@ function App() {
       if (!event.repeat) void undoLatest();
       return;
     }
+    if (command && event.key.toLowerCase() === "t") {
+      if (modal || inMenu || installingUpdate || inField) return;
+      event.preventDefault();
+      if (!event.repeat) tagByKey(assetsById.get(target?.closest<HTMLElement>("[data-asset-id]")?.dataset.assetId ?? "") ?? null);
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c") {
       if (!isDesktop || busy || modal || contextTarget || tagMenu || installingUpdate || target?.closest("input:not([type='checkbox']), textarea") || textIsMarked(tableScrollRef.current)) return;
       const focused = assetsById.get(target?.closest<HTMLElement>("[data-asset-id]")?.dataset.assetId ?? "");
@@ -2216,7 +2348,7 @@ function App() {
           </button>
         </div>
         {sidebarOpen ? <>
-          <div className="sidebar-scroll">
+          <div className="sidebar-scroll" data-drop-scroll="">
             <div className="library-heading">Library</div>
             <LibraryPicker libraries={state.libraries} activeLibraryId={state.activeLibraryId} disabled={!isDesktop || busy} onActivate={(libraryId) => void activateLibrary(libraryId)} onChoose={() => void chooseLibrary()} />
             <div className="nav-section-label">Browse</div>
@@ -2231,20 +2363,29 @@ function App() {
             {showPathMigration && <div className="saved-search-migration" role="status" aria-label="Saved searches with folder paths"><p>{pathSearches.length === 1 ? "1 saved search looks" : `${pathSearches.length} saved searches look`} for folder paths. Search now looks in names and notes only.</p><div><button className="quiet-button" type="button" disabled={busy} onClick={() => void migratePathSearches(pathSearches)}>Update to names</button><button className="quiet-button" type="button" onClick={() => setDeclinedPathMigration((current) => new Set(current).add(library.id))}>Not now</button></div></div>}
             {librarySavedSearches.length ? <nav className="saved-search-list" aria-label="Saved searches">{librarySavedSearches.map((search) => <button key={search.id} className="saved-search-item" type="button" onClick={() => loadSavedSearch(search)} disabled={busy} title={`Load ${search.name}`}><Search size={13} /><span>{search.name}</span></button>)}</nav> : <p className="nav-hint">No saved searches for this library.</p>}
             <div ref={tagsHeaderRef} tabIndex={-1} className="nav-section-label section-between tags-panel-header">Tags <span className="section-note">{tagCounts.length}</span></div>
-            {tagCounts.length > 0 && <p className="nav-hint">Check to filter, right-click to exclude, rename or pin.</p>}<div className="sr-only" aria-live="polite" aria-atomic="true">{pinStatus}</div>
-            {plainTags.length > 0 && <div className="tag-group tag-group-plain">{plainTags.map(([tag, count]) => sidebarTagButton(tag, count, tag, tag))}</div>}
+            {tagCounts.length > 0 && <p className="nav-hint">Click to filter, right-click for more, drop items to tag them.</p>}<div className="sr-only" aria-live="polite" aria-atomic="true">{pinStatus}</div>
+            {showTagFind && <div className="tag-find"><Search size={14} aria-hidden="true" /><input type="text" aria-label="Find a tag" placeholder="Find a tag" autoComplete="off" spellCheck={false} value={tagFind} onChange={(event) => setTagFind(event.target.value)} onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape" && tagFind !== "") { event.preventDefault(); event.stopPropagation(); setTagFind(""); }
+              const found = sidebarTagCounts.filter(([tag]) => tagFound(tag));
+              if (event.key === "Enter" && findingTags !== "" && found.length === 1 && !busy) { event.preventDefault(); toggleFilter(found[0]![0]); }
+            }} />{tagFind !== "" && <button type="button" className="tiny-icon" aria-label="Clear the tag search" title="Clear" onClick={(event) => { setTagFind(""); event.currentTarget.parentElement?.querySelector("input")?.focus(); }}><X size={13} /></button>}</div>}
+            {findingTags !== "" && !sidebarTagCounts.some(([tag]) => tagFound(tag)) && <p className="nav-hint" role="status">No tag here contains “{tagFind.trim()}”.</p>}
+            {plainTags.some(([tag]) => tagFound(tag)) && <div className="tag-group tag-group-plain">{plainTags.filter(([tag]) => tagFound(tag)).map(([tag, count]) => sidebarTagButton(tag, count, tag, tag))}</div>}
             {prefixGroups.map(([group, tags], index) => {
               // Only a group holding a colon-bearing tag is a prefix group; a lone plain tag stays exact-only.
               const groupSource = tags.some(([tag]) => tag.includes(":")) ? renameSource("prefix", group) : null;
               const groupKey = `prefix:${group}`;
-              const collapsed = collapsedGroups.has(group);
+              // While a tag is looked for, every match is in sight.
+              const collapsed = findingTags === "" && collapsedGroups.has(group);
               const listId = `sidebar-tag-group-${index}`;
               const itemCount = groupItemCounts.get(group) ?? 0;
               const pinned = pinnedSet.has(group);
               // A collapsed group still shows the tags the search uses, so no filter is ever out of sight.
-              const shown = collapsed ? tags.filter(([tag]) => queryTags.required.has(tag.trim().toLowerCase()) || queryTags.excluded.has(tag.trim().toLowerCase())) : tags;
+              const shown = collapsed ? tags.filter(([tag]) => queryTags.required.has(tag.trim().toLowerCase()) || queryTags.excluded.has(tag.trim().toLowerCase())) : tags.filter(([tag]) => tagFound(tag));
+              if (findingTags !== "" && shown.length === 0) return null;
               return <div className="tag-group" key={group}>
-                <div className="group-label"><button className="group-toggle" type="button" aria-label={`${group} group, ${itemCount} ${itemCount === 1 ? "item" : "items"}${pinned ? ", pinned" : ""}`} aria-expanded={!collapsed} aria-controls={listId} title={`${collapsed ? "Expand" : "Collapse"} ${group}`} onClick={() => toggleGroup(group)} {...(groupSource === null ? {} : tagMenuProps(groupKey, null, group))}><ChevronRight className="group-chevron" size={14} aria-hidden="true" /><span>{group}</span>{pinned && <Pin className="group-pin" size={12} aria-hidden="true" />}<em>{itemCount}</em></button></div>
+                <div className="group-label"><button className="group-toggle" type="button" aria-label={`${group} group, ${itemCount} ${itemCount === 1 ? "item" : "items"}${pinned ? ", pinned" : ""}`} aria-expanded={!collapsed} aria-controls={listId} title={`${collapsed ? "Expand" : "Collapse"} ${group}`} onClick={() => { if (findingTags === "") toggleGroup(group); }} {...(groupSource === null ? {} : tagMenuProps(groupKey, null, group))}><ChevronRight className="group-chevron" size={14} aria-hidden="true" /><span>{group}</span>{pinned && <Pin className="group-pin" size={12} aria-hidden="true" />}<em>{itemCount}</em></button></div>
                 <div id={listId} role="group" aria-label={group}>{shown.map(([tag, count]) => sidebarTagButton(tag, count, tag.includes(":") ? tag.slice(tag.indexOf(":") + 1) : tag, group))}</div>
               </div>;
             })}
@@ -2298,13 +2439,17 @@ function App() {
                 <button type="button" className="quiet-button" data-tag-key={`rename-notice:${notice.key}`} disabled={busy} aria-label={`Review outcome and retry: ${from} to ${to}`} onClick={(event) => resumeRename(notice, event.currentTarget)}>Review outcome and retry</button>
               </div>;
             })}</section>}
-            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected{selectedSize.files > 0 && <> · {formatSize(selectedSize.bytes)}</>}</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => setBulkTargets([...selectedAssets])}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length} onClick={() => beginBulkNotes(selectedAssets)}><NotebookPen size={15} /> Add notes…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || renameBlock(selectedAssets) !== null} title={renameBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("rename", selectedAssets)}><Pencil size={15} /> Rename…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked") || nestedBlock(selectedAssets) !== null} title={nestedBlock(selectedAssets) ?? undefined} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) openDelete(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
+            {library && selectedIds.length >= 2 && <div className="bulk-action-bar"><span><strong>{selectedIds.length}</strong> selected{selectedSize.files > 0 && <> · {formatSize(selectedSize.bytes)}</>}</span><button className="quiet-button" type="button" disabled={busy || selectedAssets.length !== selectedIds.length} onClick={() => { rememberNext(selectedAssets); setBulkTargets([...selectedAssets]); }}><Tag size={15} /> Edit tags in bulk</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length} onClick={() => beginBulkNotes(selectedAssets)}><NotebookPen size={15} /> Add notes…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || renameBlock(selectedAssets) !== null} title={renameBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("rename", selectedAssets)}><Pencil size={15} /> Rename…</button><button className="quiet-button" type="button" disabled={busy || !isDesktop || selectedAssets.length !== selectedIds.length || relocationBlock(selectedAssets) !== null} title={relocationBlock(selectedAssets) ?? undefined} onClick={() => beginRelocation("move", [...selectedAssets])}><FolderInput size={15} /> Move to…</button><button className="quiet-button bulk-delete-button" type="button" disabled={busy || !isDesktop || selectedAssets.some((asset) => asset.relativePath === "." || asset.status === "missing" || asset.metadataState === "blocked") || nestedBlock(selectedAssets) !== null} title={nestedBlock(selectedAssets) ?? undefined} onClick={() => { const deletable = selectedAssets.filter((asset) => asset.relativePath !== "." && asset.status !== "missing" && asset.metadataState !== "blocked"); if (deletable.length === selectedAssets.length && deletable.length > 0) openDelete(deletable); }}><Trash2 size={15} /> Delete selected</button></div>}
             {tagMenu && createPortal(<div ref={tagMenuRef} className="asset-context-menu tag-rename-menu" role="menu" aria-label={`Actions for ${tagMenu.exactSource !== null ? `tag ${tagMenu.exactSource}` : `prefix group ${tagMenu.prefixSource}:`}`} style={{ left: tagMenu.x, top: tagMenu.y }} onKeyDown={handleTagMenuKeyDown} onMouseDown={(event) => event.stopPropagation()}>
               <div className="context-menu-title" title={tagMenu.exactSource ?? `${tagMenu.prefixSource}:`}>{tagMenu.exactSource !== null ? `Tag ${tagMenu.exactSource}` : `Prefix group ${tagMenu.prefixSource}:`}</div>
               {tagMenuFilter !== null && (queryTags.excluded.has(tagMenuFilter)
                 ? <button role="menuitem" type="button" onClick={() => toggleExclusion(tagMenuFilter)}><Undo2 size={14} /><span>Stop excluding tag {tagMenuFilter}</span></button>
                 : <button role="menuitem" type="button" onClick={() => toggleExclusion(tagMenuFilter)}><CircleMinus size={14} /><span>Exclude tag {tagMenuFilter}</span></button>)}
+              {tagMenu.groupFilter !== null && !queryTags.required.has(tagMenu.groupFilter) && <button role="menuitem" type="button" onClick={() => filterByGroup(tagMenu.groupFilter!, "with")}><Tag size={14} /><span>List items with any {tagMenu.prefixSource} tag</span></button>}
+              {tagMenu.groupFilter !== null && !queryTags.excluded.has(tagMenu.groupFilter) && <button role="menuitem" type="button" onClick={() => filterByGroup(tagMenu.groupFilter!, "without")}><CircleMinus size={14} /><span>List items with no {tagMenu.prefixSource} tag</span></button>}
+              {tagMenu.groupFilter !== null && (queryTags.required.has(tagMenu.groupFilter) || queryTags.excluded.has(tagMenu.groupFilter)) && <button role="menuitem" type="button" onClick={() => filterByGroup(tagMenu.groupFilter!, null)}><Undo2 size={14} /><span>Stop filtering by {tagMenu.prefixSource}</span></button>}
               {tagMenuExact !== null && <button role="menuitem" type="button" onClick={() => beginTagRename("exact", tagMenuExact)}><Pencil size={14} /><span>Rename tag {tagMenu.exactSource}</span></button>}
+              {tagMenu.exactSource !== null && <button role="menuitem" type="button" disabled={!isDesktop} onClick={() => beginTagRemoval(tagMenu.exactSource!.trim().toLowerCase())}><Tag size={14} /><span>Remove tag {tagMenu.exactSource} from all items…</span></button>}
               {tagMenuPrefix !== null && <button role="menuitem" type="button" onClick={() => beginTagRename("prefix", tagMenuPrefix)}><Pencil size={14} /><span>Rename prefix group {tagMenu.prefixSource}:</span></button>}
               {tagMenuPrefix !== null && (pinnedSet.has(tagMenuPrefix)
                 ? <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><PinOff size={14} /><span>Unpin category {tagMenuPrefix}</span></button>
@@ -2325,6 +2470,12 @@ function App() {
       {tagPopover && tagTarget && <TagPopover key={tagTarget.id} asset={tagTarget} place={tagPopover.place} availableTags={availableTags} disabled={!isDesktop || !canEditTags(tagTarget) || (busy && editingAssetId === null)} saving={editingAssetId !== null} onAdd={(tag) => editTags(tagTarget, [tag], [], noteTags)} onRemove={(tag) => editTags(tagTarget, [], [tag], noteTags)} onClose={() => setTagPopover(null)} />}
       {notesTargetIds && notesTargets.length > 0 && <BulkNotesDialog assets={notesTargets} busy={bulkEditing} onCancel={() => setNotesTargetIds(null)} onConfirm={addNotes} />}
       {bulkTargets && <BulkTagDialog assets={bulkTargets} availableTags={availableTags} busy={bulkEditing} onCancel={() => setBulkTargets(null)} onConfirm={async (addTags, removeTags) => { const outcome = await bulkEditTags(bulkTargets, addTags, removeTags, noteTags); if (outcome === true || isStaleRefreshed(outcome)) setBulkTargets(null); return outcome === true; }} />}
+      {tagRemoval && library && (() => {
+        const having = assets.filter((asset) => asset.tags.some((tag) => tag.trim().toLowerCase() === tagRemoval.tag));
+        const targets = having.filter(canEditTags);
+        const using = librarySavedSearches.filter((search) => { const { requiredTags, excludedTags } = parseQuery(search.filters.query); return requiredTags.includes(tagRemoval.tag) || excludedTags.includes(tagRemoval.tag); });
+        return <RemoveTagDialog tag={tagRemoval.tag} count={targets.length} skipped={having.length - targets.length} searches={using.map((search) => search.name)} busy={bulkEditing} error={error} onCancel={closeTagRemoval} onConfirm={() => removeTagEverywhere(targets, tagRemoval.tag)} />;
+      })()}
       {savedSearchDialogOpen && <SavedSearchDialog filters={currentFilters} searches={librarySavedSearches} busy={savingSearch} onCancel={() => setSavedSearchDialogOpen(false)} onSave={saveSearch} onDelete={async (search) => { const deleted = await deleteSearch(search.id); if (deleted) setSavedSearchDialogOpen(false); return deleted; }} />}
       {libraryRemoval && <RemoveLibraryDialog library={libraryRemoval} savedSearchCount={(savedSearches ?? []).filter((search) => search.libraryId === libraryRemoval.id).length} onCancel={() => setLibraryRemoval(null)} onConfirm={() => void confirmRemoveLibrary()} />}
       {removal && <RemoveMissingEntryDialog asset={removal.asset} busy={recoveryBusy} error={error} onCancel={() => setRemoval(null)} onConfirm={confirmRemoveMissing} />}
@@ -2356,7 +2507,7 @@ function App() {
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
       {previewTarget && library && <PreviewDialog key={library.id} place={previewPlace} onStep={stepPreview} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadZip={previewZip} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={closePreview} />}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
-      {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null && !shortcutsOpen} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onLeave={(targets) => void dragOut(targets)} />}
+      {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null && !shortcutsOpen} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onDropTag={(targets, tag) => void dropOnTag(targets, tag)} onLeave={(targets) => void dragOut(targets)} />}
       {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} blocked={busy ? "Wait until the current action is done" : otherDialogOpen || usageDialog !== null || previewTargetId !== null || shortcutsOpen ? "Close the open window first" : null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} onRefused={forgetDrop} onDrop={(dropId, folder) => { setContextTarget(null); dismissError(); setDropped({ dropId, folder }); }} />}
       {dropped && library && <AddDroppedDialog key={dropped.dropId} folderName={dropped.folder.relativePath === "." ? library.name : dropped.folder.relativePath} onPreview={() => previewDrop(dropped.folder, dropped.dropId)} unpacking={dropped.zips && { copies: dropped.zips.some(hasTagsOrNotes) }} availableTags={availableTags} onAdd={(unpack, onProgress, copy, tags, trashZips) => addToFolder(dropped, unpack, onProgress, copy, tags, trashZips)} onStop={stopLibraryMove} onClose={() => { forgetDrop(dropped.dropId); setDropped(null); }} />}
       {newFolderIn && library && <NewFolderDialog parentName={newFolderIn.relativePath === "." ? library.name : newFolderIn.relativePath} siblings={(folderTree.get(newFolderIn.relativePath === "." ? "" : newFolderIn.relativePath) ?? [])} busy={moving} onClose={() => setNewFolderIn(null)} onCreate={(name) => makeFolder(newFolderIn, name)} />}

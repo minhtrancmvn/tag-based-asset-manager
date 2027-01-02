@@ -1,4 +1,4 @@
-import { matchesWords, parseQuery, queryNameText, queryWords, tokenizeQuery, withNameText } from "./catalog";
+import { isGroupQueryTag, matchesWords, parseQuery, queryNameText, queryWords, tokenizeQuery, withNameText } from "./catalog";
 import type { Asset } from "./types";
 import type { SearchFilters } from "./types";
 
@@ -22,7 +22,11 @@ export function deserializeFilters(json: string): SearchFilters {
 /** The saved tags as the summary lists them: required ones, then excluded ones marked "not". */
 export function describeTags(query: string): string {
   const parsed = parseQuery(query);
-  const tags = [...parsed.requiredTags, ...parsed.excludedTags.map((tag) => `not ${tag}`)];
+  const named = (tag: string, group: string) => `${group} ${tag.slice(0, -1)} tag`;
+  const tags = [
+    ...parsed.requiredTags.map((tag) => isGroupQueryTag(tag) ? named(tag, "any") : tag),
+    ...parsed.excludedTags.map((tag) => isGroupQueryTag(tag) ? named(tag, "no") : `not ${tag}`),
+  ];
   return tags.length ? tags.join(", ") : "None";
 }
 

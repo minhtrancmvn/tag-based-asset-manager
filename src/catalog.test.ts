@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addExcludedTag, addRequiredTag, formatDuration, formatSize, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
+import { addExcludedTag, addRequiredTag, formatDuration, formatSize, isGroupQueryTag, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tokenizeQuery, withNameText } from "./catalog";
 import type { CatalogQuery, QueryToken } from "./catalog";
 import type { Asset } from "./types";
 import { mockAssets } from "./data/mockAssets";
@@ -475,5 +475,23 @@ describe("notes search", () => {
 
   it("marks the right place after a letter that gets longer in lower case", () => {
     expect(line("İİİ petg", "petg")).toBe("İİİ [petg]");
+  });
+});
+
+describe("a whole group of tags in a query", () => {
+  const item = (...tags: string[]): Asset => ({ ...mockAssets[0]!, tags });
+  const matches = (asset: Asset, query: string, mode: "all" | "any" = "all") => matchesAsset(asset, parseQuery(query), "all", mode);
+  it("asks for any tag of the group, or for none of them", () => {
+    expect(matches(item(" Status:Printed "), "status:")).toBe(true);
+    expect(matches(item("status", "mystatus:x"), "status:")).toBe(false);
+    expect(matches(item("status:printed"), "-status:")).toBe(false);
+    expect(matches(item("status", "red"), "red -status:")).toBe(true);
+    expect(matches(item("red"), "red status:")).toBe(false);
+    expect(matches(item("red"), "red status:", "any")).toBe(true);
+  });
+  it("leaves every other tag exact", () => {
+    expect(isGroupQueryTag("status:printed")).toBe(false);
+    expect(isGroupQueryTag(":")).toBe(false);
+    expect(matches(item("status:printed"), "status:print")).toBe(false);
   });
 });
