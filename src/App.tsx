@@ -15,7 +15,7 @@ import { isRefreshBlocked } from "./backgroundRefresh";
 import type { RefreshBlockFlags } from "./backgroundRefresh";
 import type { AppError, Asset, AssetMoveResult, ChosenKind, KindFilter, LibraryMoveProgress, LibrarySummary, SavedSearch, SearchFilters, SortDirection, SortKey, TagMatchMode, UsageConsentResult, UsageSummary, ViewKey } from "./types";
 import { TagEditor } from "./components/TagEditor";
-import { findsOnlyPaths, migratePathText } from "./savedSearches";
+import { activeSearchId, countMatches, findsOnlyPaths, migratePathText } from "./savedSearches";
 import { systemDrags } from "./systemDrag";
 import { rangeIds, typedMatch, TYPING_PAUSE_MS } from "./listKeys";
 import { followHistory, NO_HISTORY, stepHistory, visitFolder } from "./folderHistory";
@@ -1060,7 +1060,9 @@ function App() {
     const row = [...(tableScrollRef.current?.querySelectorAll<HTMLElement>("[data-asset-id]") ?? [])].find((item) => item.dataset.assetId === rowId);
     (row ?? importButtonRef.current)?.focus({ preventScroll: true });
   });
-  const librarySavedSearches = (savedSearches ?? []).filter((search) => search.libraryId === library?.id);
+  const librarySavedSearches = useMemo(() => (savedSearches ?? []).filter((search) => search.libraryId === library?.id), [savedSearches, library?.id]);
+  /** What each saved search would list in the open folder now. */
+  const savedSearchCounts = useMemo(() => new Map(librarySavedSearches.map(({ id, filters }) => [id, countMatches(filters, searchable, directChildren, insideOf)])), [librarySavedSearches, searchable, directChildren, insideOf]);
   const notesEditorOpen = Boolean(selected && notesDraft && notesDraft.libraryId === library?.id && notesDraft.assetId === selected.id);
   // The saved notes are no longer the ones the typing started from, so Save would replace something the user hasn't seen.
   const notesChangedMeanwhile = selected && notesDraft && notesEditorOpen && editingNotesAssetId === null
@@ -1074,6 +1076,7 @@ function App() {
     return { ...current, [assetId]: value };
   });
   const currentFilters: SearchFilters = { query, view, matchMode, kind: kindFilter };
+  const activeSearch = activeSearchId(librarySavedSearches, currentFilters);
   const attentionCount = attentionRows + distinctIssueCount - metadataIssueCount;
 
   function beginNotesEdit(asset: Asset) {
@@ -2593,7 +2596,11 @@ function App() {
             <div className="nav-section-label section-between">Saved searches <button type="button" className="tiny-icon" title="Save current filters" aria-label="Manage saved searches" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}><Plus size={14} /></button></div>
             <button type="button" className="nav-hint saved-search-manage" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}>Save current filters</button>
             {showPathMigration && <div className="saved-search-migration" role="status" aria-label="Saved searches with folder paths"><p>{pathSearches.length === 1 ? "1 saved search looks" : `${pathSearches.length} saved searches look`} for folder paths. Search now looks in names and notes only.</p><div><button className="quiet-button" type="button" disabled={busy} onClick={() => void migratePathSearches(pathSearches)}>Update to names</button><button className="quiet-button" type="button" onClick={() => setDeclinedPathMigration((current) => new Set(current).add(library.id))}>Not now</button></div></div>}
-            {librarySavedSearches.length ? <nav className="saved-search-list" aria-label="Saved searches">{librarySavedSearches.map((search) => <button key={search.id} className="saved-search-item" type="button" onClick={() => loadSavedSearch(search)} disabled={busy} title={`Load ${search.name}`}><Search size={13} /><span>{search.name}</span></button>)}</nav> : <p className="nav-hint">No saved searches for this library.</p>}
+            {librarySavedSearches.length ? <nav className="saved-search-list" aria-label="Saved searches">{librarySavedSearches.map((search) => {
+              const on = search.id === activeSearch;
+              const count = savedSearchCounts.get(search.id);
+              return <button key={search.id} className={`saved-search-item${on ? " saved-search-on" : ""}`} type="button" aria-pressed={on} aria-label={count === undefined ? search.name : `${search.name}, ${plural(count, "item")}`} onClick={() => on ? applyFilters(CLEARED_FILTERS) : loadSavedSearch(search)} disabled={busy} title={on ? `Turn off ${search.name}` : `Load ${search.name}`}><Search size={13} /><span>{search.name}</span>{count !== undefined && <em>{count.toLocaleString()}</em>}</button>;
+            })}</nav> : <p className="nav-hint">No saved searches for this library.</p>}
             <div ref={tagsHeaderRef} tabIndex={-1} className="nav-section-label section-between tags-panel-header">Tags <span className="tags-panel-tools"><span className="section-note">{tagCounts.length}</span>{isDesktop && <button ref={similarButtonRef} className="tiny-icon" type="button" data-tag-key="similar-tags" disabled={!library || busy || availableTags.length < 2} onClick={() => setSimilarOpen(true)} aria-label="Find similar tags" title="Find tags written in two ways"><Combine size={14} /></button>}</span></div>
             {tagCounts.length > 0 && <p className="nav-hint">Click to filter, right-click for more, drop items to tag them.</p>}<div className="sr-only" aria-live="polite" aria-atomic="true">{pinStatus}</div>
             {tagColorError && <p className="nav-hint" role="alert">{tagColorError}.</p>}

@@ -184,6 +184,9 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .saved-search-item svg { flex: 0 0 auto; color: var(--muted); }
 .saved-search-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved-search-item:disabled { background: transparent; color: var(--disabled-ink); }
+.saved-search-item em { margin-left: auto; color: var(--muted); font-size: var(--fs-small); font-style: normal; font-variant-numeric: tabular-nums; }
+.saved-search-on { background: var(--active); font-weight: 600; }
+.saved-search-on svg { color: var(--accent); }
 
 .favorite-row { position: relative; display: flex; align-items: center; min-width: 0; border-radius: var(--radius-control); }
 .favorite-row .saved-search-item { flex: 1; min-width: 0; }

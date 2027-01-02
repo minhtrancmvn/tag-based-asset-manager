@@ -4494,6 +4494,19 @@ describe("usage events from the app", () => {
       expect(tracked(mocks)).toEqual([{ name: "saved_search_apply" }]);
     });
 
+    it("shows how many items a saved search finds, marks the one in use and turns it off again", () => {
+      setUsage({ assets: [tagged, assets[1]!], savedSearches: [savedSearch], mocks: usageMocks() });
+      render(<App />);
+      const item = () => screen.getByRole("button", { name: /^Gear search, / });
+      expect(item().textContent).toBe("Gear search1");
+      expect(item().getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(item());
+      expect(item().getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(item());
+      expect(item().getAttribute("aria-pressed")).toBe("false");
+      expect(checkedTags()).toEqual([]);
+    });
+
     it("is not sent by Clear filters", () => {
       const mocks = usageMocks();
       setUsage({ assets: [tagged, assets[1]!], mocks });
