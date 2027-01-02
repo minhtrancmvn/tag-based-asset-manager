@@ -2,6 +2,7 @@ import { planNotesAddition } from "./bulkNotes";
 import { canEditTags } from "./catalog";
 import { parentFolders } from "./folderBrowse";
 import { notesOf, type NotesChangeRequest } from "./notesUndo";
+import { replacedTags } from "./singleGroups";
 import type { TagChangeRequest } from "./tagUndo";
 import type { AddedItem, Asset } from "./types";
 
@@ -36,11 +37,16 @@ function receivers(added: readonly AddedItem[], zips: readonly Asset[], rows: re
 }
 
 /** The tags that each new item gets: `tags`, and those of its ZIP. Its own stay. `left` names items that can't get any. */
-export function planNewTags(added: readonly AddedItem[], zips: readonly Asset[], rows: readonly Asset[], tags: readonly string[]): { changes: TagChangeRequest[]; left: string[] } {
+export function planNewTags(added: readonly AddedItem[], zips: readonly Asset[], rows: readonly Asset[], tags: readonly string[], singles: readonly string[] = []): { changes: TagChangeRequest[]; left: string[] } {
   const { given, left } = receivers(added, zips, rows, tags.length > 0);
   const changes = given
-    .map(({ zip, row }) => ({ asset: row, addTags: [...new Set([...(zip?.tags ?? []), ...tags])].filter((tag) => !row.tags.includes(tag)), removeTags: [] }))
-    .filter(({ addTags }) => addTags.length > 0);
+    .map(({ zip, row }) => {
+      // A typed tag comes before one of the ZIP in a group of which an item has only one.
+      const replaced = replacedTags(singles, [row, ...(zip ? [zip] : [])], tags);
+      const addTags = [...new Set([...(zip?.tags ?? []).filter((tag) => !replaced.includes(tag)), ...tags])].filter((tag) => !row.tags.includes(tag));
+      return { asset: row, addTags, removeTags: row.tags.filter((tag) => replaced.includes(tag)) };
+    })
+    .filter(({ addTags, removeTags }) => addTags.length + removeTags.length > 0);
   return { changes, left };
 }
 

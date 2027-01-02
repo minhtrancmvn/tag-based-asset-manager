@@ -42,4 +42,11 @@ describe("unpacking ZIP files of the library", () => {
     expect(planNewTags(both, [], [item], ["new"])).toEqual({ changes: [{ asset: item, addTags: ["new"], removeTags: [] }], left: ["b.stl"] });
     expect(planNewTags(both, [], [row("F/a", { metadataState: "blocked" }), plain], ["new"])).toEqual({ changes: [], left: ["a"] });
   });
+
+  it("prefers an entered tag to one of the ZIP in a group that allows one tag per item", () => {
+    const pack = row("F/a.zip", { tags: ["status:todo", "x"] });
+    const item = row("F/a", { tags: ["status:failed"] });
+    expect(planNewTags(added, [pack], [item], ["status:printed"], ["status:"]).changes).toEqual([{ asset: item, addTags: ["x", "status:printed"], removeTags: ["status:failed"] }]);
+    expect(planNewTags(added, [pack], [item], ["new"], ["status:"]).changes).toEqual([{ asset: item, addTags: ["status:todo", "x", "new"], removeTags: [] }]);
+  });
 });

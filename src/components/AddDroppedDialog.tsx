@@ -6,6 +6,7 @@ import type { AppError, DroppedItem, DropResult, LibraryMoveProgress } from "../
 import type { AddDroppedOutcome, PreviewDropOutcome } from "../useLibrary";
 import { MoveProgress } from "./MoveProgress";
 import { PagedList } from "./PagedList";
+import { oneOfEach, useSingleGroupsHere } from "../singleGroups";
 import { TagInput } from "./TagInput";
 import { useDialogKeys } from "./useDialogKeys";
 
@@ -48,6 +49,7 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
   const [unpack, setUnpack] = useState(true);
   const [copy, setCopy] = useState(true);
   const [trashZips, setTrashZips] = useState(false);
+  const singles = useSingleGroupsHere();
   const [tags, setTags] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +92,7 @@ export function AddDroppedDialog({ folderName, unpacking, availableTags, onPrevi
   /** Puts a typed tag with the others. Returns all of them. */
   function take(text: string): string[] {
     const tag = text.trim().toLowerCase();
-    const next = tag && !tags.includes(tag) ? [...tags, tag] : tags;
+    const next = tag && !tags.includes(tag) ? oneOfEach(singles, [...tags, tag]) : tags;
     setTags(next);
     setTyped("");
     return next;

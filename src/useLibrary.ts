@@ -1756,10 +1756,10 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     }
   }, [client, stoppable]);
   /** Gives the new items `tags`, and what was unpacked from `zips` their tags and notes. Returns the rows after it, and what did not work. */
-  const describeAdded = useCallback(async (libraryId: string, added: readonly AddedItem[], zips: readonly Asset[], tags: readonly string[], rows: Asset[], live: () => boolean): Promise<{ assets: Asset[]; notSaved?: string }> => {
+  const describeAdded = useCallback(async (libraryId: string, added: readonly AddedItem[], zips: readonly Asset[], tags: readonly string[], singles: readonly string[], rows: Asset[], live: () => boolean): Promise<{ assets: Asset[]; notSaved?: string }> => {
     const problem = (outcome: TagChangeOutcome) => outcome.status === "done" ? outcome.result.error && (outcome.result.error.details ?? outcome.result.error.message) : outcome.status === "refused" ? outcome.error.message : CHANGED_ONE;
     const what = zips.length > 0 ? "tags and notes" : "tags";
-    const planned = planNewTags(added, zips, rows, tags);
+    const planned = planNewTags(added, zips, rows, tags, singles);
     let now = rows;
     if (planned.changes.length > 0) {
       const outcome = await commitTagEdit(libraryId, planned.changes.map(({ asset }) => asset), () => client.changeTags(libraryId, tagChanges(planned.changes)), (saved) => { now = withRows(now, saved); }, false, live);
@@ -1780,7 +1780,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
    * Copies dropped items into `folder` and refreshes once inside the operation, so the new rows are there when this resolves. They get `tags`, and
    * what is unpacked from `zips` of the library also their tags and notes; `notSaved` says when they didn't.
    */
-  const addDropped = useCallback(async (folder: Asset, dropId: string, unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, zips: readonly Asset[] = [], tags: readonly string[] = []): Promise<AddDroppedOutcome> => {
+  const addDropped = useCallback(async (folder: Asset, dropId: string, unpack: boolean, onProgress: (progress: LibraryMoveProgress) => void, zips: readonly Asset[] = [], tags: readonly string[] = [], singles: readonly string[] = []): Promise<AddDroppedOutcome> => {
     const libraryId = stateRef.current.activeLibraryId;
     if (!client.isDesktop || !libraryId || operation.current || scanBusy.current) return { status: "unavailable" };
     beginOperation();
@@ -1799,7 +1799,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
       setValidation(null);
       setExportResult(null);
       const fresh = await refreshInOperation(libraryId);
-      const described = !live() || (zips.length === 0 && tags.length === 0) ? null : fresh ? await describeAdded(libraryId, result.added, zips, tags, fresh.assets, live) : { assets: null, notSaved: `The ${zips.length > 0 ? "tags and notes" : "tags"} were not saved, because the list could not be read again.` };
+      const described = !live() || (zips.length === 0 && tags.length === 0) ? null : fresh ? await describeAdded(libraryId, result.added, zips, tags, singles, fresh.assets, live) : { assets: null, notSaved: `The ${zips.length > 0 ? "tags and notes" : "tags"} were not saved, because the list could not be read again.` };
       return live() ? { status: "done", result, assets: fresh?.assets ?? null, ...described } : { status: "stale" };
     } catch (failure) {
       if (!live()) return { status: "stale" };

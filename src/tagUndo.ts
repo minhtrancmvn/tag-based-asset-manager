@@ -35,7 +35,9 @@ export function tagNotice(before: readonly Asset[], after: readonly Asset[]): { 
   const removed = new Set(items.flatMap((item) => item.removed));
   const where = items.length === 1 ? items[0]!.name : `${items.length} items`;
   const what = (tags: Set<string>) => tags.size === 1 ? [...tags][0]! : `${tags.size} tags`;
-  const [verb, rest] = added.size > 0 && removed.size > 0 ? ["Changed", `the tags of ${where}`]
+  const swapped = added.size === 1 && removed.size === 1 && items.every((item) => item.added.length === 1 && item.removed.length === 1);
+  const [verb, rest] = swapped ? ["Replaced", `${what(removed)} with ${what(added)} on ${where}`]
+    : added.size > 0 && removed.size > 0 ? ["Changed", `the tags of ${where}`]
     : added.size > 0 ? ["Added", `${what(added)} to ${where}`]
     : ["Removed", `${what(removed)} from ${where}`];
   return { text: `${verb} ${rest}`, undo: { kind: "tags", items, doneText: `Undone: ${verb!.toLowerCase()} ${rest}` } };

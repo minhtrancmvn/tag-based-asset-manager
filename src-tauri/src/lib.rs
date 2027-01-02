@@ -22,6 +22,7 @@ mod reconcile;
 mod reconcile_apply;
 mod shown_path;
 mod sightings;
+mod single_groups;
 mod sound_tracks;
 mod step_helper;
 mod step_mesh;
@@ -115,6 +116,7 @@ pub fn run() {
             app.manage(last_folders::FolderStore::new(&data_dir));
             app.manage(favorite_folders::FavoriteStore::new(&data_dir));
             app.manage(tag_colors::TagColorStore::new(&data_dir));
+            app.manage(single_groups::SingleGroupStore::new(&data_dir));
             app.manage(program_prefs::ProgramStore::new(&data_dir));
             app.manage(backend::ListedPrograms::default());
             // A stored opt-in resumes sending and records `app_open`.
@@ -140,6 +142,8 @@ pub fn run() {
             last_folders::save_last_folders,
             favorite_folders::load_favorite_folders,
             favorite_folders::save_favorite_folders,
+            single_groups::load_single_groups,
+            single_groups::save_single_groups,
             tag_colors::load_tag_colors,
             tag_colors::save_tag_colors,
             backend::choose_library,

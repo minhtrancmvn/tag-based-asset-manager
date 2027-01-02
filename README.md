@@ -86,6 +86,8 @@ To give other items the same tags, choose **Copy tags** in the right-click menu 
 
 Right-click a tag or a tag group in the sidebar to give it a color. The color of a group holds for all of its tags that have none of their own. Colors stay on this computer.
 
+Some groups say one thing about an item, for example `status:to-print` or `status:printed`. Right-click such a group and choose **Only one status tag per item**; adding one of its tags then takes the other off. Items that have two already keep them until you add a tag.
+
 Right-click a tag in the sidebar and choose **Remove tag … from all items…** to take it off every item of the library after a question. The right-click menu of a tag group does the same for all of its tags. **Undo** below the list brings them back. Missing items and items with a metadata problem keep their tags, and saved searches stay as they are.
 
 To tag many files at once whose names already say it, such as `dragon_pla_printed.stl`, select them, right-click and choose **Tags from names…**. It finds tags that the library already uses and shows every match before anything is saved.

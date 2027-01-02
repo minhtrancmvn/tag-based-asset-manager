@@ -1687,3 +1687,9 @@ Checks: TypeScript, 659 App tests and 1,994 other page tests pass; the Rust code
 Design: `docs/design/zip-card-pictures.md`. Built on `feature/tag-colors` in the same free time. The card of a ZIP file shows a picture from inside it, or its first 3D model.
 
 Checks: TypeScript, 659 App tests and 1,996 other page tests, 1,197 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see ZIP-CARDS-01. Seeing it there took the ZIP mark out of the small pictures in **Find duplicates**, where it covered the model. Not run on Windows.
+
+## Only one tag of a group per item (2027-01-02)
+
+Design: `docs/design/single-groups.md`. Built on `feature/tag-colors` in the same free time. A group such as `status` can allow one tag per item; adding another then replaces it in one step.
+
+Checks: TypeScript, 660 App tests and 2,001 other page tests, 1,200 Rust tests, clippy and the format check pass. Tried in the app on one Mac; see SINGLE-GROUPS-01. Not run on Windows.

@@ -8528,6 +8528,41 @@ describe("rename and move", () => {
       unmount();
     });
 
+    it("replaces the other tag of a group that allows one tag per item", async () => {
+      setLibraryResult({ assets: withTags({ "Gear.stl": ["status:todo", "plain"], "Other": ["status:failed"] }) });
+      render(<App />);
+      await settle();
+      const choose = async () => {
+        fireEvent.contextMenu(screen.getByRole("button", { name: /^status group/ }));
+        const item = screen.getByRole("menuitemcheckbox", { name: "Only one status tag per item" });
+        const was = item.getAttribute("aria-checked");
+        fireEvent.click(item);
+        await settle();
+        return was;
+      };
+      const add = async (tag: string) => {
+        const box = within(rowNamed("Gear.stl")).getByRole("combobox", { name: "Add tag" });
+        fireEvent.change(box, { target: { value: tag } });
+        fireEvent.keyDown(box, { key: "Enter" });
+        await settle();
+        return actions.editTags.mock.calls.slice(-1)[0]!.slice(1, 3);
+      };
+      expect(await add("status:printed")).toEqual([["status:printed"], []]);
+      expect(await choose()).toBe("false");
+      expect(await add("status:printed")).toEqual([["status:printed"], ["status:todo"]]);
+      expect(await add("other")).toEqual([["other"], []]);
+      // The dialog for several items says what goes.
+      fireEvent.click(rowNamed("Gear.stl"));
+      fireEvent.click(rowNamed("Other"), { metaKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Edit tags in bulk" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "Add tags" }), { target: { value: "status:printed" } });
+      expect(screen.getByText("This takes status:todo, status:failed off, because an item has only one tag of that group.")).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Confirm changes" }));
+      await settle();
+      expect(actions.bulkEditTags.mock.calls[0]!.slice(1, 3)).toEqual([["status:printed"], ["status:todo", "status:failed"]]);
+      expect(await choose()).toBe("true");
+    });
+
     it("reaches the colors with the keys: one stop going down, then left and right", async () => {
       setLibraryResult({ assets: withTags({ "Gear.stl": ["plain"] }) });
       render(<App />);
@@ -8715,7 +8750,7 @@ describe("rename and move", () => {
       expect(actions.addDropped).not.toHaveBeenCalled();
       fireEvent.change(screen.getByRole("combobox", { name: "Tags for the new items" }), { target: { value: "gift" } });
       await submit("Add 2 items");
-      expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "d1", true, expect.any(Function), [], ["gift"]);
+      expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "d1", true, expect.any(Function), [], ["gift"], []);
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(forgetDrop).toHaveBeenCalledWith("d1");
       expect(path()).toContain("Models");
@@ -8806,7 +8841,7 @@ describe("rename and move", () => {
         expect(screen.queryByRole("menu")).toBeNull();
         expect(actions.previewDrop).toHaveBeenCalledWith(tree[1], "c1");
         await submit("Add 1 item");
-        expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "c1", true, expect.any(Function), [], []);
+        expect(actions.addDropped).toHaveBeenCalledWith(tree[1], "c1", true, expect.any(Function), [], [], []);
         expect(forgetDrop).toHaveBeenCalledWith("c1");
         expect(screen.getByText("Added new.stl to Models")).toBeTruthy();
         expect(rowNamed("new.stl").getAttribute("aria-selected")).toBe("true");
@@ -8894,7 +8929,7 @@ describe("rename and move", () => {
         expect(actions.previewDrop).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1");
         expect(screen.getByRole("dialog", { name: "Unpack ZIP files" })).toBeTruthy();
         await submit("Unpack 1 ZIP file");
-        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one], []);
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one], [], []);
         expect(screen.getByText("Unpacked one.zip")).toBeTruthy();
         expect(undoButton()).toBeTruthy();
         expect(document.querySelector("[data-asset-id='path:Models/one']")!.getAttribute("aria-selected")).toBe("true");
@@ -8917,7 +8952,7 @@ describe("rename and move", () => {
         expect(screen.getAllByRole("dialog")).toHaveLength(1);
         expect(screen.getByRole("dialog", { name: "Unpack one item" })).toBeTruthy();
         await submit("Unpack one");
-        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one], []);
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:Models" }), "z1", true, expect.any(Function), [one], [], []);
         expect(screen.getByText("Unpacked one")).toBeTruthy();
         expect(undoButton()).toBeTruthy();
       });
@@ -8935,7 +8970,7 @@ describe("rename and move", () => {
         await settle();
         fireEvent.click(screen.getByRole("checkbox", { name: "Copy tags and notes from the ZIP files" }));
         await submit("Unpack 2 ZIP files");
-        expect(actions.addDropped.mock.calls[0]!.slice(4)).toEqual([[], []]);
+        expect(actions.addDropped.mock.calls[0]!.slice(4)).toEqual([[], [], []]);
         expect(screen.getByText("Unpacked 2 ZIP files")).toBeTruthy();
       });
 
@@ -9030,7 +9065,7 @@ describe("rename and move", () => {
         press(document.body, { metaKey: false, ctrlKey: true });
         await settle();
         await submit("Add 1 item");
-        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1", true, expect.any(Function), [], []);
+        expect(actions.addDropped).toHaveBeenCalledWith(expect.objectContaining({ id: "path:." }), "p1", true, expect.any(Function), [], [], []);
         expect(screen.getByText(`Added new.stl to ${library.name}`)).toBeTruthy();
       });
 

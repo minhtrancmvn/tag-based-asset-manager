@@ -451,4 +451,10 @@ The owner gave time for the backlog and left the choice open. Not included: PDF 
 
 The owner gave time for the backlog and left the choice open. Not included: choosing the picture by hand, and STEP files.
 
+## SINGLE-GROUPS — Only one tag of a group per item
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/single-groups.md) and SINGLE-GROUPS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: the option in the JSON backup.
+
 ## Broader deferred capabilities
