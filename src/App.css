@@ -260,6 +260,12 @@ h1 { font-size: var(--fs-title); line-height: 1.2; }
 .sidebar-action svg { color: var(--muted); }
 .sidebar-action:hover:not(:disabled) { background: var(--active); }
 .sidebar-action:disabled { background: transparent; color: var(--disabled-ink); }
+/* In a low window one row of icons, so that the tags above keep their room. The titles say what each one does. */
+@media (max-height: 800px) {
+  .sidebar-bottom { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 6px 10px; border-top: 1px solid var(--line); }
+  .sidebar-action { flex: 0 0 34px; justify-content: center; padding: 0; gap: 0; font-size: 0; }
+  .sidebar-bottom .validation-panel { flex: 1 0 100%; order: -1; min-width: 0; }
+}
 .remove-library { color: var(--muted); }
 .remove-library:hover:not(:disabled) { color: var(--error-ink); }
 .collapsed-icons { display: grid; justify-items: center; gap: 22px; padding-top: 20px; color: var(--muted); }
