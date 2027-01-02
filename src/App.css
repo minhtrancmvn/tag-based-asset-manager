@@ -1175,6 +1175,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .preview-dialog-body pre { margin: 0; padding: 14px; border-radius: var(--radius-control); background: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); font-size: var(--fs-body); line-height: 1.6; }
 .preview-dialog-body pre + p { margin-top: 8px; }
 .model-viewer-large .model-viewer-frame { height: clamp(220px, 92vh - 240px, 680px); }
+.preview-dialog:has(> .preview-notes) .model-viewer-large .model-viewer-frame { height: clamp(220px, 92vh - 340px, 680px); }
 .model-viewer-large .model-viewer-meta { flex-wrap: wrap; padding: 2px 3px 4px; font-size: var(--fs-small); }
 .model-viewer-large .model-viewer-tools { margin-left: auto; }
 

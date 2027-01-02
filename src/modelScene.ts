@@ -104,8 +104,8 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
   scene.add(camera);
 
   const radius = Math.hypot(width, depth, height) / 2 || span;
-  // The bounding sphere is larger than most models' outline, so the view starts a little inside it.
-  const reach = radius / Math.sin((camera.fov * Math.PI) / 360) * 0.9;
+  // The whole bounding sphere, so that no corner is cut off from any side.
+  const reach = radius / Math.sin((camera.fov * Math.PI) / 360);
   let distance = reach;
   const home = new Vector3(...USUAL_DIRECTION);
 
