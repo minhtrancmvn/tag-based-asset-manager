@@ -259,6 +259,8 @@ Undo has several steps for tags and notes. After one is taken back, the line bel
 
 With several items selected, the details panel lists all their tags. A tag that only some of them have shows how many; **+** adds it to the others and **×** takes it off. The box below adds a new tag to all of them. Changes are made at once, and **Undo** takes them back.
 
+For a file, the details panel lists what **belongs together** with it: files with the same name and another type, and print files and pictures named after a model, such as `Dragon_0.2mm_PLA.gcode` for `Dragon.stl`, wherever they are in the library. Click one to go to it. **Add its tags to N files** gives them the tags of the selected file.
+
 Canonical tags live in per-directory sidecars, never app-local catalog paths or database. Scan row IDs remain path-derived UI identifiers; `metadataId` is persistent manifest UUID. New folder tags use local `.` entry. Legacy parent-owned folder entries honored when no self-entry exists; both-present ownership conflicts block writes. See [`docs/metadata-format.md`](docs/metadata-format.md). Path-based checks protect against stable symlink escapes but are not a sandbox against a hostile process racing filesystem substitution between validation and native operations. Do not scan untrusted folders undergoing hostile concurrent mutation. Strong handle-relative traversal is a later hardening item. Removing registration stops future requests and discards its frontend results, but a scan already running can finish reading its previously approved root; it cannot restore removed registration.
 
 ## Search examples

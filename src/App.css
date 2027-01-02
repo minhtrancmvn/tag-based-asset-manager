@@ -1324,3 +1324,9 @@ button.zip-row[aria-pressed="true"] { background: var(--active); font-weight: 60
 .go-to-list span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .go-to-list small { flex: 1 1 0; min-width: 72px; overflow: hidden; color: var(--muted); font-size: var(--fs-small); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
 .go-to-empty { margin: 0; padding: 2px 18px 18px; color: var(--muted); font-size: var(--fs-body); }
+.related-files li button { justify-content: flex-start; gap: 8px; }
+.related-files li svg { flex: 0 0 auto; }
+.related-files li span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.related-files li em { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.related-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-left: -9px; }
+.related-actions .quiet-button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -7511,7 +7511,7 @@ describe("rename and move", () => {
       expect(screen.queryByRole("region", { name: "Tags of the selection" })).toBeNull();
       fireEvent.click(rowNamed("b.stl"), { metaKey: true });
       const panel = within(screen.getByRole("region", { name: "Tags of the selection" }));
-      actions.bulkEditTags.mockImplementation(async (targets, _add, _remove, onChanged) => { const after = [tagged("a.stl", ["old"]), tagged("b.stl", [])]; show(view, [...after, before[2]!]); onChanged?.(targets, after); return true; });
+      actions.bulkEditTags.mockImplementationOnce(async (targets, _add, _remove, onChanged) => { const after = [tagged("a.stl", ["old"]), tagged("b.stl", [])]; show(view, [...after, before[2]!]); onChanged?.(targets, after); return true; });
       await act(async () => { fireEvent.click(panel.getByRole("button", { name: "Remove pla from all" })); });
       expect(actions.bulkEditTags.mock.lastCall!.slice(0, 3)).toEqual([before.slice(0, 2), [], ["pla"]]);
       expect(screen.getByText("Removed pla from 2 items")).toBeTruthy();
@@ -7519,6 +7519,7 @@ describe("rename and move", () => {
       fireEvent.change(panel.getByRole("combobox"), { target: { value: "ol" } });
       show(view, [tagged("a.stl", ["old"]), tagged("b.stl", []), before[2]!]);
       expect(panel.getByRole<HTMLInputElement>("combobox").value).toBe("ol");
+      actions.editTags.mockResolvedValueOnce(true);
       await act(async () => { fireEvent.click(panel.getByRole("button", { name: "Add old to all" })); });
       expect(actions.editTags.mock.lastCall!.slice(0, 2)).toEqual([expect.objectContaining({ name: "b.stl" }), ["old"]]);
     });
@@ -7527,7 +7528,7 @@ describe("rename and move", () => {
       const { view, after } = await addTag();
       const both = tagged("a.stl", ["old", "flexi", "pla"]);
       const other = tagged("b.stl", []);
-      actions.editTags.mockImplementation(async (asset, _add, _remove, onChanged) => { show(view, [both, other]); onChanged?.([asset], [both]); return true; });
+      actions.editTags.mockImplementationOnce(async (asset, _add, _remove, onChanged) => { show(view, [both, other]); onChanged?.([asset], [both]); return true; });
       const box = within(rowNamed("a.stl")).getByRole("combobox", { name: "Add tag" });
       fireEvent.change(box, { target: { value: "pla" } });
       await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });

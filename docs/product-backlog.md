@@ -535,4 +535,10 @@ The owner gave time for features and left the choice open. Not included: command
 
 The owner gave time for features and left the choice open. Not included: notes and file details of several items at once.
 
+## RELATED-FILES — Files that belong together by their names
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/related-files.md) and RELATED-FILES-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: joining files by hand, files that only share a folder, moving or renaming them together, and showing them as one item in the list.
+
 ## Broader deferred capabilities
