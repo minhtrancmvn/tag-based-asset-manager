@@ -27,6 +27,8 @@ export interface TagRenameDialogProps {
   mode: RenameMode;
   /** Current tag, or prefix segment (with or without a trailing colon). Shown read-only and used as the draft's initial value. */
   source: string;
+  /** The new name to start with. Without it the draft starts as the current one. */
+  destination?: string;
   /** Active library. A change discards the draft's preview and any result still in flight. */
   libraryId: string;
   /** Filters now applied. Used for pre-preview validation and passed through to `onPreview`. */
@@ -164,7 +166,7 @@ function describeNotice(notice: Notice, error: AppError | null): { alert: boolea
 }
 
 export function TagRenameDialog({
-  mode, source, libraryId, activeFilters, savedSearches, previewing, applying, progress, error,
+  mode, source, destination: startWith, libraryId, activeFilters, savedSearches, previewing, applying, progress, error,
   onPreview, onCancelPreview, onApply, onClose, onOutcome, resume, onResolve,
 }: TagRenameDialogProps) {
   const titleId = useId();
@@ -194,7 +196,7 @@ export function TagRenameDialog({
   const sourceDisplay = mode === "prefix" ? `${sourceName}:` : sourceName;
   const modeNoun = mode === "prefix" ? "prefix group" : "exact tag";
 
-  const [destination, setDestination] = useState(resume ? resume.result.mapping.destination : probe.ok ? probe.mapping.source : source);
+  const [destination, setDestination] = useState(resume ? resume.result.mapping.destination : startWith !== undefined ? startWith : probe.ok ? probe.mapping.source : source);
   const [touched, setTouched] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
   const [cancelling, setCancelling] = useState(false);

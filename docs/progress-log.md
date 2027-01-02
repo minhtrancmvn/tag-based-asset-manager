@@ -1663,3 +1663,9 @@ Checks: type check, 656 App tests and 1,987 other page tests, 1,193 Rust tests, 
 Design: `docs/design/tagging.md`. Built on `feature/tag-colors` in the same free time. Text in the search box finds only names and notes, so typing a tag there found nothing. Matching tags are now offered above the list.
 
 Checks: type check, 657 App tests and 1,989 other page tests, 1,193 Rust tests, clippy and formatting pass. Tried in the app on one Mac; see SEARCH-TAGS-01. Not run on Windows.
+
+## Find similar tags (2027-01-02)
+
+Design: `docs/design/similar-tags.md`. Built on `feature/tag-colors` in the same free time. Lists tags that may be the same one written in two ways and merges two of them through the existing rename.
+
+Checks: TypeScript, 658 App tests and 1,992 other page tests, 1,193 Rust tests, clippy and the format check pass. Tried in the app on one Mac: a merge, its Undo, a pair called not the same, and coming back to the list. That showed that Esc did nothing after a cancelled rename, because the button behind the dialog had taken the focus; fixed with a test. Not tried on Windows.

@@ -433,4 +433,10 @@ The owner gave time for the backlog and left the choice open. Not included: the 
 
 **Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/tagging.md) and SEARCH-TAGS-01 in the [manual test plan](manual-test-plan.md).
 
+## SIMILAR-TAGS — Find tags written in two ways
+
+**Status:** Implemented on 2027-01-02 on `feature/tag-colors`. The app on Windows is untested. See the [design](design/similar-tags.md) and SIMILAR-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for the backlog and left the choice open. Not included: remembering **Not the same** after a restart.
+
 ## Broader deferred capabilities

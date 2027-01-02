@@ -36,6 +36,7 @@ import { BulkNotesDialog } from "./components/BulkNotesDialog";
 import { NameTagsDialog } from "./components/NameTagsDialog";
 import { BulkTagDialog } from "./components/BulkTagDialog";
 import { RemoveTagDialog } from "./components/RemoveTagDialog";
+import { similarTags, type SimilarPair } from "./similarTags";
 import { offeredTags, tagsInSearch, withRecentTags } from "./tagSuggestions";
 import { TagPopover, type TagPopoverPlace } from "./components/TagPopover";
 import { SavedSearchDialog } from "./components/SavedSearchDialog";
@@ -75,6 +76,7 @@ import { previewKind } from "./previewKinds";
 import { ThemeSettings } from "./components/ThemeSettings";
 import { AppUpdates } from "./components/AppUpdates";
 import { hasLooks, NO_LOOKS_DONE, planLooks, saveLooks, type LooksChange, type LooksDone } from "./backupLooks";
+import { SimilarTagsDialog } from "./components/SimilarTagsDialog";
 import { TagMatches } from "./components/TagMatches";
 import { BackupImportDialog, type BackupImportOutcome } from "./components/BackupImportDialog";
 import { TagRenameDialog } from "./components/TagRenameDialog";
@@ -149,6 +151,8 @@ interface TagRenameRequest {
   origin: HTMLElement;
   /** Set when the dialog reopens an unresolved partial or settings-failed outcome. */
   resume?: RenameOutcomeReport;
+  /** The new name to start with, when it was chosen among similar tags; closing then goes back to their list. */
+  destination?: string;
 }
 
 /**
@@ -328,6 +332,9 @@ function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [tagMenu, setTagMenu] = useState<TagMenuState | null>(null);
   /** The tag to take off every item, and what gets the focus back. */
+  const [similarOpen, setSimilarOpen] = useState(false);
+  /** Pairs of similar tags that the user said are not the same, until the app is closed. */
+  const [notSimilar, setNotSimilar] = useState<ReadonlySet<string>>(new Set());
   const [tagRemoval, setTagRemoval] = useState<{ tag: string; originKey: string } | null>(null);
   /** Text that narrows down the sidebar's tags. */
   const [tagFind, setTagFind] = useState("");
@@ -345,6 +352,7 @@ function App() {
   const keyboardTagMenu = useRef<{ origin: HTMLElement; at: number } | null>(null);
   // Key of the tag or group action that should regain focus once it is enabled, or the TAGS header if it is gone.
   const pendingTagFocus = useRef<string | null>(null);
+  const similarButtonRef = useRef<HTMLButtonElement>(null);
   const [backupImportOpen, setBackupImportOpen] = useState(false);
   /** The rows the open import dialog restores; null for an import of the whole library. */
   const [restoreTargets, setRestoreTargets] = useState<Asset[] | null>(null);
@@ -442,6 +450,7 @@ function App() {
     if (bulkTargets !== null || bulkEditing) return "Bulk tag editor open. Save or cancel bulk edit before updating.";
     if (savedSearchDialogOpen || savingSearch) return "Saved search dialog open. Close dialog before updating.";
     if (deleteTargets !== null || deleting) return "Delete confirmation open. Confirm or cancel delete before updating.";
+    if (similarOpen) return "Similar tags open. Close them before updating.";
     if (duplicatesOpen) return "Find duplicates open. Close it before updating.";
     if (dropped !== null) return dropped.zips ? "Unpack ZIP files open. Finish or cancel it before updating." : "Add to library open. Finish or cancel it before updating.";
     if (relocation !== null || moving) return "Rename or move open. Finish or cancel it before updating.";
@@ -459,7 +468,7 @@ function App() {
     if (tagRenameRequest !== null) return "Tag rename dialog open. Finish or cancel the rename before updating.";
     if (renameNotices.length > 0) return "Tag rename not finished. Retry it or resolve the rename notice before updating.";
     return null;
-  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, tagPopover, notesTargetIds, nameTagIds, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, duplicatesOpen, relocation, dropped, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
+  }, [scanning, loading, editingNotesAssetId, notesDraft, editingAssetId, tagPopover, notesTargetIds, nameTagIds, bulkTargets, bulkEditing, savedSearchDialogOpen, savingSearch, deleteTargets, deleting, duplicatesOpen, similarOpen, relocation, dropped, newFolderIn, moving, removal, recovery, recoveryBusy, actionBusy, savingTheme, savingUsage, usageDialog, usageUnsaved, backupImportOpen, importPreviewing, importApplying, renamePreviewing, renameApplying, tagRenameRequest, renameNotices]);
 
   const getUpdateBlockedReason = useCallback(() => {
     if (updateBlockedReason) return updateBlockedReason;
@@ -472,7 +481,7 @@ function App() {
 
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
-  const otherDialogOpen = tagPopover !== null || tagRemoval !== null || notesTargetIds !== null || nameTagIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
+  const otherDialogOpen = tagPopover !== null || similarOpen || tagRemoval !== null || notesTargetIds !== null || nameTagIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null && !shortcutsOpen;
 
@@ -549,6 +558,8 @@ function App() {
     setRecentTags([]);
     setAfterTagging(null);
     setTagRenameRequest(null);
+    setSimilarOpen(false);
+    setNotSimilar(new Set());
     setRenameNotices([]);
     keyboardTagMenu.current = null;
     pendingTagFocus.current = null;
@@ -789,6 +800,7 @@ function App() {
   }, [searchable]);
   const distinctIssueCount = metadataIssueCount + searchableIssues.filter((issue) => !blockedPaths.has(issue.path)).length;
   // From the whole library: a tag used in another folder must be offered here too, or it gets typed differently.
+  const similarPairs = useMemo(() => similarOpen ? similarTags(assets).filter((pair) => !notSimilar.has(pair.key)) : [], [similarOpen, assets, notSimilar]);
   const availableTags = useMemo(() => offeredTags(assets, recentTags), [assets, recentTags]);
   const findingTags = tagFind.trim().toLowerCase();
   const showTagFind = sidebarTagCounts.length >= TAG_FIND_FROM || tagFind !== "";
@@ -2168,6 +2180,14 @@ function App() {
     setTagRenameRequest({ libraryId: library.id, mode, source, originKey, origin });
   }
 
+  /** Opens the rename that makes one tag of two similar ones. It shows what changes before anything is written. */
+  function mergeSimilar({ mode }: SimilarPair, source: string, destination: string): void {
+    if (busy || tagRenameRequest !== null || !library || !similarButtonRef.current) return;
+    setSimilarOpen(false);
+    dismissError();
+    setTagRenameRequest({ libraryId: library.id, mode, source, originKey: "similar-tags", origin: similarButtonRef.current, destination });
+  }
+
   /** Restores only these items from a backup. */
   function beginRestore(targets: Asset[]): void {
     setContextTarget(null);
@@ -2198,7 +2218,8 @@ function App() {
   function closeTagRename(): void {
     if (!tagRenameRequest) return;
     // Focus falls back to the TAGS header when the renamed source no longer exists.
-    pendingTagFocus.current = tagRenameRequest.originKey;
+    if (tagRenameRequest.destination === undefined) pendingTagFocus.current = tagRenameRequest.originKey;
+    else setSimilarOpen(true);
     dismissError();
     setTagRenameRequest(null);
   }
@@ -2537,6 +2558,7 @@ function App() {
           <div className="sidebar-bottom">
             <button className="sidebar-action" type="button" disabled={!library || busy || !isDesktop} onClick={() => void validateMetadata()} title={!isDesktop ? "Open in desktop app to validate metadata" : undefined}><ShieldCheck size={15} /> Validate metadata</button>
             <button className="sidebar-action" type="button" disabled={!library || busy || !isDesktop || assets.length === 0} onClick={() => setDuplicatesOpen({ chosenFile: null })} title={!isDesktop ? "Open in desktop app to find duplicates" : undefined}><Files size={15} /> Find duplicates</button>
+            <button ref={similarButtonRef} className="sidebar-action" type="button" data-tag-key="similar-tags" disabled={!library || busy || !isDesktop || availableTags.length < 2} onClick={() => setSimilarOpen(true)} title="Find tags that may be the same, written in two ways"><Tags size={15} /> Find similar tags</button>
             {library && <button className="sidebar-action" type="button" disabled={busy} onClick={() => void exportMetadata()} title="Export this library's metadata as a JSON backup"><Download size={15} /> Export JSON backup</button>}
             {library && <button ref={importButtonRef} className="sidebar-action" type="button" disabled={busy || !isDesktop} onClick={() => { dismissError(); setBackupImportOpen(true); }} title="Load tags and notes from a JSON backup into this library"><Upload size={15} /> Import JSON backup</button>}
             {validation && validation.libraryId === library?.id && <section className={`validation-panel ${validation.issues.length ? "validation-issues" : "validation-clean"}`} aria-label="Metadata validation results"><div className="validation-heading"><strong>{validation.issues.length ? `${validation.issues.length} validation issue${validation.issues.length === 1 ? "" : "s"}` : "Metadata validation passed"}</strong><span>{validation.assetsChecked} checked · {formatDate(validation.validatedAt)}</span></div>{validation.issues.length ? <details><summary>Review validation issues</summary><ul>{validation.issues.map((item, index) => <li key={`${item.path}-${index}`}><strong>{item.message}</strong><code title={item.path}>{item.path}</code>{item.details && <details><summary>Technical details</summary><pre>{item.details}</pre></details>}</li>)}</ul></details> : <p>No metadata integrity problems found.</p>}</section>}
@@ -2634,7 +2656,7 @@ function App() {
       {tagRenameRequest && tagRenameRequest.libraryId === library?.id && (
         <TagRenameDialog
           key={tagRenameRequest.libraryId}
-          mode={tagRenameRequest.mode} source={tagRenameRequest.source} libraryId={tagRenameRequest.libraryId}
+          mode={tagRenameRequest.mode} source={tagRenameRequest.source} destination={tagRenameRequest.destination} libraryId={tagRenameRequest.libraryId}
           activeFilters={currentFilters} savedSearches={librarySavedSearches}
           previewing={renamePreviewing} applying={renameApplying} progress={renameProgress} error={error}
           onPreview={previewTagRename} onCancelPreview={cancelTagRenamePreview}
@@ -2694,6 +2716,7 @@ function App() {
         }
         return outcome;
       }} />}
+      {similarOpen && library && <SimilarTagsDialog pairs={similarPairs} onMerge={mergeSimilar} onHide={(pair) => setNotSimilar((now) => new Set([...now, pair.key]))} onClose={() => { pendingTagFocus.current = "similar-tags"; setSimilarOpen(false); }} />}
       {duplicatesOpen && library && <DuplicatesDialog
         key={library.id} assetsById={assetsById} chosenFile={duplicatesOpen.chosenFile} folder={foldersByPath.get(currentFolder) ?? null} onNetwork={liveReason === "volume-non-local"} covered={deleteTargets !== null} thumbnails={thumbnails}
         onSearch={findDuplicates} onStop={cancelFindDuplicates} onShow={(asset) => { setDuplicatesOpen(null); showInFolder(asset); }}

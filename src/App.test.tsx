@@ -8181,6 +8181,38 @@ describe("rename and move", () => {
 
     beforeEach(() => { actions.editTags.mockReset().mockResolvedValue(true); actions.bulkEditTags.mockReset().mockResolvedValue(true); });
 
+    it("lists similar tags and hands the chosen name to the rename, then comes back", async () => {
+      setLibraryResult({ assets: withTags({ Models: ["petg", "category:toy"], "Gear.stl": ["pet-g", "petg", "category:toys"] }) });
+      render(<App />);
+      const open = screen.getByRole("button", { name: "Find similar tags" });
+      open.focus();
+      fireEvent.click(open);
+      const dialog = () => screen.queryByRole("dialog", { name: "Similar tags" });
+      const pairs = () => [...dialog()!.querySelectorAll(".similar-list > li")].map((pair) => [...pair.querySelectorAll(".tag-chip")].map((chip) => chip.textContent));
+      expect(pairs()).toEqual([["petg", "pet-g"], ["category:toy", "category:toys"]]);
+      fireEvent.click(screen.getByRole("button", { name: "Keep petg instead of pet-g" }));
+      expect(dialog()).toBeNull();
+      const rename = screen.getByRole("dialog", { name: /Rename/ });
+      expect(rename.textContent).toContain('"pet-g" becomes "petg"');
+      fireEvent.keyDown(rename, { key: "Escape" });
+      await settle();
+      // Otherwise the next key would go to the button behind the dialog.
+      expect(dialog()!.contains(document.activeElement)).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Not the same: petg and pet-g" }));
+      expect(pairs()).toEqual([["category:toy", "category:toys"]]);
+      fireEvent.click(screen.getByRole("button", { name: "Keep category:toys instead of category:toy" }));
+      expect(screen.getByRole("dialog", { name: /Rename/ }).textContent).toContain('"category:toy" becomes "category:toys"');
+      fireEvent.keyDown(screen.getByRole("dialog", { name: /Rename/ }), { key: "Escape" });
+      await settle();
+      fireEvent.keyDown(dialog()!, { key: "Escape" });
+      await settle();
+      expect(dialog()).toBeNull();
+      expect(document.activeElement).toBe(open);
+      // Left out until the app is closed.
+      fireEvent.click(open);
+      expect(pairs()).toHaveLength(1);
+    });
+
     it("offers tags that match the typed text and filters by one in its place", async () => {
       setLibraryResult({ assets: withTags({ Models: ["petg", "status:printed"], "Gear.stl": ["petg", "pet toy"] }) });
       render(<App />);

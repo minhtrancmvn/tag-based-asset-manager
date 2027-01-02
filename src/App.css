@@ -1234,3 +1234,12 @@ button.zip-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 
 .shortcut-keys kbd { min-width: 20px; padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: var(--radius-chip); background: var(--panel); color: var(--ink); font-family: var(--font); font-size: var(--fs-small); text-align: center; white-space: nowrap; }
 /* The disabled ink is close to that of a resting icon, and at the ends of a way the difference matters. */
 .toolbar-title .icon-button:disabled, .preview-steps .icon-button:disabled { opacity: 0.4; }
+.similar-dialog { width: min(100%, 620px); }
+.similar-list { display: grid; max-height: min(52vh, 460px); margin: 0; padding: 0; overflow: auto; list-style: none; }
+.similar-list > li { display: grid; padding: 12px 2px; gap: 8px; border-top: 1px solid var(--line); }
+.similar-list > li:first-child { border-top: 0; }
+.similar-tags { display: grid; gap: 6px; }
+.similar-tags > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; }
+.similar-tags .tag-chip { display: block; justify-self: start; line-height: 24px; }
+.similar-count { color: var(--muted); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.similar-reason { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: var(--fs-small); }
