@@ -529,4 +529,10 @@ The owner gave time for features and left the choice open. Not included: Redo, s
 
 The owner gave time for features and left the choice open. Not included: commands in the same window, places in other libraries, and recently opened folders.
 
+## SELECTION-TAGS — The tags of several selected items
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/selection-tags.md) and SELECTION-TAGS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: notes and file details of several items at once.
+
 ## Broader deferred capabilities

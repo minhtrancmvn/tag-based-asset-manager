@@ -995,7 +995,7 @@ describe("scanned library UI", () => {
     fireEvent.click(assetRows()[0]);
     fireEvent.scroll(screen.getByRole("table").parentElement!, { target: { scrollTop: 500 * 40 } });
     fireEvent.click(within(screen.getByRole("table")).getByText(catalog[499].name, { selector: ".name-content span" }), { shiftKey: true });
-    expect(screen.getByText("500 rows selected · showing most recent")).toBeTruthy();
+    expect(screen.getByText("500 items selected")).toBeTruthy();
     expect(assetRows().every((row) => row.getAttribute("aria-selected") === "true")).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Edit tags in bulk" }).disabled).toBe(false);
   });
@@ -2217,7 +2217,7 @@ describe("scanned library UI", () => {
     const rows = assetRows();
     fireEvent.click(rows[0]);
     fireEvent.click(rows[1], { metaKey: true });
-    expect(screen.getByText(/2 rows selected/)).toBeTruthy();
+    expect(screen.getByText("2 items selected")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Choose visible columns" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Path" }));
     expect(screen.queryByRole("columnheader", { name: "Path" })).toBeNull();
@@ -7501,6 +7501,26 @@ describe("rename and move", () => {
       expect(rowNamed("b.stl").getAttribute("aria-selected")).toBe("true");
       await pressZ();
       expect(actions.changeTags).toHaveBeenCalledOnce();
+    });
+
+    it("adds and takes off tags of a whole selection in the details panel", async () => {
+      const before = [tagged("a.stl", ["pla", "old"]), tagged("b.stl", ["pla"]), tagged("c.stl", [])];
+      setLibraryResult({ assets: before });
+      const view = render(<App />);
+      fireEvent.click(rowNamed("a.stl"));
+      expect(screen.queryByRole("region", { name: "Tags of the selection" })).toBeNull();
+      fireEvent.click(rowNamed("b.stl"), { metaKey: true });
+      const panel = within(screen.getByRole("region", { name: "Tags of the selection" }));
+      actions.bulkEditTags.mockImplementation(async (targets, _add, _remove, onChanged) => { const after = [tagged("a.stl", ["old"]), tagged("b.stl", [])]; show(view, [...after, before[2]!]); onChanged?.(targets, after); return true; });
+      await act(async () => { fireEvent.click(panel.getByRole("button", { name: "Remove pla from all" })); });
+      expect(actions.bulkEditTags.mock.lastCall!.slice(0, 3)).toEqual([before.slice(0, 2), [], ["pla"]]);
+      expect(screen.getByText("Removed pla from 2 items")).toBeTruthy();
+      // The typed text outlives new rows, and one item alone goes the way of one item.
+      fireEvent.change(panel.getByRole("combobox"), { target: { value: "ol" } });
+      show(view, [tagged("a.stl", ["old"]), tagged("b.stl", []), before[2]!]);
+      expect(panel.getByRole<HTMLInputElement>("combobox").value).toBe("ol");
+      await act(async () => { fireEvent.click(panel.getByRole("button", { name: "Add old to all" })); });
+      expect(actions.editTags.mock.lastCall!.slice(0, 2)).toEqual([expect.objectContaining({ name: "b.stl" }), ["old"]]);
     });
 
     it("takes several edits back one after the other, and names each before it does", async () => {
