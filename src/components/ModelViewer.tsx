@@ -3,12 +3,15 @@ import { Rotate3d, RotateCcw, Ruler } from "lucide-react";
 import { formatModelSize, type ModelMesh } from "../modelMesh";
 import { measurement, turnedBox, VIEW_SIDES, type Point } from "../modelView";
 import type { ModelScene } from "../modelScene";
+import type { ViewLink } from "../viewLink";
 
 interface ModelViewerProps {
   mesh: ModelMesh;
   /** File name, for the canvas's accessible name. */
   label: string;
   large?: boolean;
+  /** Turns together with the other views of this link, at the same scale. */
+  link?: ViewLink;
   /** Called once the model is first drawn. */
   onShown?: () => void;
 }
@@ -21,7 +24,7 @@ function themeColor(name: string, fallback: string): string {
 }
 
 /** Interactive view of one mesh. three.js loads with the first viewer, so the app's start-up bundle stays small. */
-export function ModelViewer({ mesh, label, large = false, onShown }: ModelViewerProps) {
+export function ModelViewer({ mesh, label, large = false, link, onShown }: ModelViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<ModelScene | null>(null);
@@ -35,6 +38,7 @@ export function ModelViewer({ mesh, label, large = false, onShown }: ModelViewer
   useEffect(() => {
     let disposed = false;
     let observer: ResizeObserver | null = null;
+    let leave: (() => void) | undefined;
     setState("loading");
     setTurns(0);
     setPoints(null);
@@ -52,6 +56,10 @@ export function ModelViewer({ mesh, label, large = false, onShown }: ModelViewer
       sceneRef.current = scene;
       const fit = () => scene.resize(frame.clientWidth, frame.clientHeight);
       fit();
+      if (link) {
+        scene.onView = (view) => link.moved(scene, view);
+        leave = link.join(scene);
+      }
       if (typeof ResizeObserver !== "undefined") {
         observer = new ResizeObserver(fit);
         observer.observe(frame);
@@ -62,10 +70,11 @@ export function ModelViewer({ mesh, label, large = false, onShown }: ModelViewer
     return () => {
       disposed = true;
       observer?.disconnect();
+      leave?.();
       sceneRef.current?.dispose();
       sceneRef.current = null;
     };
-  }, [mesh]);
+  }, [mesh, link]);
 
   const ready = state === "ready";
   const unit = mesh.millimetres ? "" : " (assumed)";

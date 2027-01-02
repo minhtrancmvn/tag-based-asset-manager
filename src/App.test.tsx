@@ -25,7 +25,7 @@ import type { Asset, LibraryState, LibrarySummary, RenameApplyResult, RenameMapp
 
 vi.mock("./useLibrary", () => ({ useLibrary: vi.fn() }));
 // jsdom has no WebGL; the viewer draws through this stand-in.
-vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
+vi.mock("./modelScene", () => ({ createModelScene: vi.fn(() => ({ reach: 1, setReach: vi.fn(), show: vi.fn(), onView: vi.fn(), resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
 vi.mock("./pdfPages", () => {
   class PdfPasswordError extends Error {}
   return { MAX_PDF_PAGES: 50, PdfPasswordError, openPdf: vi.fn(async () => ({ pageCount: 3, text: vi.fn(async () => []), textLayer: vi.fn(async () => ({ elements: [] })), links: vi.fn(async () => []), render: vi.fn(async () => {}), cancel: vi.fn(), destroy: vi.fn() })) };
@@ -9644,6 +9644,39 @@ describe("keys for the list and its folders", () => {
     await act(async () => { fireEvent.click(button("Remove Old from favorites")); });
     await act(async () => { fireEvent.click(button("Remove Models from favorites")); });
     expect(screen.queryByRole("navigation", { name: "Favorite folders" })).toBeNull();
+  });
+
+  it("compares two selected files side by side, reading one after the other", async () => {
+    const two = [
+      { ...rows.find((entry) => entry.relativePath === "Bolt.txt")!, tags: ["steel", "m3"], sizeBytes: 900 },
+      { ...rows.find((entry) => entry.relativePath === "Clip.txt")!, tags: ["steel"], sizeBytes: 1000 },
+    ];
+    setLibraryResult({ assets: two });
+    let first!: (value: import("./types").PreviewResult) => void;
+    const settle = () => act(async () => {});
+    actions.previewAsset.mockImplementation((asset: Asset) => asset.name === "Bolt.txt" ? new Promise((done) => { first = done; }) : Promise.resolve({ kind: "text", content: "the clip", mimeType: "text/plain", truncated: false, message: null }));
+    render(<App />);
+    fireEvent.click(row("Bolt.txt"));
+    await settle();
+    first({ kind: "text", content: "", mimeType: "text/plain", truncated: false, message: null });
+    await settle();
+    expect(screen.queryByRole("button", { name: "Compare…" })).toBeNull();
+    fireEvent.click(row("Clip.txt"), { metaKey: true });
+    actions.previewAsset.mockClear();
+    fireEvent.click(button("Compare…"));
+    const dialog = within(screen.getByRole("dialog", { name: "Compare two files" }));
+    await settle();
+    expect(actions.previewAsset).toHaveBeenCalledTimes(1);
+    first({ kind: "text", content: "the bolt", mimeType: "text/plain", truncated: false, message: null });
+    expect(await dialog.findByText("the clip")).toBeTruthy();
+    expect(dialog.getByText("the bolt")).toBeTruthy();
+    const side = (name: string) => within(dialog.getByRole("region", { name }));
+    expect(side("Bolt.txt").getByText("smaller")).toBeTruthy();
+    expect(side("Bolt.txt").getByTitle("Only this one has it").textContent).toContain("m3");
+    expect(side("Clip.txt").queryByTitle("Only this one has it")).toBeNull();
+    fireEvent.click(side("Clip.txt").getByRole("button", { name: "Show in its folder" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(chosen()).toEqual(["Clip.txt"]);
   });
 
   it("shows all folders as a tree in the sidebar, which follows the open folder", () => {

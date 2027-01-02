@@ -6,14 +6,17 @@ import {
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { ModelMesh } from "./modelMesh";
 import { turnedBox, type Point, type ViewSide } from "./modelView";
+import type { LinkedView, View } from "./viewLink";
 
 /** A live 3D view on one canvas. Draws only when the view changes, never in a loop. */
-export interface ModelScene {
+export interface ModelScene extends LinkedView {
   resetView: () => void;
   /** Looks at the whole model from one side. */
   lookFrom: (side: ViewSide) => void;
   /** Stands the model up after this many quarter turns from how it is in the file. */
   turnTo: (turns: number) => void;
+  /** Called whenever the user moved the view, not after `show`. */
+  onView: (view: View) => void;
   /** Clicks on the model set points to measure between, and `onPoints` gets them, until it is called with null. */
   measure: (onPoints: ((points: Point[]) => void) | null) => void;
   resize: (width: number, height: number) => void;
@@ -99,7 +102,8 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
 
   const radius = Math.hypot(width, depth, height) / 2 || span;
   // The bounding sphere is larger than most models' outline, so the view starts a little inside it.
-  const distance = radius / Math.sin((camera.fov * Math.PI) / 360) * 0.9;
+  const reach = radius / Math.sin((camera.fov * Math.PI) / 360) * 0.9;
+  let distance = reach;
   const home = new Vector3(0.75, 0.55, 1);
 
   const controls = new OrbitControls(camera, canvas);
@@ -109,6 +113,13 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
   controls.listenToKeyEvents(canvas);
 
   const render = () => renderer.render(scene, camera);
+  // Moved by another view, so nobody else has to hear of it.
+  let following = false;
+  const offset = (point: Vector3): Point => [point.x - target.x, point.y - target.y, point.z - target.z];
+  const changed = () => {
+    render();
+    if (!following) result.onView({ from: offset(camera.position), at: offset(controls.target) });
+  };
   const look = (from: Vector3) => {
     camera.position.copy(from).normalize().multiplyScalar(distance).add(target);
     controls.target.copy(target);
@@ -146,15 +157,34 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
   };
   canvas.addEventListener("pointerdown", press);
   canvas.addEventListener("pointerup", release);
-  controls.addEventListener("change", render);
+  controls.addEventListener("change", changed);
   const lost = (event: Event) => {
     event.preventDefault();
     onContextLost();
   };
   canvas.addEventListener("webglcontextlost", lost);
-  resetView();
 
-  return {
+  const result: ModelScene = {
+    reach,
+    setReach: (next) => {
+      distance = next;
+      controls.maxDistance = distance * 20;
+      camera.near = Math.min(span / 1000, distance / 1000);
+      camera.far = Math.max(span * 100, distance * 40);
+      camera.updateProjectionMatrix();
+      following = true;
+      resetView();
+      following = false;
+    },
+    show: ({ from, at }) => {
+      following = true;
+      camera.position.set(...from).add(target);
+      controls.target.set(...at).add(target);
+      controls.update();
+      render();
+      following = false;
+    },
+    onView: () => {},
     resetView,
     // Straight from above or below the view would have no "up", so it is off by next to nothing.
     lookFrom: (side) => look({ front: new Vector3(0, 0, 1), side: new Vector3(1, 0, 0), top: new Vector3(0, 1, 1e-4), bottom: new Vector3(0, -1, 1e-4) }[side]),
@@ -182,7 +212,7 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
       marks.dispose();
       dots.material.dispose();
       line.material.dispose();
-      controls.removeEventListener("change", render);
+      controls.removeEventListener("change", changed);
       controls.stopListenToKeyEvents();
       controls.dispose();
       releaseModel();
@@ -193,6 +223,8 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
       renderer.forceContextLoss();
     },
   };
+  resetView();
+  return result;
 }
 
 /** Grid edge a little past the model, rounded to 1, 2 or 5 times a power of ten (millimetres). */

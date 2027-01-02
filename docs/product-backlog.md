@@ -601,4 +601,10 @@ The owner gave time for features and left the choice open. Not included: numbers
 
 The owner gave time for features and left the choice open. Not included: remembering how a model was turned; angles and diameters.
 
+## COMPARE — Compare two files
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/compare.md) and COMPARE-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: more than two files at once; showing what changed inside a model or picture.
+
 ## Broader deferred capabilities

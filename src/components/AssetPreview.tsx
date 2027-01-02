@@ -17,6 +17,7 @@ import { ModelViewer } from "./ModelViewer";
 import { PdfViewer } from "./PdfViewer";
 import { DocumentViewer } from "./DocumentViewer";
 import { ModelFactsView } from "./ModelFactsView";
+import type { ViewLink } from "../viewLink";
 import { PrintViewer } from "./PrintViewer";
 import { ZipViewer } from "./ZipViewer";
 import { VideoPlayer } from "./VideoPlayer";
@@ -56,6 +57,8 @@ interface PreviewBodyProps {
   onShown?: (kind: ShownPreview) => void;
   /** The larger layout of the preview window. */
   large?: boolean;
+  /** Turns a 3D model together with others. */
+  viewLink?: ViewLink;
 }
 
 interface AssetPreviewProps extends PreviewBodyProps {
@@ -84,7 +87,7 @@ export function PreviewBody(props: PreviewBodyProps) {
           render={(found) => <ModelFactsView key={asset.id} facts={found} asset={asset} picture={picture && found.picture !== null} large={large} disabled={disabled} onKeep={props.onKeepNote} />} />
       : undefined;
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadModel} loading="Loading model…"
-      render={(mesh) => <><ModelViewer mesh={mesh} label={asset.name} large={large} onShown={() => onShown?.("model")} />{facts?.(false)}</>}
+      render={(mesh) => <><ModelViewer mesh={mesh} label={asset.name} large={large} link={props.viewLink} onShown={() => onShown?.("model")} />{facts?.(false)}</>}
       failed={facts && ((message) => <div className="model-failed"><p role="alert">{message}</p>{facts(true)}</div>)} />;
   }
   if (props.loadModelFacts && kind === "design") {
