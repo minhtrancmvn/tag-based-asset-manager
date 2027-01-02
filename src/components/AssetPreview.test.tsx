@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { AssetPreview } from "./AssetPreview";
+import { AssetPreview, PreviewBody } from "./AssetPreview";
 import { decodeModelMesh, encodeModelMesh } from "../modelMesh";
 import { createModelScene } from "../modelScene";
 import type { Asset, PreviewResult } from "../types";
 
 // jsdom has no WebGL; the viewer draws through this stand-in.
-vi.mock("../modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
+vi.mock("../modelScene", () => ({ createModelScene: vi.fn(() => ({ resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) }));
 // jsdom has no canvas; PDF pages are drawn by this stand-in.
 vi.mock("../pdfPages", () => {
   class PdfPasswordError extends Error {}
@@ -126,7 +126,7 @@ describe("AssetPreview for models", () => {
   });
 
   it("resets the view and releases the 3D view when it goes away", async () => {
-    const scene = { resetView: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
+    const scene = { resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
     vi.mocked(createModelScene).mockReturnValueOnce(scene);
     const { unmount } = render(<AssetPreview asset={model} libraryId="lib" disabled={false} load={vi.fn()} loadModel={vi.fn().mockResolvedValue(mesh)} />);
     await waitFor(() => expect((screen.getByRole("button", { name: "Reset view" }) as HTMLButtonElement).disabled).toBe(false));
@@ -134,6 +134,33 @@ describe("AssetPreview for models", () => {
     expect(scene.resetView).toHaveBeenCalledOnce();
     unmount();
     expect(scene.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("looks from a side, turns and measures in the large view only", async () => {
+    const scene = { resetView: vi.fn(), lookFrom: vi.fn(), turnTo: vi.fn(), measure: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
+    vi.mocked(createModelScene).mockReturnValue(scene);
+    const props = { asset: model, libraryId: "lib", disabled: false, load: vi.fn(), loadModel: vi.fn().mockResolvedValue(mesh) };
+    const { unmount } = render(<PreviewBody {...props} />);
+    await waitFor(() => expect((screen.getByRole("button", { name: "Reset view" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByRole("button", { name: "Measure" })).toBeNull();
+    unmount();
+    render(<PreviewBody {...props} large />);
+    await waitFor(() => expect((screen.getByRole("button", { name: "Top" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Top" }));
+    expect(scene.lookFrom).toHaveBeenCalledWith("top");
+    fireEvent.click(screen.getByRole("button", { name: "Turn" }));
+    expect(scene.turnTo).toHaveBeenCalledWith(1);
+    expect(screen.getByText("120 × 45 × 80 mm")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Measure" }));
+    expect(screen.getByText("Click two points on the model.")).toBeTruthy();
+    const onPoints = scene.measure.mock.lastCall![0];
+    act(() => onPoints([[0, 0, 0], [30, 40, 0]]));
+    expect(screen.getByText("50 mm · X 30 · Y 40 · Z 0")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Measure" }));
+    expect(scene.measure).toHaveBeenLastCalledWith(null);
+    expect(screen.queryByText(/50 mm/)).toBeNull();
+    vi.mocked(createModelScene).mockReset();
+    vi.mocked(createModelScene).mockImplementation(() => scene);
   });
 });
 

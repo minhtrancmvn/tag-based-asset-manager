@@ -595,4 +595,10 @@ The owner gave time for features and left the choice open. Not included: colors 
 
 The owner gave time for features and left the choice open. Not included: numbers of files in the tree; which folders were unfolded is forgotten when the app closes.
 
+## MODEL-VIEW — Sides, turning and measuring in the 3D view
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/model-view.md) and MODEL-VIEW-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: remembering how a model was turned; angles and diameters.
+
 ## Broader deferred capabilities

@@ -1130,6 +1130,11 @@ button.tag-chip:hover { filter: brightness(.96); }
 .asset-preview .model-viewer-status, .model-viewer-status { position: absolute; inset: auto 10px 10px 10px; margin: 0; color: var(--muted); font-size: var(--fs-small); pointer-events: none; }
 .model-viewer-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--muted); font-size: var(--fs-micro); }
 .model-viewer-facts { display: flex; flex-wrap: wrap; min-width: 0; column-gap: 10px; }
+.model-viewer-tools, .model-viewer-sides { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.model-viewer-tools { gap: 4px 10px; }
+.model-viewer-meta .model-reset[aria-pressed="true"] { background: var(--active); color: var(--ink); }
+.model-viewer-frame.model-measuring canvas { cursor: crosshair; }
+.model-viewer-frame .model-measured { right: auto; padding: 3px 8px; border-radius: var(--radius-chip); background: var(--card); color: var(--ink); font-variant-numeric: tabular-nums; }
 .model-viewer-meta .model-reset { flex: 0 0 auto; height: 24px; padding: 0 7px; font-size: var(--fs-micro); }
 .preview-dialog { width: min(100%, 960px); max-height: min(92vh, 900px); grid-template-rows: auto minmax(0, 1fr); }
 .preview-dialog:has(> .preview-tags) { grid-template-rows: auto auto minmax(0, 1fr); }
@@ -1151,7 +1156,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .preview-dialog-body pre { margin: 0; padding: 14px; border-radius: var(--radius-control); background: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); font-size: var(--fs-body); line-height: 1.6; }
 .preview-dialog-body pre + p { margin-top: 8px; }
 .model-viewer-large .model-viewer-frame { height: min(68vh, 680px); }
-.model-viewer-large .model-viewer-meta { font-size: var(--fs-small); }
+.model-viewer-large .model-viewer-meta { padding: 2px 3px 4px; font-size: var(--fs-small); }
 
 .pdf-viewer { display: grid; gap: 6px; }
 .pdf-viewer-frame { position: relative; display: flex; align-items: center; justify-content: center; height: 320px; overflow: hidden; border-radius: var(--radius-control); background: var(--paper); }

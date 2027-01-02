@@ -1,13 +1,21 @@
 import {
-  BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, GridHelper, Group, HemisphereLight, Mesh,
-  MeshStandardMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer,
+  BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, GridHelper, Group, HemisphereLight, Line,
+  LineBasicMaterial, Mesh, MeshStandardMaterial, PerspectiveCamera, Points, PointsMaterial, Raycaster, Scene, Vector2,
+  Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { ModelMesh } from "./modelMesh";
+import { turnedBox, type Point, type ViewSide } from "./modelView";
 
 /** A live 3D view on one canvas. Draws only when the view changes, never in a loop. */
 export interface ModelScene {
   resetView: () => void;
+  /** Looks at the whole model from one side. */
+  lookFrom: (side: ViewSide) => void;
+  /** Stands the model up after this many quarter turns from how it is in the file. */
+  turnTo: (turns: number) => void;
+  /** Clicks on the model set points to measure between, and `onPoints` gets them, until it is called with null. */
+  measure: (onPoints: ((points: Point[]) => void) | null) => void;
   resize: (width: number, height: number) => void;
   dispose: () => void;
 }
@@ -15,7 +23,11 @@ export interface ModelScene {
 export interface ModelSceneColors {
   model: string;
   grid: string;
+  mark: string;
 }
+
+/** A press that moves further than this turns the view and sets no point. */
+const CLICK_MOVE = 4;
 
 /** The model in its own colors, or in `plain` where it has none, and how to give its memory back. */
 function modelObject(mesh: ModelMesh, plain: string): { model: Mesh; release: () => void } {
@@ -57,9 +69,16 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
-  const { model, release } = modelObject(mesh, colors.model);
+  const { model, release: releaseModel } = modelObject(mesh, colors.model);
   const [width, depth, height] = [0, 1, 2].map((axis) => mesh.max[axis] - mesh.min[axis]);
-  model.position.set(-(mesh.min[0] + width / 2), -(mesh.min[1] + depth / 2), -mesh.min[2]);
+  const target = new Vector3();
+  const stand = (turns: number) => {
+    const { min, max } = turnedBox(mesh, turns);
+    model.rotation.x = turns * Math.PI / 2;
+    model.position.set(-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -min[2]);
+    target.set(0, (max[2] - min[2]) / 2, 0);
+  };
+  stand(0);
   const upright = new Group();
   upright.rotation.x = -Math.PI / 2;
   upright.add(model);
@@ -78,11 +97,10 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
   camera.add(headlight);
   scene.add(camera);
 
-  const target = new Vector3(0, height / 2, 0);
   const radius = Math.hypot(width, depth, height) / 2 || span;
   // The bounding sphere is larger than most models' outline, so the view starts a little inside it.
   const distance = radius / Math.sin((camera.fov * Math.PI) / 360) * 0.9;
-  const home = new Vector3(0.75, 0.55, 1).normalize().multiplyScalar(distance).add(target);
+  const home = new Vector3(0.75, 0.55, 1);
 
   const controls = new OrbitControls(camera, canvas);
   controls.screenSpacePanning = true;
@@ -91,12 +109,43 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
   controls.listenToKeyEvents(canvas);
 
   const render = () => renderer.render(scene, camera);
-  const resetView = () => {
-    camera.position.copy(home);
+  const look = (from: Vector3) => {
+    camera.position.copy(from).normalize().multiplyScalar(distance).add(target);
     controls.target.copy(target);
     controls.update();
     render();
   };
+  const resetView = () => look(home);
+
+  // What is measured: one or two points with a line between them, drawn over the model.
+  const marks = new BufferGeometry();
+  const dots = new Points(marks, new PointsMaterial({ color: new Color(colors.mark), size: 9, sizeAttenuation: false, depthTest: false }));
+  const line = new Line(marks, new LineBasicMaterial({ color: new Color(colors.mark), depthTest: false }));
+  for (const item of [dots, line]) { item.renderOrder = 1; item.frustumCulled = false; item.visible = false; scene.add(item); }
+  let onPoints: ((points: Point[]) => void) | null = null;
+  let points: Vector3[] = [];
+  const showPoints = (next: Vector3[]) => {
+    points = next;
+    dots.visible = line.visible = next.length > 0;
+    marks.setAttribute("position", new BufferAttribute(new Float32Array(next.flatMap((point) => point.toArray())), 3));
+    // The screen's axes have y up, the printer's z.
+    onPoints?.(next.map(({ x, y, z }) => [x, -z, y]));
+    render();
+  };
+  let pressed: { x: number; y: number } | null = null;
+  const press = (event: PointerEvent) => { pressed = event.button === 0 ? { x: event.clientX, y: event.clientY } : null; };
+  const release = (event: PointerEvent) => {
+    const from = pressed;
+    pressed = null;
+    if (!onPoints || !from || Math.hypot(event.clientX - from.x, event.clientY - from.y) > CLICK_MOVE) return;
+    const box = canvas.getBoundingClientRect();
+    const ray = new Raycaster();
+    ray.setFromCamera(new Vector2((event.clientX - box.left) / box.width * 2 - 1, 1 - (event.clientY - box.top) / box.height * 2), camera);
+    const hit = ray.intersectObject(model)[0];
+    if (hit) showPoints(points.length === 1 ? [points[0], hit.point] : [hit.point]);
+  };
+  canvas.addEventListener("pointerdown", press);
+  canvas.addEventListener("pointerup", release);
   controls.addEventListener("change", render);
   const lost = (event: Event) => {
     event.preventDefault();
@@ -107,6 +156,18 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
 
   return {
     resetView,
+    // Straight from above or below the view would have no "up", so it is off by next to nothing.
+    lookFrom: (side) => look({ front: new Vector3(0, 0, 1), side: new Vector3(1, 0, 0), top: new Vector3(0, 1, 1e-4), bottom: new Vector3(0, -1, 1e-4) }[side]),
+    turnTo: (turns) => {
+      stand(turns);
+      upright.updateMatrixWorld(true);
+      showPoints([]);
+      resetView();
+    },
+    measure: (next) => {
+      onPoints = next;
+      showPoints([]);
+    },
     resize: (nextWidth, nextHeight) => {
       if (nextWidth <= 0 || nextHeight <= 0) return;
       renderer.setSize(nextWidth, nextHeight, false);
@@ -116,10 +177,15 @@ export function createModelScene(canvas: HTMLCanvasElement, mesh: ModelMesh, col
     },
     dispose: () => {
       canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("pointerdown", press);
+      canvas.removeEventListener("pointerup", release);
+      marks.dispose();
+      dots.material.dispose();
+      line.material.dispose();
       controls.removeEventListener("change", render);
       controls.stopListenToKeyEvents();
       controls.dispose();
-      release();
+      releaseModel();
       grid.geometry.dispose();
       (Array.isArray(grid.material) ? grid.material : [grid.material]).forEach((item) => item.dispose());
       renderer.dispose();
