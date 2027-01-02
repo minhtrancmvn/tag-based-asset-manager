@@ -8952,7 +8952,11 @@ describe("rename and move", () => {
       expect(inside().textContent).toBe("Inside3 files, 1 folder3D models3Without a tag2red 2status:printed 1");
       fireEvent.click(within(inside()).getByRole("button", { name: "red 2" }));
       expect(names()).toEqual(["path:Models/a.stl", "path:Models/In/x.stl"]);
-      expect(screen.queryByRole("region", { name: "Folder contents" })).toBeNull();
+      // Nothing is selected now, so the panel shows the open folder.
+      const panel = screen.getByRole("complementary", { name: "Asset details" });
+      expect(within(panel).getByRole("heading", { name: "Models" })).toBeTruthy();
+      fireEvent.click(within(panel).getByRole("button", { name: "status:printed 1" }));
+      expect(names()).toEqual(["path:Models/In/x.stl"]);
     });
 
     it("edits the tags of all files in a folder, not of the folder", async () => {

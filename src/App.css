@@ -694,6 +694,7 @@ button.tag-chip:hover { filter: brightness(.96); }
 .empty-outline { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 8px; border: 1px dashed var(--control); border-radius: 50%; color: var(--muted); }
 .inspector-empty strong { font-size: var(--fs-section); font-weight: 600; }
 .inspector-empty p { max-width: 200px; margin: 0; color: var(--muted); font-size: var(--fs-body); line-height: 1.5; }
+.open-folder-hint { margin-top: 18px; }
 .inspector-body { flex: 1; overflow: auto; padding: 8px 16px 24px; scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
 .inspector-icon { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 12px; border-radius: var(--radius-card); background: var(--paper); color: var(--muted); }
 .inspector-icon .icon-folder { color: var(--accent); }

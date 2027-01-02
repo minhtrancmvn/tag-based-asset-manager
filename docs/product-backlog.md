@@ -625,4 +625,16 @@ The owner gave time for features and left the choice open. Not included: deletin
 
 The owner gave time for features and left the choice open. Not included: writing notes in the preview window; they are still written in the details panel.
 
+## OPEN-FOLDER — The open folder in the details panel
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/open-folder-panel.md) and OPEN-FOLDER-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: changing tags and notes of the open folder there; select it in the folder above for that.
+
+## MODEL-VOLUME — Volume and weight of a model
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/model-volume.md) and MODEL-VOLUME-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: other plastics than PLA; an estimate with walls and infill, which is the work of a slicer.
+
 ## Broader deferred capabilities
