@@ -839,7 +839,7 @@ describe("scanned library UI", () => {
       fireEvent.click(header("material"));
       expect(screen.queryByRole("menu")).toBeNull();
       fireEvent.contextMenu(header("material"));
-      expect(within(screen.getByRole("menu", { name: "Actions for prefix group material:" })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["List items with any material tag", "List items with no material tag", "Rename prefix group material:", "Pin category material"]);
+      expect(within(screen.getByRole("menu", { name: "Actions for prefix group material:" })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["List items with any material tag", "List items with no material tag", "Rename prefix group material:", "Remove all material tags from all items…", "Pin category material"]);
     });
 
     it("expands every group again when the library changes", () => {
@@ -2461,7 +2461,7 @@ describe("tag rename menus", () => {
     fireEvent.contextMenu(groupButton("status"));
     const menu = screen.getByRole("menu", { name: "Actions for prefix group status:" });
     expect(within(menu).getByText("Prefix group status:")).toBeTruthy();
-    expect(menuItems(menu)).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Pin category status"]);
+    expect(menuItems(menu)).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Remove all status tags from all items…", "Pin category status"]);
   });
 
   function groupOrder(): (string | null | undefined)[] {
@@ -2499,7 +2499,7 @@ describe("tag rename menus", () => {
     expect(groupButton("status").querySelector(".group-pin")).not.toBeNull();
     expect(groupButton("oole").querySelector(".group-pin")).toBeNull();
     fireEvent.contextMenu(groupButton("status"));
-    expect(menuItems(screen.getByRole("menu", { name: "Actions for prefix group status:" }))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Unpin category status"]);
+    expect(menuItems(screen.getByRole("menu", { name: "Actions for prefix group status:" }))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Remove all status tags from all items…", "Unpin category status"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Unpin category status" }));
     expect(actions.setCategoryPinned).toHaveBeenCalledWith("status", false);
   });
@@ -2567,7 +2567,7 @@ describe("tag rename menus", () => {
     render(<App />);
     const button = groupButton("status");
     expect(fireEvent.keyDown(button, { key: "F10", shiftKey: true })).toBe(false);
-    expect(menuItems(screen.getByRole("menu"))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Pin category status"]);
+    expect(menuItems(screen.getByRole("menu"))).toEqual(["List items with any status tag", "List items with no status tag", "Rename prefix group status:", "Remove all status tags from all items…", "Pin category status"]);
   });
 
   it("ignores the duplicate keyboard-origin contextmenu event", () => {
@@ -8296,6 +8296,29 @@ describe("rename and move", () => {
       expect([added, removed]).toEqual([[], ["printed"]]);
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(tagNav("printed").getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("removes all tags of a group, and only those, and stops filtering by them", async () => {
+      const assets = [...withTags({ "Gear.stl": ["Status:Printed", "status", "keep"], "Models/a.stl": ["status:todo", "status:printed"], "Other": ["statuses:x"] }), row("bad.stl", { metadataState: "blocked", tags: ["status:old"] })];
+      const search = (id: string, query: string): import("./types").SavedSearch => ({ id, libraryId: library.id, name: id, filters: { query, view: "all", matchMode: "all", kind: "all" } });
+      setLibraryResult({ assets, savedSearches: [search("Group", "-status:"), search("One", "status:todo"), search("Else", "status keep")] });
+      render(<App />);
+      fireEvent.click(tagNav("status:printed"));
+      fireEvent.click(tagNav("keep"));
+      fireEvent.contextMenu(screen.getByRole("button", { name: /^status group/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Remove all status tags from all items…" }));
+      const dialog = screen.getByRole("dialog", { name: "Remove all status tags" });
+      expect(dialog.textContent).toContain("Takes 2 tags off 2 items");
+      expect(dialog.textContent).toContain("status:printed, status:todo");
+      expect(dialog.textContent).toContain("1 item keeps them");
+      expect(dialog.textContent).toContain("stay as they are: Group, One.");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove from 2 items" }));
+      await settle();
+      const [targets, added, removed] = actions.bulkEditTags.mock.calls[0]!;
+      expect(targets.map((asset) => asset.id).sort()).toEqual(["path:Gear.stl", "path:Models/a.stl"]);
+      expect([added, removed]).toEqual([[], ["status:printed", "status:todo"]]);
+      expect(tagNav("status:printed").getAttribute("aria-pressed")).toBe("false");
+      expect(tagNav("keep").getAttribute("aria-pressed")).toBe("true");
     });
 
     it("lists the items with no tag of a group, with any, and stops again", () => {

@@ -78,7 +78,7 @@ The search box matches item names and notes, in the open folder and below unless
 
 ### Remove a tag everywhere, or find what has none
 
-Right-click a tag in the sidebar and choose **Remove tag … from all items…** to take it off every item of the library after a question. **Undo** below the list brings it back. Missing items and items with a metadata problem keep it, and saved searches stay as they are.
+Right-click a tag in the sidebar and choose **Remove tag … from all items…** to take it off every item of the library after a question. The right-click menu of a tag group does the same for all of its tags. **Undo** below the list brings them back. Missing items and items with a metadata problem keep their tags, and saved searches stay as they are.
 
 To tag many files at once whose names already say it, such as `dragon_pla_printed.stl`, select them, right-click and choose **Tags from names…**. It finds tags that the library already uses and shows every match before anything is saved.
 

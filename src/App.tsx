@@ -6,7 +6,7 @@ import {
   Columns3,
   FolderInput, FolderOpen, FolderPlus, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
   Pencil, Pin, PinOff, Plus, RotateCw, Search, NotebookPen, PackageOpen, Tag, Tags, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, CircleMinus, Files, Undo2, Upload, Star } from "lucide-react";
-import { addExcludedTag, addRequiredTag, canEditTags, formatDate, formatSize, isGroupQueryTag, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, withNameText } from "./catalog";
+import { addExcludedTag, addRequiredTag, canEditTags, compareText, formatDate, formatSize, isGroupQueryTag, isQueryTag, matchesAsset, notesExcerpt, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, sortAssets, tagGroup, tagMeets, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
 import { forgetDrop, watchDrops } from "./native";
 import { NOTES_ALSO_CHANGED } from "./staleMessages";
@@ -1521,6 +1521,7 @@ function App() {
     else await bulkEditTags(targets, [tag], [], noteTags);
   }
 
+  /** `tag` can be a whole group, written `status:` as in a query. */
   function beginTagRemoval(tag: string): void {
     const originKey = tagMenu?.originKey ?? "";
     pendingTagFocus.current = originKey;
@@ -1530,10 +1531,10 @@ function App() {
     setTagRemoval({ tag, originKey });
   }
 
-  async function removeTagEverywhere(targets: Asset[], tag: string): Promise<boolean> {
-    if (await bulkEditTags(targets, [], [tag], noteTags) !== true) return false;
+  async function removeTagsEverywhere(targets: Asset[], tags: string[]): Promise<boolean> {
+    if (await bulkEditTags(targets, [], tags, noteTags) !== true) return false;
     // A filter on a tag that nothing has any more would leave the list empty.
-    const next = removeExcludedTag(removeRequiredTag(latestQuery.current, tag), tag);
+    const next = [...tags, ...tagRemoval && isGroupQueryTag(tagRemoval.tag) ? [tagRemoval.tag] : []].reduce((text, tag) => removeExcludedTag(removeRequiredTag(text, tag), tag), latestQuery.current);
     latestQuery.current = next;
     setQuery(next);
     closeTagRemoval();
@@ -2491,6 +2492,7 @@ function App() {
               {tagMenuExact !== null && <button role="menuitem" type="button" onClick={() => beginTagRename("exact", tagMenuExact)}><Pencil size={14} /><span>Rename tag {tagMenu.exactSource}</span></button>}
               {tagMenu.exactSource !== null && <button role="menuitem" type="button" disabled={!isDesktop} onClick={() => beginTagRemoval(tagMenu.exactSource!.trim().toLowerCase())}><Tag size={14} /><span>Remove tag {tagMenu.exactSource} from all items…</span></button>}
               {tagMenuPrefix !== null && <button role="menuitem" type="button" onClick={() => beginTagRename("prefix", tagMenuPrefix)}><Pencil size={14} /><span>Rename prefix group {tagMenu.prefixSource}:</span></button>}
+              {tagMenu.groupFilter !== null && <button role="menuitem" type="button" disabled={!isDesktop} onClick={() => beginTagRemoval(tagMenu.groupFilter!)}><Tag size={14} /><span>Remove all {tagMenu.prefixSource} tags from all items…</span></button>}
               {tagMenuPrefix !== null && (pinnedSet.has(tagMenuPrefix)
                 ? <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><PinOff size={14} /><span>Unpin category {tagMenuPrefix}</span></button>
                 : <button role="menuitem" type="button" onClick={() => void toggleCategoryPin(tagMenuPrefix)}><Pin size={14} /><span>Pin category {tagMenuPrefix}</span></button>)}
@@ -2512,10 +2514,12 @@ function App() {
       {nameTagIds && nameTagTargets.length > 0 && <NameTagsDialog assets={nameTagTargets} availableTags={availableTags} busy={bulkEditing} onCancel={() => setNameTagIds(null)} onConfirm={addNameTags} />}
       {bulkTargets && <BulkTagDialog assets={bulkTargets} availableTags={availableTags} busy={bulkEditing} onCancel={() => setBulkTargets(null)} onConfirm={async (addTags, removeTags) => { const outcome = await bulkEditTags(bulkTargets, addTags, removeTags, noteTags); if (outcome === true || isStaleRefreshed(outcome)) setBulkTargets(null); return outcome === true; }} />}
       {tagRemoval && library && (() => {
-        const having = assets.filter((asset) => asset.tags.some((tag) => tag.trim().toLowerCase() === tagRemoval.tag));
+        const meant = (tag: string) => tagMeets(tag.trim().toLowerCase(), tagRemoval.tag);
+        const having = assets.filter((asset) => asset.tags.some(meant));
         const targets = having.filter(canEditTags);
-        const using = librarySavedSearches.filter((search) => { const { requiredTags, excludedTags } = parseQuery(search.filters.query); return requiredTags.includes(tagRemoval.tag) || excludedTags.includes(tagRemoval.tag); });
-        return <RemoveTagDialog tag={tagRemoval.tag} count={targets.length} skipped={having.length - targets.length} searches={using.map((search) => search.name)} busy={bulkEditing} error={error} onCancel={closeTagRemoval} onConfirm={() => removeTagEverywhere(targets, tagRemoval.tag)} />;
+        const tags = [...new Set(targets.flatMap((asset) => asset.tags.filter(meant).map((tag) => tag.trim().toLowerCase())))].sort(compareText);
+        const using = librarySavedSearches.filter((search) => { const { requiredTags, excludedTags } = parseQuery(search.filters.query); return [...requiredTags, ...excludedTags].some((tag) => tag === tagRemoval.tag || meant(tag)); });
+        return <RemoveTagDialog tag={tagRemoval.tag} group={isGroupQueryTag(tagRemoval.tag) ? tags : null} count={targets.length} skipped={having.length - targets.length} searches={using.map((search) => search.name)} busy={bulkEditing} error={error} onCancel={closeTagRemoval} onConfirm={() => removeTagsEverywhere(targets, tags)} />;
       })()}
       {savedSearchDialogOpen && <SavedSearchDialog filters={currentFilters} searches={librarySavedSearches} busy={savingSearch} onCancel={() => setSavedSearchDialogOpen(false)} onSave={saveSearch} onDelete={async (search) => { const deleted = await deleteSearch(search.id); if (deleted) setSavedSearchDialogOpen(false); return deleted; }} />}
       {libraryRemoval && <RemoveLibraryDialog library={libraryRemoval} savedSearchCount={(savedSearches ?? []).filter((search) => search.libraryId === libraryRemoval.id).length} onCancel={() => setLibraryRemoval(null)} onConfirm={() => void confirmRemoveLibrary()} />}

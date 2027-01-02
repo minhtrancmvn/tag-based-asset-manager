@@ -264,8 +264,11 @@ export function isGroupQueryTag(tag: string): boolean {
   return tag.length > 1 && tag.endsWith(":");
 }
 
+/** Whether this normalized tag is the one a query asks for, or is in the group it asks for. */
+export const tagMeets = (tag: string, wanted: string): boolean => isGroupQueryTag(wanted) ? tag.startsWith(wanted) : tag === wanted;
+
 /** Whether an item with these normalized tags has what a query's tag asks for. */
-const hasQueryTag = (tags: readonly string[], wanted: string): boolean => isGroupQueryTag(wanted) ? tags.some((tag) => tag.startsWith(wanted)) : tags.includes(wanted);
+const hasQueryTag = (tags: readonly string[], wanted: string): boolean => tags.some((tag) => tagMeets(tag, wanted));
 
 export function matchesAsset(asset: Asset, query: CatalogQuery, view: ViewKey, matchMode: TagMatchMode = "all", kind: KindFilter = "all"): boolean {
   if (kind !== "all" && asset.kind !== kind) return false;
