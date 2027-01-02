@@ -13,6 +13,7 @@ import { createThumbnailApi } from "./thumbnailApi";
 import { ThumbnailStore } from "./thumbnails";
 import type { ModelMesh } from "./modelMesh";
 import type { DocumentPreview } from "./documentPreview";
+import type { ModelFacts } from "./modelFacts";
 import type { PrintFacts } from "./printFacts";
 import { zipItemKind, type ZipContents, type ZipItem } from "./zipContents";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
@@ -397,6 +398,8 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const documentCache = useRef<{ key: string; value: DocumentPreview } | null>(null);
   const documentRequest = useRef<{ key: string; promise: Promise<DocumentPreview | null> } | null>(null);
   const zipCache = useRef<{ key: string; value: ZipContents } | null>(null);
+  const modelFactsCache = useRef<{ key: string; value: ModelFacts } | null>(null);
+  const modelFactsRequest = useRef<{ key: string; promise: Promise<ModelFacts | null> } | null>(null);
   const printCache = useRef<{ key: string; value: PrintFacts } | null>(null);
   const printRequest = useRef<{ key: string; promise: Promise<PrintFacts | null> } | null>(null);
   const zipRequest = useRef<{ key: string; promise: Promise<ZipContents | null> } | null>(null);
@@ -1880,6 +1883,9 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
   const previewDocument = useCallback((asset: Asset): Promise<DocumentPreview | null> => (
     sharedPreview(documentCache, documentRequest, asset, (libraryId) => client.previewDocument(libraryId, asset.id))
   ), [client, sharedPreview]);
+  const previewModelFacts = useCallback((asset: Asset): Promise<ModelFacts | null> => (
+    sharedPreview(modelFactsCache, modelFactsRequest, asset, (libraryId) => client.previewModelFacts(libraryId, asset.id))
+  ), [client, sharedPreview]);
   const previewPrint = useCallback((asset: Asset): Promise<PrintFacts | null> => (
     sharedPreview(printCache, printRequest, asset, (libraryId) => client.previewPrint(libraryId, asset.id))
   ), [client, sharedPreview]);
@@ -2254,7 +2260,7 @@ export function useLibrary(client: LibraryClient = nativeClient, clock: RefreshC
     setCategoryPinned,
     savingSearch, saveSearch, deleteSearch, savingTheme, setTheme, savingUsage, setUsageConsent, trackUsage, performAction, listPrograms, dragOut, copyFiles, openWith, chooseProgram, actionBusy,
     validateMetadata, validation, exportMetadata, exportResult, getReconnectTargets, reconnectAsset, removeMissingEntry, recoveryBusy,
-    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewPrint, previewZip, previewZipItem, fileSource, readZipNames: client.zipNames, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
+    findDuplicates, cancelFindDuplicates, deleteAssets, deleting, undoDelete, undoBackupImport, renameAssets, moveAssets, listMoveFolders, createMoveFolder, moveToLibrary, undoLibraryMove, stopLibraryMove, chooseFiles, pasteFiles, waitForUnpacking, previewDrop, addDropped, createFolder, moving, previewAsset, previewModel, previewPdf, previewDocument, previewModelFacts, previewPrint, previewZip, previewZipItem, fileSource, readZipNames: client.zipNames, previewVideo, previewSubtitles, previewInsideSubtitles, thumbnails,
     previewTagRename, cancelTagRenamePreview, applyTagRename, renamePreviewing, renameApplying, renameProgress,
     previewBackupImport, cancelBackupImportPreview, applyBackupImport, importPreviewing, importApplying, importProgress,
     dismissError, isDesktop: client.isDesktop,

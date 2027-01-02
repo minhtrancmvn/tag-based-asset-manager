@@ -137,7 +137,7 @@ fn number32(file: &mut impl Read) -> io::Result<u32> {
 
 /// The comments of a print file, by lowercase name. The first of each name counts.
 #[derive(Default)]
-struct Notes {
+pub(crate) struct Notes {
     values: std::collections::HashMap<String, String>,
     slicer: Option<String>,
     /// The largest picture so far.
@@ -145,7 +145,7 @@ struct Notes {
 }
 
 impl Notes {
-    fn read_comments(&mut self, text: &str) {
+    pub(crate) fn read_comments(&mut self, text: &str) {
         let mut encoded: Option<String> = None;
         for line in text.lines() {
             let Some(comment) = line.trim_start().strip_prefix(';') else {
@@ -189,6 +189,11 @@ impl Notes {
         self.slicer = self.slicer.take().or_else(|| shown(&name));
     }
 
+    /// Like a comment with this name. An earlier one of the same name stays.
+    pub(crate) fn set(&mut self, name: &str, value: &str) {
+        self.pair(&format!("{name}={value}"));
+    }
+
     /// `name = value` or `name: value`, whichever sign comes first.
     fn pair(&mut self, line: &str) {
         let Some((name, value)) = line.split_once(['=', ':']) else {
@@ -228,7 +233,7 @@ impl Notes {
         })
     }
 
-    fn facts(self) -> PrintFacts {
+    pub(crate) fn facts(self) -> PrintFacts {
         const WEIGHT: &[&str] = &[
             "filament used [g]",
             "total filament weight [g]",
@@ -260,10 +265,7 @@ impl Notes {
             self.sum(WEIGHT)
         };
         PrintFacts {
-            picture: mime(&self.picture).map(|mime| {
-                let data = base64::engine::general_purpose::STANDARD.encode(&self.picture);
-                format!("data:{mime};base64,{data}")
-            }),
+            picture: data_address(&self.picture),
             seconds: self
                 .any(&[
                     "total estimated time",
@@ -358,6 +360,12 @@ fn seconds(text: &str) -> Option<u64> {
             };
     }
     (1.0..1e9).contains(&total).then_some(total as u64)
+}
+
+/// The address of a PNG or JPEG; nothing for any other data.
+pub(crate) fn data_address(bytes: &[u8]) -> Option<String> {
+    let data = || base64::engine::general_purpose::STANDARD.encode(bytes);
+    mime(bytes).map(|mime| format!("data:{mime};base64,{}", data()))
 }
 
 fn mime(bytes: &[u8]) -> Option<&'static str> {

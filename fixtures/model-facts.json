@@ -1,0 +1,4 @@
+{
+  "full": { "picture": "data:image/png;base64,iVBORw0KGgpyZXN0", "title": "Flexi Dragon", "designer": "Ann", "license": "CC BY", "description": "Prints flat.\nNo supports.", "application": "BambuStudio 01.10.00.89", "print": { "picture": null, "seconds": 5400, "grams": null, "metres": null, "materials": ["PLA"], "layerHeight": null, "layers": null, "nozzle": null, "printer": null, "slicer": null } },
+  "empty": { "picture": null, "title": null, "designer": null, "license": null, "description": null, "application": null, "print": null }
+}

@@ -3090,6 +3090,23 @@ pub async fn preview_zip(
     .map_err(|error| AppError::from(format!("ZIP preview task failed: {error}")))?
 }
 
+/// Reads what a 3MF, FreeCAD or Blender file says about itself (`model_facts`). Apart from the mesh, so it can't stop
+/// one that is being read.
+#[tauri::command]
+pub async fn preview_model_facts(
+    library_id: String,
+    asset_id: String,
+    state: State<'_, BackendState>,
+) -> CommandResult<crate::model_facts::ModelFacts> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let downloads = &asset_operations::reading_downloads;
+        asset_operations::preview_model_facts_domain(&state, &library_id, &asset_id, downloads)
+    })
+    .await
+    .map_err(|error| AppError::from(format!("Model preview task failed: {error}")))?
+}
+
 /// Reads what a slicer wrote into a print file (`print_facts`). Only a few MiB at both ends, so a newer request needs
 /// not stop it.
 #[tauri::command]

@@ -58,6 +58,7 @@ function client(overrides: Partial<LibraryClient> = {}): LibraryClient {
     previewModelThumbnail: vi.fn().mockResolvedValue(encodeModelMesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])),
     previewPdf: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
     zipNames: vi.fn().mockResolvedValue([]),
+    previewModelFacts: vi.fn().mockResolvedValue({}),
     previewPrint: vi.fn().mockResolvedValue({ materials: [] }),
     fileSource: vi.fn().mockResolvedValue(null),
     previewZip: vi.fn().mockResolvedValue({ entries: [], protected: false }),

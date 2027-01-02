@@ -1168,6 +1168,11 @@ h3.document-heading { font-size: calc(var(--fs-small) + 2px); }
 .print-viewer .detail-list > div:first-child { padding-top: 0; }
 .print-text-button { justify-self: start; }
 .print-viewer-large .detail-list dd { max-width: none; }
+.model-viewer + .model-facts { margin-top: 10px; }
+.model-failed { display: grid; gap: 8px; }
+.asset-preview .model-description, .model-description { margin: 0; color: var(--ink); font-size: var(--fs-small); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+.model-description-short { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+.model-facts-actions { display: flex; flex-wrap: wrap; margin-left: -9px; gap: 4px 8px; }
 .zip-tree ul { margin: 0; padding: 0; list-style: none; }
 .zip-tree ul ul { padding-left: 14px; }
 .zip-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 4px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--ink); font: inherit; text-align: left; }

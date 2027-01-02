@@ -36,6 +36,7 @@ export type ZipItem = { kind: "model"; mesh: ModelMesh } | { kind: "file"; previ
 export function zipItemKind(path: string): "model" | "image" | "text" | null {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const kind = name.includes(".") ? previewKind({ kind: "file", status: "ready", extension: null, name }) : null;
+  if (kind === "design") return null;
   if (kind === "print") return (PREVIEW_EXTENSIONS.text as readonly string[]).includes(name.slice(name.lastIndexOf(".") + 1).toLowerCase()) ? "text" : null;
   return kind === "model" || kind === "image" || kind === "text" ? kind : null;
 }

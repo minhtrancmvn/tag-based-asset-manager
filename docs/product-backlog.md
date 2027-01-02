@@ -487,4 +487,22 @@ The owner gave time for features and left the choice open. Not included: sliced 
 
 The owner gave time for features and left the choice open. Not included: keys other than 1 to 9, several tags on one key, and the keys in the JSON backup.
 
+## SEARCH-COUNTS — Numbers beside saved searches
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/saved-search-counts.md) and SEARCH-COUNTS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: changing the order of saved searches and folders of them.
+
+## MODEL-FACTS — What model files say about themselves
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/model-facts.md) and MODEL-FACTS-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: compressed Blender files, Fusion, SketchUp, SolidWorks and Rhino files, and searching for designer or license without adding them to the notes.
+
+## PLY-GLB — PLY and GLB models
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/ply-glb.md) and PLY-GLB-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: colors and textures, point clouds, `.gltf` with separate files, and Draco compression.
+
 ## Broader deferred capabilities

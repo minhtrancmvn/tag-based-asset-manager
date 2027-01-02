@@ -200,7 +200,7 @@ describe("pictures", () => {
     });
     await press("Start");
     expect(asked).toEqual(["path:a.stl"]);
-    expect(shown()[1]!.querySelector(".icon-document")).not.toBeNull();
+    expect(shown()[1]!.querySelector(".icon-archive")).not.toBeNull();
   });
 
   it("asks only for the groups on the page", async () => {

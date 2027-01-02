@@ -3,6 +3,7 @@ import { Maximize2 } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
+import { modelHasFacts, type ModelFacts } from "../modelFacts";
 import type { PrintFacts } from "../printFacts";
 import type { ZipContents, ZipItem } from "../zipContents";
 import type { VideoSource } from "../videoSource";
@@ -14,11 +15,12 @@ import { formatSize } from "../catalog";
 import { ModelViewer } from "./ModelViewer";
 import { PdfViewer } from "./PdfViewer";
 import { DocumentViewer } from "./DocumentViewer";
+import { ModelFactsView } from "./ModelFactsView";
 import { PrintViewer } from "./PrintViewer";
 import { ZipViewer } from "./ZipViewer";
 import { VideoPlayer } from "./VideoPlayer";
 
-export type ShownPreview = "image" | "text" | "model" | "pdf" | "document" | "print" | "archive" | "video";
+export type ShownPreview = "image" | "text" | "model" | "pdf" | "document" | "design" | "print" | "archive" | "video";
 
 interface PreviewBodyProps {
   asset: Asset;
@@ -31,6 +33,10 @@ interface PreviewBodyProps {
   loadPdf?: (asset: Asset) => Promise<ArrayBuffer | null>;
   /** Reads the text of a Word, Excel or PowerPoint file. Without it, those files fall back to `load`. */
   loadDocument?: (asset: Asset) => Promise<DocumentPreview | null>;
+  /** Reads what a 3MF, FreeCAD or Blender file says about itself. */
+  loadModelFacts?: (asset: Asset) => Promise<ModelFacts | null>;
+  /** Adds a text to the file's notes. */
+  onKeepNote?: (text: string) => void;
   /** Reads what a slicer noted in a print file. Without it, those files fall back to `load`. */
   loadPrint?: (asset: Asset) => Promise<PrintFacts | null>;
   /** Lists what is in a ZIP file. Without it, those files fall back to `load`. */
@@ -71,8 +77,17 @@ export function PreviewBody(props: PreviewBodyProps) {
   const { asset, libraryId, disabled, onShown, large } = props;
   const kind = previewKind(asset);
   if (props.loadModel && kind === "model") {
+    const facts = props.loadModelFacts && modelHasFacts(asset.extension)
+      ? (picture: boolean) => <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadModelFacts!} quiet
+          render={(found) => <ModelFactsView key={asset.id} facts={found} asset={asset} picture={picture && found.picture !== null} large={large} disabled={disabled} onKeep={props.onKeepNote} />} />
+      : undefined;
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadModel} loading="Loading model…"
-      render={(mesh) => <ModelViewer mesh={mesh} label={asset.name} large={large} onShown={() => onShown?.("model")} />} />;
+      render={(mesh) => <><ModelViewer mesh={mesh} label={asset.name} large={large} onShown={() => onShown?.("model")} />{facts?.(false)}</>}
+      failed={facts && ((message) => <div className="model-failed"><p role="alert">{message}</p>{facts(true)}</div>)} />;
+  }
+  if (props.loadModelFacts && kind === "design") {
+    return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadModelFacts} loading="Reading file…"
+      render={(found) => <ModelFactsView key={asset.id} facts={found} asset={asset} picture large={large} disabled={disabled} onKeep={props.onKeepNote} onShown={() => onShown?.("design")} />} />;
   }
   if (props.loadPdf && kind === "pdf") {
     return <LoadedPreviewBody asset={asset} libraryId={libraryId} disabled={disabled} load={props.loadPdf} loading="Loading PDF…"
@@ -119,13 +134,17 @@ function ZipItemBody({ asset, libraryId, disabled, inside, large, load }: { asse
  * before an operation started stays on screen while it runs (re-reading it would rebuild the view); a new file waits
  * until the operation ends.
  */
-function LoadedPreviewBody<T>({ asset, libraryId, disabled, load, loading, render }: {
+function LoadedPreviewBody<T>({ asset, libraryId, disabled, load, loading, render, failed, quiet = false }: {
   asset: Asset;
   libraryId: string;
   disabled: boolean;
   load: (asset: Asset) => Promise<T | null>;
-  loading: string;
+  loading?: string;
   render: (value: T) => ReactNode;
+  /** Shown in place of the message alone when the file can't be read. */
+  failed?: (message: string) => ReactNode;
+  /** Shows nothing until there is a value: this is an addition to something else. */
+  quiet?: boolean;
 }) {
   const key = `${libraryId}\u0000${asset.id}\u0000${asset.modifiedAt ?? ""}\u0000${asset.sizeBytes ?? ""}`;
   const [result, setResult] = useState<{ key: string; value: T | null; error: string | null } | null>(null);
@@ -145,6 +164,8 @@ function LoadedPreviewBody<T>({ asset, libraryId, disabled, load, loading, rende
   }, [key, disabled, settled, load]);
 
   if (current?.value != null) return <>{render(current.value)}</>;
+  if (quiet) return null;
+  if (current?.error && failed) return <>{failed(current.error)}</>;
   if (current?.error) return <p role="alert">{current.error}</p>;
   if (disabled) return <p>Preview unavailable while another operation is running.</p>;
   return <p role="status">{loading}</p>;

@@ -555,7 +555,7 @@ fn prefixed_attribute(element: &BytesStart<'_>, name: &str) -> Option<String> {
 }
 
 /// Appends the text of a text or entity event to `into`.
-fn push_text_event(event: &Event<'_>, into: &mut String) {
+pub(crate) fn push_text_event(event: &Event<'_>, into: &mut String) {
     match event {
         Event::Text(text) => into.push_str(&text.xml10_content()),
         Event::CData(data) => into.push_str(&data.xml10_content()),

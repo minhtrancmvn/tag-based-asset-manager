@@ -1,11 +1,12 @@
 import type { LibraryClient } from "./native";
 import type { Asset, PreviewResult } from "./types";
 import { zipCovers, zipItemKind } from "./zipContents";
+import { modelHasFacts } from "./modelFacts";
 import { decodeModelMesh } from "./modelMesh";
 import { THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH, type ThumbnailKind } from "./thumbnails";
 
 /** What the loaders need from the native client. */
-export type ThumbnailClient = Pick<LibraryClient, "previewAsset" | "previewPdf" | "previewModelThumbnail" | "prepareVideoThumbnail" | "zipNames" | "previewZipItem" | "previewZipModel" | "previewPrint">;
+export type ThumbnailClient = Pick<LibraryClient, "previewAsset" | "previewPdf" | "previewModelThumbnail" | "prepareVideoThumbnail" | "zipNames" | "previewZipItem" | "previewZipModel" | "previewPrint" | "previewModelFacts">;
 
 /** JPEG quality for photographs and frames; PDF pages and models keep a flat look, so PNG keeps them crisp and small. */
 const JPEG_QUALITY = 0.82;
@@ -37,7 +38,8 @@ export async function loadThumbnail(client: ThumbnailClient, libraryId: string, 
     case "image": return imagePicture(await client.previewAsset(libraryId, asset.id));
     case "pdf": return pdfThumbnail(client, libraryId, asset);
     case "video": return videoThumbnail(client, libraryId, asset, onUnfinished);
-    case "model": return modelPicture(await client.previewModelThumbnail(libraryId, asset.id));
+    case "model": return modelThumbnail(client, libraryId, asset);
+    case "design": return storedPicture((await client.previewModelFacts(libraryId, asset.id)).picture);
     case "print": return printPicture(client, libraryId, asset);
     case "zip": return zipThumbnail(client, libraryId, asset);
   }
@@ -276,8 +278,23 @@ async function zipThumbnail(client: ThumbnailClient, libraryId: string, asset: A
 
 /** The slicer's picture of the print, whole: its ground is usually clear, and it is often square. */
 async function printPicture(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
-  const { picture } = await client.previewPrint(libraryId, asset.id);
+  return storedPicture((await client.previewPrint(libraryId, asset.id)).picture);
+}
+
+/** A picture that came inside another file. */
+async function storedPicture(picture: string | null): Promise<string | null> {
   return picture ? imagePicture({ kind: "image", content: picture, mimeType: null, truncated: false, message: null }) : null;
+}
+
+/** A 3MF that only holds a sliced print has no shapes, and one can be too large to draw; its own picture shows those. */
+async function modelThumbnail(client: ThumbnailClient, libraryId: string, asset: Asset): Promise<string | null> {
+  try {
+    return await modelPicture(await client.previewModelThumbnail(libraryId, asset.id));
+  } catch (error) {
+    const picture = modelHasFacts(asset.extension) ? (await client.previewModelFacts(libraryId, asset.id)).picture : null;
+    if (!picture) throw error;
+    return storedPicture(picture);
+  }
 }
 
 async function modelPicture(bytes: ArrayBuffer): Promise<string | null> {

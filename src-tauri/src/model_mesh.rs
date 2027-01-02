@@ -1,4 +1,4 @@
-//! Bounded parsers that turn one 3MF, STL or OBJ file into a single triangle mesh for preview.
+//! Bounded parsers that turn one 3MF, STL, OBJ, PLY or GLB file into a single triangle mesh for preview.
 //!
 //! Parsers read only the reader they are given: no other files (an OBJ's `mtllib` is ignored), no network,
 //! no extraction to disk. Sizes are capped as they are read, and the output is a compact binary mesh
@@ -27,6 +27,9 @@ const MAX_MODEL_PARTS: usize = 1_024;
 const MAX_LINE_BYTES: usize = 64 * 1024;
 const CANCEL_CHECK_EVERY: usize = 1 << 16;
 
+#[path = "model_scans.rs"]
+mod model_scans;
+
 const CORE_NS: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
 const PRODUCTION_NS: &str = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06";
 const MODEL_RELATIONSHIP: &str = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel";
@@ -42,6 +45,8 @@ pub enum ModelFormat {
     ThreeMf,
     Stl,
     Obj,
+    Ply,
+    Glb,
     /// Meshed in the STEP helper process only (`step_helper.rs`); `parse` runs it in-process for that helper.
     Step,
 }
@@ -52,6 +57,8 @@ impl ModelFormat {
             "3mf" => Some(Self::ThreeMf),
             "stl" => Some(Self::Stl),
             "obj" => Some(Self::Obj),
+            "ply" => Some(Self::Ply),
+            "glb" => Some(Self::Glb),
             "step" | "stp" => Some(Self::Step),
             _ => None,
         }
@@ -167,6 +174,8 @@ pub fn parse<R: Read + Seek>(
         ModelFormat::ThreeMf => parse_3mf(reader, limits, cancelled)?,
         ModelFormat::Stl => parse_stl(reader, limits, cancelled)?,
         ModelFormat::Obj => parse_obj(reader, limits, cancelled)?,
+        ModelFormat::Ply => model_scans::parse_ply(reader, limits, cancelled)?,
+        ModelFormat::Glb => model_scans::parse_glb(reader, limits, cancelled)?,
         ModelFormat::Step => {
             let mut source = Vec::new();
             reader

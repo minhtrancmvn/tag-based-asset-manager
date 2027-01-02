@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { Asset, PreviewResult } from "../types";
 import type { ModelMesh } from "../modelMesh";
 import type { DocumentPreview } from "../documentPreview";
+import type { ModelFacts } from "../modelFacts";
 import type { PrintFacts } from "../printFacts";
 import type { ZipContents, ZipItem } from "../zipContents";
 import type { VideoSource } from "../videoSource";
@@ -19,6 +20,7 @@ interface PreviewDialogProps {
   loadModel: (asset: Asset) => Promise<ModelMesh | null>;
   loadPdf: (asset: Asset) => Promise<ArrayBuffer | null>;
   loadDocument: (asset: Asset) => Promise<DocumentPreview | null>;
+  loadModelFacts?: (asset: Asset) => Promise<ModelFacts | null>;
   loadPrint?: (asset: Asset) => Promise<PrintFacts | null>;
   loadZip?: (asset: Asset) => Promise<ZipContents | null>;
   loadZipItem?: (asset: Asset, inside: string) => Promise<ZipItem | null>;
@@ -60,7 +62,7 @@ const usesArrows = (target: EventTarget | null) => target instanceof HTMLElement
  * it before, or to the file's row when that node was replaced while the window was open. After a step to another file
  * the app brings that one into view instead.
  */
-export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadPrint, loadZip, loadZipItem, onUnpackPart, loadVideo, loadSubtitles, loadInsideSubtitles, place, tagKeys = {}, onTagKey, onStep, onClose, onShown }: PreviewDialogProps) {
+export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loadPdf, loadDocument, loadModelFacts, loadPrint, loadZip, loadZipItem, onUnpackPart, loadVideo, loadSubtitles, loadInsideSubtitles, place, tagKeys = {}, onTagKey, onStep, onClose, onShown }: PreviewDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -137,7 +139,7 @@ export function PreviewDialog({ asset, libraryId, disabled, load, loadModel, loa
         </div>
         <PreviewTags asset={asset} keys={tagKeys} disabled={disabled} onKey={onTagKey} />
         <div className="preview-dialog-body">
-          <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadPrint={loadPrint} loadZip={loadZip} loadZipItem={loadZipItem} onUnpackPart={onUnpackPart} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
+          <PreviewBody key={asset.id} asset={asset} libraryId={libraryId} disabled={disabled} load={load} loadModel={loadModel} loadPdf={loadPdf} loadDocument={loadDocument} loadModelFacts={loadModelFacts} loadPrint={loadPrint} loadZip={loadZip} loadZipItem={loadZipItem} onUnpackPart={onUnpackPart} loadVideo={loadVideo} loadSubtitles={loadSubtitles} loadInsideSubtitles={loadInsideSubtitles} onShown={onShown} large />
         </div>
       </section>
     </div>

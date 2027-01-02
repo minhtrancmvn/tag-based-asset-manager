@@ -13,6 +13,7 @@ mod manifest;
 mod media_stream;
 mod mkv_index;
 mod mkv_subtitles;
+mod model_facts;
 mod model_mesh;
 mod mp4_boxes;
 mod mp4_subtitles;
@@ -187,6 +188,7 @@ pub fn run() {
             backend::preview_model_thumbnail,
             backend::preview_document,
             backend::preview_zip,
+            backend::preview_model_facts,
             backend::preview_print,
             backend::zip_names,
             backend::preview_zip_item,

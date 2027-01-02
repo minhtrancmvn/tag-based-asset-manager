@@ -2,7 +2,7 @@ import type { Asset } from "./types";
 import { previewKind } from "./previewKinds";
 
 /** Which thumbnail reader draws this asset, or null when it gets the default icon. */
-export type ThumbnailKind = "image" | "pdf" | "video" | "model" | "zip" | "print";
+export type ThumbnailKind = "image" | "pdf" | "video" | "model" | "zip" | "print" | "design";
 
 /** Video types the webview can play, so the only ones that can give a frame. Mirrors `playable_mime` in media_stream.rs. */
 const PLAYABLE_VIDEO = new Set(["mp4", "m4v", "mov", "webm", "mkv"]);
@@ -11,7 +11,7 @@ const STEP_EXTENSIONS = new Set(["step", "stp"]);
 
 export function thumbnailKind(asset: Pick<Asset, "kind" | "status" | "extension" | "name">): ThumbnailKind | null {
   const kind = previewKind(asset);
-  if (kind === "image" || kind === "pdf" || kind === "print") return kind;
+  if (kind === "image" || kind === "pdf" || kind === "print" || kind === "design") return kind;
   if (kind === "video") return PLAYABLE_VIDEO.has(extensionOf(asset)) ? "video" : null;
   if (kind === "model") return "model";
   return kind === "archive" ? "zip" : null;

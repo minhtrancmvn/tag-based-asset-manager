@@ -9,6 +9,7 @@ import type { UsageEvent } from "./usage";
 import type { DocumentPreview } from "./documentPreview";
 import type { ZipContents } from "./zipContents";
 import type { ZipNames } from "./zipSearch";
+import type { ModelFacts } from "./modelFacts";
 import type { PrintFacts } from "./printFacts";
 import type { InsideSubtitles, Subtitles } from "./subtitles";
 import type { SoundTrack, VideoSource } from "./videoSource";
@@ -69,6 +70,8 @@ export interface LibraryClient {
   /** Text preview of a Word, Excel or PowerPoint file. */
   previewDocument: (libraryId: string, assetId: string) => Promise<DocumentPreview>;
   /** Lists what is in a ZIP file. */
+  /** What a 3MF, FreeCAD or Blender file says about itself. */
+  previewModelFacts: (libraryId: string, assetId: string) => Promise<ModelFacts>;
   /** What a slicer noted in a print file. Reads only its beginning and end. */
   previewPrint: (libraryId: string, assetId: string) => Promise<PrintFacts>;
   previewZip: (libraryId: string, assetId: string) => Promise<ZipContents>;
@@ -229,6 +232,7 @@ export const nativeClient: LibraryClient = {
   previewModelThumbnail: (libraryId, assetId) => invoke<ArrayBuffer>("preview_model_thumbnail", { libraryId, assetId }),
   previewPdf: (libraryId, assetId) => invoke<ArrayBuffer>("preview_pdf", { libraryId, assetId }),
   previewDocument: (libraryId, assetId) => invoke<DocumentPreview>("preview_document", { libraryId, assetId }),
+  previewModelFacts: (libraryId, assetId) => invoke<ModelFacts>("preview_model_facts", { libraryId, assetId }),
   previewPrint: (libraryId, assetId) => invoke<PrintFacts>("preview_print", { libraryId, assetId }),
   previewZip: (libraryId, assetId) => invoke<ZipContents>("preview_zip", { libraryId, assetId }),
   previewZipItem: (libraryId, assetId, inside, forCard = false) => invoke<PreviewResult>("preview_zip_item", { libraryId, assetId, inside, forCard }),
