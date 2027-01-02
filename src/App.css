@@ -1302,3 +1302,15 @@ button.zip-row[aria-pressed="true"] { background: var(--active); font-weight: 60
 .similar-count { color: var(--muted); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .similar-reason { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: var(--fs-small); }
 .folder-contents .tag-chip em { margin-left: 5px; }
+.go-to-backdrop { align-items: start; padding-top: min(14vh, 120px); }
+.go-to-dialog { display: flex; flex-direction: column; width: min(100%, 620px); max-height: min(70vh, 560px); overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-sheet); background: var(--raised); color: var(--ink); box-shadow: var(--float-shadow); animation: dialog-in 180ms var(--ease) both; }
+.go-to-field { display: flex; align-items: center; gap: 12px; padding: 0 18px; color: var(--muted); }
+.go-to-field input { flex: 1; min-width: 0; height: 54px; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: var(--fs-section); }
+.go-to-list { margin: 0; padding: 0 8px 8px; overflow-y: auto; list-style: none; }
+.go-to-list:empty { display: none; }
+.go-to-list li { display: flex; align-items: center; gap: 11px; min-height: 36px; padding: 5px 10px; border-radius: var(--radius-control); cursor: pointer; }
+.go-to-list li:hover, .go-to-list li[aria-selected="true"] { background: var(--active); }
+.go-to-list svg { flex: 0 0 auto; }
+.go-to-list span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.go-to-list small { flex: 1 1 0; min-width: 72px; overflow: hidden; color: var(--muted); font-size: var(--fs-small); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.go-to-empty { margin: 0; padding: 2px 18px 18px; color: var(--muted); font-size: var(--fs-body); }

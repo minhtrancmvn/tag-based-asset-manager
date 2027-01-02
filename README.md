@@ -255,6 +255,8 @@ A tag group such as `status:` or `material:` can have a column of its own in the
 
 Undo has several steps for tags and notes. After one is taken back, the line below the list names the edit before it, and **Undo** or Cmd/Ctrl+Z takes that back too, up to 20 edits. A rename, move or Delete can only be undone while it is the latest change.
 
+**Cmd+K** or **Ctrl+K**, or **Go to…** in the sidebar, opens any folder, file, tag or saved search by a part of its name. Words can also be from the folders above, such as `dragon wing`. Before you type, it lists your favorite folders and saved searches.
+
 Canonical tags live in per-directory sidecars, never app-local catalog paths or database. Scan row IDs remain path-derived UI identifiers; `metadataId` is persistent manifest UUID. New folder tags use local `.` entry. Legacy parent-owned folder entries honored when no self-entry exists; both-present ownership conflicts block writes. See [`docs/metadata-format.md`](docs/metadata-format.md). Path-based checks protect against stable symlink escapes but are not a sandbox against a hostile process racing filesystem substitution between validation and native operations. Do not scan untrusted folders undergoing hostile concurrent mutation. Strong handle-relative traversal is a later hardening item. Removing registration stops future requests and discards its frontend results, but a scan already running can finish reading its previously approved root; it cannot restore removed registration.
 
 ## Search examples

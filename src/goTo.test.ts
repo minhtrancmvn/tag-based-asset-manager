@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { findPlaces, knownPlaces, MAX_PLACES, startPlaces } from "./goTo";
+import type { Asset, SavedSearch } from "./types";
+
+const at = (relativePath: string, over: Partial<Asset> = {}) => ({ id: `path:${relativePath}`, name: relativePath.split("/").pop(), relativePath, kind: relativePath.includes(".") ? "file" : "folder", status: "ready", ...over }) as Asset;
+const search = { id: "s1", libraryId: "lib", name: "Dragons to print", filters: {} } as SavedSearch;
+const assets = [at("Models"), at("Models/Dragon"), at("Models/Dragon/dragon.stl"), at("Models/Dragon/Wing v2.stl"), at("Snapdragon.stl"), at("Flexi Dragon.3mf"), at("Lost dragon.stl", { status: "missing" }), at("Đèn.stl")];
+const known = knownPlaces(assets, ["animal:dragon", "pla"], [search]);
+const find = (text: string) => findPlaces(known, text).map(({ name }) => name);
+
+describe("the Go to window", () => {
+  it("puts the whole name first, then its start, then a whole word, then any part", () => {
+    expect(find("dragon")).toEqual(["Dragon", "Dragons to print", "dragon.stl", "animal:dragon", "Flexi Dragon.3mf", "Snapdragon.stl"]);
+  });
+
+  it("looks for the other words in the folders above, but never only there", () => {
+    expect(find("dragon wing")).toEqual(["Wing v2.stl"]);
+    expect(find("models")).toEqual(["Models"]);
+    expect(find("models wing dragon")).toEqual(["Wing v2.stl"]);
+    expect(find("wing cat")).toEqual([]);
+  });
+
+  it("finds both ways of writing an accent, and nothing for spaces", () => {
+    expect(find("ĐÈN".normalize("NFD"))).toEqual(["Đèn.stl"]);
+    expect(find("  ")).toEqual([]);
+  });
+
+  it("starts with favorite folders that are still there, and saved searches", () => {
+    expect(startPlaces(known, ["Gone", "Models/Dragon"]).map(({ key }) => key)).toEqual(["path:Models/Dragon", "search:s1"]);
+  });
+
+  it("stays quick with a hundred thousand items", () => {
+    const many = knownPlaces(Array.from({ length: 100_000 }, (_, index) => at(`Folder/part ${index}.stl`)), [], []);
+    const start = performance.now();
+    expect(findPlaces(many, "part 9")).toHaveLength(MAX_PLACES);
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+});

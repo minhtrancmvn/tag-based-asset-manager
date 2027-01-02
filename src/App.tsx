@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import {
-  ArrowLeft, ArrowRight, Keyboard,
-  ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleAlert,
-  Columns3,
-  FolderInput, FolderOpen, FolderPlus, LayoutGrid, LayoutList, List, PanelRightClose, PanelRightOpen,
-  Pencil, Pin, PinOff, Plus, RotateCw, Search, NotebookPen, PackageOpen, Tag, Tags, X, Copy, ExternalLink, FolderSearch, Download, ShieldCheck, Wrench, Trash2, Circle, CircleCheck, CircleMinus, Files, Undo2, Upload, Star, ClipboardPaste, CopyPlus, Combine } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, Circle, CircleAlert, CircleCheck, CircleMinus, ClipboardPaste, Columns3, Combine, Copy, CopyPlus, CornerDownRight, Download, ExternalLink, Files, FolderInput, FolderOpen, FolderPlus, FolderSearch, Keyboard, LayoutGrid, LayoutList, List, NotebookPen, PackageOpen, PanelRightClose, PanelRightOpen, Pencil, Pin, PinOff, Plus, RotateCw, Search, ShieldCheck, Star, Tag, Tags, Trash2, Undo2, Upload, Wrench, X } from "lucide-react";
 import { addExcludedTag, addRequiredTag, canEditTags, compareText, formatDate, formatSize, isGroupQueryTag, isQueryTag, matchesAsset, parseQuery, queryNameText, queryWords, removeExcludedTag, removeRequiredTag, searchExcerpt, sortAssets, tagGroup, tagMeets, withNameText } from "./catalog";
 import { useLibrary } from "./useLibrary";
 import { forgetDrop, watchDrops } from "./native";
@@ -35,6 +30,8 @@ import { TagKeyChoice } from "./components/TagKeyChoice";
 import { followKeyRename, keepTagKeysOf, keyOfTag, keyTakesOff, setTagKey, useTagKeys } from "./tagKeys";
 import { ZipSearchLine } from "./components/ZipSearchLine";
 import { useZipSearch } from "./zipSearch";
+import { GoToDialog } from "./components/GoToDialog";
+import type { GoToPlace } from "./goTo";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { folderBreadcrumbs, folderIndex, followMoves, holdsAnother, isInsideFolder, itemsBelow, parentFolder, parentFolders } from "./folderBrowse";
 import { RecoveryDialog } from "./components/RecoveryDialog";
@@ -440,6 +437,7 @@ function App() {
   /** Where the file in the preview window is, or was, among those that can be shown. */
   const previewSpot = useRef(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [goToOpen, setGoToOpen] = useState(false);
   /** Letters typed in the list to jump to a name, and when the last one came. */
   const typedName = useRef({ text: "", at: 0 });
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -506,7 +504,7 @@ function App() {
 
   // First ask: opens once per session when native reports an undecided choice and nothing else is on screen.
   // Once open it stays until a saved result or Close, so it is never recomputed from consent while open.
-  const otherDialogOpen = tagPopover !== null || similarOpen || tagRemoval !== null || notesTargetIds !== null || nameTagIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
+  const otherDialogOpen = goToOpen || tagPopover !== null || similarOpen || tagRemoval !== null || notesTargetIds !== null || nameTagIds !== null || bulkTargets !== null || savedSearchDialogOpen || deleteTargets !== null || duplicatesOpen !== null || relocation !== null || dropped !== null || newFolderIn !== null || undoFailure !== null || moving || libraryRemoval !== null || removal !== null
     || recovery !== null || tagRenameRequest !== null || backupImportOpen || updateDialogOpen || installingUpdate;
   const firstAskDue = isDesktop && usage?.available === true && usage.consent === "undecided" && !firstAskDone && usageDialog === null && !otherDialogOpen && previewTargetId === null && !shortcutsOpen;
 
@@ -1216,7 +1214,7 @@ function App() {
   }
 
   /** Opens the folder with these filters on, for what is below it too. */
-  function openWithFilters(folder: Asset, filters: Partial<SearchFilters>): void {
+  function openWithFilters(folder: Pick<Asset, "relativePath">, filters: Partial<SearchFilters>): void {
     const path = folder.relativePath === "." ? "" : folder.relativePath;
     if (browseBlocked || (path && !foldersByPath.has(path))) return;
     navigateFolder(path);
@@ -1234,6 +1232,19 @@ function App() {
     setSelectedIds([asset.id]);
     setAnchorId(asset.id);
     setRevealId(asset.id);
+  }
+
+  /** Opens what was chosen in the Go to window. */
+  function goTo(place: GoToPlace): void {
+    setGoToOpen(false);
+    if (browseBlocked) return;
+    if (place.kind === "file") showInFolder(place.asset);
+    else if (place.kind === "tag") openWithFilters({ relativePath: "." }, { query: addRequiredTag("", place.tag) });
+    else if (place.kind === "search") loadSavedSearch(place.search);
+    else if (place.asset.relativePath === currentFolder) applyFilters(CLEARED_FILTERS);
+    else navigateFolder(place.asset.relativePath);
+    // The arrow keys go on in the list, not in what had the focus before.
+    if (place.kind !== "file") setRevealId("");
   }
 
   /** After leaving a folder for one above it, the folder that was left is selected and has the focus, as in a file manager. */
@@ -2498,6 +2509,11 @@ function App() {
       if (!event.repeat) void undoLatest();
       return;
     }
+    if (command && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (!modal && !installingUpdate && library && !browseBlocked && !event.repeat) { setContextTarget(null); setTagMenu(null); setGoToOpen(true); }
+      return;
+    }
     if (command && event.key.toLowerCase() === "t") {
       if (modal || inMenu || installingUpdate || inField) return;
       event.preventDefault();
@@ -2677,6 +2693,7 @@ function App() {
               <button type="button" className={`nav-item ${view === "all" ? "active" : ""}`} onClick={() => chooseView("all")} disabled={noLibrary}><LayoutList size={17} /> <span>All assets</span><em>{directChildren.length}</em></button>
               <button type="button" className={`nav-item ${view === "untagged" ? "active" : ""}`} onClick={() => chooseView("untagged")} disabled={noLibrary}><Tag size={17} /> <span>Untagged</span><em>{untaggedCount}</em></button>
               <button type="button" className={`nav-item ${view === "attention" ? "active" : ""}`} onClick={() => chooseView("attention")} disabled={noLibrary}><CircleAlert size={17} /> <span>Needs attention</span><em className="attention-count">{attentionCount}</em></button>
+              <button type="button" className="nav-item" onClick={() => setGoToOpen(true)} disabled={noLibrary || browseBlocked} title="Open a folder, file, tag or saved search by its name"><CornerDownRight size={17} /> <span>Go to…</span><em aria-hidden="true">{navigator.platform.toLowerCase().includes("mac") ? "⌘K" : "Ctrl K"}</em></button>
             </nav>
             <FavoriteList folders={favorites} currentFolder={currentFolder} known={assets.length > 0} exists={folderExists} disabled={!library || browseBlocked} onOpen={navigateFolder} onAdd={(folder) => changeFavorite(folder, true)} onRemove={(folder) => changeFavorite(folder, false)} error={favoriteError} />
             <div className="nav-section-label section-between">Saved searches <button type="button" className="tiny-icon" title="Save current filters" aria-label="Manage saved searches" disabled={!library || busy} onClick={() => setSavedSearchDialogOpen(true)}><Plus size={14} /></button></div>
@@ -2843,6 +2860,7 @@ function App() {
       )}
       {usageDialog && usage && <UsageConsentDialog mode={usageDialog} usage={usage} saving={savingUsage} message={usageMessage} onChoose={(consent) => void chooseUsage(consent)} onClose={closeUsageDialog} />}
       {previewTarget && library && <PreviewDialog key={library.id} tagKeys={tagKeys} onTagKey={canEditTags(previewTarget) ? (key) => pressTagKey(key, [previewTarget]) : undefined} place={previewPlace} onStep={stepPreview} asset={previewTarget} libraryId={library.id} disabled={!isDesktop || busy} load={previewAsset} loadModel={previewModel} loadPdf={previewPdf} loadDocument={previewDocument} loadModelFacts={previewModelFacts} loadPrint={previewPrint} loadZip={previewZip} loadZipItem={previewZipItem} onUnpackPart={unpackPart} loadVideo={previewVideo} loadSubtitles={previewSubtitles} loadInsideSubtitles={previewInsideSubtitles} onClose={closePreview} />}
+      {goToOpen && library && <GoToDialog assets={assets} tags={availableTags} searches={librarySavedSearches} favorites={favorites} onGo={goTo} onClose={() => setGoToOpen(false)} />}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {library && <DragToFolder scrollRef={tableScrollRef} enabled={isDesktop && !busy && !otherDialogOpen && usageDialog === null && previewTargetId === null && !shortcutsOpen} assetsById={assetsById} libraryName={library.name} onStart={beginDrag} onDragging={setDragging} onDrop={(targets, folder) => beginRelocation("move", targets, folder)} onDropTag={(targets, tag) => void addTagsTo(targets, [tag])} onLeave={(targets) => void dragOut(targets)} />}
       {library && isDesktop && <DropFromOutside scrollRef={tableScrollRef} blocked={busy ? "Wait until the current action is done" : otherDialogOpen || usageDialog !== null || previewTargetId !== null || shortcutsOpen ? "Close the open window first" : null} assetsById={assetsById} openFolder={assetsById.get(`path:${currentFolder || "."}`)} libraryName={library.name} listen={watchDrops} onRefused={forgetDrop} onDrop={(dropId, folder) => { setContextTarget(null); dismissError(); setDropped({ dropId, folder }); }} />}

@@ -16,6 +16,7 @@ export function shortcutGroups(mac: boolean): { title: string; shortcuts: Shortc
       { keys: mac ? [["⌘", "↑"]] : [["Alt", "↑"]], does: "Up to the folder above" },
       { keys: mac ? [["⌘", "["]] : [["Alt", "←"]], does: "Back" },
       { keys: mac ? [["⌘", "]"]] : [["Alt", "→"]], does: "Forward" },
+      { keys: [[mod, "K"]], does: "Go to a folder, file, tag or saved search by its name" },
       { keys: [[mod, "R"], ["F5"]], does: "Rescan the library" },
     ] },
     { title: "Moving and selecting", shortcuts: [

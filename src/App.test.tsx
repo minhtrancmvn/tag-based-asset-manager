@@ -9529,6 +9529,30 @@ describe("keys for the list and its folders", () => {
     expect(actions.deleteAssets).not.toHaveBeenCalled();
   });
 
+  it("goes to a folder, a file and a tag by typing a part of the name", () => {
+    setLibraryResult({ assets: [...rows.slice(0, -1), item("Part.iges", { tags: ["kind:part"] })] });
+    render(<App />);
+    const go = (text: string) => {
+      press("k", { metaKey: true });
+      const box = screen.getByRole("combobox", { name: /^Go to/ });
+      expect(document.activeElement).toBe(box);
+      fireEvent.change(box, { target: { value: text } });
+      press("Enter");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    };
+    go("old");
+    expect(shown()).toEqual(["Models/Old/Deep.txt"]);
+    go("inner");
+    expect([shown(), chosen(), focused()]).toEqual([["Models/Old", "Models/Inner.txt"], ["Models/Inner.txt"], "Models/Inner.txt"]);
+    go("kind:");
+    expect(shown()).toEqual(["Part.iges"]);
+    press("ArrowDown");
+    expect(focused()).toBe("Part.iges");
+    press("k", { ctrlKey: true });
+    press("Escape");
+    expect([screen.queryByRole("dialog"), focused()]).toEqual([null, "Part.iges"]);
+  });
+
   it("opens the menu of the row with Shift+F10 or the menu key, and gives the focus back", () => {
     render(<App />);
     for (const [key, extra] of [["F10", { shiftKey: true }], ["ContextMenu", {}]] as const) {

@@ -523,4 +523,10 @@ The owner gave time for features and left the choice open. Not included: changin
 
 The owner gave time for features and left the choice open. Not included: Redo, steps below a rename, move or Delete that is itself below a newer change, and a history that outlives the app.
 
+## GO-TO — Go to a folder, file, tag or saved search by typing
+
+**Status:** Implemented on 2027-01-02 on `feature/library-tools`. The app on Windows is untested. See the [design](design/go-to.md) and GO-TO-01 in the [manual test plan](manual-test-plan.md).
+
+The owner gave time for features and left the choice open. Not included: commands in the same window, places in other libraries, and recently opened folders.
+
 ## Broader deferred capabilities

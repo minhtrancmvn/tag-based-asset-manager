@@ -211,7 +211,7 @@ export function withNameText(input: string, text: string): string {
 }
 
 /** One form for comparing: macOS can store "é" as two characters, and capitals don't count. */
-const foldText = (text: string): string => text.normalize("NFC").toLowerCase();
+export const foldText = (text: string): string => text.normalize("NFC").toLowerCase();
 
 /** The words a query's text asks for. */
 export function queryWords(query: CatalogQuery): string[] {
